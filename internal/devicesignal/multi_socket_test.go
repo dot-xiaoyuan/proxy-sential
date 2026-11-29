@@ -63,7 +63,7 @@ func TestBuildMultiSocketPlansIsolatesModesAndOutputs(t *testing.T) {
 	if len(plans) != 4 {
 		t.Fatalf("expected 4 plans, got %d", len(plans))
 	}
-	if plans[0].Output != filepath.Join("/opt/proxy-sentinel/data/device-signals", "router.jsonl") || !plans[0].RouterProtocolsOnly || plans[0].SharedSignalsOnly || plans[0].AuthenticatedRouters != nil {
+	if plans[0].Output != filepath.Join("/opt/proxy-sentinel/data/device-signals", "ttl.jsonl") || !plans[0].RouterProtocolsOnly || plans[0].SharedSignalsOnly || plans[0].AuthenticatedRouters != nil {
 		t.Fatalf("unexpected router plan: %+v", plans[0])
 	}
 	if plans[1].Output != filepath.Join("/opt/proxy-sentinel/data/device-signals", "shared.jsonl") || !plans[1].SharedSignalsOnly || plans[1].Bucket != 60*time.Second {
@@ -72,7 +72,7 @@ func TestBuildMultiSocketPlansIsolatesModesAndOutputs(t *testing.T) {
 	if plans[2].Output != filepath.Join("/opt/proxy-sentinel/data/device-signals", "handshake.jsonl") || !plans[2].HandshakeOnly || plans[2].Bucket != 30*time.Second || plans[2].AuthenticatedRouters == nil {
 		t.Fatalf("unexpected handshake plan: %+v", plans[2])
 	}
-	if plans[3].Output != filepath.Join("/opt/proxy-sentinel/data/device-signals", "flow-syn.jsonl") || !plans[3].FlowSYNOnly || plans[3].CollectorInstanceID != "cap-184-flow-syn" {
+	if plans[3].Output != filepath.Join("/opt/proxy-sentinel/data/device-signals", "flow-syn.jsonl") || !plans[3].FlowSYNOnly || plans[3].CollectorInstanceID != "cap-184" {
 		t.Fatalf("unexpected flow-syn plan: %+v", plans[3])
 	}
 }
@@ -108,10 +108,10 @@ func TestRunMultiSocketCancelsPeersOnFailure(t *testing.T) {
 	if !errors.Is(err, boom) {
 		t.Fatalf("expected boom error, got %v", err)
 	}
-	if !started["router.jsonl"] || !started["shared.jsonl"] {
+	if !started["ttl.jsonl"] || !started["shared.jsonl"] {
 		t.Fatalf("expected both workers to start: %+v", started)
 	}
-	if !canceled["router.jsonl"] {
+	if !canceled["ttl.jsonl"] {
 		t.Fatalf("expected peer worker to be canceled cleanly on failure")
 	}
 }

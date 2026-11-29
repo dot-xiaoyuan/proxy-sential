@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"proxy-sentinel/internal/normalized"
 )
 
 // CaptureMode 描述多 socket 单进程采集模式下的一种独立内核 BPF 采集子链路。
@@ -36,6 +38,8 @@ type MultiSocketOptions struct {
 	OutputDir       string
 	Modes           []CaptureMode
 	BucketOverrides map[CaptureMode]time.Duration
+	ScopeOverrides  map[CaptureMode]*normalized.CaptureScope
+	OutputOverrides map[CaptureMode]string
 	Sink            EventSink
 }
 
@@ -113,7 +117,7 @@ func normalizeCaptureMode(token string) (CaptureMode, error) {
 func defaultFilenameForMode(mode CaptureMode) (string, error) {
 	switch mode {
 	case ModeRouterProtocols:
-		return "router.jsonl", nil
+		return "ttl.jsonl", nil
 	case ModeSharedSignals:
 		return "shared.jsonl", nil
 	case ModeHandshake:
@@ -154,19 +158,24 @@ func BuildMultiSocketPlans(opts MultiSocketOptions) ([]Options, error) {
 			return nil, err
 		}
 		child := opts.Base
-		if outDir != "" {
+		if override, ok := opts.OutputOverrides[mode]; ok && strings.TrimSpace(override) != "" {
+			child.Output = strings.TrimSpace(override)
+		} else if outDir != "" {
 			child.Output = filepath.Join(outDir, filename)
 		} else {
 			child.Output = ""
+		}
+		if scopeOverride, ok := opts.ScopeOverrides[mode]; ok && scopeOverride != nil {
+			child.CaptureScope = scopeOverride
+			if scopeOverride.CollectorInstanceID != "" {
+				child.CollectorInstanceID = scopeOverride.CollectorInstanceID
+			}
 		}
 		child.Sink = sink
 		child.RouterProtocolsOnly = mode == ModeRouterProtocols
 		child.SharedSignalsOnly = mode == ModeSharedSignals
 		child.HandshakeOnly = mode == ModeHandshake
 		child.FlowSYNOnly = mode == ModeFlowSYN
-		if child.CollectorInstanceID != "" {
-			child.CollectorInstanceID = child.CollectorInstanceID + "-" + string(mode)
-		}
 		if d, ok := opts.BucketOverrides[mode]; ok && d > 0 {
 			child.Bucket = d
 		}

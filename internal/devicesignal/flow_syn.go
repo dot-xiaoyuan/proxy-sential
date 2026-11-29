@@ -1,12 +1,12 @@
 package devicesignal
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"net/netip"
-	"os"
 	"sort"
 	"time"
 
@@ -154,6 +154,10 @@ func parseFlowSYNFrame(frame []byte) (flowSYNObservation, bool) {
 }
 
 func writeFlowSYNBucket(path, sensorID, interfaceName, instance string, scope *normalized.CaptureScope, bucket time.Time, values map[flowSYNKey]int, responseValues ...map[flowSYNKey]int) error {
+	return emitFlowSYNBucket(context.Background(), path, nil, sensorID, interfaceName, instance, scope, bucket, values, responseValues...)
+}
+
+func emitFlowSYNBucket(ctx context.Context, path string, sink EventSink, sensorID, interfaceName, instance string, scope *normalized.CaptureScope, bucket time.Time, values map[flowSYNKey]int, responseValues ...map[flowSYNKey]int) error {
 	var responses map[flowSYNKey]int
 	if len(responseValues) > 0 {
 		responses = responseValues[0]
@@ -161,11 +165,6 @@ func writeFlowSYNBucket(path, sensorID, interfaceName, instance string, scope *n
 	if len(values) == 0 && len(responses) == 0 {
 		return nil
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0640)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
 	keys := make([]flowSYNKey, 0, len(values)+len(responses))
 	seen := make(map[flowSYNKey]bool, len(values)+len(responses))
 	for key := range values {
@@ -183,7 +182,7 @@ func writeFlowSYNBucket(path, sensorID, interfaceName, instance string, scope *n
 		}
 		return keys[i].SourceIP.Less(keys[j].SourceIP)
 	})
-	encoder := json.NewEncoder(file)
+	events := make([]normalized.Event, 0, len(keys))
 	for _, key := range keys {
 		attempts := values[key]
 		if responses[key] > 0 {
@@ -212,11 +211,8 @@ func writeFlowSYNBucket(path, sensorID, interfaceName, instance string, scope *n
 				Payload:    map[string]any{"origin": item.origin, "connection_outcome": item.outcome, "observed_count": item.count},
 				Confidence: 0.6,
 			}
-			event = scope.Apply(event)
-			if err := encoder.Encode(event); err != nil {
-				return err
-			}
+			events = append(events, scope.Apply(event))
 		}
 	}
-	return file.Sync()
+	return emitSignalEvents(ctx, path, sink, ModeFlowSYN, sensorID, bucket.UTC(), events)
 }

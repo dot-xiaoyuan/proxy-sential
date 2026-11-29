@@ -1,6 +1,7 @@
 package devicesignal
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -8,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -641,20 +641,19 @@ func setPrintable(target map[string]any, key string, value []byte) {
 }
 
 func writeControlBucket(path, sensorID, interfaceName, instance string, scope *normalized.CaptureScope, bucket time.Time, values map[string]controlSignal) error {
+	return emitControlBucket(context.Background(), path, nil, ModeRouterProtocols, sensorID, interfaceName, instance, scope, bucket, values)
+}
+
+func emitControlBucket(ctx context.Context, path string, sink EventSink, mode CaptureMode, sensorID, interfaceName, instance string, scope *normalized.CaptureScope, bucket time.Time, values map[string]controlSignal) error {
 	if len(values) == 0 {
 		return nil
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0640)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
 	keys := make([]string, 0, len(values))
 	for key := range values {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	encoder := json.NewEncoder(file)
+	events := make([]normalized.Event, 0, len(keys))
 	for _, key := range keys {
 		signal := values[key]
 		sum := sha256.Sum256([]byte(strings.Join([]string{sensorID, signal.Kind, signal.IP, signal.MAC, key, bucket.UTC().Format(time.RFC3339)}, "\x00")))
@@ -679,12 +678,9 @@ func writeControlBucket(path, sensorID, interfaceName, instance string, scope *n
 		if instance != "" {
 			event.Observer["collector_instance_id"] = instance
 		}
-		event = scope.Apply(event)
-		if err := encoder.Encode(event); err != nil {
-			return err
-		}
+		events = append(events, scope.Apply(event))
 	}
-	return file.Sync()
+	return emitSignalEvents(ctx, path, sink, mode, sensorID, bucket.UTC(), events)
 }
 
 func validSignalIP(value string) bool {

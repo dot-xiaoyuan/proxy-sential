@@ -14,9 +14,15 @@ import (
 
 var ErrStreamProjectorUnavailable = errors.New("stream projection is not configured")
 
+// ErrStreamConfirmationMissing means an attempted ClickHouse sink write
+// returned no durable confirmation on reconcile. Waiting for an upstream lane
+// uses streamlog.ErrUnconfirmed alone; confirmation-missing errors must back
+// off and surface transient alerts instead of hot-looping silently at 500ms.
+var ErrStreamConfirmationMissing = fmt.Errorf("stream sink confirmation missing: %w", streamlog.ErrUnconfirmed)
+
 // ErrStreamSearchConfirmationMissing means an attempted search returned no
-// durable confirmation. Waiting for the archive lane uses ErrUnconfirmed alone.
-var ErrStreamSearchConfirmationMissing = fmt.Errorf("search index confirmation missing: %w", streamlog.ErrUnconfirmed)
+// durable confirmation.
+var ErrStreamSearchConfirmationMissing = fmt.Errorf("search index confirmation missing: %w", ErrStreamConfirmationMissing)
 
 type StreamProjector interface {
 	ProjectStreamSegment(context.Context, string, streamlog.Segment) error
@@ -102,7 +108,7 @@ func (w StreamLaneWriter) ReconcileBody(ctx context.Context, id string, segment 
 			if err != nil {
 				return err
 			}
-			return streamlog.ErrUnconfirmed
+			return fmt.Errorf("stream raw archive confirmation missing: %w", ErrStreamConfirmationMissing)
 		}
 	}
 	present, err := w.ClickHouse.VerifyStreamBody(ctx, segment)
@@ -110,7 +116,7 @@ func (w StreamLaneWriter) ReconcileBody(ctx context.Context, id string, segment 
 		if err != nil {
 			return err
 		}
-		return streamlog.ErrUnconfirmed
+		return fmt.Errorf("stream body archive confirmation missing: %w", ErrStreamConfirmationMissing)
 	}
 	return nil
 }
@@ -155,7 +161,7 @@ func (w StreamLaneWriter) ReconcileSearch(ctx context.Context, id string, segmen
 		if err != nil {
 			return err
 		}
-		return fmt.Errorf("legacy risk feature confirmation missing: %w", streamlog.ErrUnconfirmed)
+		return fmt.Errorf("legacy risk feature confirmation missing: %w", ErrStreamConfirmationMissing)
 	}
 	return w.enqueueRisk(ctx, id, segment)
 }
@@ -186,7 +192,7 @@ func (w StreamLaneWriter) ReconcileRiskFeatures(ctx context.Context, id string, 
 		return err
 	}
 	if !present {
-		return fmt.Errorf("risk feature confirmation missing: %w", streamlog.ErrUnconfirmed)
+		return fmt.Errorf("risk feature confirmation missing: %w", ErrStreamConfirmationMissing)
 	}
 	return w.enqueueRisk(ctx, id, segment)
 }

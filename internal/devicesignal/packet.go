@@ -1,13 +1,13 @@
 package devicesignal
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/netip"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -188,11 +188,15 @@ func writePacketBucketWithScope(path, sensorID, interfaceName, instance string, 
 }
 
 func writePacketBucketWithSource(path, sensorID, interfaceName, instance, source string, scope *normalized.CaptureScope, bucket time.Time, values map[packetBucketKey]int) error {
+	return emitPacketBucketWithSource(context.Background(), path, nil, ModeRouterProtocols, sensorID, interfaceName, instance, source, scope, bucket, values)
+}
+
+func emitPacketBucketWithSource(ctx context.Context, path string, sink EventSink, mode CaptureMode, sensorID, interfaceName, instance, source string, scope *normalized.CaptureScope, bucket time.Time, values map[packetBucketKey]int) error {
 	converted := make(map[bucketKey]int, len(values))
 	for key, count := range values {
 		converted[bucketKey{IP: key.IP.String(), MAC: net.HardwareAddr(key.MAC[:]).String(), Direction: key.Direction, TrafficScope: key.TrafficScope, TCPStack: key.TCP.String(), Version: key.Version, TTL: key.TTL}] = count
 	}
-	return writeBucketWithSource(path, sensorID, interfaceName, instance, source, scope, bucket, converted)
+	return emitBucketWithSource(ctx, path, sink, mode, sensorID, interfaceName, instance, source, scope, bucket, converted)
 }
 
 func writeBucket(path, sensorID, interfaceName string, bucket time.Time, values map[bucketKey]int) error {
@@ -203,17 +207,16 @@ func writeBucketWithScope(path, sensorID, interfaceName, instance string, scope 
 }
 
 func writeBucketWithSource(path, sensorID, interfaceName, instance, source string, scope *normalized.CaptureScope, bucket time.Time, values map[bucketKey]int) error {
+	return emitBucketWithSource(context.Background(), path, nil, ModeRouterProtocols, sensorID, interfaceName, instance, source, scope, bucket, values)
+}
+
+func emitBucketWithSource(ctx context.Context, path string, sink EventSink, mode CaptureMode, sensorID, interfaceName, instance, source string, scope *normalized.CaptureScope, bucket time.Time, values map[bucketKey]int) error {
 	if len(values) == 0 {
 		return nil
 	}
 	if source == "" {
 		source = "packet-sidecar"
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0640)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
 	type orderedBucketKey struct {
 		key  bucketKey
 		text string
@@ -225,7 +228,7 @@ func writeBucketWithSource(path, sensorID, interfaceName, instance, source strin
 	// Keep the existing deterministic order without formatting both keys for
 	// every sort comparison in this high-volume bucket writer.
 	sort.Slice(keys, func(i, j int) bool { return keys[i].text < keys[j].text })
-	encoder := json.NewEncoder(file)
+	events := make([]normalized.Event, 0, len(keys))
 	for _, ordered := range keys {
 		key := ordered.key
 		identity := fmt.Sprintf("%s\x00%s\x00%s\x00%d\x00%d\x00%s\x00%s\x00%s", sensorID, key.IP, key.Direction, key.Version, key.TTL, key.TCPStack, bucket.UTC().Format(time.RFC3339), key.TrafficScope)
@@ -252,10 +255,7 @@ func writeBucketWithSource(path, sensorID, interfaceName, instance, source strin
 			sum := sha256.Sum256(raw)
 			event.EventID = "device-" + hex.EncodeToString(sum[:16])
 		}
-		event = scope.Apply(event)
-		if err := encoder.Encode(event); err != nil {
-			return err
-		}
+		events = append(events, scope.Apply(event))
 	}
-	return file.Sync()
+	return emitSignalEvents(ctx, path, sink, mode, sensorID, bucket.UTC(), events)
 }

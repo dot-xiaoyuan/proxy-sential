@@ -169,6 +169,11 @@ func advanceRelayCursor(prevTime time.Time, prevID string, rows []sessionRow) (t
 	return nextTime, nextID
 }
 
+const (
+	relayPageSize       = 500
+	relayMaxPagesPerRun = 20
+)
+
 func relayBatch(ctx context.Context, pool *pgxpool.Pool, producer *eventbus.KafkaProducer, topic string, replayWindow time.Duration, dedup *relayDedup) error {
 	var cursor time.Time
 	var cursorID string
@@ -176,102 +181,112 @@ func relayBatch(ctx context.Context, pool *pgxpool.Pool, producer *eventbus.Kafk
 		return err
 	}
 	scanStart, scanID := computeRelayScanStart(cursor, cursorID, replayWindow)
-	rows, err := pool.Query(ctx, `SELECT session_id,coalesce(account_id,''),coalesce(endpoint_id,''),
+	totalSent := 0
+	totalScanned := 0
+	nextTime, nextID := cursor, cursorID
+
+	for page := 0; page < relayMaxPagesPerRun; page++ {
+		rows, err := pool.Query(ctx, `SELECT session_id,coalesce(account_id,''),coalesce(endpoint_id,''),
 coalesce(host(ip),''),coalesce(mac,''),coalesce(source,''),coalesce(sensor_id,''),
 started_at,ended_at,last_confirmed_at,identity_confidence,coalesce(vlan,''),coalesce(host(nas_ip),''),
 coalesce(session_status,''),coalesce(policy_metadata,'{}'::jsonb),updated_at
 FROM account_sessions
 WHERE (updated_at,session_id) > ($1,$2)
-ORDER BY updated_at,session_id LIMIT 500`, scanStart, scanID)
-	if err != nil {
-		return err
-	}
-	list := []sessionRow{}
-	for rows.Next() {
-		var r sessionRow
-		if err := rows.Scan(&r.SessionID, &r.AccountID, &r.EndpointID, &r.IP, &r.MAC, &r.Source, &r.SensorID,
-			&r.Started, &r.Ended, &r.Confirmed, &r.Confidence, &r.VLAN, &r.NASIP, &r.Status, &r.Policy, &r.Updated); err != nil {
+ORDER BY updated_at,session_id LIMIT $3`, scanStart, scanID, relayPageSize)
+		if err != nil {
+			return err
+		}
+		list := make([]sessionRow, 0, relayPageSize)
+		for rows.Next() {
+			var r sessionRow
+			if err := rows.Scan(&r.SessionID, &r.AccountID, &r.EndpointID, &r.IP, &r.MAC, &r.Source, &r.SensorID,
+				&r.Started, &r.Ended, &r.Confirmed, &r.Confidence, &r.VLAN, &r.NASIP, &r.Status, &r.Policy, &r.Updated); err != nil {
+				rows.Close()
+				return err
+			}
+			list = append(list, r)
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
 			return err
 		}
-		list = append(list, r)
-	}
-	if err := rows.Err(); err != nil {
 		rows.Close()
-		return err
-	}
-	rows.Close()
-	if len(list) == 0 {
-		return nil
-	}
-	toSend := make([]sessionRow, 0, len(list))
-	for _, r := range list {
-		if dedup != nil && dedup.alreadySent(r.SessionID, derefTime(r.Updated)) {
-			continue
+		if len(list) == 0 {
+			break
 		}
-		toSend = append(toSend, r)
-	}
-	if len(toSend) == 0 {
-		nextTime, nextID := advanceRelayCursor(cursor, cursorID, list)
+		totalScanned += len(list)
+		toSend := make([]sessionRow, 0, len(list))
+		for _, r := range list {
+			if dedup != nil && dedup.alreadySent(r.SessionID, derefTime(r.Updated)) {
+				continue
+			}
+			toSend = append(toSend, r)
+		}
+		if len(toSend) > 0 {
+			var wg sync.WaitGroup
+			var mu sync.Mutex
+			var firstErr error
+			for _, r := range toSend {
+				event := identityEvent{
+					SchemaVersion: 1, EventType: "identity_session", SessionID: r.SessionID,
+					AccountID: r.AccountID, EndpointID: r.EndpointID, IP: r.IP, MAC: r.MAC,
+					Source: r.Source, SensorID: r.SensorID, StartedAt: r.Started, EndedAt: r.Ended,
+					LastConfirmedAt: r.Confirmed, IdentityConf: r.Confidence, VLAN: r.VLAN,
+					NASIP: r.NASIP, SessionStatus: r.Status, PolicyMetadata: json.RawMessage(r.Policy), UpdatedAt: derefTime(r.Updated),
+				}
+				raw, err := json.Marshal(event)
+				if err != nil {
+					return err
+				}
+				wg.Add(1)
+				if err := producer.Produce(ctx, eventbus.Record{
+					Topic: topic, Key: []byte(r.SessionID), Value: raw,
+					Headers: map[string]string{"event_type": "identity_session", "schema_version": "1"},
+				}, func(deliveryErr error) {
+					defer wg.Done()
+					if deliveryErr != nil {
+						mu.Lock()
+						if firstErr == nil {
+							firstErr = deliveryErr
+						}
+						mu.Unlock()
+					}
+				}); err != nil {
+					wg.Done()
+					return err
+				}
+			}
+			wg.Wait()
+			if err := producer.Flush(ctx); err != nil {
+				return err
+			}
+			if firstErr != nil {
+				return firstErr
+			}
+			for _, r := range toSend {
+				dedup.markSent(r.SessionID, derefTime(r.Updated))
+			}
+			totalSent += len(toSend)
+		}
+		nextTime, nextID = advanceRelayCursor(nextTime, nextID, list)
 		if nextTime.After(cursor) || (nextTime.Equal(cursor) && nextID > cursorID) {
 			if _, err := pool.Exec(ctx, `UPDATE identity_event_relay_state SET updated_at=$1,session_id=$2 WHERE singleton=TRUE`, nextTime, nextID); err != nil {
 				return err
 			}
+			cursor, cursorID = nextTime, nextID
 		}
-		dedup.prune(nextTime)
-		return nil
-	}
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var firstErr error
-	for _, r := range toSend {
-		event := identityEvent{
-			SchemaVersion: 1, EventType: "identity_session", SessionID: r.SessionID,
-			AccountID: r.AccountID, EndpointID: r.EndpointID, IP: r.IP, MAC: r.MAC,
-			Source: r.Source, SensorID: r.SensorID, StartedAt: r.Started, EndedAt: r.Ended,
-			LastConfirmedAt: r.Confirmed, IdentityConf: r.Confidence, VLAN: r.VLAN,
-			NASIP: r.NASIP, SessionStatus: r.Status, PolicyMetadata: json.RawMessage(r.Policy), UpdatedAt: derefTime(r.Updated),
+		last := list[len(list)-1]
+		lastTS := derefTime(last.Updated)
+		// 仅当本页满 500 行且尚未扫过游标（位于 replayWindow 内）时继续翻页，消除高密度更新下的回扫活锁。
+		if len(list) < relayPageSize || lastTS.After(cursor) || (lastTS.Equal(cursor) && last.SessionID >= cursorID && totalSent > 0) {
+			break
 		}
-		raw, err := json.Marshal(event)
-		if err != nil {
-			return err
-		}
-		wg.Add(1)
-		if err := producer.Produce(ctx, eventbus.Record{
-			Topic: topic, Key: []byte(r.SessionID), Value: raw,
-			Headers: map[string]string{"event_type": "identity_session", "schema_version": "1"},
-		}, func(deliveryErr error) {
-			defer wg.Done()
-			if deliveryErr != nil {
-				mu.Lock()
-				if firstErr == nil {
-					firstErr = deliveryErr
-				}
-				mu.Unlock()
-			}
-		}); err != nil {
-			wg.Done()
-			return err
-		}
-	}
-	wg.Wait()
-	if err := producer.Flush(ctx); err != nil {
-		return err
-	}
-	if firstErr != nil {
-		return firstErr
-	}
-	for _, r := range toSend {
-		dedup.markSent(r.SessionID, derefTime(r.Updated))
-	}
-	nextTime, nextID := advanceRelayCursor(cursor, cursorID, list)
-	if nextTime.After(cursor) || (nextTime.Equal(cursor) && nextID > cursorID) {
-		if _, err := pool.Exec(ctx, `UPDATE identity_event_relay_state SET updated_at=$1,session_id=$2 WHERE singleton=TRUE`, nextTime, nextID); err != nil {
-			return err
-		}
+		scanStart, scanID = lastTS, last.SessionID
 	}
 	dedup.prune(nextTime)
-	log.Printf("identity-event-relay: produced=%d scanned=%d through=%s", len(toSend), len(list), nextTime.UTC().Format(time.RFC3339Nano))
+	if totalSent > 0 {
+		log.Printf("identity-event-relay: produced=%d scanned=%d through=%s", totalSent, totalScanned, nextTime.UTC().Format(time.RFC3339Nano))
+	}
 	return nil
 }
 

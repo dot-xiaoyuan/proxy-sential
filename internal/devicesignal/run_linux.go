@@ -88,7 +88,7 @@ func Run(ctx context.Context, opts Options) error {
 	var routerPrevious sharedaccess.CoverageV2
 	var routerPreviousKnown bool
 	var routerPriorErr error
-	if opts.RouterProtocolsOnly {
+	if opts.RouterProtocolsOnly && opts.Output != "" {
 		// Complete the durable tail lookup before opening the packet socket,
 		// so a slow sync or an extended scan cannot fill the new socket.
 		routerPrevious, routerPreviousKnown, routerPriorErr = lastPersistedCaptureCoverage(opts.Output, opts.SensorID, opts.CollectorInstanceID)
@@ -171,8 +171,14 @@ func Run(ctx context.Context, opts Options) error {
 	controlTracker := newStateChangeTracker[string](opts.StateLiveness)
 	// A device state that has not changed carries no information: write new keys at once,
 	// rewrite a still-present key once per liveness interval, and fold the rest into it.
+	packetMode := ModeRouterProtocols
+	if opts.SharedSignalsOnly {
+		packetMode = ModeSharedSignals
+	} else if opts.HandshakeOnly {
+		packetMode = ModeHandshake
+	}
 	flushPackets := func(at time.Time, packets map[packetBucketKey]int) error {
-		return writePacketBucketWithSource(opts.Output, opts.SensorID, opts.Interface, opts.CollectorInstanceID, packetSource, opts.CaptureScope, at, tracker.filter(at, packets))
+		return emitPacketBucketWithSource(ctx, opts.Output, opts.Sink, packetMode, opts.SensorID, opts.Interface, opts.CollectorInstanceID, packetSource, opts.CaptureScope, at, tracker.filter(at, packets))
 	}
 	coverageFrom := time.Now().UTC()
 	// Shutdown writes the state the tracker still holds.
@@ -196,7 +202,7 @@ func Run(ctx context.Context, opts Options) error {
 				summary.coverage.MetadataOmitted = 0
 			}
 			coverage.Omitted = len(state.handshakes) - len(keys)
-			if err := writeHandshakeBucket(opts.Output, opts.SensorID, opts.Interface, opts.CollectorInstanceID, opts.CaptureScope, at, state.handshakes, keys); err != nil {
+			if err := emitHandshakeBucket(ctx, opts.Output, opts.Sink, opts.SensorID, opts.Interface, opts.CollectorInstanceID, opts.CaptureScope, at, state.handshakes, keys); err != nil {
 				return err
 			}
 			doc := captureCoverageDocument{CoverageV2: coverage}
@@ -207,7 +213,7 @@ func Run(ctx context.Context, opts Options) error {
 				doc.TLSReassembly = &state.helloReassembly.stats
 				log.Printf("handshake_sampling authenticated_router_keys=%d retained_router_activity=%d summaries=%d omitted=%d missing_counts=%v lookup_failed=%t reused_previous_list=%t", stats.Keys, stats.RetainedActivity, len(keys), coverage.Omitted, stats.Reasons, stats.LookupFailed, stats.ReusedPreviousList)
 			}
-			if err := writeCaptureCoverageDocument(opts.Output, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "handshake-sidecar", opts.CaptureScope, doc); err != nil {
+			if err := emitCaptureCoverageDocument(ctx, opts.Output, opts.Sink, ModeHandshake, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "handshake-sidecar", opts.CaptureScope, doc); err != nil {
 				return err
 			}
 			if ctx.Err() == nil {
@@ -232,16 +238,16 @@ func Run(ctx context.Context, opts Options) error {
 					selected[key] = signal
 				}
 			}
-			if err := writeControlBucket(opts.Output, opts.SensorID, opts.Interface, opts.CollectorInstanceID, opts.CaptureScope, at, selected); err != nil {
+			if err := emitControlBucket(ctx, opts.Output, opts.Sink, packetMode, opts.SensorID, opts.Interface, opts.CollectorInstanceID, opts.CaptureScope, at, selected); err != nil {
 				return err
 			}
-			if err := writeCaptureCoverageDocument(opts.Output, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "packet-sidecar", opts.CaptureScope, captureCoverageDocument{CoverageV2: coverage, IEEE1905: &state.ieee1905}); err != nil {
+			if err := emitCaptureCoverageDocument(ctx, opts.Output, opts.Sink, packetMode, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "packet-sidecar", opts.CaptureScope, captureCoverageDocument{CoverageV2: coverage, IEEE1905: &state.ieee1905}); err != nil {
 				return err
 			}
 			coverageFrom = end
 			return nil
 		}
-		return writeControlBucket(opts.Output, opts.SensorID, opts.Interface, opts.CollectorInstanceID, opts.CaptureScope, at, selected)
+		return emitControlBucket(ctx, opts.Output, opts.Sink, packetMode, opts.SensorID, opts.Interface, opts.CollectorInstanceID, opts.CaptureScope, at, selected)
 	}
 	// Shutdown writes the state the tracker still holds.
 	flushHeld := func(at time.Time) error {
@@ -249,7 +255,7 @@ func Run(ctx context.Context, opts Options) error {
 		if len(held) == 0 {
 			return nil
 		}
-		return writePacketBucketWithSource(opts.Output, opts.SensorID, opts.Interface, opts.CollectorInstanceID, packetSource, opts.CaptureScope, at, held)
+		return emitPacketBucketWithSource(ctx, opts.Output, opts.Sink, packetMode, opts.SensorID, opts.Interface, opts.CollectorInstanceID, packetSource, opts.CaptureScope, at, held)
 	}
 	bucket := time.Now().UTC().Truncate(opts.Bucket)
 	ticker := time.NewTicker(opts.Bucket)

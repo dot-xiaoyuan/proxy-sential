@@ -2,10 +2,10 @@ package devicesignal
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/netip"
@@ -403,15 +403,13 @@ func sortedHandshakeValues(set map[string]bool) []string {
 // writeHandshakeBucket writes one device-signal event per device, in the same JSONL format
 // as the TTL and router signals, so ingest reads it through the device-signals source.
 func writeHandshakeBucket(path, sensorID, interfaceName, instance string, scope *normalized.CaptureScope, bucket time.Time, summaries map[handshakeKey]*handshakeSummary, keys []handshakeKey) error {
+	return emitHandshakeBucket(context.Background(), path, nil, sensorID, interfaceName, instance, scope, bucket, summaries, keys)
+}
+
+func emitHandshakeBucket(ctx context.Context, path string, sink EventSink, sensorID, interfaceName, instance string, scope *normalized.CaptureScope, bucket time.Time, summaries map[handshakeKey]*handshakeSummary, keys []handshakeKey) error {
 	if len(keys) == 0 {
 		return nil
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0640)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	encoder := json.NewEncoder(file)
 	kept := map[handshakeKey]bool{}
 	omitted := map[netip.Addr]int{}
 	for _, key := range keys {
@@ -422,6 +420,7 @@ func writeHandshakeBucket(path, sensorID, interfaceName, instance string, scope 
 			omitted[key.IP]++
 		}
 	}
+	events := make([]normalized.Event, 0, len(keys))
 	for _, key := range keys {
 		summary := summaries[key]
 		mac := net.HardwareAddr(key.MAC[:]).String()
@@ -465,12 +464,9 @@ func writeHandshakeBucket(path, sensorID, interfaceName, instance string, scope 
 		if summary.activityMixedVLAN {
 			event.Payload["activity_mixed_vlan"] = true
 		}
-		event = scope.Apply(event)
-		if err := encoder.Encode(event); err != nil {
-			return err
-		}
+		events = append(events, scope.Apply(event))
 	}
-	return file.Sync()
+	return emitSignalEvents(ctx, path, sink, ModeHandshake, sensorID, bucket.UTC(), events)
 }
 
 // defaultHandshakeBucketLimit bounds the device summaries written per bucket. Without a bound

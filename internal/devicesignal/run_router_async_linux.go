@@ -28,8 +28,11 @@ func runRouterCaptureLoop(ctx context.Context, opts Options, fd int, boundAt tim
 	tracker := newStateChangeTracker[packetBucketKey](opts.StateLiveness)
 	controlTracker := newStateChangeTracker[string](opts.StateLiveness)
 	writeCoverage := func(coverage sharedaccess.CoverageV2, stats *ieee1905CaptureStats) error {
-		if err := writeCaptureCoverageDocument(opts.Output, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "packet-sidecar", opts.CaptureScope, captureCoverageDocument{CoverageV2: coverage, IEEE1905: stats}); err != nil {
+		if err := emitCaptureCoverageDocument(ctx, opts.Output, opts.Sink, ModeRouterProtocols, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "packet-sidecar", opts.CaptureScope, captureCoverageDocument{CoverageV2: coverage, IEEE1905: stats}); err != nil {
 			return err
+		}
+		if opts.Output == "" {
+			return nil
 		}
 		return saveCaptureCoverageCheckpoint(opts.Output, opts.SensorID, opts.CollectorInstanceID, coverage)
 	}
@@ -57,7 +60,7 @@ func runRouterCaptureLoop(ctx context.Context, opts Options, fd int, boundAt tim
 			log.Printf("device signal bucket reached key limit; dropped_new_keys=%d limit=%d", item.state.droppedPacketKeys, maxPacketBucketKeys)
 		}
 		selectedPackets := tracker.filter(item.bucket, item.state.packets)
-		if err := writePacketBucketWithSource(opts.Output, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "packet-sidecar", opts.CaptureScope, item.bucket, selectedPackets); err != nil {
+		if err := emitPacketBucketWithSource(ctx, opts.Output, opts.Sink, ModeRouterProtocols, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "packet-sidecar", opts.CaptureScope, item.bucket, selectedPackets); err != nil {
 			return err
 		}
 		selectedControls := selectControls(controlTracker, item.bucket, item.state.controls)
@@ -74,7 +77,7 @@ func runRouterCaptureLoop(ctx context.Context, opts Options, fd int, boundAt tim
 			signal.Payload = payload
 			selectedControls[key] = signal
 		}
-		if err := writeControlBucket(opts.Output, opts.SensorID, opts.Interface, opts.CollectorInstanceID, opts.CaptureScope, item.bucket, selectedControls); err != nil {
+		if err := emitControlBucket(ctx, opts.Output, opts.Sink, ModeRouterProtocols, opts.SensorID, opts.Interface, opts.CollectorInstanceID, opts.CaptureScope, item.bucket, selectedControls); err != nil {
 			return err
 		}
 		if err := writeCoverage(item.coverage, &item.state.ieee1905); err != nil {
@@ -89,7 +92,7 @@ func runRouterCaptureLoop(ctx context.Context, opts Options, fd int, boundAt tim
 	finish := func() error {
 		// State held across buckets was previously emitted on a clean stop.
 		if held := tracker.pending(); len(held) > 0 {
-			if err := writePacketBucketWithSource(opts.Output, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "packet-sidecar", opts.CaptureScope, lastWrittenBucket, held); err != nil {
+			if err := emitPacketBucketWithSource(ctx, opts.Output, opts.Sink, ModeRouterProtocols, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "packet-sidecar", opts.CaptureScope, lastWrittenBucket, held); err != nil {
 				return err
 			}
 		}

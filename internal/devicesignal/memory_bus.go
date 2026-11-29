@@ -2,7 +2,10 @@ package devicesignal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -117,4 +120,45 @@ func (b *BoundedMemoryBus) Stats() SinkStats {
 		Dropped:   b.dropped.Load(),
 		Consumed:  b.consumed.Load(),
 	}
+}
+
+// emitSignalEvents 将标准化事件按配置投递至内存总线和/或追加写入 JSONL 文件。
+// 当 path == "" 且 sink != nil 时运行纯内存无落盘模式；两者并存时同时落盘与直投。
+func emitSignalEvents(ctx context.Context, path string, sink EventSink, mode CaptureMode, sensorID string, observedAt time.Time, events []normalized.Event) error {
+	if len(events) == 0 {
+		return nil
+	}
+	if path == "" && sink == nil {
+		return fmt.Errorf("device signal output path or memory sink is required")
+	}
+	if sink != nil {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		for _, ev := range events {
+			if err := sink.Publish(ctx, SignalEnvelope{
+				Mode:       mode,
+				SensorID:   sensorID,
+				ObservedAt: observedAt,
+				Event:      ev,
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	if path == "" {
+		return nil
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0640)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	encoder := json.NewEncoder(file)
+	for _, ev := range events {
+		if err := encoder.Encode(ev); err != nil {
+			return err
+		}
+	}
+	return file.Sync()
 }

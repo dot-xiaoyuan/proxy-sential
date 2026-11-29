@@ -256,7 +256,7 @@ func runStreamSource(ctx context.Context, journal *streamlog.Journal, writer str
 						}
 						break // Other segments can still archive or search.
 					}
-					if !errors.Is(err, streamlog.ErrUnconfirmed) || errors.Is(err, store.ErrStreamSearchConfirmationMissing) {
+					if !errors.Is(err, streamlog.ErrUnconfirmed) || errors.Is(err, store.ErrStreamConfirmationMissing) {
 						reportTransient(fmt.Errorf("retry stream %s segment %s: %w", name, id, err))
 					}
 					if !waitStreamPoll(sourceCtx, streamRetryDelay(opts.Capture.PollInterval, attempt, err)) {
@@ -572,11 +572,11 @@ func streamFailureReason(err error) string {
 }
 
 func streamRetryDelay(poll time.Duration, attempt int, err error) time.Duration {
-	const immediateSearchChecks = 3
-	if errors.Is(err, store.ErrStreamSearchConfirmationMissing) && attempt >= immediateSearchChecks {
+	const immediateConfirmationChecks = 3
+	if errors.Is(err, store.ErrStreamConfirmationMissing) && attempt >= immediateConfirmationChecks {
 		// An async insert can appear in the first few polls. Persistently
-		// empty search checks should yield time to the active storage lanes.
-		attempt -= immediateSearchChecks
+		// missing confirmations must back off instead of hot-looping ClickHouse.
+		attempt -= immediateConfirmationChecks
 	} else if errors.Is(err, streamlog.ErrUnconfirmed) {
 		return poll
 	}

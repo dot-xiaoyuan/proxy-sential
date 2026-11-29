@@ -42,7 +42,7 @@ func runFlowSYN(ctx context.Context, opts Options) error {
 		bucket = at
 		selected := tracker.filter(bucket, values)
 		selectedResponses := responseTracker.filter(bucket, responses)
-		if err := writeFlowSYNBucket(opts.Output, opts.SensorID, opts.Interface, opts.CollectorInstanceID, opts.CaptureScope, bucket, selected, selectedResponses); err != nil {
+		if err := emitFlowSYNBucket(ctx, opts.Output, opts.Sink, opts.SensorID, opts.Interface, opts.CollectorInstanceID, opts.CaptureScope, bucket, selected, selectedResponses); err != nil {
 			return err
 		}
 		matcher.prune(at)
@@ -52,7 +52,7 @@ func runFlowSYN(ctx context.Context, opts Options) error {
 			KernelStatsKnown: known, Received: uint64(received), Dropped: uint64(dropped), QueueFreezes: uint64(freezes), KeyDrops: attemptDrops + responseDrops + tracker.dropped + responseTracker.dropped + matcher.dropped,
 			ParseUnknown: parseUnknown, Stopped: stopped,
 		}
-		if err := writeCaptureCoverage(opts.Output, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "flow-syn-sidecar", opts.CaptureScope, coverage); err != nil {
+		if err := emitCaptureCoverageDocument(ctx, opts.Output, opts.Sink, ModeFlowSYN, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "flow-syn-sidecar", opts.CaptureScope, captureCoverageDocument{CoverageV2: coverage}); err != nil {
 			return err
 		}
 		if coverage.KeyDrops > 0 || coverage.Dropped > 0 || coverage.QueueFreezes > 0 || ringBlockErrors > 0 {
