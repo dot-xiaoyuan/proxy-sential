@@ -712,13 +712,17 @@ func runRouterProber(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return routerprober.Run(ctx, routerprober.Config{
+	err = routerprober.Run(ctx, routerprober.Config{
 		PostgresDSN:  *postgresDSN,
 		SensorID:     *sensorID,
 		OutputPath:   *output,
 		CaptureScope: scope,
 		Interface:    *interfaceName,
 	})
+	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+		return nil
+	}
+	return err
 }
 
 // runDeviceCensus prints the passive device census for one sensor. It is
