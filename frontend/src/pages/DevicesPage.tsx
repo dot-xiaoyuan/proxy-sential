@@ -321,7 +321,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
               (row.current_ip && row.current_ip.includes(':') ? row.current_ip : undefined)
             return ipv6 ? (
               <div className="terminal-inventory-address">
-                <Link className="mono" to={detailURL(row)}>
+                <Link className="mono" title={ipv6} to={detailURL(row)}>
                   {ipv6}
                 </Link>
                 <Typography.Text className="device-copy-control" copyable={{ text: ipv6 }} />

@@ -523,6 +523,8 @@
   min-width: 0;
   color: #0f172a;
   font-size: 13px;
+  white-space: normal;
+  word-break: break-all;
   overflow-wrap: anywhere;
 }
 
