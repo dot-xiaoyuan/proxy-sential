@@ -64,6 +64,17 @@ func (c *deviceInventoryPageCache) getMode(ctx context.Context, key string, refr
 
 	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
+	completed := false
+	defer func() {
+		if completed {
+			return
+		}
+		c.mu.Lock()
+		flight.err = context.Canceled
+		delete(c.flights, key)
+		close(flight.done)
+		c.mu.Unlock()
+	}()
 	page, err := load(loadCtx)
 	c.mu.Lock()
 	flight.page, flight.err = page, err
@@ -72,6 +83,7 @@ func (c *deviceInventoryPageCache) getMode(ctx context.Context, key string, refr
 	}
 	delete(c.flights, key)
 	close(flight.done)
+	completed = true
 	if len(c.entries) > 128 {
 		for cacheKey, entry := range c.entries {
 			if time.Now().After(entry.expiresAt) {

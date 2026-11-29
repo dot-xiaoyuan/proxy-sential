@@ -380,14 +380,16 @@ func (s *Server) handlePolicyImports(w http.ResponseWriter, r *http.Request, pat
 		s.handlePolicyImportPreview(w, r)
 		return
 	}
-	trimmed := strings.TrimPrefix(path, "/policy-imports/")
-	if strings.HasSuffix(trimmed, "/publish") && r.Method == http.MethodPost {
-		s.handlePolicyImportPublish(w, r, strings.TrimSuffix(trimmed, "/publish"))
-		return
-	}
-	if trimmed != "" && r.Method == http.MethodGet {
-		s.handlePolicyImportGet(w, r, trimmed)
-		return
+	if strings.HasPrefix(path, "/policy-imports/") {
+		trimmed := strings.TrimPrefix(path, "/policy-imports/")
+		if strings.HasSuffix(trimmed, "/publish") && r.Method == http.MethodPost {
+			s.handlePolicyImportPublish(w, r, strings.TrimSuffix(trimmed, "/publish"))
+			return
+		}
+		if trimmed != "" && r.Method == http.MethodGet {
+			s.handlePolicyImportGet(w, r, trimmed)
+			return
+		}
 	}
 	writeError(w, 405, "method_not_allowed", "不支持的策略导入操作")
 }
@@ -588,6 +590,7 @@ func (s *Server) appendPolicyDecision(ctx context.Context, p policy.Definition, 
 	item := queuedPolicyDecision{decisionID: decisionID, executionID: e.ID, policyID: p.ID, policyRevision: p.Revision, accountID: in.AccountID, known: in.Known, violated: in.Known && in.Violated, evaluatedAt: now, document: raw}
 	select {
 	case s.productPolicies.decisions <- item:
+	case <-s.productPolicies.ctx.Done():
 	case <-ctx.Done():
 	}
 }

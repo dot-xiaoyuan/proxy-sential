@@ -145,6 +145,18 @@ func (a *authManager) createUser(ctx context.Context, body userMutation) (userVi
 }
 
 func (a *authManager) updateUser(ctx context.Context, id, operation string, body userMutation) (userView, error) {
+	// 将 600,000 次 PBKDF2 计算移出数据库事务与内存全局锁之外，避免改密阻塞其他请求。
+	var precomputedHash string
+	if operation == "password" {
+		if len(body.Password) < 12 {
+			return userView{}, fmt.Errorf("password must contain at least 12 characters")
+		}
+		hash, err := hashPassword(body.Password)
+		if err != nil {
+			return userView{}, err
+		}
+		precomputedHash = hash
+	}
 	if a.db != nil {
 		tx, err := a.db.BeginTx(ctx, nil)
 		if err != nil {
@@ -161,15 +173,8 @@ func (a *authManager) updateUser(ctx context.Context, id, operation string, body
 			query = `UPDATE local_users SET display_name=$2,role=$3,updated_at=now() WHERE user_id=$1`
 			args = []any{id, strings.TrimSpace(body.Name), body.Role}
 		case "password":
-			if len(body.Password) < 12 {
-				return userView{}, fmt.Errorf("password must contain at least 12 characters")
-			}
-			hash, err := hashPassword(body.Password)
-			if err != nil {
-				return userView{}, err
-			}
 			query = `UPDATE local_users SET password_hash=$2,updated_at=now() WHERE user_id=$1`
-			args = []any{id, hash}
+			args = []any{id, precomputedHash}
 		case "disable", "enable":
 			query = `UPDATE local_users SET disabled=$2,updated_at=now() WHERE user_id=$1`
 			args = []any{id, operation == "disable"}
@@ -222,14 +227,7 @@ func (a *authManager) updateUser(ctx context.Context, id, operation string, body
 			a.deleteUserSessionsLocked(id)
 		}
 	case "password":
-		if len(body.Password) < 12 {
-			return userView{}, fmt.Errorf("password must contain at least 12 characters")
-		}
-		hash, err := hashPassword(body.Password)
-		if err != nil {
-			return userView{}, err
-		}
-		user.PasswordHash = hash
+		user.PasswordHash = precomputedHash
 		a.deleteUserSessionsLocked(id)
 	case "disable":
 		user.Disabled = true

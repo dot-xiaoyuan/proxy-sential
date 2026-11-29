@@ -248,6 +248,7 @@ func (s *Server) createPolicyActionsLocked(e *policy.Execution, index int, ss []
 		st.Status = "shadow_succeeded"
 		st.CompletedAt = now
 		st.CompletedPausedSeconds = e.PausedSeconds
+		st.ExecuteCount++
 		return
 	}
 	if e.Definition.Trigger == "shared_access" {

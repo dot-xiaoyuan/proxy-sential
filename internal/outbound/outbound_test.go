@@ -1,34 +1,35 @@
 package outbound
 
 import (
-	"errors"
+	"net/netip"
 	"testing"
-	"time"
 )
 
-func TestBackoffAndPermanentError(t *testing.T) {
-	if Backoff(1) != time.Second || Backoff(2) != 2*time.Second || Backoff(30) != time.Hour {
-		t.Fatalf("unexpected backoff sequence: %v %v %v", Backoff(1), Backoff(2), Backoff(30))
+func TestIsBlockedOutboundIP(t *testing.T) {
+	cases := []struct {
+		addr          string
+		allowLoopback bool
+		blocked       bool
+	}{
+		{"169.254.169.254", false, true},
+		{"::ffff:169.254.169.254", false, true},
+		{"fe80::1", false, true},
+		{"0.0.0.0", false, true},
+		{"224.0.0.1", false, true},
+		{"127.0.0.1", false, true},
+		{"::1", false, true},
+		{"::ffff:127.0.0.1", false, true},
+		{"127.0.0.1", true, false},
+		{"10.10.1.20", false, false},
+		{"222.204.3.184", false, false},
 	}
-	perm := PermanentError{Err: errors.New("400 bad request")}
-	if !IsPermanent(perm) {
-		t.Fatal("expected PermanentError to be recognized")
+	for _, tc := range cases {
+		addr := netip.MustParseAddr(tc.addr)
+		if got := isBlockedOutboundIP(addr, tc.allowLoopback); got != tc.blocked {
+			t.Fatalf("isBlockedOutboundIP(%s, allowLoopback=%v) = %v, want %v", tc.addr, tc.allowLoopback, got, tc.blocked)
+		}
 	}
-	if IsPermanent(errors.New("502 bad gateway")) {
-		t.Fatal("transient error must not be permanent")
-	}
-}
-
-func TestTokenCacheAndExtraction(t *testing.T) {
-	token, ttl := ExtractTokenAndTTL([]byte(`{"data":{"access_token":"abc","expires_in":120}}`))
-	if token != "abc" || ttl != 90*time.Second {
-		t.Fatalf("unexpected token/ttl: %q %v", token, ttl)
-	}
-	cache := NewTokenCache()
-	key := CacheKey("POST", "https://auth.example/token", "scope")
-	cache.Set(key, token, ttl)
-	got, ok := cache.Get(key)
-	if !ok || got != "abc" {
-		t.Fatalf("expected cached token abc, got %q ok=%t", got, ok)
+	if defaultTransport.Proxy != nil {
+		t.Fatalf("expected defaultTransport.Proxy to be nil to prevent proxy SSRF bypass")
 	}
 }

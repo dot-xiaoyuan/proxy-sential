@@ -469,12 +469,18 @@ func (s *Server) handleActionCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "bad_action_callback", "action_id and a supported terminal status are required")
 		return
 	}
+	timestamp := r.Header.Get("X-Proxy-Sentinel-Timestamp")
+	parsed, parseErr := time.Parse(time.RFC3339Nano, timestamp)
+	if parseErr != nil || time.Since(parsed).Abs() > 5*time.Minute {
+		writeError(w, 401, "callback_signature_invalid", "callback signature or timestamp is invalid")
+		return
+	}
 	s.operations.mu.Lock()
 	action, ok := s.operations.doc.Actions[callback.ActionID]
 	connector := s.operations.doc.Connectors[action.ConnectorID]
 	s.operations.mu.Unlock()
 	if !ok {
-		writeError(w, 404, "action_not_found", "action not found")
+		writeError(w, 401, "callback_signature_invalid", "callback signature or timestamp is invalid")
 		return
 	}
 	secret, err := s.decryptConnectorSecret(connector.EncryptedSecret)
@@ -482,10 +488,8 @@ func (s *Server) handleActionCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 401, "callback_signature_invalid", "callback signature cannot be verified")
 		return
 	}
-	timestamp := r.Header.Get("X-Proxy-Sentinel-Timestamp")
-	parsed, err := time.Parse(time.RFC3339Nano, timestamp)
 	expected := signActionPayload(secret, timestamp, body)
-	if err != nil || time.Since(parsed).Abs() > 5*time.Minute || !hmac.Equal([]byte(expected), []byte(r.Header.Get("X-Proxy-Sentinel-Signature"))) {
+	if !hmac.Equal([]byte(expected), []byte(r.Header.Get("X-Proxy-Sentinel-Signature"))) {
 		writeError(w, 401, "callback_signature_invalid", "callback signature or timestamp is invalid")
 		return
 	}

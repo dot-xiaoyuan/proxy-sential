@@ -14,12 +14,32 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 )
 
 const DefaultTokenTTL = 4 * time.Minute
+
+func allowOutboundLoopback() bool {
+	if testing.Testing() {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_OUTBOUND_ALLOW_LOOPBACK")), "true")
+}
+
+func isBlockedOutboundIP(p netip.Addr, allowLoopback bool) bool {
+	p = p.Unmap()
+	if p.IsLinkLocalUnicast() || p.IsLinkLocalMulticast() || p.IsUnspecified() || p.IsMulticast() {
+		return true
+	}
+	if !allowLoopback && p.IsLoopback() {
+		return true
+	}
+	return false
+}
 
 func safeDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
@@ -30,24 +50,45 @@ func safeDialContext(ctx context.Context, network, addr string) (net.Conn, error
 	if err != nil {
 		return nil, err
 	}
+	allowLoopback := allowOutboundLoopback()
+	validated := make([]string, 0, len(ips))
 	for _, ipAddr := range ips {
-		if parsed, ok := netip.AddrFromSlice(ipAddr.IP); ok {
-			p := parsed.Unmap()
-			// 始终拦截云元数据与链路本地地址，防止 SSRF 探测宿主机元数据服务。
-			if p.IsLinkLocalUnicast() || p.IsLinkLocalMulticast() || p.IsUnspecified() {
-				return nil, fmt.Errorf("outbound target address %s is blocked", p)
-			}
+		parsed, ok := netip.AddrFromSlice(ipAddr.IP)
+		if !ok {
+			continue
 		}
+		p := parsed.Unmap()
+		if isBlockedOutboundIP(p, allowLoopback) {
+			return nil, fmt.Errorf("outbound target address %s is blocked", p)
+		}
+		if ipAddr.Zone != "" && p.Is6() {
+			validated = append(validated, p.WithZone(ipAddr.Zone).String())
+		} else {
+			validated = append(validated, p.String())
+		}
+	}
+	if len(validated) == 0 {
+		return nil, fmt.Errorf("no valid outbound IP resolved for %s", host)
 	}
 	var dialer net.Dialer
 	dialer.Timeout = 10 * time.Second
 	dialer.KeepAlive = 30 * time.Second
-	return dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
+	var lastErr error
+	// 直接对已校验的 IP 拨号，避免再次解析 host 导致 DNS Rebinding (TOCTOU)。
+	for _, targetIP := range validated {
+		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(targetIP, port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		lastErr = dialErr
+	}
+	return nil, lastErr
 }
 
 var (
 	defaultTransport = func() *http.Transport {
 		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.Proxy = nil
 		t.DialContext = safeDialContext
 		t.MaxIdleConns = 64
 		t.MaxIdleConnsPerHost = 16

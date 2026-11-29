@@ -88,7 +88,11 @@ func (s *Server) startSharedObservationWorker(parentCtx context.Context) error {
 	}
 	if s.trendBuckets == nil {
 		s.trendBuckets = newSharedDecisionTrendBuffer(s.operations.db)
-		go s.trendBuckets.run(parentCtx)
+		s.trendBuckets.wg.Add(1)
+		go func() {
+			defer s.trendBuckets.wg.Done()
+			s.trendBuckets.run(parentCtx)
+		}()
 	}
 	if resolver, ok := s.reader.(store.SharedGatewayResolver); ok {
 		go func() {
@@ -758,10 +762,13 @@ type sharedDecisionTrendDelta struct {
 // sharedDecisionTrendBuffer 聚合高并发 worker 产生的 5 分钟趋势桶增量，
 // 由单一后台协程按秒批量 UPSERT，消除多事务同时竞争同一桶行的 PG transactionid 行锁风暴。
 type sharedDecisionTrendBuffer struct {
-	db      *sql.DB
-	mu      sync.Mutex
+	db     *sql.DB
+	mu     sync.Mutex
 	buckets map[time.Time]sharedDecisionTrendDelta
-	notify  chan struct{}
+	notify chan struct{}
+	stop   chan struct{}
+	once   sync.Once
+	wg     sync.WaitGroup
 }
 
 func newSharedDecisionTrendBuffer(db *sql.DB) *sharedDecisionTrendBuffer {
@@ -769,7 +776,21 @@ func newSharedDecisionTrendBuffer(db *sql.DB) *sharedDecisionTrendBuffer {
 		db:      db,
 		buckets: make(map[time.Time]sharedDecisionTrendDelta),
 		notify:  make(chan struct{}, 1),
+		stop:    make(chan struct{}),
 	}
+}
+
+func (b *sharedDecisionTrendBuffer) close() {
+	if b == nil {
+		return
+	}
+	b.once.Do(func() {
+		close(b.stop)
+	})
+	b.wg.Wait()
+	flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	_ = b.flush(flushCtx)
+	cancel()
 }
 
 func (b *sharedDecisionTrendBuffer) add(d *sharedaccess.ObservationDecision) {
@@ -867,6 +888,11 @@ func (b *sharedDecisionTrendBuffer) run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = b.flush(flushCtx)
+			cancel()
+			return
+		case <-b.stop:
 			flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			_ = b.flush(flushCtx)
 			cancel()

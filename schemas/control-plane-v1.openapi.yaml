@@ -1455,24 +1455,6 @@ paths:
       responses:
         "200": {description: "Findings page", content: {application/json: {schema: {$ref: "#/components/schemas/DestinationTargetFindingPage"}}}}
         "503": {description: "Detection storage unavailable"}
-  /behavior-reports:
-    get:
-      operationId: getBehaviorReportsOverview
-      description: Read behavior-reporting configuration and summary; requires behavior-reports:read or behavior-reports:manage.
-      responses:
-        "200": { description: Behavior reporting overview }
-  /destination-targets:
-    get:
-      operationId: getDestinationTargetsOverview
-      description: Read destination-target rules and findings overview; requires risks:read.
-      responses:
-        "200": { description: Destination target overview }
-  /notifications:
-    get:
-      operationId: getNotificationsOverview
-      description: Read notification channels, templates, and observation-mode records; requires notifications:read.
-      responses:
-        "200": { description: Notification overview }
   /integrations/identity/bridge/catalog-snapshots:
     post:
       operationId: postIdentityBridgeCatalogSnapshot
@@ -2359,6 +2341,13 @@ paths:
                 oneOf:
                   - { $ref: '#/components/schemas/IdentityBridgeRunPage' }
                   - { $ref: '#/components/schemas/IdentityBridgeRunSeekPage' }
+    post:
+      operationId: recordIdentityBridgeRun
+      security:
+        - IdentityBearer: []
+      description: Record a 4K identity bridge synchronization run receipt.
+      responses:
+        '200': { description: Bridge run receipt recorded }
   /integrations/identity/batches:
     get:
       operationId: listIdentityBatches

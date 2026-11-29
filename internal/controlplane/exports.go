@@ -24,7 +24,11 @@ type exportManager struct {
 	dir     string
 	jobs    map[string]ExportJob
 	wake    chan struct{}
+	stop    chan struct{}
+	stopOn  sync.Once
 	start   sync.Once
+	wg      sync.WaitGroup
+	closed  bool
 	cancels map[string]context.CancelFunc
 }
 
@@ -54,7 +58,7 @@ func newExportManager(dir string) (*exportManager, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create export directory: %w", err)
 	}
-	m := &exportManager{dir: dir, jobs: map[string]ExportJob{}, wake: make(chan struct{}, 1), cancels: map[string]context.CancelFunc{}}
+	m := &exportManager{dir: dir, jobs: map[string]ExportJob{}, wake: make(chan struct{}, 1), stop: make(chan struct{}), cancels: map[string]context.CancelFunc{}}
 	if err := m.restore(); err != nil {
 		return nil, err
 	}
@@ -217,12 +221,17 @@ func (s *Server) runExport(id string) {
 	}
 	if err := s.exports.persistLocked(job); err != nil {
 		s.exports.mu.Unlock()
-		s.appendAudit(context.Background(), "export.persist_failed", job.ExportID, "failed")
+		auditCtx, auditCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		s.appendAudit(auditCtx, "export.persist_failed", job.ExportID, "failed")
+		auditCancel()
 		return
 	}
 	s.exports.jobs[id] = job
+	s.exports.pruneTerminalLocked(200)
 	s.exports.mu.Unlock()
-	s.appendAudit(context.Background(), "export.complete", job.ExportID, job.Status)
+	auditCtx, auditCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	s.appendAudit(auditCtx, "export.complete", job.ExportID, job.Status)
+	auditCancel()
 }
 
 func (s *Server) writeExportRows(ctx context.Context, writer *csv.Writer, job ExportJob) (int, error) {

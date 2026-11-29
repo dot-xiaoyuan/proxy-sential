@@ -8,8 +8,9 @@ import (
 // The durable source of truth remains enforcement_actions. This queue only
 // wakes two workers; a full queue leaves the intent pending for the scheduler.
 type actionDeliveryQueue struct {
-	once    sync.Once
 	mu      sync.Mutex
+	started bool
+	closed  bool
 	active  map[string]bool
 	queue   chan actionDeliveryIntent
 	deliver func(string, bool)
@@ -32,17 +33,24 @@ func (q *actionDeliveryQueue) close() {
 	if q == nil {
 		return
 	}
-	if q.cancel != nil {
-		q.cancel()
+	q.mu.Lock()
+	q.closed = true
+	cancel := q.cancel
+	q.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
 	q.wg.Wait()
 }
 
 func (q *actionDeliveryQueue) submit(id string, revoke bool) bool {
-	if q.ctx != nil && q.ctx.Err() != nil {
+	q.mu.Lock()
+	if q.closed || (q.ctx != nil && q.ctx.Err() != nil) {
+		q.mu.Unlock()
 		return false
 	}
-	q.once.Do(func() {
+	if !q.started {
+		q.started = true
 		for i := 0; i < 2; i++ {
 			q.wg.Add(1)
 			go func() {
@@ -63,8 +71,7 @@ func (q *actionDeliveryQueue) submit(id string, revoke bool) bool {
 				}
 			}()
 		}
-	})
-	q.mu.Lock()
+	}
 	defer q.mu.Unlock()
 	if q.active[id] {
 		return true

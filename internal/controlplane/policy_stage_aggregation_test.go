@@ -92,7 +92,7 @@ func TestNewSessionRateLimitPrecedesNextStage(t *testing.T) {
 	s := NewServer(Options{ShadowDir: t.TempDir(), ReadOnly: true})
 	s.operations.doc.Connectors["c"] = ActionConnector{ConnectorID: "c", Enabled: true, Mode: "active", ShadowReady: true, ActionMapping: map[string]string{"account_policy_v1": "supported", "session.rate_limit": "limit"}}
 	now := time.Now().UTC()
-	p := policy.Definition{ID: "p", Mode: "automatic", WindowSeconds: 3600, Stages: []policy.Stage{{ConnectorID: "c", Action: "rate_limit", DurationSeconds: 600, RateKbps: 1000}, {ConnectorID: "c", Action: "disconnect"}}}
+	p := policy.Definition{ID: "p", Enabled: true, Mode: "automatic", WindowSeconds: 3600, Stages: []policy.Stage{{ConnectorID: "c", Action: "rate_limit", DurationSeconds: 600, RateKbps: 1000}, {ConnectorID: "c", Action: "disconnect"}}}
 	e := policy.Execution{ID: "round", AccountID: "a", StartedAt: now.Add(-time.Minute), Definition: p, Stages: []policy.StageState{{Key: "lease"}}}
 	ss := []policy.Session{{ID: "1", AccountID: "a", IP: "192.0.2.1", CampusID: "c", AccessDomain: "nas", Source: "auth", StartedAt: now.Add(-time.Hour), ConfirmedAt: now, HeartbeatSeconds: 60}}
 	s.createPolicyActionsLocked(&e, 0, ss, now)

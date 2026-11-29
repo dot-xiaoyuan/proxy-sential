@@ -91,7 +91,7 @@ func TestProductScopeAlsoIsolatesManagedSource(t *testing.T) {
 
 func TestUnknownResetsSustainedViolation(t *testing.T) {
 	now := time.Now()
-	p := Definition{ID: "p", Name: "p", Mode: "observe", Trigger: "quota_exceeded", SustainSeconds: 60}
+	p := Definition{ID: "p", Name: "p", Enabled: true, Mode: "observe", Trigger: "quota_exceeded", SustainSeconds: 60}
 	in := Input{AccountID: "a", Known: true, Violated: true}
 	e := Advance(p, Execution{}, in, now).Execution
 	in.Known = false
@@ -153,7 +153,7 @@ func BenchmarkQuotaInventory(b *testing.B) {
 
 func TestUnknownPausesStageDelay(t *testing.T) {
 	now := time.Now()
-	p := Definition{ID: "pause", Name: "pause", Mode: "observe", Trigger: "quota_exceeded", WindowSeconds: 3600, Stages: []Stage{{Action: "notify"}, {Action: "disconnect", AfterSeconds: 60}}}
+	p := Definition{ID: "pause", Name: "pause", Enabled: true, Mode: "observe", Trigger: "quota_exceeded", WindowSeconds: 3600, Stages: []Stage{{Action: "notify"}, {Action: "disconnect", AfterSeconds: 60}}}
 	in := Input{AccountID: "a", Known: true, Violated: true}
 	e := Advance(p, Execution{}, in, now).Execution
 	in.Known = false
@@ -329,11 +329,15 @@ func TestAdvanceAppliesSafetyTighteningAndCapsHistory(t *testing.T) {
 	if next.Intent == nil || next.Intent.Mode != "observe" || !next.Execution.Definition.RecordOnly {
 		t.Fatalf("safety tightening did not apply immediately: %+v", next)
 	}
-	// Disabling an active policy immediately stops further actions.
+	// Disabling an active policy immediately stops further actions across repeated evaluations.
 	disabled := downgraded
 	disabled.Enabled = false
 	stopped := Advance(disabled, next.Execution, in, now.Add(200*time.Second))
 	if stopped.Intent != nil {
 		t.Fatalf("disabled policy still emitted intent: %+v", stopped)
+	}
+	stoppedAgain := Advance(disabled, stopped.Execution, in, now.Add(400*time.Second))
+	if stoppedAgain.Intent != nil {
+		t.Fatalf("disabled policy bypassed disable check on second evaluation: %+v", stoppedAgain)
 	}
 }

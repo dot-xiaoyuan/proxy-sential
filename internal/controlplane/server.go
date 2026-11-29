@@ -14,10 +14,12 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"proxy-sentinel/internal/appdomain"
@@ -308,8 +310,8 @@ func Serve(opts Options) error {
 		return err
 	}
 	defer server.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	// Read-only mode blocks operator mutations and enforcement. Derived read
 	// models still need their cursors advanced so statistics remain queryable.
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_EMBEDDED_READ_MODELS")), "true") {
@@ -379,6 +381,12 @@ func (s *Server) Close() {
 	}
 	if s.actionDeliveries != nil {
 		s.actionDeliveries.close()
+	}
+	if s.trendBuckets != nil {
+		s.trendBuckets.close()
+	}
+	if s.exports != nil {
+		s.exports.close()
 	}
 }
 
@@ -530,6 +538,7 @@ func NewServerWithError(opts Options) (*Server, error) {
 		tasks:                   &taskRuntime{dir: filepath.Join(exportDir, "task-input"), wake: make(chan struct{}, 2)},
 		nativeActions:           nativeActions,
 		nativeActionsMu:         &sync.RWMutex{},
+		nativeActionEpochs:      map[string]uint64{},
 		identitySources:         registeredSources,
 		shadowDir:               shadowDir,
 		sensorID:                sensorID,
@@ -701,7 +710,14 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		!strings.HasPrefix(path, "/integrations/identity/snapshot") &&
 		!strings.HasPrefix(path, "/integrations/identity/bridge/") &&
 		!strings.HasPrefix(path, "/integrations/product-policy/") {
-		r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
+		var bodyLimit int64 = 4 << 20
+		switch path {
+		case "/device-fingerprint-library/import", "/device-fingerprint-library/validate", "/application-library/import":
+			bodyLimit = 32 << 20
+		case "/integrations/identity/events", "/integrations/identity/event-batches":
+			bodyLimit = 8 << 20
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 	}
 	if path == "/integrations/identity/bridge/catalog-snapshots" && r.Method == http.MethodPost {
 		s.handleIdentityBridgeCatalogSnapshot(w, r)
@@ -3333,7 +3349,10 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func writeError(w http.ResponseWriter, status int, code string, message string) {
-	if status >= http.StatusBadRequest && containsInternalStorageDetail(message) {
+	if status >= http.StatusInternalServerError && (containsInternalStorageDetail(message) || containsInternalServerDetail(message)) {
+		log.Printf("control-plane %d %s: %s", status, code, message)
+		message = "internal storage or service error"
+	} else if status >= http.StatusBadRequest && status < http.StatusInternalServerError && containsInternalStorageDetail(message) {
 		log.Printf("control-plane %d %s: %s", status, code, message)
 		message = "internal storage or service error"
 	}
@@ -3356,7 +3375,17 @@ func writeQueryOrStorageError(w http.ResponseWriter, badCode, storageCode string
 
 func containsInternalStorageDetail(message string) bool {
 	lower := strings.ToLower(message)
-	for _, token := range []string{"sqlstate", "pq:", "pgx:", "relation \"", "column \"", "syntax error at or near", "select ", "insert into ", "update ", "delete from ", "clickhouse", "db::exception", "dial tcp ", "connection refused", "context deadline exceeded"} {
+	for _, token := range []string{"sqlstate", "pq:", "pgx:", "relation \"", "column \"", "syntax error at or near", "insert into ", "clickhouse", "db::exception", "dial tcp ", "connection refused", "context deadline exceeded"} {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsInternalServerDetail(message string) bool {
+	lower := strings.ToLower(message)
+	for _, token := range []string{"no such file or directory", "permission denied", "read tcp ", "write tcp ", "driver: bad connection", "too many connections", "x509:", "tls:", "select ", "update ", "delete from "} {
 		if strings.Contains(lower, token) {
 			return true
 		}

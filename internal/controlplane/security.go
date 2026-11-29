@@ -253,7 +253,14 @@ func normalizeLoginRateLimitKey(remoteAddr string) string {
 var (
 	dummyPasswordHashOnce sync.Once
 	dummyPasswordHashVal  string
+	passwordVerifySem     = make(chan struct{}, 8)
 )
+
+func verifyPasswordBounded(hash, password string) bool {
+	passwordVerifySem <- struct{}{}
+	defer func() { <-passwordVerifySem }()
+	return verifyPassword(hash, password)
+}
 
 func dummyPasswordHash() string {
 	dummyPasswordHashOnce.Do(func() {
@@ -298,7 +305,7 @@ func (a *authManager) login(remoteAddr, username, password string) (string, auth
 	if ok && !user.Disabled && user.PasswordHash != "" {
 		hashToCheck = user.PasswordHash
 	}
-	matched := verifyPassword(hashToCheck, password) && ok && !user.Disabled
+	matched := verifyPasswordBounded(hashToCheck, password) && ok && !user.Disabled
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -311,6 +318,13 @@ func (a *authManager) login(remoteAddr, username, password string) (string, auth
 		return "", authSession{}, errors.New("too many login attempts")
 	}
 	if !matched {
+		if len(a.attempts) > 4096 {
+			for k, v := range a.attempts {
+				if now.Sub(v.WindowStart) > 15*time.Minute {
+					delete(a.attempts, k)
+				}
+			}
+		}
 		attempt.Count++
 		if attempt.WindowStart.IsZero() {
 			attempt.WindowStart = now
@@ -385,7 +399,7 @@ func (a *authManager) loginPostgres(rateKey, username, password string) (string,
 	if userErr == nil && !user.Disabled && user.PasswordHash != "" {
 		hashToCheck = user.PasswordHash
 	}
-	matched := verifyPassword(hashToCheck, password) && userErr == nil && !user.Disabled
+	matched := verifyPasswordBounded(hashToCheck, password) && userErr == nil && !user.Disabled
 
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -399,14 +413,25 @@ func (a *authManager) loginPostgres(rateKey, username, password string) (string,
 		return "", authSession{}, err
 	}
 	if err == sql.ErrNoRows || now.Sub(windowStarted) > 15*time.Minute {
-		attempts, windowStarted = 0, now
+		attempts = 0
 	}
 	if attempts >= 10 {
 		return "", authSession{}, errors.New("too many login attempts")
 	}
 	if !matched {
-		attempts++
-		_, upsertErr := tx.ExecContext(ctx, `INSERT INTO login_rate_limits(remote_key,attempt_count,window_started_at,updated_at) VALUES($1,$2,$3,now()) ON CONFLICT(remote_key) DO UPDATE SET attempt_count=EXCLUDED.attempt_count,window_started_at=EXCLUDED.window_started_at,updated_at=now()`, rateKey, attempts, windowStarted)
+		// 使用原子 ON CONFLICT DO UPDATE 累加计数，避免首错并发时因行尚不存在导致的 Lost Update。
+		_, upsertErr := tx.ExecContext(ctx, `INSERT INTO login_rate_limits(remote_key,attempt_count,window_started_at,updated_at)
+VALUES($1,1,$2,now())
+ON CONFLICT(remote_key) DO UPDATE SET
+ attempt_count = CASE
+  WHEN ($2::timestamptz - login_rate_limits.window_started_at) > interval '15 minutes' THEN 1
+  ELSE login_rate_limits.attempt_count + 1
+ END,
+ window_started_at = CASE
+  WHEN ($2::timestamptz - login_rate_limits.window_started_at) > interval '15 minutes' THEN $2::timestamptz
+  ELSE login_rate_limits.window_started_at
+ END,
+ updated_at = now()`, rateKey, now)
 		if upsertErr != nil {
 			return "", authSession{}, upsertErr
 		}

@@ -177,17 +177,77 @@ func (m *exportManager) claim() (string, error) {
 	return job.ExportID, nil
 }
 
+func (m *exportManager) pruneTerminalLocked(maxRetained int) {
+	if maxRetained <= 0 {
+		return
+	}
+	terminal := make([]ExportJob, 0)
+	for _, job := range m.jobs {
+		if job.Status == "completed" || job.Status == "failed" || job.Status == "cancelled" {
+			terminal = append(terminal, job)
+		}
+	}
+	if len(terminal) <= maxRetained {
+		return
+	}
+	sort.Slice(terminal, func(i, j int) bool {
+		if terminal[i].CreatedAt == terminal[j].CreatedAt {
+			return terminal[i].ExportID < terminal[j].ExportID
+		}
+		return terminal[i].CreatedAt < terminal[j].CreatedAt
+	})
+	for _, old := range terminal[:len(terminal)-maxRetained] {
+		delete(m.jobs, old.ExportID)
+		_ = os.Remove(filepath.Join(m.dir, old.ExportID+".job.json"))
+		if old.FilePath != "" {
+			_ = os.Remove(old.FilePath)
+		}
+	}
+}
+
+func (m *exportManager) close() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.closed = true
+	for _, cancel := range m.cancels {
+		cancel()
+	}
+	m.mu.Unlock()
+	m.stopOn.Do(func() {
+		if m.stop != nil {
+			close(m.stop)
+		}
+	})
+	m.wg.Wait()
+}
+
 func (m *exportManager) startWorkers(s *Server) {
 	m.start.Do(func() {
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			return
+		}
+		if m.stop == nil {
+			m.stop = make(chan struct{})
+		}
 		bgCtx := s.bgCtx
 		if bgCtx == nil {
 			bgCtx = context.Background()
 		}
 		for i := 0; i < 2; i++ {
+			m.wg.Add(1)
 			go func() {
+				defer m.wg.Done()
 				for {
-					if bgCtx.Err() != nil {
+					select {
+					case <-bgCtx.Done():
 						return
+					case <-m.stop:
+						return
+					default:
 					}
 					id, err := m.claim()
 					if err == nil && id != "" {
@@ -199,6 +259,9 @@ func (m *exportManager) startWorkers(s *Server) {
 					case <-bgCtx.Done():
 						timer.Stop()
 						return
+					case <-m.stop:
+						timer.Stop()
+						return
 					case <-m.wake:
 						timer.Stop()
 					case <-timer.C:
@@ -206,5 +269,6 @@ func (m *exportManager) startWorkers(s *Server) {
 				}
 			}()
 		}
+		m.mu.Unlock()
 	})
 }

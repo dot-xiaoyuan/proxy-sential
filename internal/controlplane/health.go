@@ -76,7 +76,8 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	var buf bytes.Buffer
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	// 脱离客户端请求取消信号采集共享指标快照，避免首个抓取方提前断连污染 5 秒缓存。
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 	defer cancel()
 	_, ready := s.healthSnapshot(ctx)
 	if os.Getenv("PROXY_SENTINEL_DISCOVERY_V2") == "true" {
@@ -126,7 +127,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	s.applicationMetrics(ctx, &buf)
 	s.identityMetrics(ctx, &buf)
 	payload := buf.Bytes()
-	if s.metricsCache != nil && s.metricsCache.ttl > 0 {
+	if s.metricsCache != nil && s.metricsCache.ttl > 0 && ctx.Err() == nil {
 		s.metricsCache.mu.Lock()
 		s.metricsCache.payload = append([]byte(nil), payload...)
 		s.metricsCache.expires = time.Now().Add(s.metricsCache.ttl)
