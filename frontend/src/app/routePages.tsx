@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 
+import { ROUTE_PATHS } from '../shared/routing/paths'
 import { AppPageSkeleton } from '../shared/ui'
 
 const loaders = {
@@ -29,39 +30,27 @@ const loaders = {
 
 const prefetched = new Set<string>()
 
+const prefetchPathMap: Record<string, keyof typeof loaders> = {
+  [ROUTE_PATHS.overview]: 'overview',
+  [ROUTE_PATHS.reports]: 'reports',
+  [ROUTE_PATHS.sharedAccess]: 'sharedAccess',
+  [ROUTE_PATHS.actions]: 'actionRecords',
+  [ROUTE_PATHS.aiRelay]: 'aiRelay',
+  [ROUTE_PATHS.devices]: 'devices',
+  [ROUTE_PATHS.policies]: 'policies',
+  [ROUTE_PATHS.whitelist]: 'whitelist',
+  [ROUTE_PATHS.blacklist]: 'blacklist',
+  [ROUTE_PATHS.rules]: 'rules',
+  [ROUTE_PATHS.sources]: 'sources',
+  [ROUTE_PATHS.notifications]: 'notifications',
+  [ROUTE_PATHS.security]: 'security',
+  [ROUTE_PATHS.audit]: 'audit',
+}
+
 // 根据路由前缀预加载对应页面模块，提升侧边栏切换响应速度。
 export function prefetchRoute(to: string) {
   const path = to.split('?')[0]
-  const key: keyof typeof loaders | undefined =
-    path === '/overview'
-      ? 'overview'
-      : path === '/reports'
-        ? 'reports'
-        : path === '/shared-access'
-          ? 'sharedAccess'
-          : path === '/actions'
-            ? 'actionRecords'
-            : path === '/ai-relay'
-              ? 'aiRelay'
-              : path === '/devices'
-                ? 'devices'
-                : path === '/policies'
-                  ? 'policies'
-                  : path === '/policies/whitelist'
-                    ? 'whitelist'
-                    : path === '/policies/blacklist'
-                      ? 'blacklist'
-                      : path === '/settings/rules'
-                        ? 'rules'
-                        : path === '/settings/sources'
-                          ? 'sources'
-                          : path === '/settings/notifications'
-                            ? 'notifications'
-                            : path === '/settings/security'
-                              ? 'security'
-                              : path === '/audit'
-                                ? 'audit'
-                                : undefined
+  const key = prefetchPathMap[path]
   if (!key || prefetched.has(key)) return
   prefetched.add(key)
   void loaders[key]()

@@ -1,5 +1,6 @@
 import type { Permission, Session } from '../shared/api/types'
 import { can } from '../shared/auth/permissions'
+import { ROUTE_PATHS } from '../shared/routing/paths'
 import {
   detailPath,
   deviceCenterTab,
@@ -8,7 +9,14 @@ import {
   type DeviceCenterTab,
 } from '../shared/routing/returnTo'
 
-export { detailPath, deviceCenterTab, deviceCenterTabs, safeReturnTo, type DeviceCenterTab }
+export {
+  ROUTE_PATHS,
+  detailPath,
+  deviceCenterTab,
+  deviceCenterTabs,
+  safeReturnTo,
+  type DeviceCenterTab,
+}
 
 export type NavigationItem = {
   key: string
@@ -46,12 +54,12 @@ export const navigation: NavigationGroup[] = [
     key: 'situation',
     title: '态势总览',
     items: [
-      item('overview', '运营工作台', '/overview', 'risks:read'),
+      item('overview', '运营工作台', ROUTE_PATHS.overview, 'risks:read'),
       {
-        ...item('reports', '防代理报表', '/reports', 'identity:read'),
+        ...item('reports', '防代理报表', ROUTE_PATHS.reports, 'identity:read'),
         readAlternatives: [
-          { permission: 'cases:read', to: '/reports' },
-          { permission: 'policies:read', to: '/reports' },
+          { permission: 'cases:read', to: ROUTE_PATHS.reports },
+          { permission: 'policies:read', to: ROUTE_PATHS.reports },
         ],
       },
     ],
@@ -102,14 +110,14 @@ export const navigation: NavigationGroup[] = [
     key: 'strategy',
     title: '策略治理',
     items: [
-      item('policies', '防代理策略', '/policies', 'policies:read'),
-      item('whitelist', '白名单', '/policies/whitelist', 'policies:read'),
-      item('blacklist', '黑名单', '/policies/blacklist', 'policies:read'),
+      item('policies', '防代理策略', ROUTE_PATHS.policies, 'policies:read'),
+      item('whitelist', '白名单', ROUTE_PATHS.whitelist, 'policies:read'),
+      item('blacklist', '黑名单', ROUTE_PATHS.blacklist, 'policies:read'),
       {
-        ...item('rules', '规则与特征库', '/settings/rules', 'risks:read'),
+        ...item('rules', '规则与特征库', ROUTE_PATHS.rules, 'risks:read'),
         readAlternatives: [
-          { permission: 'dpi:read', to: '/settings/rules?tab=application-domains' },
-          { permission: 'identity:read', to: '/settings/rules?tab=fingerprints' },
+          { permission: 'dpi:read', to: `${ROUTE_PATHS.rules}?tab=application-domains` },
+          { permission: 'identity:read', to: `${ROUTE_PATHS.rules}?tab=fingerprints` },
         ],
       },
     ],
