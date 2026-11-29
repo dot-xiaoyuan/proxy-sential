@@ -42,6 +42,27 @@ type operationTask struct {
 	ResponseStatus int             `json:"response_status,omitempty"`
 }
 
+// dispatchAsyncOperation invokes only the explicitly allowlisted handlers for
+// background operation tasks without re-entering the full HTTP API router.
+func (s *Server) dispatchAsyncOperation(w http.ResponseWriter, r *http.Request, path string) {
+	switch {
+	case sharedDisconnectPath(path):
+		s.handleSharedReviews(w, r, path)
+	case strings.HasPrefix(path, "/actions/connectors/"):
+		s.handleActions(w, r)
+	case strings.HasPrefix(path, "/application-library/"):
+		s.handleApplications(w, r, path)
+	case path == "/device-fingerprint-library/update":
+		s.handleFingerprintLibraryUpdate(w, r)
+	case path == "/device-fingerprint-library/import":
+		s.handleFingerprintLibraryImport(w, r)
+	case path == "/device-fingerprint-library/validate":
+		s.handleFingerprintLibraryValidate(w, r)
+	default:
+		writeError(w, http.StatusBadRequest, "task_operation_invalid", "unsupported async task operation")
+	}
+}
+
 func asynchronousOperation(method, path string) bool {
 	if method == "POST" && sharedDisconnectPath(path) {
 		return true
@@ -506,7 +527,7 @@ func (s *Server) runNextOperationTask(worker string) bool {
 			return
 		}
 		request.Header.Set("Content-Type", contentType)
-		s.dispatchAPI(buffer, request, path)
+		s.dispatchAsyncOperation(buffer, request, path)
 	}()
 	if buffer.status == 0 {
 		buffer.status = 200
