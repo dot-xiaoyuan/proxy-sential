@@ -210,26 +210,26 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
       <section className="ingest-metric-grid ingest-summary-grid">
         <AppMetricCard
           statusColor="blue"
-          statusText="Raw Ingestion"
-          title="数据包读取 (Read)"
+          statusText="原始接入"
+          title="读取数据包"
           value={status.data.last_counters?.read ?? 0}
         />
         <AppMetricCard
           statusColor="green"
-          statusText="Standardized"
-          title="发射事件 (Emitted)"
+          statusText="已标准化"
+          title="有效事件"
           value={status.data.last_counters?.emitted ?? 0}
         />
         <AppMetricCard
           statusColor="orange"
-          statusText="Dropped / Filtered"
-          title="跳过数量 (Skipped)"
+          statusText="已过滤"
+          title="跳过事件"
           value={status.data.last_counters?.skipped ?? 0}
         />
         <AppMetricCard
           statusColor="red"
-          statusText="Malformed Rate"
-          title="畸形包数量 (Malformed)"
+          statusText="异常解析"
+          title="格式异常"
           value={status.data.last_counters?.malformed ?? 0}
         />
         <AppMetricCard
@@ -237,7 +237,7 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
             zeekStatus === 'ok' ? 'green' : zeekStatus === 'no_dhcp_events' ? 'blue' : 'orange'
           }
           statusText={zeekStatusText(zeekStatus)}
-          title="Zeek 终端事件"
+          title="终端解析事件"
           value={zeekDeviceCount}
         />
       </section>

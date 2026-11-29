@@ -45,3 +45,20 @@ func TestQuarantineRecordsMissingUsableAddress(t *testing.T) {
 		t.Fatalf("records=%v error=%v category=%s", records, err, errorType(err))
 	}
 }
+
+func TestQuarantineMessagesDoNotDegradeHealthyBridge(t *testing.T) {
+	now := time.Now().UTC()
+	state := &runtimeState{
+		lastSnapshotAt:     now,
+		queueSampledAt:     now,
+		snapshotState:      "healthy",
+		eventChannelState:  "healthy",
+		onlineChannelState: "healthy",
+		catalogState:       "healthy",
+		overallState:       "healthy",
+		quarantineQueue:    12,
+	}
+	if got := deriveOverallState(state, 30*time.Minute); got != "healthy" {
+		t.Fatalf("expected healthy with occasional quarantined messages, got %s", got)
+	}
+}

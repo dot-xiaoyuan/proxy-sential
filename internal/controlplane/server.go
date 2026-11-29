@@ -816,7 +816,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	localObservationPost := r.Method == http.MethodPost && strings.HasPrefix(path, "/violation-cases/") && strings.HasSuffix(path, "/release-preview")
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.readOnly && !(r.Method == http.MethodPut && path == "/integrations/identity/bridge") && !srun4KReadOnlyMutationAllowed(r.Method, path) && !organizationConfigurationAllowed(r.Method, path) && !endpointRegistrationAllowed(r.Method, path) && !localObservationPost && !(path == "/mcp" && r.Method == http.MethodPost) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.readOnly && !(r.Method == http.MethodPut && path == "/integrations/identity/bridge") && !(r.Method == http.MethodPost && path == "/integrations/identity/bridge/quarantine/clear") && !srun4KReadOnlyMutationAllowed(r.Method, path) && !organizationConfigurationAllowed(r.Method, path) && !endpointRegistrationAllowed(r.Method, path) && !localObservationPost && !(path == "/mcp" && r.Method == http.MethodPost) {
 		writeError(w, http.StatusForbidden, "read_only", "mutating operations are disabled by the global read-only switch")
 		return
 	}

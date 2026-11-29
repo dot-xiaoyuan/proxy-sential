@@ -184,7 +184,32 @@ func run() error {
 	sender := legacy4k.Sender{Endpoint: cfg.endpoint, Token: token, SensorID: cfg.sensor, Source: cfg.source, CampusID: cfg.campus, AccessDomain: cfg.domain, Durable: cfg.durableEvents}
 	activeHost, _, _ := net.SplitHostPort(cfg.onlineAddr)
 	state := &runtimeState{activeEventAddr: cfg.eventAddr, activeEventList: cfg.eventList, activeProcessingList: cfg.processingList, activeDeadList: cfg.deadList, startedAt: time.Now().UTC(), activeHost: activeHost, activeCatalogRedisAddr: cfg.catalogAddr, instanceID: instanceID, overallState: "starting", onlineChannelState: "healthy", eventChannelState: "healthy", snapshotState: "pending"}
-	server := startHealthServer(cfg.healthAddr, state)
+	clearQuarantine := func(reqCtx context.Context) (int64, error) {
+		state.mu.RLock()
+		addr := state.activeEventAddr
+		deadList := state.activeDeadList
+		state.mu.RUnlock()
+		if addr == "" || deadList == "" {
+			return 0, fmt.Errorf("event redis address is not configured")
+		}
+		qKey := deadList + ":quarantine"
+		client := redis.NewClient(&redis.Options{Addr: addr, Password: eventPassword, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second})
+		defer client.Close()
+		count, err := client.LLen(reqCtx, qKey).Result()
+		if err != nil {
+			return 0, err
+		}
+		if count > 0 {
+			if err := client.Del(reqCtx, qKey).Err(); err != nil {
+				return 0, err
+			}
+		}
+		state.mu.Lock()
+		state.quarantineQueue = 0
+		state.mu.Unlock()
+		return count, nil
+	}
+	server := startHealthServer(cfg.healthAddr, state, clearQuarantine)
 	defer server.Shutdown(context.Background())
 	logStatus("starting", map[string]any{"source": cfg.source, "sensor_id": cfg.sensor, "event_list": cfg.eventList})
 
@@ -699,8 +724,26 @@ func optionalTime(value time.Time) any {
 	return value
 }
 
-func startHealthServer(addr string, state *runtimeState) *http.Server {
+func startHealthServer(addr string, state *runtimeState, clearQuarantine func(context.Context) (int64, error)) *http.Server {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/quarantine/clear", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if clearQuarantine == nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		cleared, err := clearQuarantine(r.Context())
+		w.Header().Set("Content-Type", "application/json")
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"cleared": cleared, "quarantine_queue": 0})
+	})
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
 		state.mu.RLock()
 		ready := state.eventConsecutiveFailures < 5 && !state.lastSnapshotAt.IsZero() && time.Since(state.lastSnapshotAt) <= 90*time.Minute
@@ -840,7 +883,7 @@ func deriveOverallState(state *runtimeState, reconcile time.Duration) string {
 	if state.eventConsecutiveFailures >= 5 || state.lastSnapshotAt.IsZero() {
 		return "failed"
 	}
-	if state.queueSampleError || state.queueSampledAt.IsZero() || time.Since(state.queueSampledAt) > 15*time.Second || time.Since(state.lastSnapshotAt) > 3*reconcile || state.snapshotConsecutiveFailures > 0 || state.eventConsecutiveFailures > 0 || state.eventChannelState == "failed" || state.onlineChannelState == "failed" || state.catalogState == "failed" || state.quarantineQueue > 0 {
+	if state.queueSampleError || state.queueSampledAt.IsZero() || time.Since(state.queueSampledAt) > 15*time.Second || time.Since(state.lastSnapshotAt) > 3*reconcile || state.snapshotConsecutiveFailures > 0 || state.eventConsecutiveFailures > 0 || state.eventChannelState == "failed" || state.onlineChannelState == "failed" || state.catalogState == "failed" {
 		return "degraded"
 	}
 	if state.overallState == "switching" || state.overallState == "switch_failed" {

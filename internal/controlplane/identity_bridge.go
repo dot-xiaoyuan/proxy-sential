@@ -8,6 +8,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"os"
 	"proxy-sentinel/internal/store"
 	"regexp"
 	"strings"
@@ -246,6 +248,10 @@ func (s *Server) handleIdentityBridge(w http.ResponseWriter, r *http.Request, pa
 		s.handleIdentityBridgeRuns(w, r)
 		return
 	}
+	if path == "/integrations/identity/bridge/quarantine/clear" && r.Method == http.MethodPost {
+		s.clearIdentityBridgeQuarantine(w, r)
+		return
+	}
 	if path != "/integrations/identity/bridge" {
 		writeError(w, http.StatusNotFound, "identity_bridge_not_found", "identity bridge endpoint not found")
 		return
@@ -326,7 +332,7 @@ func (s *Server) getIdentityBridge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	queueStale := queueSampleError || !queueSampled.Valid || now.Sub(queueSampled.Time) > 15*time.Second
-	if state == "healthy" && (eventState != "healthy" || onlineState != "healthy" || snapshotState != "healthy" || queueStale || summary.LastError != "" || summary.ExportError != "" || (summary.ExportPendingRecords > 0 && (summary.ExportHeartbeatAt == nil || now.Sub(*summary.ExportHeartbeatAt) > 60*time.Second)) || summary.DerivedError != "" || quarantineQueue > 0 || summary.CalibrationState != "completed" || summary.HeartbeatAt == nil || now.Sub(*summary.HeartbeatAt) > 15*time.Second || (summary.OldestPendingAt != nil && now.Sub(*summary.OldestPendingAt) > 5*time.Second)) {
+	if state == "healthy" && (eventState != "healthy" || onlineState != "healthy" || snapshotState != "healthy" || queueStale || summary.LastError != "" || summary.ExportError != "" || (summary.ExportPendingRecords > 0 && (summary.ExportHeartbeatAt == nil || now.Sub(*summary.ExportHeartbeatAt) > 60*time.Second)) || summary.DerivedError != "" || summary.CalibrationState != "completed" || summary.HeartbeatAt == nil || now.Sub(*summary.HeartbeatAt) > 15*time.Second || (summary.OldestPendingAt != nil && now.Sub(*summary.OldestPendingAt) > 5*time.Second)) {
 		state = "degraded"
 	}
 	if !heartbeat.Valid || now.Sub(heartbeat.Time) > 15*time.Second {
@@ -431,4 +437,48 @@ func (s *Server) handleIdentityBridgeRuns(w http.ResponseWriter, r *http.Request
 		next = &value
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "page": Page{Limit: limit, NextCursor: next, Total: total}})
+}
+
+func (s *Server) clearIdentityBridgeQuarantine(w http.ResponseWriter, r *http.Request) {
+	base := strings.TrimSpace(os.Getenv("PROXY_SENTINEL_IDENTITY_BRIDGE_HEALTH_URL"))
+	if base == "" {
+		base = "http://127.0.0.1:18082"
+	}
+	parsed, err := url.Parse(base)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		writeError(w, http.StatusServiceUnavailable, "identity_bridge_unavailable", "认证同步桥接地址无效")
+		return
+	}
+	host := parsed.Hostname()
+	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+		writeError(w, http.StatusServiceUnavailable, "identity_bridge_unavailable", "认证同步桥接仅允许本机管理地址")
+		return
+	}
+	endpoint := strings.TrimRight(base, "/") + "/quarantine/clear"
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "identity_bridge_unavailable", "认证同步桥接请求构造失败")
+		return
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "identity_bridge_unavailable", "无法连接本机认证同步服务")
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		writeError(w, http.StatusServiceUnavailable, "identity_bridge_quarantine_clear_failed", "清空隔离队列失败")
+		return
+	}
+	var result struct {
+		Cleared int64 `json:"cleared"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&result)
+	defaults := s.identityBridge.normalized()
+	_, _ = s.operations.db.ExecContext(r.Context(), `UPDATE identity_bridge_runtime SET quarantine_queue=0, updated_at=now() WHERE bridge_id=$1`, defaults.BridgeID)
+	s.appendAudit(r.Context(), "identity_bridge.quarantine.clear", defaults.BridgeID, fmt.Sprintf("cleared=%d", result.Cleared))
+	writeJSON(w, http.StatusOK, map[string]any{"cleared": result.Cleared, "quarantine_queue": 0})
 }

@@ -1,8 +1,10 @@
 import { ReloadOutlined } from '@ant-design/icons'
-import { useQuery } from '@tanstack/react-query'
-import { Button, Card, Space, Statistic, Tag, Typography } from 'antd'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { App as AntApp, Button, Card, Popconfirm, Space, Statistic, Tag, Typography } from 'antd'
 
 import { api } from '../../shared/api/client'
+import { useSession } from '../../shared/api/queries'
+import { can } from '../../shared/auth/permissions'
 import { AppLoadingState, formatDateTime } from '../../shared/ui'
 
 const stateLabels: Record<string, string> = {
@@ -39,6 +41,9 @@ function stateColor(value: string) {
 }
 
 export function IdentityBridgePanel() {
+  const { message } = AntApp.useApp()
+  const session = useSession()
+  const canManage = can(session.data, 'integrations:write')
   const bridge = useQuery({
     queryKey: ['identity-bridge'],
     queryFn: api.identityBridge,
@@ -46,6 +51,18 @@ export function IdentityBridgePanel() {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
+  })
+  const clearQuarantine = useMutation({
+    mutationFn: api.clearIdentityBridgeQuarantine,
+    onSuccess: (result) => {
+      message.success(
+        result.cleared > 0 ? `已清空 ${result.cleared} 条历史跳过消息` : '隔离队列已清空',
+      )
+      void bridge.refetch()
+    },
+    onError: (err: unknown) => {
+      message.error(err instanceof Error ? err.message : '清空失败')
+    },
   })
   const refresh = (
     <Button
@@ -73,6 +90,7 @@ export function IdentityBridgePanel() {
   const { config, runtime } = bridge.data
   const statisticsAt = runtime.pipeline?.statistics_at ?? runtime.projection_at
   const queueSampled = Boolean(runtime.queue_sampled_at)
+  const quarantineCount = runtime.quarantine_queue ?? 0
   const issues = [
     (runtime.snapshot_state === 'stale' || runtime.snapshot_state === 'failed') && {
       text: `在线清单异常${runtime.last_error_type ? `：${errorLabels[runtime.last_error_type] ?? '同步失败'}` : ''}`,
@@ -80,10 +98,6 @@ export function IdentityBridgePanel() {
     },
     bridge.isError && { text: '刷新失败，显示上次数据', tone: 'error' },
     runtime.queue_sample_stale && { text: '队列采样过期', tone: 'warning' },
-    (runtime.quarantine_queue ?? 0) > 0 && {
-      text: `隔离消息 ${runtime.quarantine_queue} 条待处理`,
-      tone: 'error',
-    },
     runtime.pipeline?.last_error && { text: '身份处理异常', tone: 'error' },
     runtime.pipeline?.export_error && { text: '原始事件导出异常', tone: 'error' },
     runtime.pipeline?.derived_error && { text: '终端派生处理异常', tone: 'error' },
@@ -106,6 +120,25 @@ export function IdentityBridgePanel() {
               {issue.text}
             </span>
           ))}
+        </div>
+      )}
+      {quarantineCount > 0 && (
+        <div className="identity-bridge-quarantine-note" role="status">
+          <Typography.Text type="secondary">
+            近期跳过 {quarantineCount} 条残缺消息（不影响实时同步与定时校准）
+          </Typography.Text>
+          {canManage && (
+            <Popconfirm
+              title="确认清空历史跳过的残缺消息？"
+              okText="清空"
+              cancelText="取消"
+              onConfirm={() => clearQuarantine.mutate()}
+            >
+              <Button size="small" loading={clearQuarantine.isPending}>
+                清空
+              </Button>
+            </Popconfirm>
+          )}
         </div>
       )}
 

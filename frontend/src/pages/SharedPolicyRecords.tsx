@@ -1,13 +1,11 @@
 import { Notice as Alert } from '../shared/ui/Notice'
 import { useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Input, Select, Tag } from 'antd'
+import type { ColumnsType } from 'antd/es/table'
 import { request } from '../shared/api/client'
-import { useSession } from '../shared/api/queries'
-import { can } from '../shared/auth/permissions'
 import {
-  AppDetailDrawer,
   AppEmptyState,
   AppErrorAlert,
   AppListHeader,
@@ -17,13 +15,17 @@ import {
   RecordCursorPagination,
   SubjectIdentityCell,
 } from '../shared/ui'
-import type { ColumnsType } from 'antd/es/table'
 import { formatDateTime } from '../shared/ui/format'
 import { statusColor } from '../shared/ui/status'
-import { evidenceReviewReason } from '../shared/evidenceReview'
+import {
+  SharedTraceDrawer,
+  formatActionTypeLabel,
+  formatDurationText,
+} from '../features/shared-access/SharedTraceDrawer'
 
 import type { SharedPolicyDecision } from '../shared/api/types'
 export type { SharedPolicyDecision }
+
 const reasons: Record<string, string> = {
   authenticated_router_access: '认证出口的设备承担路由器角色',
   whitelist_suppressed: '命中有效白名单',
@@ -56,6 +58,7 @@ const reasons: Record<string, string> = {
   legacy_summary_without_timing: '旧摘要缺少逐特征时间，只作为线索',
   shared_anchor_not_verified: '强证据复核未通过',
 }
+
 export function sharedReason(value: string) {
   if (value.startsWith('capture_interval_incomplete:'))
     return `采集时间段覆盖不足：${value.split(':')[1]}`
@@ -65,102 +68,68 @@ export function sharedReason(value: string) {
     return `采集来源未注册：${value.split(':')[1]}`
   return reasons[value] || value
 }
-function RecordReasons({ values }: { values: string[] }) {
-  const grouped = new Map<string, number>()
-  for (const value of values) grouped.set(value, (grouped.get(value) ?? 0) + 1)
-  const rows = [...grouped].map(([value, count]) => (
-    <p className="shared-record-reason" key={value}>
-      <span>{sharedReason(value)}</span>
-      {count > 1 && <span className="shared-access-muted">共 {count} 次</span>}
-    </p>
-  ))
-  return (
-    <div className="shared-record-reasons">
-      {rows.slice(0, 2)}
-      {rows.length > 2 && (
-        <details>
-          <summary>其他原因（{rows.length - 2} 类）</summary>
-          <div className="shared-record-detail-scroll">{rows.slice(2)}</div>
-        </details>
-      )}
-    </div>
-  )
-}
+
 const formatTime = formatDateTime
 const sharedPolicyNames: Record<string, string> = {
-  'builtin:shared-access-observe': '共享确认记录',
-  'builtin:shared-access': '共享上网确认策略',
+  'builtin:shared-access-observe': '共享上网检测策略',
+  'builtin:shared-access': '共享上网防代理策略',
 }
-export function sharedPolicyLabel(policyId?: string, revision?: number) {
-  const name = policyId
-    ? (sharedPolicyNames[policyId] ??
-      (policyId.startsWith('builtin:shared-access') ? '共享上网确认策略' : policyId))
-    : '共享上网确认策略'
-  return revision ? `${name} · 版本 ${revision}` : name
-}
-function windowDuration(from: string, to: string) {
-  const milliseconds = Date.parse(to) - Date.parse(from)
-  if (!Number.isFinite(milliseconds) || milliseconds < 0) return ''
-  const seconds = Math.round(milliseconds / 1000)
-  if (seconds < 60) return `${seconds} 秒`
-  const minutes = Math.round(seconds / 60)
-  return minutes < 60 ? `${minutes} 分钟` : `${Math.round(minutes / 6) / 10} 小时`
-}
-function behaviorTitle(item: SharedPolicyDecision) {
-  if (item.result === 'whitelist_suppressed') return '白名单豁免'
-  if (item.result === 'matched' && item.evidence?.authenticated_router)
-    return '认证账号接入路由器，已确认共享'
-  if (item.evidence_review_status === 'insufficient_evidence') return '旧规则记录：共享证据不足'
-  if (
-    item.result === 'matched' &&
-    ['pending_review', 'unverified'].includes(item.evidence_review_status ?? '')
+
+export function sharedPolicyLabel(policyId?: string, _revision?: number) {
+  if (!policyId) return '共享上网防代理策略'
+  return (
+    sharedPolicyNames[policyId] ??
+    (policyId.startsWith('builtin:shared-access') ? '共享上网防代理策略' : policyId)
   )
-    return '历史共享结论待核验'
-  if (item.result === 'expired') return '共享证据已过期'
-  if (item.result === 'insufficient') return '共享行为待核验'
-  const devices = item.evidence?.device_lower_bound ?? 0
-  return devices > 1 ? `同一账号下至少 ${devices} 台设备同时共享上网` : '同一账号下多台设备共享上网'
 }
-function behaviorNote(item: SharedPolicyDecision) {
-  if (item.evidence_review_status === 'insufficient_evidence')
-    return '原决策和动作仍保留；原证据不满足现行强证据要求'
-  if (item.evidence_review_status === 'unverified')
-    return '原决策仍保留；保存的证据缺失，尚不能核验'
-  if (item.result === 'expired') return '当时证据已过期，仅保留记录'
-  if (item.result === 'insufficient')
-    return sharedReason(item.reasons[0] ?? '') || '证据不足，暂未确认共享'
-  const duration =
-    item.evidence?.from && item.evidence?.to
-      ? windowDuration(item.evidence.from, item.evidence.to)
-      : ''
-  const devices = item.evidence?.device_lower_bound
-  return [duration && `观察 ${duration}`, devices ? `设备下界 ${devices} 台` : '']
-    .filter(Boolean)
-    .join(' · ')
-}
-function outcomeLabel(item: SharedPolicyDecision) {
+
+function sharedSummaryTitle(item: SharedPolicyDecision) {
   if (item.result === 'whitelist_suppressed') return '白名单豁免'
-  if (item.result === 'matched' && item.evidence_review_status === 'insufficient_evidence')
-    return '旧规则证据不足'
-  if (item.result === 'matched' && item.evidence_review_status === 'unverified')
-    return '证据缺失待核验'
-  if (item.result === 'matched' && item.evidence_review_status === 'pending_review')
-    return '历史命中待核验'
-  return item.result === 'matched'
-    ? '已确认共享'
-    : item.result === 'insufficient'
-      ? '待核验'
-      : '已过期'
+  if (item.evidence?.authenticated_router) return '确认接入路由器共享'
+  const devices = item.evidence?.device_lower_bound ?? 0
+  if (devices > 1) return `${devices} 台设备共用同一出口`
+  if (item.result === 'insufficient') return '未满足共享触发条件'
+  if (item.result === 'expired') return '历史共享记录'
+  return '多终端共享上网'
+}
+
+function outcomeStatusInfo(item: SharedPolicyDecision): {
+  label: string
+  color: string
+  note: string
+} {
+  if (item.result === 'whitelist_suppressed') {
+    return { label: '白名单豁免', color: 'default', note: '已自动跳过打击' }
+  }
+  if (item.result === 'matched') {
+    if (item.evidence_review_status === 'insufficient_evidence') {
+      return { label: '旧规则记录', color: 'orange', note: '原证据不足，未执行' }
+    }
+    if (
+      item.evidence_review_status === 'unverified' ||
+      item.evidence_review_status === 'pending_review'
+    ) {
+      return { label: '历史待核验', color: 'orange', note: '仅保留记录' }
+    }
+    return {
+      label: formatActionTypeLabel(item.planned_action),
+      color: 'gold',
+      note: '仅记录，未执行',
+    }
+  }
+  if (item.result === 'insufficient') {
+    return { label: '未触发打击', color: 'default', note: '未达策略条件' }
+  }
+  return { label: '已过期', color: statusColor(item.result) ?? 'default', note: '仅保留记录' }
 }
 
 export function SharedPolicyRecords() {
-  const session = useSession()
   const [params, setParams] = useSearchParams()
-  const [processingOpen, setProcessingOpen] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [inspectDecisionId, setInspectDecisionId] = useState<string | null>(null)
   const [pageSize, setPageSize] = useState(20)
   const [paging, setPaging] = useState({ scope: '', page: 1, cursors: [''], snapshot: '' })
+
   const requestedResult = params.get('decision_result') ?? 'matched'
   const result = ['matched', 'insufficient', 'expired', 'whitelist_suppressed', 'all'].includes(
     requestedResult,
@@ -172,6 +141,7 @@ export function SharedPolicyRecords() {
   const from = params.get('decision_from') ?? ''
   const to = params.get('decision_to') ?? ''
   const observation = params.get('observation_id') ?? ''
+
   const update = (key: string, value: string) => {
     setPaging({ scope: '', page: 1, cursors: [''], snapshot: '' })
     setParams((current) => {
@@ -181,16 +151,17 @@ export function SharedPolicyRecords() {
       return next
     })
   }
+
   const queryParams = new URLSearchParams({
     trigger: 'shared_access',
     result,
     limit: String(pageSize),
   })
-  if (processingOpen) queryParams.set('include_processing', 'true')
   if (result === 'all') queryParams.delete('result')
   if (account) queryParams.set('account_id', account)
   if (ip) queryParams.set('ip', ip)
   if (observation) queryParams.set('observation_id', observation)
+
   const fromTime = from ? new Date(from).getTime() : undefined
   const toTime = to ? new Date(to).getTime() : undefined
   const invalidRange =
@@ -201,6 +172,7 @@ export function SharedPolicyRecords() {
     queryParams.set('from', new Date(fromTime).toISOString())
   if (toTime !== undefined && Number.isFinite(toTime))
     queryParams.set('to', new Date(toTime).toISOString())
+
   const scopeKey = queryParams.toString()
   const currentPaging =
     paging.scope === scopeKey ? paging : { scope: scopeKey, page: 1, cursors: [''], snapshot: '' }
@@ -208,6 +180,7 @@ export function SharedPolicyRecords() {
   if (currentPaging.snapshot) queryParams.set('snapshot', currentPaging.snapshot)
   const cursor = currentPaging.cursors[page - 1]
   if (cursor) queryParams.set('cursor', cursor)
+
   const query = useQuery({
     queryKey: ['shared-policy-records', queryParams.toString()],
     queryFn: () =>
@@ -215,11 +188,10 @@ export function SharedPolicyRecords() {
         items: SharedPolicyDecision[]
         next_cursor: string
         snapshot?: string
-        processing?: { ip: string; state: string; first_received_at: string }[]
-        processing_has_more?: boolean
       }>(`/policy-decisions?${queryParams}`),
     enabled: !invalidRange,
   })
+
   const items = query.data?.items ?? []
   const changePageSize = (size: number) => {
     setPageSize(size)
@@ -240,12 +212,13 @@ export function SharedPolicyRecords() {
   const firstPage = () => {
     if (page > 1) setPaging({ ...currentPaging, page: 1 })
   }
+
   const moreCount = [ip, from, to].filter(Boolean).length
   const columns: ColumnsType<SharedPolicyDecision> = [
     {
-      title: '用户与位置',
+      title: '账号 / IP',
       key: 'subject',
-      width: 215,
+      width: 190,
       render: (_, item) => {
         const scope = [item.campus_id, item.access_domain].filter(Boolean).join(' / ')
         return (
@@ -258,75 +231,71 @@ export function SharedPolicyRecords() {
       },
     },
     {
-      title: '共享行为',
+      title: '共享概况',
       key: 'behavior',
-      width: 225,
+      width: 195,
       render: (_, item) => (
         <div className="shared-record-behavior">
-          <strong>{behaviorTitle(item)}</strong>
-          <span className="shared-access-muted">{behaviorNote(item)}</span>
+          <strong>{sharedSummaryTitle(item)}</strong>
+          {item.evidence?.authenticated_router && <Tag color="red">确认路由</Tag>}
         </div>
       ),
+    },
+    {
+      title: '共享持续时长',
+      key: 'duration',
+      width: 130,
+      render: (_, item) => {
+        const dur = formatDurationText(item.evidence?.from, item.evidence?.to || item.evaluated_at)
+        return dur ? <span className="shared-duration-strong">持续 {dur}</span> : null
+      },
     },
     {
       title: '命中策略',
       key: 'policy',
-      width: 145,
+      width: 155,
       render: (_, item) => (
-        <span className="shared-record-policy">
-          {sharedPolicyLabel(item.policy_id, item.policy_revision)}
-        </span>
+        <span className="shared-record-policy">{sharedPolicyLabel(item.policy_id)}</span>
       ),
     },
     {
-      title: '处理',
+      title: '打击动作与状态',
       key: 'result',
-      width: 145,
-      render: (_, item) => (
-        <div className="shared-record-outcome">
-          <Tag
-            color={
-              item.evidence_review_status === 'insufficient_evidence'
-                ? 'red'
-                : item.evidence_review_status === 'unverified' ||
-                    item.evidence_review_status === 'pending_review'
-                  ? 'orange'
-                  : statusColor(item.result)
-            }
-          >
-            {outcomeLabel(item)}
-          </Tag>
-          <span className="shared-access-muted">
-            {item.result === 'matched'
-              ? '仅记录，未执行'
-              : item.result === 'insufficient'
-                ? '未生成处置'
-                : '仅保留记录'}
-          </span>
-        </div>
-      ),
+      width: 155,
+      render: (_, item) => {
+        const info = outcomeStatusInfo(item)
+        return (
+          <div className="shared-record-outcome">
+            <Tag color={info.color}>{info.label}</Tag>
+            <span className="shared-access-muted">{info.note}</span>
+          </div>
+        )
+      },
     },
-    { title: '时间', key: 'time', width: 135, render: (_, item) => formatTime(item.evaluated_at) },
+    {
+      title: '触发时间',
+      key: 'time',
+      width: 145,
+      render: (_, item) => formatTime(item.evaluated_at),
+    },
     {
       title: '操作',
       key: 'detail',
-      width: 150,
+      width: 110,
+      fixed: 'right',
       render: (_, item) => (
-        <div className="shared-behavior-row-actions">
-          <Button type="link" onClick={() => setInspectDecisionId(item.decision_id)}>
-            证据摘要
-          </Button>
-          <Link to={`/shared-access/observations/${encodeURIComponent(item.observation_id)}`}>
-            查看详情
-          </Link>
-        </div>
+        <Button type="link" onClick={() => setInspectDecisionId(item.decision_id)}>
+          查看时间线
+        </Button>
       ),
     },
   ]
+
   const inspectIndex = inspectDecisionId
     ? items.findIndex((item) => item.decision_id === inspectDecisionId)
     : -1
   const inspectDecision = inspectIndex >= 0 ? items[inspectIndex] : null
+
   return (
     <>
       <AppTableBar
@@ -340,11 +309,11 @@ export function SharedPolicyRecords() {
               value={result}
               onChange={(value) => update('decision_result', value)}
               options={[
-                { value: 'matched', label: '策略命中' },
-                { value: 'insufficient', label: '归责或覆盖不足' },
-                { value: 'expired', label: '证据已过期' },
+                { value: 'matched', label: '已命中策略' },
                 { value: 'whitelist_suppressed', label: '白名单豁免' },
-                { value: 'all', label: '全部评估' },
+                { value: 'insufficient', label: '未满足条件' },
+                { value: 'expired', label: '已过期' },
+                { value: 'all', label: '全部记录' },
               ]}
             />
             <Button size="small" type="text" onClick={() => setMoreOpen((value) => !value)}>
@@ -358,7 +327,7 @@ export function SharedPolicyRecords() {
             <div className="app-filter-panel">
               <Input
                 aria-label="记录 IP"
-                placeholder="记录 IP"
+                placeholder="筛选 IP"
                 allowClear
                 value={ip}
                 onChange={(e) => update('decision_ip', e.target.value)}
@@ -381,21 +350,13 @@ export function SharedPolicyRecords() {
       />
       <section className="shared-record-panel">
         <AppListHeader
-          title="共享行为与策略命中"
-          count={`${items.length} 条`}
-          actions={
-            <div className="shared-record-intro">
-              <Tag color="blue">仅记录，未执行</Tag>
-              {can(session.data, 'actions:read') && <Link to="/actions?tab=actions">处置记录</Link>}
-              {can(session.data, 'behavior-reports:read') && (
-                <Link to="/actions?tab=reports">上报记录</Link>
-              )}
-            </div>
-          }
+          title="共享策略打击记录"
+          count={`本页 ${items.length} 条`}
+          actions={<Tag color="blue">观察期：仅记录，未执行</Tag>}
         />
         {observation && (
           <p className="shared-record-id">
-            当前观察：{observation}{' '}
+            当前关联事件：{observation}{' '}
             <Button type="link" onClick={() => update('observation_id', '')}>
               清除关联筛选
             </Button>
@@ -404,54 +365,29 @@ export function SharedPolicyRecords() {
         {invalidRange ? (
           <Alert type="warning" title="请填写有效时间，且结束时间晚于开始时间" />
         ) : query.isError ? (
-          <AppErrorAlert title="策略记录读取失败" />
+          <AppErrorAlert title="策略打击记录读取失败" />
         ) : query.isLoading ? (
           <AppLoadingState rows={3} />
         ) : !items.length ? (
           <div className="shared-record-empty">
             <AppEmptyState
               description={
-                result === 'matched' ? '当前筛选下暂无策略命中记录' : '当前筛选下暂无评估记录'
+                result === 'matched' ? '当前筛选下暂无策略命中记录' : '当前筛选下暂无记录'
               }
             />
-            {result === 'matched' && (
-              <>
-                <p className="shared-access-muted">可在共享行为观察中查看候选出口及待核验原因。</p>
-                <Button onClick={() => update('decision_result', 'insufficient')}>
-                  查看未通过评估
-                </Button>
-              </>
-            )}
           </div>
         ) : (
-          <AppTable rowKey="decision_id" columns={columns} dataSource={items} scroll={{ x: 960 }} />
+          <AppTable
+            rowKey="decision_id"
+            columns={columns}
+            dataSource={items}
+            scroll={{ x: 960 }}
+          />
         )}
-        <AppDetailDrawer
+        <SharedTraceDrawer
           open={Boolean(inspectDecision)}
           onClose={() => setInspectDecisionId(null)}
-          title={
-            inspectDecision ? `${inspectDecision.account_id || inspectDecision.ip} · 策略评估` : ''
-          }
-          subtitle={
-            inspectDecision
-              ? `${sharedPolicyLabel(inspectDecision.policy_id, inspectDecision.policy_revision)} · ${formatTime(inspectDecision.evaluated_at)}`
-              : undefined
-          }
-          badges={
-            inspectDecision && (
-              <div className="shared-record-intro">
-                <Tag color={statusColor(inspectDecision.result)}>
-                  {behaviorTitle(inspectDecision)}
-                </Tag>
-                <Tag color="blue">仅记录，未执行</Tag>
-              </div>
-            )
-          }
-          detailHref={
-            inspectDecision
-              ? `/shared-access/observations/${encodeURIComponent(inspectDecision.observation_id)}`
-              : undefined
-          }
+          decision={inspectDecision}
           hasPrev={inspectIndex > 0}
           hasNext={inspectIndex >= 0 && inspectIndex < items.length - 1}
           onPrev={() => {
@@ -462,88 +398,7 @@ export function SharedPolicyRecords() {
               setInspectDecisionId(items[inspectIndex + 1].decision_id)
             }
           }}
-        >
-          {inspectDecision && (
-            <>
-              <section className="app-detail-section">
-                <h3 className="app-detail-section-title">评估上下文</h3>
-                <dl className="app-detail-kv-grid">
-                  {inspectDecision.account_id && (
-                    <div className="app-detail-kv">
-                      <dt>认证账号</dt>
-                      <dd className="mono">{inspectDecision.account_id}</dd>
-                    </div>
-                  )}
-                  <div className="app-detail-kv">
-                    <dt>出口 IP</dt>
-                    <dd className="mono">{inspectDecision.ip}</dd>
-                  </div>
-                  <div className="app-detail-kv">
-                    <dt>命中策略</dt>
-                    <dd>
-                      {sharedPolicyLabel(
-                        inspectDecision.policy_id,
-                        inspectDecision.policy_revision,
-                      )}
-                      {inspectDecision.evidence?.rule_version
-                        ? ` · 规则 ${inspectDecision.evidence.rule_version}`
-                        : ''}
-                    </dd>
-                  </div>
-                  <div className="app-detail-kv">
-                    <dt>证据版本</dt>
-                    <dd className="mono">{inspectDecision.evidence_version}</dd>
-                  </div>
-                  {inspectDecision.evidence?.from && inspectDecision.evidence?.to && (
-                    <div className="app-detail-kv">
-                      <dt>观察窗口</dt>
-                      <dd>
-                        {formatTime(inspectDecision.evidence.from)} 至{' '}
-                        {formatTime(inspectDecision.evidence.to)}
-                      </dd>
-                    </div>
-                  )}
-                  {!!inspectDecision.evidence?.device_lower_bound && (
-                    <div className="app-detail-kv">
-                      <dt>设备数量下界</dt>
-                      <dd>{inspectDecision.evidence.device_lower_bound} 台</dd>
-                    </div>
-                  )}
-                </dl>
-              </section>
-              <section className="app-detail-section">
-                <h3 className="app-detail-section-title">判定原因与核验</h3>
-                <RecordReasons values={inspectDecision.reasons} />
-                {inspectDecision.evidence_review_reason && (
-                  <p className="shared-access-muted">
-                    历史核验原因：{evidenceReviewReason(inspectDecision.evidence_review_reason)}
-                  </p>
-                )}
-                {inspectDecision.result === 'matched' &&
-                  inspectDecision.evidence_expires_at &&
-                  new Date(inspectDecision.evidence_expires_at).getTime() <= Date.now() && (
-                    <Alert type="warning" showIcon title="证据已过期，保留当时命中记录。" />
-                  )}
-              </section>
-              {!!inspectDecision.evidence?.records?.length && (
-                <section className="app-detail-section">
-                  <h3 className="app-detail-section-title">
-                    原始证据引用（{inspectDecision.evidence.records.length}）
-                  </h3>
-                  <div className="shared-record-detail-scroll">
-                    {inspectDecision.evidence.records.map((ref) => (
-                      <p className="shared-record-id" key={`${ref.source}/${ref.event_id}`}>
-                        {[ref.source, ref.collector_instance_id, ref.event_id]
-                          .filter(Boolean)
-                          .join(' / ')}
-                      </p>
-                    ))}
-                  </div>
-                </section>
-              )}
-            </>
-          )}
-        </AppDetailDrawer>
+        />
         <RecordCursorPagination
           page={page}
           pageSize={pageSize}
@@ -555,39 +410,6 @@ export function SharedPolicyRecords() {
           onPrevious={previousPage}
           onPageSizeChange={changePageSize}
         />
-        <details
-          className="shared-record-processing"
-          onToggle={(e) => setProcessingOpen(e.currentTarget.open)}
-        >
-          <summary>查看采集处理进度（不属于策略命中）</summary>
-          {processingOpen &&
-            (query.isFetching ? (
-              <p>正在读取处理进度</p>
-            ) : query.isError ? (
-              <p>处理进度读取失败</p>
-            ) : query.data?.processing?.length ? (
-              <>
-                <p>
-                  本次返回 {query.data.processing.length} 项待办
-                  {query.data.processing_has_more ? '，还有其他待办' : ''}
-                  。账号筛选只作用于已生成的记录。
-                </p>
-                <ul>
-                  {query.data.processing.slice(0, 5).map((item) => (
-                    <li key={item.ip}>
-                      <span className="shared-record-id">{item.ip}</span>
-                      <Tag>{item.state === 'failed' ? '失败待重试' : '处理中'}</Tag>
-                    </li>
-                  ))}
-                </ul>
-                {query.data.processing.length > 5 && (
-                  <p className="shared-access-muted">仅展开前 5 项，其他待办仍继续处理。</p>
-                )}
-              </>
-            ) : (
-              <p>当前范围没有返回待办。此状态不代表已确认或排除共享。</p>
-            ))}
-        </details>
       </section>
     </>
   )

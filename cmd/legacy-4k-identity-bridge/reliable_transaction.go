@@ -167,6 +167,7 @@ func (op batchTransaction) run(ctx context.Context, tx *redis.Tx, k []string, a 
 		_, e = tx.TxPipelined(ctx, func(p redis.Pipeliner) error {
 			if len(a) > 1 {
 				p.RPush(ctx, k[3], a[1:]...)
+				p.LTrim(ctx, k[3], -100, -1)
 			}
 			p.LTrim(ctx, k[0], int64(len(b.Raw)), -1)
 			p.Del(ctx, k[1], k[2])

@@ -2322,6 +2322,21 @@ paths:
                 host: { type: string, minLength: 1, maxLength: 253 }
       responses:
         '202': { description: Configuration accepted and switch scheduled. }
+  /integrations/identity/bridge/quarantine/clear:
+    post:
+      operationId: clearIdentityBridgeQuarantine
+      description: Clears accumulated malformed/unusable messages from the local 4K identity bridge quarantine queue; requires integrations:write.
+      responses:
+        '200':
+          description: Quarantine queue cleared.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cleared, quarantine_queue]
+                properties:
+                  cleared: { type: integer }
+                  quarantine_queue: { type: integer }
   /integrations/identity/bridge/runs:
     get:
       operationId: listIdentityBridgeRuns

@@ -1457,3 +1457,137 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.shared-trace-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.shared-trace-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.shared-trace-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.shared-trace-summary-label {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.shared-trace-summary-value {
+  color: #0f172a;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.shared-trace-timeline {
+  margin-top: 8px;
+}
+
+.shared-trace-timeline-node {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shared-trace-timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.shared-trace-timeline-desc {
+  font-size: 13px;
+}
+
+.shared-trace-device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shared-trace-device-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.shared-trace-device-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.shared-trace-device-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.shared-trace-tech-details {
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.shared-trace-tech-details summary {
+  cursor: pointer;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.shared-trace-tech-desc {
+  margin-top: 10px;
+}
+
+.shared-device-summary-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.shared-device-count-strong {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.shared-duration-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shared-duration-strong {
+  color: #0f172a;
+  font-weight: 500;
+}
+
+@media (max-width: 720px) {
+  .shared-trace-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}

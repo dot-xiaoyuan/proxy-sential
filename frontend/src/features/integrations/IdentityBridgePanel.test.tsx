@@ -78,6 +78,7 @@ vi.mock('../../shared/api/client', () => ({
     identityBridge: requests.bridge,
     identityBridgeRuns: requests.runs,
     updateIdentityBridge: requests.update,
+    clearIdentityBridgeQuarantine: vi.fn().mockResolvedValue({ cleared: 3, quarantine_queue: 0 }),
   },
 }))
 vi.mock('../../shared/api/queries', () => ({ useSession: () => ({ data: {} }) }))
@@ -103,7 +104,8 @@ describe('南昌4K认证同步', () => {
   it('只展示同步状态、通道和数量摘要，不读取逐批同步记录', async () => {
     renderPanel()
     expect(await screen.findByText('深澜 4K 认证同步')).toBeInTheDocument()
-    expect(screen.getByText('隔离消息 3 条待处理')).toBeInTheDocument()
+    expect(screen.getByText('近期跳过 3 条残缺消息（不影响实时同步与定时校准）')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '清 空' })).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByText('16,260')).toBeInTheDocument()
     expect(screen.getAllByText('正常')).toHaveLength(2)

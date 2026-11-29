@@ -582,6 +582,11 @@ export const api = {
       method: 'POST',
     }),
   identityBridge: () => request<IdentityBridge>('/integrations/identity/bridge'),
+  clearIdentityBridgeQuarantine: () =>
+    request<{ cleared: number; quarantine_queue: number }>(
+      '/integrations/identity/bridge/quarantine/clear',
+      { method: 'POST' },
+    ),
   updateIdentityBridge: (host: string) =>
     request<{ bridge_id: string; host: string; config_version: number; state: string }>(
       '/integrations/identity/bridge',

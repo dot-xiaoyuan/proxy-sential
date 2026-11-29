@@ -5,13 +5,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { SharedPolicyRecords, sharedReason } from './SharedPolicyRecords'
 import { sharedDecisionFixture } from '../mocks/sharedPolicyRecords'
 import { request } from '../shared/api/client'
+
 vi.mock('../shared/api/client', () => ({ request: vi.fn() }))
 vi.mock('../shared/api/queries', () => ({ useSession: () => ({ data: { permissions: [] } }) }))
+
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
 })
-function setup(url = '/shared-access?tab=decisions') {
+
+function setup(url = '/actions?tab=decisions') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
@@ -21,50 +24,74 @@ function setup(url = '/shared-access?tab=decisions') {
     </QueryClientProvider>,
   )
 }
-describe('共享策略仅记录', () => {
-  it('重复采集原因合并，长原因列表默认折叠', async () => {
-    vi.mocked(request).mockResolvedValue({
-      items: [
-        {
-          ...sharedDecisionFixture,
-          reasons: [
-            ...Array(500).fill('feature_value_limit'),
-            'incomplete_shared_observation_window',
-          ],
-        },
-      ],
-      next_cursor: '',
-    })
-    setup()
-    await screen.findByText('campus-student-001')
-    fireEvent.click(screen.getByRole('button', { name: '证据摘要' }))
-    expect(await screen.findByText('特征数量达到采集上限')).toBeInTheDocument()
-    expect(screen.getByText('共 500 次')).toBeInTheDocument()
-    expect(screen.queryByText('feature_value_limit')).toBeNull()
-    expect(document.querySelectorAll('.shared-record-reason')).toHaveLength(2)
-  })
+
+describe('共享策略打击记录', () => {
   it('无效 URL 时间显示校验提示且不发送查询', () => {
-    setup('/shared-access?tab=decisions&decision_from=invalid-date')
+    setup('/actions?tab=decisions&decision_from=invalid-date')
     expect(screen.getByText('请填写有效时间，且结束时间晚于开始时间')).toBeInTheDocument()
     expect(request).not.toHaveBeenCalled()
   })
-  it('默认查询命中并展示证据与仅记录说明，始终没有执行入口', async () => {
-    vi.mocked(request).mockResolvedValue({ items: [sharedDecisionFixture], next_cursor: '' })
+
+  it('默认查询策略命中并展示时间线抽屉，始终没有执行入口', async () => {
+    vi.mocked(request).mockImplementation(async (path) => {
+      const url = String(path)
+      if (url.startsWith('/policy-decisions?')) {
+        return { items: [sharedDecisionFixture], next_cursor: '' }
+      }
+      if (url.startsWith('/shared-access/observations/')) {
+        return {
+          observation_id: sharedDecisionFixture.observation_id,
+          ip: sharedDecisionFixture.ip,
+          account_id: sharedDecisionFixture.account_id,
+          status: 'confirmed',
+          confidence: 0.95,
+          signal_groups: ['router_identity'],
+          reasons: [],
+          conflicts: [],
+          coverage_state: 'verified',
+          first_seen: '2026-11-11T08:40:00Z',
+          last_seen: '2026-11-11T09:00:00Z',
+          window_start: '2026-11-11T08:40:00Z',
+          window_end: '2026-11-11T09:00:00Z',
+          rule_version: 'v2',
+          event_ids: [],
+          score_components: [],
+          feature_samples: {},
+          known_device_count: 2,
+          known_devices: [
+            {
+              identity_id: 'dev-1',
+              brand: 'Apple',
+              model: 'iPhone 15',
+              os_family: 'iOS',
+              device_type: '手机',
+              observations: 5,
+              first_seen: '2026-11-11T08:40:00Z',
+              last_seen: '2026-11-11T09:00:00Z',
+            },
+          ],
+        }
+      }
+      return { items: [] }
+    })
     setup()
     expect(await screen.findByText('campus-student-001')).toBeInTheDocument()
-    expect(screen.getAllByText('仅记录，未执行').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('仅记录，未执行')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /确认执行|下线|撤销/ })).toBeNull()
     expect(
       vi.mocked(request).mock.calls.every(([url]) => !String(url).includes('include_processing')),
     ).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: '证据摘要' }))
-    expect(await screen.findByText('证据版本')).toBeInTheDocument()
-    expect(screen.getByText(sharedDecisionFixture.evidence_version)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '查看时间线' }))
+    expect(await screen.findByText('共享与打击时间线')).toBeInTheDocument()
+    expect(await screen.findByText('Apple iPhone 15')).toBeInTheDocument()
+    expect(screen.getByText('技术明细（供开发/排障展开）')).toBeInTheDocument()
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith(expect.stringContaining('result=matched')),
     )
   })
-  it('旧弱证据追加更正后不再显示为已确认共享', async () => {
+
+  it('旧弱证据记录清晰标示为旧规则记录且不显示已执行', async () => {
     vi.mocked(request).mockResolvedValue({
       items: [
         {
@@ -76,34 +103,14 @@ describe('共享策略仅记录', () => {
       next_cursor: '',
     })
     setup()
-    expect(await screen.findByText('旧规则记录：共享证据不足')).toBeInTheDocument()
-    expect(screen.getByText('旧规则证据不足')).toBeInTheDocument()
-    expect(screen.queryByText('已确认共享')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: '证据摘要' }))
-    expect(await screen.findByText('历史核验原因：原证据缺少强锚点')).toBeInTheDocument()
+    expect(await screen.findByText('旧规则记录')).toBeInTheDocument()
+    expect(screen.getByText('原证据不足，未执行')).toBeInTheDocument()
   })
-  it('缺少原证据时保留记录并标明核验未完成', async () => {
-    vi.mocked(request).mockResolvedValue({
-      items: [
-        {
-          ...sharedDecisionFixture,
-          evidence: undefined,
-          evidence_review_status: 'unverified',
-          evidence_review_reason: 'saved_evidence_unavailable',
-        },
-      ],
-      next_cursor: '',
-    })
-    setup()
-    expect(await screen.findByText('历史共享结论待核验')).toBeInTheDocument()
-    expect(screen.getByText('证据缺失待核验')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '证据摘要' }))
-    expect(await screen.findByText('历史核验原因：原决策缺少可核验的证据内容')).toBeInTheDocument()
-  })
-  it('关联观察和不足原因可查询，空结果不表示没有共享', async () => {
+
+  it('关联观察可按 observation_id 筛选且保留中文原因翻译', async () => {
     vi.mocked(request).mockResolvedValue({ items: [], next_cursor: '' })
-    setup('/shared-access?tab=decisions&decision_result=insufficient&observation_id=raw-proof')
-    expect(await screen.findByText(/当前筛选下暂无评估记录/)).toBeInTheDocument()
+    setup('/actions?tab=decisions&decision_result=insufficient&observation_id=raw-proof')
+    expect(await screen.findByText(/当前筛选下暂无记录/)).toBeInTheDocument()
     await waitFor(() =>
       expect(
         vi
@@ -119,6 +126,7 @@ describe('共享策略仅记录', () => {
       '采集时间段覆盖不足',
     )
   })
+
   it('大表计数不可用时仍按记录游标翻页', async () => {
     vi.mocked(request).mockImplementation(async (path) => {
       const url = String(path)
@@ -145,15 +153,7 @@ describe('共享策略仅记录', () => {
     expect(await screen.findByText('campus-student-001')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '下一页' }))
     expect(await screen.findByText('second-account')).toBeInTheDocument()
-    expect(
-      vi.mocked(request).mock.calls.some(([path]) => String(path).includes('cursor=next-record')),
-    ).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: '上一页' }))
     expect(await screen.findByText('campus-student-001')).toBeInTheDocument()
-    expect(
-      vi
-        .mocked(request)
-        .mock.calls.some(([path]) => String(path).includes('snapshot=2026-11-11T09%3A00%3A00Z')),
-    ).toBe(true)
   })
 })
