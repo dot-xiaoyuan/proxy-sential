@@ -1663,8 +1663,16 @@ func writeJSONLine(w io.Writer, value any) error {
 	return err
 }
 
+var chQuoteReplacer = strings.NewReplacer(
+	`\`, `\\`,
+	`'`, `\'`,
+	"\x00", `\0`,
+	"\n", `\n`,
+	"\r", `\r`,
+)
+
 func chQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "\\'") + "'"
+	return "'" + chQuoteReplacer.Replace(value) + "'"
 }
 
 func clickHouseTimestamp(raw string) string {

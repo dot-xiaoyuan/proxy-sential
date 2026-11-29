@@ -278,11 +278,11 @@ ORDER BY CASE status WHEN 'confirmed' THEN 0 WHEN 'likely' THEN 1 ELSE 2 END,
   AND coalesce(d.data->>'device_type','') IN('router','gateway','access_point','switch','network_device')
  UNION ALL
  SELECT d.id,d.data,d.observed_at,d.valid_until FROM discovery_observation_latest d
- WHERE $2<>'' AND regexp_replace(lower(coalesce(d.data->>'mac','')),'[^0-9a-f]','','g')=$2
+ WHERE $2<>'' AND coalesce(d.data->>'mac','')<>'' AND regexp_replace(lower(coalesce(d.data->>'mac','')),'[^0-9a-f]','','g')=$2
   AND coalesce(d.data->>'device_type','') IN('router','gateway','access_point','switch','network_device')
  UNION ALL
  SELECT d.id,d.data,d.observed_at,d.valid_until FROM discovery_observation_latest d
- WHERE $1='' AND $2='' AND $3<>'' AND d.data->>'ip'=$3
+ WHERE $1='' AND $2='' AND $3<>'' AND coalesce(d.data->>'ip','')<>'' AND d.data->>'ip'=$3
   AND coalesce(d.data->>'device_type','') IN('router','gateway','access_point','switch','network_device')
 ) matched
 ORDER BY observed_at DESC,id DESC LIMIT 1`, job.EndpointID, mac, job.IP).Scan(&raw, &last, &expires)

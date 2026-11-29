@@ -399,16 +399,29 @@ func (s *PostgresStore) ListRouterObservations(ctx context.Context, query Router
 	// The correlated winner lookup uses router_assessment_device_rank. It makes
 	// the chosen row independent of page boundaries without sorting/counting
 	// every current assessment before LIMIT.
-	cteModifier := "NOT MATERIALIZED"
+	var querySQL string
 	if strings.TrimSpace(query.Keyword) != "" || query.HasAuthBinding != nil {
 		// Materialize once when expensive keyword ILIKE or auth-binding predicates
-		// are present so the correlated winner subquery does not re-evaluate them.
-		cteModifier = "MATERIALIZED"
-	}
-	rows, err := s.db.QueryContext(ctx, `WITH filtered AS `+cteModifier+` (
+		// are present, then pick the single winner per device in O(N log N) via
+		// DISTINCT ON instead of an O(N^2) correlated scan over the tuplestore.
+		querySQL = `WITH filtered AS MATERIALIZED (
  SELECT assessment_id,assessment,confidence,first_seen,last_seen,expires_at,
   device_key,status_rank,(endpoint_id<>'') AS has_endpoint
- FROM router_assessments `+where+`
+ FROM router_assessments ` + where + `
+), winners AS (
+ SELECT DISTINCT ON (device_key)
+  assessment_id,assessment,confidence,first_seen,last_seen,expires_at
+ FROM filtered
+ ORDER BY device_key,status_rank DESC,confidence DESC,has_endpoint DESC,last_seen DESC,assessment_id
+)
+SELECT f.assessment,f.confidence,f.assessment_id,f.first_seen,f.last_seen,f.expires_at
+FROM winners f
+WHERE 1=1` + seek + fmt.Sprintf(` ORDER BY f.confidence DESC,f.last_seen DESC,f.assessment_id LIMIT $%d`, len(args))
+	} else {
+		querySQL = `WITH filtered AS NOT MATERIALIZED (
+ SELECT assessment_id,assessment,confidence,first_seen,last_seen,expires_at,
+  device_key,status_rank,(endpoint_id<>'') AS has_endpoint
+ FROM router_assessments ` + where + `
 )
 SELECT f.assessment,f.confidence,f.assessment_id,f.first_seen,f.last_seen,f.expires_at
 FROM filtered f
@@ -417,7 +430,9 @@ WHERE f.assessment_id = (
  WHERE winner.device_key=f.device_key
  ORDER BY winner.status_rank DESC,winner.confidence DESC,winner.has_endpoint DESC,winner.last_seen DESC,winner.assessment_id
  LIMIT 1
-)`+seek+fmt.Sprintf(` ORDER BY f.confidence DESC,f.last_seen DESC,f.assessment_id LIMIT $%d`, len(args)), args...)
+)` + seek + fmt.Sprintf(` ORDER BY f.confidence DESC,f.last_seen DESC,f.assessment_id LIMIT $%d`, len(args))
+	}
+	rows, err := s.db.QueryContext(ctx, querySQL, args...)
 	if err != nil {
 		return RouterAssessmentPage{}, err
 	}

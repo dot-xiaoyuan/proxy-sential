@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"proxy-sentinel/internal/normalized"
 	"proxy-sentinel/internal/policy"
@@ -229,13 +230,16 @@ func (s *PostgresStore) ListPolicySessions(ctx context.Context, at time.Time) ([
 	if fresh {
 		query = `SELECT session_data FROM identity_stream_policy_facts WHERE observed_at >= $1 AND observed_at <= $2 ORDER BY observed_at DESC,batch_sequence DESC,ordinal DESC,variant DESC LIMIT $3`
 	}
-	rows, err := s.db.QueryContext(ctx, query, at.Add(-7*24*time.Hour), at, maxPolicySessionFactRows)
+	rows, err := s.db.QueryContext(ctx, query, at.Add(-7*24*time.Hour), at, maxPolicySessionFactRows+1)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []policy.Session{}
 	for rows.Next() {
+		if len(out) >= maxPolicySessionFactRows {
+			return nil, fmt.Errorf("policy session fact window exceeded limit of %d rows", maxPolicySessionFactRows)
+		}
 		var data []byte
 		var s policy.Session
 		if err = rows.Scan(&data); err != nil {
@@ -270,13 +274,16 @@ func (s *PostgresStore) ListPolicySessionsForScope(ctx context.Context, at time.
 	if fresh {
 		query = `SELECT session_data FROM identity_stream_policy_facts WHERE observed_at >= $1 AND observed_at <= $2 AND campus_id=$3 AND access_domain=$4 ORDER BY observed_at DESC,batch_sequence DESC,ordinal DESC,variant DESC LIMIT $5`
 	}
-	rows, err := s.db.QueryContext(ctx, query, at.Add(-7*24*time.Hour), at, campus, domain, maxPolicySessionFactRows)
+	rows, err := s.db.QueryContext(ctx, query, at.Add(-7*24*time.Hour), at, campus, domain, maxPolicySessionFactRows+1)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []policy.Session{}
 	for rows.Next() {
+		if len(out) >= maxPolicySessionFactRows {
+			return nil, fmt.Errorf("policy session fact window for scope %s/%s exceeded limit of %d rows", campus, domain, maxPolicySessionFactRows)
+		}
 		var data []byte
 		var s policy.Session
 		if err = rows.Scan(&data); err != nil {

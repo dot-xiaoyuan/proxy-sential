@@ -195,7 +195,7 @@ func (s *DBStore) ArchiveSharedObservation(ctx context.Context) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM shared_behavior_observations WHERE observation_id=$1 AND NOT current AND NOT EXISTS(SELECT 1 FROM policy_decision_records WHERE observation_id=$1) AND NOT EXISTS(SELECT 1 FROM risk_case_evidence_snapshots WHERE observation_id=$1)`, d.ObservationID)
+	_, err = tx.ExecContext(ctx, `DELETE FROM shared_behavior_observations WHERE observation_id=$1 AND NOT current AND NOT EXISTS(SELECT 1 FROM policy_decision_records WHERE observation_id=$1) AND NOT EXISTS(SELECT 1 FROM risk_case_evidence_snapshots WHERE observation_id=$1 AND observation_id<>'')`, d.ObservationID)
 	if err != nil {
 		return true, err
 	}

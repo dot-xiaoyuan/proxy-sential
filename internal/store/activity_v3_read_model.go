@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -189,7 +188,11 @@ func (s *DBStore) dispatchActivityV3Jobs(ctx context.Context) (int, error) {
 	if err = tx.QueryRowContext(ctx, `SELECT state FROM read_model_runtime_state WHERE name=$1 FOR UPDATE`, activityV3DispatchState).Scan(&currentRaw); err != nil {
 		return 0, err
 	}
-	if !bytes.Equal(currentRaw, prevRaw) {
+	var currentCursor activityChartCursor
+	if err = json.Unmarshal(currentRaw, &currentCursor); err != nil {
+		return 0, err
+	}
+	if currentCursor != cursor {
 		// Another dispatcher already advanced this cursor; do not overwrite it.
 		return 0, nil
 	}
@@ -202,6 +205,7 @@ func (s *DBStore) dispatchActivityV3Jobs(ctx context.Context) (int, error) {
 		stmt := `INSERT INTO read_model_jobs(model,bucket_start,sensor_id,campus_id,not_before)
 SELECT $1,t.bucket_start,t.sensor_id,t.campus_id,t.not_before
 FROM unnest($2::timestamptz[],$3::text[],$4::text[],$5::timestamptz[]) AS t(bucket_start,sensor_id,campus_id,not_before)
+ORDER BY t.bucket_start,t.sensor_id,t.campus_id
 ON CONFLICT(model,bucket_start,sensor_id,campus_id) DO UPDATE SET
 dirty_generation=CASE
  WHEN read_model_jobs.status='running' THEN GREATEST(read_model_jobs.dirty_generation,read_model_jobs.processed_generation+2)

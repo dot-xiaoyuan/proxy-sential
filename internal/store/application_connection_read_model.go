@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -113,7 +112,11 @@ func (s *DBStore) updateApplicationConnectionBatch(ctx context.Context, limit in
 	if err = tx.QueryRowContext(ctx, `SELECT cursor_document FROM application_connection_read_model_v2_cursor WHERE id=1 FOR UPDATE`).Scan(&currentRaw); err != nil {
 		return false, err
 	}
-	if bytes.Equal(currentRaw, prevRaw) {
+	var currentCursor applicationConnectionCursor
+	if err = json.Unmarshal(currentRaw, &currentCursor); err != nil {
+		return false, err
+	}
+	if currentCursor == cursor {
 		if _, err = tx.ExecContext(ctx, `UPDATE application_connection_read_model_v2_cursor SET cursor_document=$1,updated_at=$2::timestamptz WHERE id=1`, raw, rows[len(rows)-1].WrittenAt); err != nil {
 			return false, err
 		}

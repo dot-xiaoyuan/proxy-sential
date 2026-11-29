@@ -184,7 +184,7 @@ func (s *ClickHouseStore) ListDestinationObservations(ctx context.Context, since
 	if limit <= 0 {
 		limit = 200000
 	}
-	sql := fmt.Sprintf(`SELECT subject_ip,dst_ip,count() AS hits,anyLast(proto) AS proto,anyLast(direction) AS direction,min(timestamp) AS first_seen,max(timestamp) AS last_seen FROM normalized_events PREWHERE timestamp >= toDateTime64('%s',6,'Asia/Shanghai') WHERE type IN ('flow','dns','tls','http','quic') AND subject_ip != '' AND dst_ip != '' GROUP BY subject_ip,dst_ip ORDER BY last_seen DESC LIMIT %d FORMAT JSONEachRow`, since.UTC().Format("2006-01-02 15:04:05.000000"), limit)
+	sql := fmt.Sprintf(`SELECT subject_ip,dst_ip,count() AS hits,anyLast(proto) AS proto,anyLast(direction) AS direction,formatDateTime(min(timestamp),'%%Y-%%m-%%dT%%H:%%i:%%S.%%fZ','UTC') AS first_seen,formatDateTime(max(timestamp),'%%Y-%%m-%%dT%%H:%%i:%%S.%%fZ','UTC') AS last_seen FROM normalized_events PREWHERE timestamp >= parseDateTime64BestEffort(%s,6) WHERE type IN ('flow','dns','tls','http','quic') AND subject_ip != '' AND dst_ip != '' GROUP BY subject_ip,dst_ip ORDER BY last_seen DESC LIMIT %d FORMAT JSONEachRow`, chQuote(since.UTC().Format(time.RFC3339Nano)), limit)
 	data, err := s.activityFeatureQuery(ctx, sql)
 	if err != nil {
 		return nil, err
@@ -203,7 +203,7 @@ func (s *ClickHouseStore) ListDestinationObservations(ctx context.Context, since
 	}
 	observations := make([]poison.Observation, 0, len(rows))
 	for _, row := range rows {
-		last, err := time.ParseInLocation("2006-01-02 15:04:05.000000", row.LastSeen, time.Local)
+		last, err := time.Parse(time.RFC3339Nano, row.LastSeen)
 		if err != nil {
 			continue
 		}

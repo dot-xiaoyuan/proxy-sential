@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -123,7 +122,11 @@ func (s *DBStore) updateApplicationObservationReadModel(ctx context.Context) (bo
 	if err = tx.QueryRowContext(ctx, `SELECT cursor_document FROM application_observation_read_model_cursor_v2 WHERE id=1 FOR UPDATE`).Scan(&currentRaw); err != nil {
 		return false, err
 	}
-	if bytes.Equal(currentRaw, prevRaw) {
+	var currentCursor applicationObservationCursor
+	if err = json.Unmarshal(currentRaw, &currentCursor); err != nil {
+		return false, err
+	}
+	if currentCursor == cursor {
 		if _, err = tx.ExecContext(ctx, `UPDATE application_observation_read_model_cursor_v2 SET cursor_document=$1,updated_at=$2::timestamptz WHERE id=1`, raw, rows[len(rows)-1].WrittenAt); err != nil {
 			return false, err
 		}
