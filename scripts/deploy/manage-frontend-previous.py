@@ -20,7 +20,12 @@ def controlled(root, target):
 
 def pointer(root, name, optional=False):
     path = root/name
-    if optional and not path.exists() and not path.is_symlink():
+    if optional and not path.exists():
+        if not path.is_symlink():
+            return None
+        resolved = path.resolve(strict=False)
+        if resolved.parent != root/'releases':
+            raise ValueError('frontend release outside controlled releases')
         return None
     if not path.is_symlink():
         raise ValueError('frontend release pointer must be a symlink')

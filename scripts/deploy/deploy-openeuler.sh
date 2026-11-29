@@ -23,7 +23,7 @@ done
 remote_env=""
 if [[ "$env_file" == remote:* ]]; then
   remote_env="${env_file#remote:}"
-  [[ "$remote_env" == /opt/* ]] || { echo "remote environment must be an absolute /opt path" >&2; exit 2; }
+  [[ "$remote_env" =~ ^/opt/[A-Za-z0-9._/-]+$ && "$remote_env" != *..* ]] || { echo "remote environment must be an absolute /opt path without whitespace or quotes" >&2; exit 2; }
 else
   [[ -f "$env_file" ]] || { echo "environment file not found: $env_file" >&2; exit 2; }
 fi

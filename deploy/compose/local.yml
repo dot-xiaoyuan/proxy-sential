@@ -5,6 +5,18 @@ services:
   postgres:
     cpus: "2.0"
     mem_limit: 2g
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - effective_cache_size=1536MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - max_wal_size=2GB
   clickhouse:
     cpus: "6.0"
     mem_limit: 6g

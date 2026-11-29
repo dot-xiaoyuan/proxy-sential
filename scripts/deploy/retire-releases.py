@@ -88,7 +88,7 @@ def unit_definitions(root=None):
         if config.exists():
             for path in config.rglob('*'):
                 if path.is_symlink():
-                    result.append(str(path.resolve(strict=True)).encode())
+                    result.append(str(path.resolve(strict=False)).encode())
                 elif path.is_file():
                     result.append(path.read_bytes())
     return result
@@ -124,7 +124,13 @@ def protected_releases(root):
     protected = set()
     for name in ['current', 'previous', 'frontend-previous']:
         pointer = root/name
-        if name == 'frontend-previous' and not pointer.exists() and not pointer.is_symlink():
+        optional = name != 'current'
+        if optional and not pointer.exists():
+            if not pointer.is_symlink():
+                continue
+            target = pointer.resolve(strict=False)
+            if target.parent != root/'releases':
+                raise ValueError('protected pointer outside releases')
             continue
         if not pointer.is_symlink():
             raise ValueError('protected release pointer missing')

@@ -29,7 +29,12 @@ old_target="$(readlink -f "$root/current")"
 previous_target=""
 if [[ -L "$root/previous" ]]; then
   previous_target="$(readlink -f "$root/previous")"
-  [[ "$previous_target" == "$root/releases/"* && -d "$previous_target" ]] || exit 2
+  [[ "$previous_target" == "$root/releases/"* ]] || { echo "unsafe previous release pointer" >&2; exit 2; }
+  if [[ ! -d "$previous_target" ]]; then
+    echo "WARN: removing dangling previous release symlink -> $previous_target" >&2
+    rm -f "$root/previous"
+    previous_target=""
+  fi
 fi
 release="$root/releases/$version"
 if [[ "$resume_existing" == true ]]; then

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-target="${1:-root@192.168.0.30}"
+target="${1:-}"
+[[ -n "$target" ]] || { echo "用法：$0 <user@host>" >&2; exit 2; }
 [[ "$target" =~ ^[A-Za-z0-9._-]+@[A-Za-z0-9._:-]+$ ]] || { echo "无效部署目标：$target" >&2; exit 2; }
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 

@@ -6,5 +6,4 @@
   delaycompress
   copytruncate
   notifempty
-  create 0640 root root
 }

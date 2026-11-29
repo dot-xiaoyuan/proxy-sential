@@ -107,6 +107,7 @@ rollback() {
   current_target="$(readlink -f "$root/current")"
   previous_target="$(readlink -f "$root/previous")"
   case "$current_target:$previous_target" in "$root"/releases/*:"$root"/releases/*) ;; *) echo "unsafe release links" >&2; exit 1 ;; esac
+  [[ -d "$current_target" && -d "$previous_target" ]] || { echo "rollback target directory is missing" >&2; exit 1; }
   ln -sfn "$previous_target" "$root/current.next"
   mv -Tf "$root/current.next" "$root/current"
   ln -sfn "$current_target" "$root/previous.next"

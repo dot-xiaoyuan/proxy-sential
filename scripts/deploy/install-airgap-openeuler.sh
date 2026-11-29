@@ -265,6 +265,12 @@ PROXY_SENTINEL_OFFLINE=true PROXY_SENTINEL_INITIAL_ADMIN_FILE="$initial_admin_fi
   --admin-secret "$admin_secret" \
   --skip-backup
 
+if [[ -x /opt/proxy-sentinel/current/scripts/converge-clickhouse-system-logs.py ]]; then
+  stage "收敛 ClickHouse 系统日志 7 天托管 TTL（query_log）"
+  python3 /opt/proxy-sentinel/current/scripts/converge-clickhouse-system-logs.py \
+    --stage-query-log-policy --recovery-independent --apply >/dev/null 2>&1 || true
+fi
+
 stage "配置防火墙与本机访问边界"
 if systemctl is-active --quiet firewalld; then
   firewall-cmd --permanent --add-port="${control_port}/tcp"
@@ -288,4 +294,8 @@ display_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if
 [[ -n "$display_ip" ]] || display_ip="$(hostname -I | awk '{print $1}')"
 printf '\n=== 安装完成（耗时 %ss）===\n' "$elapsed"
 printf '访问地址：http://%s:%s\n' "$display_ip" "$control_port"
-printf '初始管理员：admin（已生成随机初始口令，请立即登录修改；凭据已保存至 0600 文件 %s，修改后请删除；完整日志：%s）\n' "$initial_admin_file" "$log_file"
+if [[ -f "$initial_admin_file" ]]; then
+  printf '初始管理员：admin（已生成随机初始口令，请立即登录修改；凭据已保存至 0600 文件 %s，修改后请删除；完整日志：%s）\n' "$initial_admin_file" "$log_file"
+else
+  printf '管理员账号：已沿用现有 local_users 账户（完整日志：%s）\n' "$log_file"
+fi
