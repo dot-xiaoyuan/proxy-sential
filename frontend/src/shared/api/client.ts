@@ -285,31 +285,43 @@ export const api = {
     csrfToken = ''
     clearOperationTasks()
   },
-  overview: (query: ActivityOverviewQuery = {}) => request<Overview>(`/overview${search(query)}`),
-  systemStatus: () => request<SystemStatus>('/system/status'),
-  activityOverview: (query: ActivityOverviewQuery) =>
-    request<ActivityOverview>(`/activity/overview${search(query)}`),
-  activityReport: (query: ActivityOverviewQuery & { dimension: string; limit?: number }) =>
-    request<ActivityReport>(`/activity/reports${search(query)}`),
-  proxyReviews: (query: ProxyReviewQuery) =>
-    request<ProxyReviewResponse>(`/proxy-reviews${search(query)}`),
-  proxyReview: (caseId: string, window: '24h' | '7d') =>
-    request<ProxyReviewCase>(`/proxy-reviews/${encodeURIComponent(caseId)}${search({ window })}`),
-  dpiOverview: (query: ActivityOverviewQuery) =>
-    request<DpiOverview>(`/dpi/overview${search(query)}`),
-  dpiTrends: (query: ActivityOverviewQuery) =>
-    request<{ points: DpiTrendPoint[] }>(`/dpi/trends${search(query)}`),
-  dpiProtocolFlows: (query: ActivityOverviewQuery) =>
-    request<{ items: DpiProtocolFlowItem[] }>(`/dpi/protocol-flows${search(query)}`),
-  dpiFingerprintConflicts: (query: ActivityOverviewQuery) =>
-    request<{ items: FingerprintConflictItem[] }>(`/dpi/fingerprint-conflicts${search(query)}`),
-  dpiFlows: (query: EventQuery) => request<DpiFlowListResponse>(`/dpi/flows${search(query)}`),
-  dpiFlowsCount: (query: EventQuery) =>
-    request<EventCountResponse>(`/dpi/flows/count${search(query)}`),
-  dpiIpFlows: (ip: string, query: EventQuery) =>
-    request<DpiFlowListResponse>(`/dpi/ips/${encodeURIComponent(ip)}/flows${search(query)}`),
-  dpiFlow: (flowId: string) => request<DpiFlowDetail>(`/dpi/flows/${encodeURIComponent(flowId)}`),
-  devices: (query: DeviceQuery) => request<DeviceListResponse>(`/devices${search(query)}`),
+  overview: (query: ActivityOverviewQuery = {}, signal?: AbortSignal) =>
+    request<Overview>(`/overview${search(query)}`, { signal }),
+  systemStatus: (signal?: AbortSignal) => request<SystemStatus>('/system/status', { signal }),
+  activityOverview: (query: ActivityOverviewQuery, signal?: AbortSignal) =>
+    request<ActivityOverview>(`/activity/overview${search(query)}`, { signal }),
+  activityReport: (
+    query: ActivityOverviewQuery & { dimension: string; limit?: number },
+    signal?: AbortSignal,
+  ) => request<ActivityReport>(`/activity/reports${search(query)}`, { signal }),
+  proxyReviews: (query: ProxyReviewQuery, signal?: AbortSignal) =>
+    request<ProxyReviewResponse>(`/proxy-reviews${search(query)}`, { signal }),
+  proxyReview: (caseId: string, window: '24h' | '7d', signal?: AbortSignal) =>
+    request<ProxyReviewCase>(`/proxy-reviews/${encodeURIComponent(caseId)}${search({ window })}`, {
+      signal,
+    }),
+  dpiOverview: (query: ActivityOverviewQuery, signal?: AbortSignal) =>
+    request<DpiOverview>(`/dpi/overview${search(query)}`, { signal }),
+  dpiTrends: (query: ActivityOverviewQuery, signal?: AbortSignal) =>
+    request<{ points: DpiTrendPoint[] }>(`/dpi/trends${search(query)}`, { signal }),
+  dpiProtocolFlows: (query: ActivityOverviewQuery, signal?: AbortSignal) =>
+    request<{ items: DpiProtocolFlowItem[] }>(`/dpi/protocol-flows${search(query)}`, { signal }),
+  dpiFingerprintConflicts: (query: ActivityOverviewQuery, signal?: AbortSignal) =>
+    request<{ items: FingerprintConflictItem[] }>(`/dpi/fingerprint-conflicts${search(query)}`, {
+      signal,
+    }),
+  dpiFlows: (query: EventQuery, signal?: AbortSignal) =>
+    request<DpiFlowListResponse>(`/dpi/flows${search(query)}`, { signal }),
+  dpiFlowsCount: (query: EventQuery, signal?: AbortSignal) =>
+    request<EventCountResponse>(`/dpi/flows/count${search(query)}`, { signal }),
+  dpiIpFlows: (ip: string, query: EventQuery, signal?: AbortSignal) =>
+    request<DpiFlowListResponse>(`/dpi/ips/${encodeURIComponent(ip)}/flows${search(query)}`, {
+      signal,
+    }),
+  dpiFlow: (flowId: string, signal?: AbortSignal) =>
+    request<DpiFlowDetail>(`/dpi/flows/${encodeURIComponent(flowId)}`, { signal }),
+  devices: (query: DeviceQuery, signal?: AbortSignal) =>
+    request<DeviceListResponse>(`/devices${search(query)}`, { signal }),
   deviceInventory: (query: DeviceQuery, signal?: AbortSignal) =>
     request<DeviceInventoryListResponse>(`/device-inventory${search(query)}`, { signal }),
   inventoryDetail: (id: string, signal?: AbortSignal) =>
@@ -334,10 +346,12 @@ export const api = {
     request<{ items: DeviceSignal[] }>(`/device-signals${search(query)}`),
   deviceFingerprintConflicts: (query: DeviceQuery) =>
     request<{ items: DeviceConflict[] }>(`/device-fingerprint-conflicts${search(query)}`),
-  risks: (query: RiskQuery) => request<RiskListResponse>(`/risks${search(query)}`),
-  streamRiskCutover: () => request<StreamRiskCutoverResponse>('/risks/stream-cutover'),
-  streamRiskCurrent: (query: StreamRiskCurrentQuery) =>
-    request<StreamRiskCurrentPage>(`/risks/stream-current${search(query)}`),
+  risks: (query: RiskQuery, signal?: AbortSignal) =>
+    request<RiskListResponse>(`/risks${search(query)}`, { signal }),
+  streamRiskCutover: (signal?: AbortSignal) =>
+    request<StreamRiskCutoverResponse>('/risks/stream-cutover', { signal }),
+  streamRiskCurrent: (query: StreamRiskCurrentQuery, signal?: AbortSignal) =>
+    request<StreamRiskCurrentPage>(`/risks/stream-current${search(query)}`, { signal }),
   streamRiskEvidence: (subjectType: 'ip' | 'account', subjectId: string, evidenceId: string) =>
     request<Evidence>(
       `/risks/stream-evidence${search({ subject_type: subjectType, subject_id: subjectId, evidence_id: evidenceId })}`,
@@ -383,35 +397,48 @@ export const api = {
     request<EndpointIdentityProfile>(
       `/endpoints/${encodeURIComponent(endpointId)}/identity${search(query)}`,
     ),
-  aiRelayUsages: (query: AIRelayUsageQuery) =>
-    request<AIRelayUsagePage>(`/ai-relay/usages${search(query)}`),
-  events: (query: EventQuery) => request<EventListResponse>(`/events${search(query)}`),
-  eventsCount: (query: EventQuery) => request<EventCountResponse>(`/events/count${search(query)}`),
-  streamEventIndex: (query: StreamEventIndexQuery) =>
-    request<StreamEventIndexPage>(`/events/stream-index${search(query)}`),
-  ipTrafficObservations: (ip: string, query: IpTrafficObservationQuery) =>
+  aiRelayUsages: (query: AIRelayUsageQuery, signal?: AbortSignal) =>
+    request<AIRelayUsagePage>(`/ai-relay/usages${search(query)}`, { signal }),
+  events: (query: EventQuery, signal?: AbortSignal) =>
+    request<EventListResponse>(`/events${search(query)}`, { signal }),
+  eventsCount: (query: EventQuery, signal?: AbortSignal) =>
+    request<EventCountResponse>(`/events/count${search(query)}`, { signal }),
+  streamEventIndex: (query: StreamEventIndexQuery, signal?: AbortSignal) =>
+    request<StreamEventIndexPage>(`/events/stream-index${search(query)}`, { signal }),
+  ipTrafficObservations: (
+    ip: string,
+    query: IpTrafficObservationQuery,
+    signal?: AbortSignal,
+  ) =>
     request<IpTrafficObservationPage>(
       `/ips/${encodeURIComponent(ip)}/traffic-observations${search(query)}`,
+      { signal },
     ),
-  streamEventBody: (ref: StreamBodyRef) =>
-    request<NormalizedEventSummary>(`/events/stream-body${search({ ref: JSON.stringify(ref) })}`),
-  event: (eventId: string) =>
-    request<NormalizedEventSummary>(`/events/${encodeURIComponent(eventId)}`),
-  ingestStatus: () => request<IngestStatus>('/ingest/status'),
-  ingestRuns: (query: ListQuery = {}) =>
-    request<ShadowRunListResponse>(`/ingest/runs${search(query)}`),
-  ingestDiagnostics: (query: ListQuery = {}) =>
-    request<IngestDiagnosticListResponse>(`/ingest/diagnostics${search(query)}`),
-  ingestDiagnostic: (diagnosticId: string) =>
-    request<IngestDiagnostic>(`/ingest/diagnostics/${encodeURIComponent(diagnosticId)}`),
-  ingestEventTypes: () => request<{ event_types: EventTypeCount[] }>('/ingest/event-types'),
-  ingestErrors: (query: ListQuery = {}) =>
-    request<IngestDiagnosticListResponse>(`/ingest/errors${search(query)}`),
+  streamEventBody: (ref: StreamBodyRef, signal?: AbortSignal) =>
+    request<NormalizedEventSummary>(`/events/stream-body${search({ ref: JSON.stringify(ref) })}`, {
+      signal,
+    }),
+  event: (eventId: string, signal?: AbortSignal) =>
+    request<NormalizedEventSummary>(`/events/${encodeURIComponent(eventId)}`, { signal }),
+  ingestStatus: (signal?: AbortSignal) => request<IngestStatus>('/ingest/status', { signal }),
+  ingestRuns: (query: ListQuery = {}, signal?: AbortSignal) =>
+    request<ShadowRunListResponse>(`/ingest/runs${search(query)}`, { signal }),
+  ingestDiagnostics: (query: ListQuery = {}, signal?: AbortSignal) =>
+    request<IngestDiagnosticListResponse>(`/ingest/diagnostics${search(query)}`, { signal }),
+  ingestDiagnostic: (diagnosticId: string, signal?: AbortSignal) =>
+    request<IngestDiagnostic>(`/ingest/diagnostics/${encodeURIComponent(diagnosticId)}`, {
+      signal,
+    }),
+  ingestEventTypes: (signal?: AbortSignal) =>
+    request<{ event_types: EventTypeCount[] }>('/ingest/event-types', { signal }),
+  ingestErrors: (query: ListQuery = {}, signal?: AbortSignal) =>
+    request<IngestDiagnosticListResponse>(`/ingest/errors${search(query)}`, { signal }),
   createLabel: (payload: CreateLabelRequest) =>
     request<Label>('/labels', { method: 'POST', body: JSON.stringify(payload) }),
-  auditLogs: (query: ListQuery = {}) =>
-    request<AuditLogListResponse>(`/audit-logs${search(query)}`),
-  auditLog: (auditId: string) => request<AuditLog>(`/audit-logs/${encodeURIComponent(auditId)}`),
+  auditLogs: (query: ListQuery = {}, signal?: AbortSignal) =>
+    request<AuditLogListResponse>(`/audit-logs${search(query)}`, { signal }),
+  auditLog: (auditId: string, signal?: AbortSignal) =>
+    request<AuditLog>(`/audit-logs/${encodeURIComponent(auditId)}`, { signal }),
   deviceFingerprintLibrary: () =>
     request<DeviceFingerprintLibraryStatus>('/device-fingerprint-library'),
   updateDeviceFingerprintLibrary: () =>
@@ -449,7 +476,8 @@ export const api = {
       window?: string
       include_router_observations?: boolean
     } = {},
-  ) => request<RiskCaseListResponse>(`/cases${search(query)}`),
+    signal?: AbortSignal,
+  ) => request<RiskCaseListResponse>(`/cases${search(query)}`, { signal }),
   caseHistory: (caseId: string, kind: CaseHistoryKind, cursor = '0', limit = 20) =>
     request<CaseHistoryResponse>(
       `/cases/${encodeURIComponent(caseId)}/history/${kind}${search({ limit, cursor })}`,

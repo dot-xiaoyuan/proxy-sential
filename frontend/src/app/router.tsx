@@ -3,6 +3,8 @@ import { Navigate, createBrowserRouter } from 'react-router-dom'
 import { AppErrorBoundary, NotFoundPage, RouteErrorFallback } from './AppErrorBoundary'
 import { LegacyRedirect, LegacySettingsEntry, LegacyDiscoveryRedirect } from './LegacyRedirect'
 import { AppShell } from './AppShell'
+import { defaultLandingRoute } from './navigation'
+import { useSession } from '../shared/api/queries'
 import {
   ActionRecordsRoute,
   WhitelistRoute,
@@ -31,6 +33,11 @@ import {
   BlacklistRoute,
 } from './routePages'
 
+function DefaultHomeRedirect() {
+  const session = useSession()
+  return <Navigate replace to={defaultLandingRoute(session.data)} />
+}
+
 export const router = createBrowserRouter([
   {
     path: '/',
@@ -41,7 +48,7 @@ export const router = createBrowserRouter([
     ),
     errorElement: <RouteErrorFallback />,
     children: [
-      { index: true, element: <Navigate replace to="/overview" /> },
+      { index: true, element: <DefaultHomeRedirect /> },
       { path: 'overview', element: <OverviewRoute /> },
       { path: 'reports', element: <ReportsRoute /> },
       { path: 'activity', element: <Navigate replace to="/overview" /> },

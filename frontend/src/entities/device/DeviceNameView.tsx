@@ -72,14 +72,16 @@ export function DeviceNamePanel({
 }) {
   const [editing, setEditing] = useState(false),
     [value, setValue] = useState(''),
+    [evidenceOpen, setEvidenceOpen] = useState(false),
     [page, setPage] = useState(1),
     [pageSize, setPageSize] = useState(20)
   const client = useQueryClient()
   const evidence = useQuery({
     queryKey: ['device-name-evidence', endpointId, page, pageSize],
     queryFn: () => api.deviceNameEvidence(endpointId, (page - 1) * pageSize, pageSize),
-    refetchInterval: 15000,
-    refetchIntervalInBackground: false,
+    enabled: evidenceOpen,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
   })
   const update = useMutation({
     mutationFn: (next: string) => api.updateDeviceName(endpointId, next),
@@ -87,6 +89,7 @@ export function DeviceNamePanel({
       setEditing(false)
       void client.invalidateQueries({ queryKey: ['endpoint-identity', endpointId] })
       void client.invalidateQueries({ queryKey: ['inventory-detail', endpointId] })
+      void client.invalidateQueries({ queryKey: ['device-name-evidence', endpointId] })
       void client.invalidateQueries({ queryKey: ['devices'] })
       void client.invalidateQueries({ queryKey: ['device-inventory-metadata'] })
     },
@@ -119,8 +122,14 @@ export function DeviceNamePanel({
         名称用于辨认终端，不作为唯一身份。以下保留名称来源和原始事件引用。
       </Typography.Paragraph>
       {evidence.isError && <AppErrorAlert title="名称证据读取失败" />}
-      <details className="filter-disclosure endpoint-name-evidence">
-        <summary>名称证据 {evidence.data?.total ?? 0} 条</summary>
+      <details
+        className="filter-disclosure endpoint-name-evidence"
+        open={evidenceOpen}
+        onToggle={(event) => setEvidenceOpen(event.currentTarget.open)}
+      >
+        <summary>
+          名称证据{evidence.data ? ` ${evidence.data.total} 条` : ''}
+        </summary>
         <div className="endpoint-scroll-list">
           {evidence.data?.items.map((item, i) => (
             <article className="device-name-evidence" key={`${item.event_id}-${item.source}-${i}`}>

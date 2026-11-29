@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useRef } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { api } from './client'
@@ -23,22 +23,19 @@ function usePagedQuery<
 >(
   query: TQuery,
   keyFor: (value: TQuery) => readonly unknown[],
-  load: (value: TQuery) => Promise<TData>,
+  load: (value: TQuery, signal?: AbortSignal) => Promise<TData>,
   enabled = true,
   refetchInterval: number | false = false,
 ) {
-  const client = useQueryClient()
   const queryFingerprint = JSON.stringify(query)
   const queryRef = useRef(query)
   if (JSON.stringify(queryRef.current) !== queryFingerprint) queryRef.current = query
   const stableQuery = queryRef.current
-  const keyForRef = useRef(keyFor)
-  keyForRef.current = keyFor
   const loadRef = useRef(load)
   loadRef.current = load
-  const result = useQuery({
+  return useQuery({
     queryKey: keyFor(stableQuery),
-    queryFn: () => loadRef.current(stableQuery),
+    queryFn: ({ signal }) => loadRef.current(stableQuery, signal),
     enabled,
     refetchInterval,
     refetchIntervalInBackground: false,
@@ -46,16 +43,6 @@ function usePagedQuery<
     staleTime: 60_000,
     gcTime: 30 * 60_000,
   })
-  const nextCursor = result.data?.page.next_cursor
-  useEffect(() => {
-    if (!enabled || !nextCursor) return
-    const nextQuery = { ...stableQuery, cursor: nextCursor }
-    void client.prefetchQuery({
-      queryKey: keyForRef.current(nextQuery),
-      queryFn: () => loadRef.current(nextQuery),
-    })
-  }, [client, enabled, nextCursor, queryFingerprint, stableQuery])
-  return result
 }
 
 export const queryKeys = {
@@ -121,14 +108,14 @@ export function useSession() {
 export function useOverview(query: ActivityOverviewQuery = {}) {
   return useQuery({
     queryKey: queryKeys.overview(query),
-    queryFn: () => api.overview(query),
+    queryFn: ({ signal }) => api.overview(query, signal),
   })
 }
 
 export function useSystemStatus() {
   return useQuery({
     queryKey: queryKeys.systemStatus,
-    queryFn: api.systemStatus,
+    queryFn: ({ signal }) => api.systemStatus(signal),
   })
 }
 
@@ -154,7 +141,7 @@ export function useLogout() {
 export function useActivityOverview(query: ActivityOverviewQuery, enabled = true) {
   return useQuery({
     queryKey: queryKeys.activityOverview(query),
-    queryFn: () => api.activityOverview(query),
+    queryFn: ({ signal }) => api.activityOverview(query, signal),
     enabled,
   })
 }
@@ -165,7 +152,7 @@ export function useActivityReport(
 ) {
   return useQuery({
     queryKey: queryKeys.activityReport(query),
-    queryFn: () => api.activityReport(query),
+    queryFn: ({ signal }) => api.activityReport(query, signal),
     enabled,
     staleTime: 60_000,
     gcTime: 30 * 60_000,
@@ -179,7 +166,7 @@ export function useProxyReviews(query: ProxyReviewQuery) {
 export function useProxyReview(caseId: string, window: '24h' | '7d') {
   return useQuery({
     queryKey: queryKeys.proxyReview(caseId, window),
-    queryFn: () => api.proxyReview(caseId, window),
+    queryFn: ({ signal }) => api.proxyReview(caseId, window, signal),
     enabled: !!caseId,
   })
 }
@@ -187,14 +174,14 @@ export function useProxyReview(caseId: string, window: '24h' | '7d') {
 export function useDpiOverview(query: ActivityOverviewQuery) {
   return useQuery({
     queryKey: queryKeys.dpiOverview(query),
-    queryFn: () => api.dpiOverview(query),
+    queryFn: ({ signal }) => api.dpiOverview(query, signal),
   })
 }
 
 export function useDpiTrends(query: ActivityOverviewQuery, enabled = true) {
   return useQuery({
     queryKey: queryKeys.dpiTrends(query),
-    queryFn: () => api.dpiTrends(query),
+    queryFn: ({ signal }) => api.dpiTrends(query, signal),
     enabled,
   })
 }
@@ -202,7 +189,7 @@ export function useDpiTrends(query: ActivityOverviewQuery, enabled = true) {
 export function useDpiProtocolFlows(query: ActivityOverviewQuery, enabled = true) {
   return useQuery({
     queryKey: queryKeys.dpiProtocolFlows(query),
-    queryFn: () => api.dpiProtocolFlows(query),
+    queryFn: ({ signal }) => api.dpiProtocolFlows(query, signal),
     enabled,
   })
 }
@@ -210,7 +197,7 @@ export function useDpiProtocolFlows(query: ActivityOverviewQuery, enabled = true
 export function useDpiFingerprintConflicts(query: ActivityOverviewQuery, enabled = true) {
   return useQuery({
     queryKey: queryKeys.dpiFingerprintConflicts(query),
-    queryFn: () => api.dpiFingerprintConflicts(query),
+    queryFn: ({ signal }) => api.dpiFingerprintConflicts(query, signal),
     enabled,
   })
 }
@@ -222,7 +209,7 @@ export function useDpiFlows(query: EventQuery) {
 export function useDpiFlowsCount(query: EventQuery, enabled = false) {
   return useQuery({
     queryKey: queryKeys.dpiFlowsCount(query),
-    queryFn: () => api.dpiFlowsCount(query),
+    queryFn: ({ signal }) => api.dpiFlowsCount(query, signal),
     enabled,
   })
 }
@@ -230,7 +217,7 @@ export function useDpiFlowsCount(query: EventQuery, enabled = false) {
 export function useDpiIpFlows(ip: string, query: EventQuery, enabled = true) {
   return useQuery({
     queryKey: queryKeys.dpiIpFlows(ip, query),
-    queryFn: () => api.dpiIpFlows(ip, query),
+    queryFn: ({ signal }) => api.dpiIpFlows(ip, query, signal),
     enabled: !!ip && enabled,
   })
 }
@@ -238,23 +225,19 @@ export function useDpiIpFlows(ip: string, query: EventQuery, enabled = true) {
 export function useDpiFlow(flowId: string) {
   return useQuery({
     queryKey: queryKeys.dpiFlow(flowId),
-    queryFn: () => api.dpiFlow(flowId),
+    queryFn: ({ signal }) => api.dpiFlow(flowId, signal),
     enabled: !!flowId,
   })
 }
 
 export function useDevices(query: DeviceQuery, enabled = true) {
-  const refresh = useRef(false)
+  const client = useQueryClient()
+  const queryKey = queryKeys.devices(query)
   const result = useQuery({
-    queryKey: queryKeys.devices(query),
+    queryKey,
     queryFn: async ({ signal }) => {
-      const bypass = refresh.current
-      refresh.current = false
       const start = performance.now()
-      const data = await api.deviceInventory(
-        { ...query, include_metadata: false, refresh: bypass || undefined },
-        signal,
-      )
+      const data = await api.deviceInventory({ ...query, include_metadata: false }, signal)
       performance.clearMeasures('device-inventory-api')
       performance.measure('device-inventory-api', { start, end: performance.now() })
       return data
@@ -264,14 +247,14 @@ export function useDevices(query: DeviceQuery, enabled = true) {
     staleTime: 5_000,
     gcTime: 30 * 60_000,
     refetchOnWindowFocus: false,
-    refetchOnMount: false,
     refetchOnReconnect: false,
   })
   return {
     ...result,
-    refresh: () => {
-      refresh.current = true
-      return result.refetch()
+    refresh: async () => {
+      const data = await api.deviceInventory({ ...query, include_metadata: false, refresh: true })
+      client.setQueryData(queryKey, data)
+      return data
     },
   }
 }
@@ -284,27 +267,24 @@ export function useDeviceInventoryMetadata(query: DeviceQuery, enabled = true) {
     refresh: _refresh,
     ...scope
   } = query
-  const refresh = useRef(false)
+  const client = useQueryClient()
+  const queryKey = ['device-inventory-metadata', scope] as const
   const result = useQuery({
-    queryKey: ['device-inventory-metadata', scope],
-    queryFn: ({ signal }) => {
-      const bypass = refresh.current
-      refresh.current = false
-      return api.deviceInventoryMetadata({ ...scope, refresh: bypass || undefined }, signal)
-    },
+    queryKey,
+    queryFn: ({ signal }) => api.deviceInventoryMetadata(scope, signal),
     enabled,
     retry: false,
     staleTime: 30_000,
     gcTime: 30 * 60_000,
-    refetchOnMount: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   })
   return {
     ...result,
-    refresh: () => {
-      refresh.current = true
-      return result.refetch()
+    refresh: async () => {
+      const data = await api.deviceInventoryMetadata({ ...scope, refresh: true })
+      client.setQueryData(queryKey, data)
+      return data
     },
   }
 }
@@ -349,7 +329,7 @@ export function useRisks(query: RiskQuery) {
 export function useStreamRiskCutover() {
   return useQuery({
     queryKey: queryKeys.streamRiskCutover(),
-    queryFn: api.streamRiskCutover,
+    queryFn: ({ signal }) => api.streamRiskCutover(signal),
     staleTime: 0,
     refetchInterval: 5_000,
     refetchIntervalInBackground: false,
@@ -458,7 +438,7 @@ export function useEvents(query: EventQuery, enabled = true) {
 export function useEventsCount(query: EventQuery, enabled = false) {
   return useQuery({
     queryKey: queryKeys.eventsCount(query),
-    queryFn: () => api.eventsCount(query),
+    queryFn: ({ signal }) => api.eventsCount(query, signal),
     enabled,
   })
 }
@@ -466,7 +446,7 @@ export function useEventsCount(query: EventQuery, enabled = false) {
 export function useEvent(eventId: string) {
   return useQuery({
     queryKey: queryKeys.event(eventId),
-    queryFn: () => api.event(eventId),
+    queryFn: ({ signal }) => api.event(eventId, signal),
     enabled: !!eventId,
   })
 }
@@ -474,7 +454,7 @@ export function useEvent(eventId: string) {
 export function useIngestStatus() {
   return useQuery({
     queryKey: queryKeys.ingestStatus,
-    queryFn: api.ingestStatus,
+    queryFn: ({ signal }) => api.ingestStatus(signal),
   })
 }
 
@@ -489,7 +469,7 @@ export function useIngestDiagnostics(query: ListQuery = { limit: 20 }, enabled =
 export function useIngestEventTypes(enabled = true) {
   return useQuery({
     queryKey: queryKeys.ingestEventTypes,
-    queryFn: api.ingestEventTypes,
+    queryFn: ({ signal }) => api.ingestEventTypes(signal),
     enabled,
   })
 }
@@ -523,7 +503,7 @@ export function useAuditLogs(query: ListQuery = { limit: 20 }) {
 export function useAuditLog(auditId: string) {
   return useQuery({
     queryKey: queryKeys.auditLog(auditId),
-    queryFn: () => api.auditLog(auditId),
+    queryFn: ({ signal }) => api.auditLog(auditId, signal),
     enabled: !!auditId,
   })
 }
@@ -531,7 +511,7 @@ export function useAuditLog(auditId: string) {
 export function useIngestDiagnostic(diagnosticId: string) {
   return useQuery({
     queryKey: queryKeys.ingestDiagnostic(diagnosticId),
-    queryFn: () => api.ingestDiagnostic(diagnosticId),
+    queryFn: ({ signal }) => api.ingestDiagnostic(diagnosticId, signal),
     enabled: !!diagnosticId,
   })
 }

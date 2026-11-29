@@ -222,6 +222,32 @@ export function routePermission(path: string, search: string): Permission | unde
   return entry?.key === 'reports' ? undefined : entry?.permission
 }
 
+export function routeRequiredPermissions(path: string, search: string): Permission[] {
+  const params = new URLSearchParams(search)
+  const tab = params.get('tab')
+  if (
+    (path === '/settings/notifications' && tab === 'reports') ||
+    path === '/settings/behavior-reports' ||
+    (path === '/actions' && tab === 'reports')
+  ) {
+    return ['behavior-reports:read', 'behavior-reports:manage']
+  }
+  const single = routePermission(path, search)
+  return single ? [single] : []
+}
+
+export function canAccessRoute(session: Session, path: string, search: string): boolean {
+  const required = routeRequiredPermissions(path, search)
+  if (required.length === 0) return true
+  return required.some((permission) => can(session, permission))
+}
+
+export function defaultLandingRoute(session: Session | undefined): string {
+  if (!session) return '/overview'
+  const first = visibleNavigation(session)[0]?.items[0]?.to
+  return first || '/overview'
+}
+
 export function visibleNavigation(session: Session) {
   return navigation
     .map((group) => ({

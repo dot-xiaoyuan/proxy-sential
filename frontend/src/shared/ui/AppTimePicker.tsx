@@ -1,5 +1,5 @@
 import { ClockCircleOutlined } from '@ant-design/icons'
-import { DatePicker, Segmented, Space, Tag } from 'antd'
+import { Segmented, Space, Tag } from 'antd'
 
 export type QuickWindow = '10m' | '1h' | '24h'
 export type ReportWindow = QuickWindow | '7d' | '30d'
@@ -7,7 +7,6 @@ export type ReportWindow = QuickWindow | '7d' | '30d'
 interface AppTimePickerProps<T extends ReportWindow> {
   quickWindow: T
   onQuickWindowChange: (window: T) => void
-  onCustomRangeChange?: (range: unknown) => void
   windows?: T[]
 }
 
@@ -22,7 +21,6 @@ const allWindowOptions = [
 export function AppTimePicker<T extends ReportWindow>({
   quickWindow,
   onQuickWindowChange,
-  onCustomRangeChange,
   windows,
 }: AppTimePickerProps<T>) {
   const enabledWindows = windows ?? (['10m', '1h', '24h'] as T[])
@@ -33,22 +31,6 @@ export function AppTimePicker<T extends ReportWindow>({
         options={allWindowOptions.filter((item) => enabledWindows.includes(item.value as T))}
         value={quickWindow}
       />
-      {onCustomRangeChange && (
-        <DatePicker.RangePicker
-          allowClear
-          onChange={(dates) => {
-            if (!dates) {
-              onCustomRangeChange(null)
-            } else {
-              onCustomRangeChange([dates[0], dates[1]])
-            }
-          }}
-          placeholder={['开始时间', '结束时间']}
-          showTime
-          size="middle"
-          className="time-range-picker"
-        />
-      )}
       <Tag className="dpi-badge-tag" icon={<ClockCircleOutlined />} color="blue">
         窗口: {quickWindow}
       </Tag>

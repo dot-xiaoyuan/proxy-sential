@@ -1,5 +1,5 @@
 import '../styles/pages/system.css'
-import { AppListHeader, AppTable, formatCount, formatDateTime } from '../shared/ui'
+import { AppListHeader, AppTable, formatCount, formatDateTime, useMediaQuery } from '../shared/ui'
 import { Notice as Alert } from '../shared/ui/Notice'
 import { statusText } from '../shared/ui/status'
 import { detailPath } from '../shared/routing/returnTo'
@@ -33,6 +33,8 @@ import {
 } from '../shared/ui/RecordCursorPagination'
 
 export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
+  const isCompact = useMediaQuery('(max-width: 768px)')
+  const tableScroll = isCompact ? { x: 'max-content' as const } : { x: 'max-content' as const, y: 420 }
   const [activeTab, setActiveTab] = useUrlState('diagnostic_tab', 'nodes', [
     'nodes',
     'types',
@@ -315,7 +317,7 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
                     dataSource={diagnostics.data?.diagnostics ?? []}
                     pagination={false}
                     rowKey="diagnostic_id"
-                    scroll={{ x: 'max-content', y: 420 }}
+                    scroll={tableScroll}
                     size="small"
                   />
                   <AppServerPagination
@@ -338,7 +340,7 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
                     dataSource={errors.data?.diagnostics ?? []}
                     pagination={false}
                     rowKey="diagnostic_id"
-                    scroll={{ x: 'max-content', y: 420 }}
+                    scroll={tableScroll}
                     size="small"
                   />
                   <AppServerPagination
@@ -377,7 +379,7 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
                     dataSource={events.data?.events ?? []}
                     pagination={false}
                     rowKey="event_id"
-                    scroll={{ x: 'max-content', y: 420 }}
+                    scroll={tableScroll}
                     size="small"
                   />
                   {((events.data?.events.length ?? 0) > 0 || eventPage.page > 1) && (

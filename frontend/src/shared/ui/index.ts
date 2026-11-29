@@ -1,5 +1,4 @@
 export * from './AppTimePicker'
-export * from './AppChart'
 export * from './AppDetailDrawer'
 export * from './AppBrandLogo'
 export * from './BrandLogo'

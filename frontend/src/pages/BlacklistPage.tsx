@@ -72,8 +72,8 @@ export function BlacklistPage() {
   })
   const entries = useQuery({
     queryKey: ['blacklist', query.toString()],
-    queryFn: () => request<Result>(`/blacklist?${query}`),
-    refetchInterval: 30000,
+    queryFn: ({ signal }) => request<Result>(`/blacklist?${query}`, { signal }),
+    staleTime: 30_000,
   })
   const mutation = useMutation({
     mutationFn: ({ entry, id, op }: { entry: Partial<Entry>; id?: string; op?: string }) =>

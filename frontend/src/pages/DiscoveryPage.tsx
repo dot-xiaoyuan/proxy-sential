@@ -148,15 +148,16 @@ export function DiscoveryPage({
   }
   const sources = useQuery({
     queryKey: ['discovery', 'sources'],
-    queryFn: () => request<{ items: Source[] }>('/discovery/sources'),
+    queryFn: ({ signal }) => request<{ items: Source[] }>('/discovery/sources', { signal }),
     enabled: configuration && tab === 'sources',
-    ...options,
+    staleTime: 30_000,
   })
   const snmpCandidates = useQuery({
     queryKey: ['discovery', 'snmp-candidates'],
-    queryFn: () => request<{ items: SnmpCandidate[] }>('/discovery/snmp-candidates'),
+    queryFn: ({ signal }) =>
+      request<{ items: SnmpCandidate[] }>('/discovery/snmp-candidates', { signal }),
     enabled: configuration && tab === 'sources' && editing !== undefined,
-    ...options,
+    staleTime: 30_000,
   })
   const devicePosition = useCursorPagePosition({
     path: '/discovery/devices/position',
@@ -167,22 +168,23 @@ export function DiscoveryPage({
   })
   const devices = useQuery({
     queryKey: ['discovery', 'devices', devicePageSize, devicePosition.cursor],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       request<{ items: Device[]; next_cursor?: string; has_more: boolean }>(
         `/discovery/devices?limit=${devicePageSize}${devicePosition.cursor ? `&cursor=${encodeURIComponent(devicePosition.cursor)}` : ''}`,
+        { signal },
       ),
     enabled: devicePosition.ready,
-    ...options,
+    staleTime: 30_000,
   })
   const deviceMetadata = useQuery({
     queryKey: ['discovery', 'devices-metadata'],
-    queryFn: () => request<{ total: number }>('/discovery/devices/metadata'),
+    queryFn: ({ signal }) => request<{ total: number }>('/discovery/devices/metadata', { signal }),
     enabled: !configuration && tab === 'devices',
-    ...options,
+    staleTime: 30_000,
   })
   const tasks = useQuery({
     queryKey: ['discovery', 'tasks'],
-    queryFn: () => request<{ items: Task[] }>('/discovery/tasks'),
+    queryFn: ({ signal }) => request<{ items: Task[] }>('/discovery/tasks', { signal }),
     enabled: configuration && tab === 'tasks',
     ...options,
   })
@@ -192,9 +194,9 @@ export function DiscoveryPage({
   const [preview, setPreview] = useState<number>()
   const profiles = useQuery({
     queryKey: ['discovery', 'profiles'],
-    queryFn: () => request<{ items: ScanProfile[] }>('/discovery/scan-profiles'),
+    queryFn: ({ signal }) => request<{ items: ScanProfile[] }>('/discovery/scan-profiles', { signal }),
     enabled: configuration && tab === 'scan',
-    ...options,
+    staleTime: 30_000,
   })
   const scanConfig = (v: Record<string, unknown>) => ({
     allow: String(v.allow ?? '')

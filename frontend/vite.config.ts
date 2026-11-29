@@ -30,6 +30,11 @@ export default defineConfig(({ mode }) => {
                 priority: 30,
               },
               {
+                name: 'antd-picker',
+                test: /node_modules[\\/](dayjs|rc-picker|@rc-component[\\/]picker)/,
+                priority: 28,
+              },
+              {
                 name: 'react-vendor',
                 test: /node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)/,
                 priority: 25,

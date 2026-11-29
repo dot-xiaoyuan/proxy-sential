@@ -414,9 +414,9 @@ body {
   .compact-list-table .ant-table-tbody > tr.ant-table-row > td {
     padding: 3px 0 !important;
     border: 0 !important;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
   }
 
   .compact-list-table .ant-table-tbody > tr > td[data-label]::before {
@@ -788,8 +788,13 @@ body {
     padding: 14px;
   }
 
-  .user-session-badge > span:last-child {
+  .user-session-role {
     display: none;
+  }
+
+  .ingest-table-container .ant-table-body {
+    max-height: none !important;
+    overflow-y: visible !important;
   }
 }
 

@@ -74,8 +74,8 @@ export function WhitelistPage() {
   })
   const entries = useQuery({
     queryKey: ['whitelist', query.toString()],
-    queryFn: () => request<Result>(`/whitelist?${query}`),
-    refetchInterval: 30000,
+    queryFn: ({ signal }) => request<Result>(`/whitelist?${query}`, { signal }),
+    staleTime: 30_000,
   })
   const mutation = useMutation({
     mutationFn: ({ entry, id, op }: { entry: Partial<Entry>; id?: string; op?: string }) =>

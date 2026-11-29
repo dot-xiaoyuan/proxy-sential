@@ -37,12 +37,18 @@ export function SharedReviewDetailsPage() {
   const root = `/shared-access/reviews/${encodeURIComponent(id ?? '')}`
   const evidenceCursor = useReviewPagination(`${root}/evidence`, 'evidence')
   const executionCursor = useReviewPagination(`${root}/executions`, 'executions')
+  const canReadIdentity = can(session.data, 'identity:read')
   const identityStatus = useQuery({
     queryKey: ['shared-access-status'],
-    queryFn: () => request<Status>('/shared-access/status'),
-    refetchInterval: 5000,
+    queryFn: ({ signal }) => request<Status>('/shared-access/status', { signal }),
+    enabled: canReadIdentity,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
   })
-  const detail = useQuery({ queryKey: ['shared-review', id], queryFn: () => request<Review>(root) })
+  const detail = useQuery({
+    queryKey: ['shared-review', id],
+    queryFn: ({ signal }) => request<Review>(root, { signal }),
+  })
   const evidence = useQuery({
     queryKey: [
       'shared-review-evidence',
@@ -51,7 +57,7 @@ export function SharedReviewDetailsPage() {
       evidenceCursor.pageSize,
       evidenceCursor.snapshot,
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       request<
         Page<{
           version: number
@@ -66,6 +72,7 @@ export function SharedReviewDetailsPage() {
         }>
       >(
         `${root}/evidence?limit=${evidenceCursor.pageSize}&cursor=${encodeURIComponent(evidenceCursor.cursor)}&snapshot=${encodeURIComponent(evidenceCursor.snapshot)}`,
+        { signal },
       ),
     enabled: evidenceCursor.ready,
   })
@@ -77,12 +84,20 @@ export function SharedReviewDetailsPage() {
       executionCursor.pageSize,
       executionCursor.snapshot,
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       request<Page<{ action_id: string; status: string; mode: string }>>(
         `${root}/executions?limit=${executionCursor.pageSize}&cursor=${encodeURIComponent(executionCursor.cursor)}&snapshot=${encodeURIComponent(executionCursor.snapshot)}`,
+        { signal },
       ),
     enabled: executionCursor.ready,
-    refetchInterval: 5000,
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? []
+      const hasInFlight = items.some(
+        (item) => item.status === 'pending' || item.status === 'running' || item.status === 'queued',
+      )
+      return hasInFlight ? 10_000 : false
+    },
+    refetchIntervalInBackground: false,
   })
   if (detail.isLoading) return <AppLoadingState rows={4} />
   if (detail.isError || !detail.data) return <AppErrorAlert title="共享复核详情读取失败" />

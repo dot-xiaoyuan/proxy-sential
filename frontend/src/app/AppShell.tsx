@@ -1,6 +1,6 @@
 import { Notice as Alert } from '../shared/ui/Notice'
 import { OperationTaskProgress } from '../shared/ui/OperationTaskProgress'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   AlertOutlined,
@@ -17,9 +17,9 @@ import type { MenuProps } from 'antd'
 
 import { useLogout, useSession } from '../shared/api/queries'
 import { LoginPage } from '../pages/LoginPage'
-import { can, formatRoleLabel } from '../shared/auth/permissions'
+import { formatRoleLabel } from '../shared/auth/permissions'
 import { AppBrandLogo } from '../shared/ui'
-import { routeOwner, routePermission, visibleNavigation } from './navigation'
+import { canAccessRoute, routeOwner, visibleNavigation } from './navigation'
 import { prefetchRoute } from './routePages'
 import type { Session } from '../shared/api/types'
 
@@ -86,6 +86,12 @@ export function AppShell() {
     contentRef.current?.scrollTo({ top: 0, behavior: 'auto' })
   }, [location.pathname, location.search])
 
+  const sessionData = session.data
+  const navItems = useMemo(
+    () => (sessionData ? buildNavItems(sessionData) : []),
+    [sessionData],
+  )
+
   if (session.isLoading) {
     return (
       <main className="app-bootstrap-loading" aria-busy="true">
@@ -95,10 +101,9 @@ export function AppShell() {
       </main>
     )
   }
-  if (session.isError || !session.data) return <LoginPage />
+  if (session.isError || !sessionData) return <LoginPage />
 
-  const navItems = buildNavItems(session.data)
-  const requiredPermission = routePermission(location.pathname, location.search)
+  const allowedRoute = canAccessRoute(sessionData, location.pathname, location.search)
 
   const menu = (
     <Menu
@@ -164,10 +169,10 @@ export function AppShell() {
             <div className="user-session-badge">
               <UserOutlined className="text-primary-color" />
               <Typography.Text strong className="font-size-md">
-                {session.data.user.name}
+                {sessionData.user.name}
               </Typography.Text>
-              <Typography.Text type="secondary" className="font-size-sm">
-                ({formatRoleLabel(session.data.role)})
+              <Typography.Text type="secondary" className="font-size-sm user-session-role">
+                ({formatRoleLabel(sessionData.role)})
               </Typography.Text>
               <Button
                 loading={logout.isPending}
@@ -182,7 +187,7 @@ export function AppShell() {
         </Layout.Header>
         <Layout.Content className="app-content" ref={contentRef}>
           <OperationTaskProgress />
-          {!requiredPermission || can(session.data, requiredPermission) ? (
+          {allowedRoute ? (
             <Outlet />
           ) : (
             <Alert
