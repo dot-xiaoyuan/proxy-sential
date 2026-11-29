@@ -512,13 +512,15 @@
 
 .terminal-inventory-address {
   display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  gap: 4px;
   min-width: 0;
 }
 
 .terminal-inventory-address > a {
+  flex: 1 1 auto;
+  min-width: 0;
   color: #0f172a;
   font-size: 13px;
   overflow-wrap: anywhere;

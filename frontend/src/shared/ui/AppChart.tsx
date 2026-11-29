@@ -50,6 +50,10 @@ export function AppChart({ option, className, ariaLabel }: AppChartProps) {
 
     let chart: echarts.ECharts | null = null
     try {
+      const probe = document.createElement('canvas')
+      if (typeof probe.getContext !== 'function' || !probe.getContext('2d')) {
+        return
+      }
       chart = echarts.getInstanceByDom(element) ?? echarts.init(element)
       chartRef.current = chart
     } catch {
@@ -80,7 +84,16 @@ export function AppChart({ option, className, ariaLabel }: AppChartProps) {
   useEffect(() => {
     const chart = chartRef.current
     if (!chart) return
-    chart.setOption(option, { notMerge: true, lazyUpdate: true })
+    chart.setOption(option, { notMerge: true })
+    const frame =
+      typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame(() => chartRef.current?.resize())
+        : undefined
+    return () => {
+      if (frame !== undefined && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(frame)
+      }
+    }
   }, [option])
 
   return (

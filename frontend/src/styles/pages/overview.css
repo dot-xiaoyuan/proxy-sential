@@ -10,6 +10,12 @@
   padding: 13px 16px !important;
 }
 
+.overview-panel .defense-trend-chart {
+  height: 226px;
+  min-height: 226px;
+  min-width: 0;
+}
+
 .overview-runtime-grid,
 .overview-focus-grid,
 .overview-detail-grid {

@@ -12,7 +12,7 @@
 
 .ingest-metric-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 16px;
   min-width: 0;
   width: 100%;
@@ -20,7 +20,7 @@
 
 @media (max-width: 1200px) {
   .ingest-metric-grid {
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   }
 }
 

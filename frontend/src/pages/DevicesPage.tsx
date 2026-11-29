@@ -300,7 +300,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     {
       title: 'IPv4 / 终端',
       key: 'identity',
-      width: 260,
+      width: 225,
       render: (_, row) => (
         <TerminalInventoryIdentity
           device={row}
@@ -312,7 +312,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     {
       title: 'IPv6 / 接入',
       key: 'address',
-      width: 225,
+      width: 195,
       render: (_, row) => (
         <div className="terminal-inventory-network">
           {(() => {
@@ -350,7 +350,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
           {
             title: '类型 / 品牌 / 系统',
             key: 'profile',
-            width: 205,
+            width: 170,
             render: (_: unknown, row: DeviceInventoryListItem) => (
               <div className="terminal-inventory-profile">
                 {visibleColumns.includes('recognition') && (
@@ -367,7 +367,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
           {
             title: '账号 / 接入',
             key: 'access',
-            width: 215,
+            width: 165,
             render: (_: unknown, row: DeviceInventoryListItem) => <OwnershipAccess device={row} />,
           },
         ]
@@ -377,7 +377,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
           {
             title: '最近观测',
             key: 'observed',
-            width: 105,
+            width: 85,
             render: (_: unknown, row: DeviceInventoryListItem) => (
               <ObservedTime value={row.last_seen} />
             ),
@@ -387,7 +387,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     {
       title: '操作',
       key: 'action',
-      width: 135,
+      width: 100,
       fixed: 'right',
       render: (_, row) => (
         <div className="terminal-inventory-actions">
