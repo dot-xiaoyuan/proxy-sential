@@ -117,6 +117,8 @@ func runRound(ctx context.Context, db *sql.DB, cfg Config, enc *json.Encoder, en
 	}
 
 	sem := make(chan struct{}, probeConcurrent)
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	for _, t := range targets {
 		select {
 		case <-ctx.Done():
@@ -124,14 +126,12 @@ func runRound(ctx context.Context, db *sql.DB, cfg Config, enc *json.Encoder, en
 		case sem <- struct{}{}:
 		}
 		target := t
+		wg.Add(1)
 		go func() {
+			defer wg.Done()
 			defer func() { <-sem }()
 			probeTarget(ctx, target, cfg, enc, encodeMu)
 		}()
-	}
-	// drain semaphore
-	for i := 0; i < probeConcurrent; i++ {
-		sem <- struct{}{}
 	}
 }
 

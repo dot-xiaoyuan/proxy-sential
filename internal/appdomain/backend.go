@@ -96,12 +96,15 @@ func (s *Service) Page(ctx context.Context, q Query, p PageRequest) (Observation
 		return items[i].Key() < items[j].Key()
 	})
 	offset := p.Offset
+	if offset < 0 {
+		offset = 0
+	}
 	if offset > len(items) {
 		offset = len(items)
 	}
 	items = items[offset:]
 	next := ""
-	if len(items) > p.Limit {
+	if p.Limit > 0 && len(items) > p.Limit {
 		items = items[:p.Limit]
 		next = EncodePageCursor(items[len(items)-1])
 	}

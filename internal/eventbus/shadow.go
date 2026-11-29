@@ -33,6 +33,8 @@ type Shadow struct {
 	stats    *Stats
 	queue    chan eventJob
 	done     chan struct{}
+	stopCtx  context.Context
+	stopFunc context.CancelFunc
 
 	mu       sync.RWMutex
 	closed   bool
@@ -70,6 +72,7 @@ func NewShadow(cfg Config, producer Producer, keyFunc PartitionKeyFunc) *Shadow 
 			return event.EventID, "event"
 		}
 	}
+	stopCtx, stopFunc := context.WithCancel(context.Background())
 	shadow := &Shadow{
 		cfg:      cfg,
 		producer: producer,
@@ -77,6 +80,8 @@ func NewShadow(cfg Config, producer Producer, keyFunc PartitionKeyFunc) *Shadow 
 		stats:    NewStats(cfg),
 		queue:    make(chan eventJob, cfg.Queue),
 		done:     make(chan struct{}),
+		stopCtx:  stopCtx,
+		stopFunc: stopFunc,
 	}
 	go shadow.run()
 	return shadow
@@ -126,6 +131,13 @@ func (s *Shadow) Close(ctx context.Context) error {
 		case <-s.done:
 		case <-ctx.Done():
 			s.finalErr = ctx.Err()
+			if s.stopFunc != nil {
+				s.stopFunc()
+			}
+			<-s.done
+		}
+		if s.stopFunc != nil {
+			s.stopFunc()
 		}
 		if s.finalErr == nil {
 			if err := s.producer.Flush(ctx); err != nil {
@@ -147,8 +159,19 @@ func (s *Shadow) run() {
 	defer ticker.Stop()
 	for {
 		select {
+		case <-s.stopCtx.Done():
+			s.stats.SetQueueDepth(0)
+			_ = s.stats.Persist()
+			close(s.done)
+			return
 		case job, ok := <-s.queue:
 			if !ok {
+				s.stats.SetQueueDepth(0)
+				_ = s.stats.Persist()
+				close(s.done)
+				return
+			}
+			if s.stopCtx.Err() != nil {
 				s.stats.SetQueueDepth(0)
 				_ = s.stats.Persist()
 				close(s.done)

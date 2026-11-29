@@ -250,7 +250,7 @@ func newAccountSignals() accountSignals {
 	}
 }
 
-func (s ipSignals) add(event normalized.Event, at time.Time) {
+func (s *ipSignals) add(event normalized.Event, at time.Time) {
 	if isInfrastructureRole(subjectString(event, "entity_role")) {
 		return
 	}
@@ -283,7 +283,7 @@ func (s ipSignals) add(event normalized.Event, at time.Time) {
 	}
 }
 
-func (s ipSignals) addApplications(event normalized.Event, at time.Time) {
+func (s *ipSignals) addApplications(event normalized.Event, at time.Time) {
 	values := []string{}
 	for _, key := range []string{"application", "software_name", "user_agent", "host", "query", "sni"} {
 		if value := stringValue(event.Payload, key); value != "" {
@@ -296,7 +296,7 @@ func (s ipSignals) addApplications(event normalized.Event, at time.Time) {
 	}
 }
 
-func (s ipSignals) addTTL(event normalized.Event, observed ...time.Time) {
+func (s *ipSignals) addTTL(event normalized.Event, observed ...time.Time) {
 	if !hostIPv4TTL(event) {
 		return
 	}
@@ -323,7 +323,7 @@ func (s ipSignals) addTTL(event normalized.Event, observed ...time.Time) {
 	}
 }
 
-func (s ipSignals) addVPNSignals(event normalized.Event, at time.Time) {
+func (s *ipSignals) addVPNSignals(event normalized.Event, at time.Time) {
 	if event.Type == "alert" {
 		if sample, confidence, ok := vpnAlertSample(event.Payload); ok {
 			if confidence == "high" {
@@ -352,7 +352,7 @@ func (s ipSignals) addVPNSignals(event normalized.Event, at time.Time) {
 	}
 }
 
-func (s ipSignals) addAIRelaySignals(event normalized.Event, at time.Time) {
+func (s *ipSignals) addAIRelaySignals(event normalized.Event, at time.Time) {
 	matcher := airelay.Default()
 	for _, key := range []string{"query", "sni", "host", "server_name"} {
 		value := stringValue(event.Payload, key)
@@ -402,7 +402,7 @@ func userAgentOSFamily(value string) string {
 	}
 }
 
-func (s ipSignals) addDevice(payload map[string]any, at time.Time) {
+func (s *ipSignals) addDevice(payload map[string]any, at time.Time) {
 	origin := stringValue(payload, "origin")
 	if origin != "dhcp" && origin != "mdns" && origin != "nbns" && origin != "llmnr" {
 		return

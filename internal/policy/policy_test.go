@@ -340,12 +340,16 @@ func TestAdvanceAppliesSafetyTighteningAndCapsHistory(t *testing.T) {
 	if stoppedAgain.Intent != nil {
 		t.Fatalf("disabled policy bypassed disable check on second evaluation: %+v", stoppedAgain)
 	}
-	// Re-enabling a policy for a fresh/unstarted execution must resume normally.
+	// Re-enabling a policy must resume cleanly for both unstarted and previously violating executions.
 	freshDisabled := Advance(disabled, Execution{}, in, now.Add(500*time.Second)).Execution
 	reenabled := downgraded
 	reenabled.Enabled = true
 	resumedFresh := Advance(reenabled, freshDisabled, in, now.Add(510*time.Second))
 	if resumedFresh.Intent == nil {
 		t.Fatalf("re-enabled policy stayed permanently stuck for unstarted execution: %+v", resumedFresh)
+	}
+	resumedViolating := Advance(reenabled, stoppedAgain.Execution, in, now.Add(520*time.Second))
+	if resumedViolating.Intent == nil {
+		t.Fatalf("re-enabled policy stayed permanently stuck for violating execution: %+v", resumedViolating)
 	}
 }

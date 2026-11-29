@@ -3,6 +3,7 @@ package eventbus
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -27,6 +28,7 @@ type Producer interface {
 }
 
 type KafkaProducer struct {
+	mu     sync.RWMutex
 	client *kgo.Client
 }
 
@@ -62,7 +64,7 @@ func NewKafkaProducer(cfg Config) (*KafkaProducer, error) {
 }
 
 func (p *KafkaProducer) Produce(ctx context.Context, record Record, done func(error)) error {
-	if p == nil || p.client == nil {
+	if p == nil {
 		return errors.New("event bus producer is closed")
 	}
 	if record.Topic == "" || len(record.Key) == 0 || len(record.Value) == 0 {
@@ -71,29 +73,47 @@ func (p *KafkaProducer) Produce(ctx context.Context, record Record, done func(er
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	p.mu.RLock()
+	client := p.client
+	if client == nil {
+		p.mu.RUnlock()
+		return errors.New("event bus producer is closed")
+	}
 	message := &kgo.Record{Topic: record.Topic, Key: record.Key, Value: record.Value}
 	for key, value := range record.Headers {
 		message.Headers = append(message.Headers, kgo.RecordHeader{Key: key, Value: []byte(value)})
 	}
-	p.client.Produce(ctx, message, func(_ *kgo.Record, err error) {
+	client.Produce(ctx, message, func(_ *kgo.Record, err error) {
 		if done != nil {
 			done(err)
 		}
 	})
+	p.mu.RUnlock()
 	return nil
 }
 
 func (p *KafkaProducer) Flush(ctx context.Context) error {
-	if p == nil || p.client == nil {
+	if p == nil {
 		return nil
 	}
-	return p.client.Flush(ctx)
+	p.mu.RLock()
+	client := p.client
+	p.mu.RUnlock()
+	if client == nil {
+		return nil
+	}
+	return client.Flush(ctx)
 }
 
 func (p *KafkaProducer) Close() {
-	if p == nil || p.client == nil {
+	if p == nil {
 		return
 	}
-	p.client.Close()
+	p.mu.Lock()
+	client := p.client
 	p.client = nil
+	p.mu.Unlock()
+	if client != nil {
+		client.Close()
+	}
 }
