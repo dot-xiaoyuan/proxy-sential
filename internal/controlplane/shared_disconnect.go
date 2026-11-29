@@ -368,7 +368,8 @@ func (s *Server) validateSharedDisconnectDelivery(ctx context.Context, a Enforce
 	var expires time.Time
 	var revoked bool
 	err := s.operations.db.QueryRowContext(ctx, `SELECT review_id,actor_id,connector_id,identity_version,evidence_version,shared_config_version,approved_plan,expires_at,revoked FROM shared_manual_disconnect_grants WHERE grant_id=$1`, a.PolicyParameters.SharedReview.GrantID).Scan(&review, &actor, &connector, &version, &evidence, &config, &planRaw, &expires, &revoked)
-	if err != nil || revoked || !expires.After(time.Now()) || a.AccountID != "yuantong" || a.ActionType != "session.disconnect" || a.PolicyParameters.Operation != "disconnect" || connector != a.ConnectorID || actor != a.CreatedBy {
+	designated := designatedTestAccount()
+	if err != nil || revoked || !expires.After(time.Now()) || designated == "" || a.AccountID != designated || a.ActionType != "session.disconnect" || a.PolicyParameters.Operation != "disconnect" || connector != a.ConnectorID || actor != a.CreatedBy {
 		return fmt.Errorf("manual grant unavailable")
 	}
 	if s.auth != nil && s.auth.enabled {
