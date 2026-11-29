@@ -43,14 +43,14 @@ type operationTask struct {
 }
 
 func asynchronousOperation(method, path string) bool {
-	if method == "GET" {
-		return strings.HasPrefix(path, "/actions/connectors/") && strings.HasSuffix(path, "/account-preview")
-	}
 	if method == "POST" && sharedDisconnectPath(path) {
 		return true
 	}
 	if method != "POST" {
 		return false
+	}
+	if strings.HasPrefix(path, "/actions/connectors/") && strings.HasSuffix(path, "/account-preview") {
+		return true
 	}
 	switch path {
 	case "/application-library/pull", "/application-library/import", "/device-fingerprint-library/update", "/device-fingerprint-library/import", "/device-fingerprint-library/validate":
@@ -365,16 +365,22 @@ func (s *Server) startOperationWorkers() {
 	if s.tasks == nil || s.operations.db == nil {
 		return
 	}
+	parentCtx := s.bgCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
 	s.tasks.once.Do(func() {
 		for i := 0; i < 2; i++ {
 			go func() {
 				worker := "worker-" + shortToken(16)
-				for {
+				for parentCtx.Err() == nil {
 					worked := s.runNextOperationTask(worker)
 					if worked {
 						continue
 					}
 					select {
+					case <-parentCtx.Done():
+						return
 					case <-s.tasks.wake:
 					case <-time.After(time.Second):
 					}

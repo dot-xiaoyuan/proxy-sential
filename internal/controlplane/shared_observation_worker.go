@@ -39,7 +39,25 @@ var newSharedObservationLeaseToken = func() (string, error) {
 var sharedObservationEmptyClaims atomic.Int64
 var sharedObservationClaimAttempts atomic.Int64
 
-func (s *Server) startSharedObservationWorker() error {
+func sleepWithContext(ctx context.Context, d time.Duration) bool {
+	if ctx == nil {
+		time.Sleep(d)
+		return true
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func (s *Server) startSharedObservationWorker(parentCtx context.Context) error {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
 	asyncWorkers, err := parseSharedObservationAsyncWorkers(os.Getenv("PROXY_SENTINEL_SHARED_OBSERVATION_ASYNC_WORKERS"))
 	if err != nil {
 		return err
@@ -57,148 +75,157 @@ func (s *Server) startSharedObservationWorker() error {
 	if len(s.sharedConfig.Sources) == 0 || len(s.sharedConfig.IdentityMappings) == 0 {
 		return fmt.Errorf("shared observation requires capture sources and identity mappings")
 	}
-	if _, err := s.operations.db.ExecContext(context.Background(), `INSERT INTO control_plane_settings(setting_key,setting_value) VALUES($1,to_jsonb(clock_timestamp())) ON CONFLICT DO NOTHING`, "shared_observation_start:"+sharedaccess.BehaviorRuleVersion); err != nil {
+	if _, err := s.operations.db.ExecContext(parentCtx, `INSERT INTO control_plane_settings(setting_key,setting_value) VALUES($1,to_jsonb(clock_timestamp())) ON CONFLICT DO NOTHING`, "shared_observation_start:"+sharedaccess.BehaviorRuleVersion); err != nil {
 		return err
 	}
-	if err := s.operations.db.QueryRowContext(context.Background(), `SELECT (setting_value#>>'{}')::timestamptz FROM control_plane_settings WHERE setting_key=$1`, "shared_observation_start:"+sharedaccess.BehaviorRuleVersion).Scan(&s.sharedObservationStart); err != nil {
+	if err := s.operations.db.QueryRowContext(parentCtx, `SELECT (setting_value#>>'{}')::timestamptz FROM control_plane_settings WHERE setting_key=$1`, "shared_observation_start:"+sharedaccess.BehaviorRuleVersion).Scan(&s.sharedObservationStart); err != nil {
 		return err
 	}
-	if err := s.persistSharedObservationMappings(context.Background()); err != nil {
+	if err := s.persistSharedObservationMappings(parentCtx); err != nil {
 		return err
 	}
-	if resolver, ok := s.reader.(interface {
-		ResolveSharedGateway(context.Context, sharedaccess.Config, time.Time) (bool, error)
-	}); ok {
+	if resolver, ok := s.reader.(store.SharedGatewayResolver); ok {
 		go func() {
-			for {
-				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			for parentCtx.Err() == nil {
+				ctx, cancel := context.WithTimeout(parentCtx, 2*time.Second)
 				did, err := resolver.ResolveSharedGateway(ctx, s.sharedConfig, time.Now().UTC())
 				cancel()
-				if err != nil {
+				if err != nil && parentCtx.Err() == nil {
 					log.Printf("shared gateway resolution failed: %v", err)
 				}
 				if !did || err != nil {
-					time.Sleep(time.Second)
+					if !sleepWithContext(parentCtx, time.Second) {
+						return
+					}
 				}
 			}
 		}()
 	}
 	raw, _ := json.Marshal(sharedaccess.ObservationPolicy())
-	if _, err := s.operations.db.ExecContext(context.Background(), `INSERT INTO account_policy_definitions(id,document) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET document=EXCLUDED.document`, sharedaccess.ObservationPolicyID, raw); err != nil {
+	if _, err := s.operations.db.ExecContext(parentCtx, `INSERT INTO account_policy_definitions(id,document) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET document=EXCLUDED.document`, sharedaccess.ObservationPolicyID, raw); err != nil {
 		return err
 	}
-	if archive, ok := s.reader.(interface {
-		ArchiveSharedObservation(context.Context) (bool, error)
-	}); ok {
+	if archive, ok := s.reader.(store.SharedObservationArchiver); ok {
 		go func() {
-			for {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			for parentCtx.Err() == nil {
+				ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 				did, err := archive.ArchiveSharedObservation(ctx)
 				cancel()
-				if err != nil {
+				if err != nil && parentCtx.Err() == nil {
 					log.Printf("shared observation archive failed: %v", err)
 				}
+				delay := 100 * time.Millisecond
 				if !did || err != nil {
-					time.Sleep(time.Minute)
-				} else {
-					time.Sleep(100 * time.Millisecond)
+					delay = time.Minute
+				}
+				if !sleepWithContext(parentCtx, delay) {
+					return
 				}
 			}
 		}()
 	}
 	go func() {
-		for {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		for parentCtx.Err() == nil {
+			ctx, cancel := context.WithTimeout(parentCtx, 5*time.Second)
 			did, err := s.processSharedObservationWake(ctx)
 			cancel()
-			if err != nil {
+			if err != nil && parentCtx.Err() == nil {
 				log.Printf("shared observation wake failed: %v", err)
 			}
 			if !did || err != nil {
-				time.Sleep(200 * time.Millisecond)
+				if !sleepWithContext(parentCtx, 200*time.Millisecond) {
+					return
+				}
 			}
 		}
 	}()
 	go func() {
-		for {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			if err := s.maintainSharedObservationWakes(ctx); err != nil {
+		for parentCtx.Err() == nil {
+			ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
+			if err := s.maintainSharedObservationWakes(ctx); err != nil && parentCtx.Err() == nil {
 				log.Printf("shared wake retention failed: %v", err)
 			}
-			if err := s.reconcileSharedObservationGaps(ctx); err != nil {
+			if err := s.reconcileSharedObservationGaps(ctx); err != nil && parentCtx.Err() == nil {
 				log.Printf("shared observation reconciliation failed: %v", err)
 			}
-			if err := s.logSharedObservationMetrics(ctx); err != nil {
+			if err := s.logSharedObservationMetrics(ctx); err != nil && parentCtx.Err() == nil {
 				log.Printf("shared observation metrics failed: %v", err)
 			}
 			cancel()
-			time.Sleep(time.Minute)
+			if !sleepWithContext(parentCtx, time.Minute) {
+				return
+			}
 		}
 	}()
 	// No action worker, notification queue or controller is reachable from here.
 	var wakeMode atomic.Value
 	var initialMode string
-	if err := s.operations.db.QueryRowContext(context.Background(), `SELECT mode FROM shared_observation_wake_mode WHERE singleton`).Scan(&initialMode); err != nil {
+	if err := s.operations.db.QueryRowContext(parentCtx, `SELECT mode FROM shared_observation_wake_mode WHERE singleton`).Scan(&initialMode); err != nil {
 		return err
 	}
 	wakeMode.Store(initialMode)
 	go func() {
-		for {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		for parentCtx.Err() == nil {
+			ctx, cancel := context.WithTimeout(parentCtx, 2*time.Second)
 			var mode string
 			err := s.operations.db.QueryRowContext(ctx, `SELECT mode FROM shared_observation_wake_mode WHERE singleton`).Scan(&mode)
 			cancel()
 			if err == nil {
 				wakeMode.Store(mode)
-			} else {
+			} else if parentCtx.Err() == nil {
 				log.Printf("shared wake mode refresh failed: %v", err)
 			}
-			time.Sleep(5 * time.Second)
+			if !sleepWithContext(parentCtx, 5*time.Second) {
+				return
+			}
 		}
 	}()
 	chSlots := make(chan struct{}, 4)
-	// Keep one expiry worker reserved. Up to two realtime workers can borrow
-	// expiry work after an empty realtime claim. An explicitly enabled fifth
-	// worker claims the oldest pending job while the first three realtime
-	// workers continue to serve fresh input.
 	expiryBorrowSlots := make(chan struct{}, 2)
 	legacyOldWorker := os.Getenv("PROXY_SENTINEL_SHARED_OBSERVATION_LEGACY_OLD_WORKER") == "true"
 	for i := 0; i < 8; i++ {
 		workerIndex := i
 		go func() {
-			for {
+			for parentCtx.Err() == nil {
 				mode := wakeMode.Load().(string)
 				if !sharedObservationWorkerEnabled(workerIndex, mode, legacyOldWorker, asyncWorkers) {
-					time.Sleep(time.Second)
+					if !sleepWithContext(parentCtx, time.Second) {
+						return
+					}
 					continue
 				}
 				lane := sharedObservationWorkerLaneForMode(workerIndex, mode, legacyOldWorker, asyncOldWorker)
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				ctx, cancel := context.WithTimeout(parentCtx, 30*time.Second)
 				did, err := s.processSharedObservationWithLimit(ctx, time.Now().UTC(), chSlots, lane)
 				cancel()
+				if parentCtx.Err() != nil {
+					return
+				}
 				if shouldBorrowSharedObservationExpiry(lane, wakeMode.Load().(string) == "async", did, err) {
 					select {
 					case expiryBorrowSlots <- struct{}{}:
-						expiryCtx, expiryCancel := context.WithTimeout(context.Background(), 30*time.Second)
+						expiryCtx, expiryCancel := context.WithTimeout(parentCtx, 30*time.Second)
 						did, err = s.processSharedObservationWithLimit(expiryCtx, time.Now().UTC(), chSlots, "expiry_borrowed")
 						expiryCancel()
 						<-expiryBorrowSlots
 					default:
 					}
 				}
+				if parentCtx.Err() != nil {
+					return
+				}
 				if shouldBorrowSharedObservationOld(lane, wakeMode.Load().(string), did, err) {
-					// Legacy and shadow have only two workers. The reserved expiry
-					// worker can serve the oldest realtime job while no expiry is
-					// due, then returns to the expiry lane on its next iteration.
-					oldCtx, oldCancel := context.WithTimeout(context.Background(), 30*time.Second)
+					oldCtx, oldCancel := context.WithTimeout(parentCtx, 30*time.Second)
 					did, err = s.processSharedObservationWithLimit(oldCtx, time.Now().UTC(), chSlots, "realtime_old")
 					oldCancel()
 				}
-				if err != nil {
+				if err != nil && parentCtx.Err() == nil {
 					log.Printf("shared observation task failed: %v", err)
 				}
 				if !did || err != nil {
-					time.Sleep(time.Second)
+					if !sleepWithContext(parentCtx, time.Second) {
+						return
+					}
 				}
 			}
 		}()

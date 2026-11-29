@@ -291,12 +291,20 @@ func destinationTargetRuleToPoison(rule store.DestinationTargetRule) poison.Rule
 // startDestinationTargetWorker evaluates internal-destination access off the
 // hot path. Findings are derived evidence: they never enforce on their own.
 func (s *Server) startDestinationTargetWorker() {
+	ctx := s.bgCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	go func() {
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
-		for {
+		for ctx.Err() == nil {
 			s.processDestinationTargets(time.Now().UTC())
-			<-ticker.C
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
 		}
 	}()
 }

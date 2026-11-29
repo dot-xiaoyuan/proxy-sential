@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -75,8 +76,16 @@ type loginRequest struct {
 }
 
 func newAuthManager(path string, secure bool, postgresDSN string) (*authManager, error) {
-	manager := &authManager{enabled: strings.TrimSpace(path) != "" || strings.TrimSpace(postgresDSN) != "", users: map[string]localUser{}, sessions: map[string]authSession{}, attempts: map[string]loginAttempt{}, secure: secure, now: time.Now, path: path}
+	return newAuthManagerWithDB(path, secure, postgresDSN, nil)
+}
+
+func newAuthManagerWithDB(path string, secure bool, postgresDSN string, sharedDB *sql.DB) (*authManager, error) {
+	manager := &authManager{enabled: strings.TrimSpace(path) != "" || strings.TrimSpace(postgresDSN) != "" || sharedDB != nil, users: map[string]localUser{}, sessions: map[string]authSession{}, attempts: map[string]loginAttempt{}, secure: secure, now: time.Now, path: path}
 	if !manager.enabled {
+		return manager, nil
+	}
+	if sharedDB != nil {
+		manager.db = sharedDB
 		return manager, nil
 	}
 	if strings.TrimSpace(postgresDSN) != "" {
@@ -230,7 +239,19 @@ func sessionForUser(user localUser) Session {
 	return Session{User: User{ID: user.ID, Name: user.Name}, Role: user.Role, Permissions: rolePermissions(user.Role)}
 }
 
+func normalizeLoginRateLimitKey(remoteAddr string) string {
+	trimmed := strings.TrimSpace(remoteAddr)
+	if trimmed == "" {
+		return "unknown"
+	}
+	if host, _, err := net.SplitHostPort(trimmed); err == nil && strings.TrimSpace(host) != "" {
+		return strings.TrimSpace(host)
+	}
+	return trimmed
+}
+
 func (a *authManager) login(remoteAddr, username, password string) (string, authSession, error) {
+	remoteAddr = normalizeLoginRateLimitKey(remoteAddr)
 	if a.db != nil {
 		return a.loginPostgres(remoteAddr, username, password)
 	}

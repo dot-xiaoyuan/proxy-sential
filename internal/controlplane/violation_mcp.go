@@ -3,7 +3,6 @@ package controlplane
 import (
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"strings"
 )
 
@@ -44,57 +43,44 @@ func (s *Server) handleViolationMCP(w http.ResponseWriter, r *http.Request) {
 			map[string]any{"name": "list_violation_observations", "description": "查询拟提醒与拟处置观察记录", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"account_id": map[string]string{"type": "string"}}}},
 		}}
 	case "tools/call":
-		path := ""
+		ctx, cancel := contextWithRequestTimeout(r.Context())
+		defer cancel()
+		var data any
+		var status int
+		var errCode, errMsg string
 		switch req.Params.Name {
 		case "list_violation_cases":
-			path = "/violation-cases?limit=20&account_id=" + url.QueryEscape(req.Params.Arguments["account_id"])
+			data, status, errCode, errMsg = s.queryViolationCases(ctx, req.Params.Arguments["account_id"], "", 20)
 		case "get_violation_case":
 			id := req.Params.Arguments["case_id"]
 			if id == "" || strings.ContainsAny(id, "/\\") {
 				writeError(w, 400, "invalid_case_id", "案件编号无效")
 				return
 			}
-			path = "/violation-cases/" + url.PathEscape(id)
+			data, status, errCode, errMsg = s.queryViolationCaseByID(ctx, id)
 		case "get_violation_timeline":
 			id := req.Params.Arguments["case_id"]
 			if id == "" || strings.ContainsAny(id, "/\\") {
 				writeError(w, 400, "invalid_case_id", "案件编号无效")
 				return
 			}
-			path = "/violation-cases/" + url.PathEscape(id) + "/timeline?limit=30"
+			data, status, errCode, errMsg = s.queryViolationTimeline(ctx, id, 30)
 		case "list_violation_observations":
-			path = "/violation-observations?limit=20&account_id=" + url.QueryEscape(req.Params.Arguments["account_id"])
+			data, status, errCode, errMsg = s.queryViolationObservations(ctx, req.Params.Arguments["account_id"], "", 20)
 		default:
 			writeJSON(w, 200, map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32602, "message": "unknown read-only tool"}})
 			return
 		}
-		// Reuse the authenticated read API without granting tools access to any
-		// mutation route. The response carries the same error/data states.
-		recorder := newMCPResponseRecorder()
-		sub := r.Clone(r.Context())
-		sub.Method = http.MethodGet
-		sub.URL.Path = "/api/v1" + strings.SplitN(path, "?", 2)[0]
-		if parts := strings.SplitN(path, "?", 2); len(parts) == 2 {
-			sub.URL.RawQuery = parts[1]
+		var encoded []byte
+		if status >= 400 {
+			encoded, _ = json.Marshal(map[string]any{"error": map[string]string{"code": errCode, "message": errMsg}})
+		} else {
+			encoded, _ = json.Marshal(data)
 		}
-		s.handleViolationRead(recorder, sub, strings.TrimPrefix(sub.URL.Path, "/api/v1"))
-		result = map[string]any{"content": []any{map[string]string{"type": "text", "text": recorder.body.String()}}, "isError": recorder.status >= 400}
+		result = map[string]any{"content": []any{map[string]string{"type": "text", "text": string(encoded)}}, "isError": status >= 400}
 	default:
 		writeJSON(w, 200, map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32601, "message": "method not found"}})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 }
-
-type mcpResponseRecorder struct {
-	header http.Header
-	body   strings.Builder
-	status int
-}
-
-func newMCPResponseRecorder() *mcpResponseRecorder {
-	return &mcpResponseRecorder{header: make(http.Header), status: 200}
-}
-func (r *mcpResponseRecorder) Header() http.Header         { return r.header }
-func (r *mcpResponseRecorder) WriteHeader(status int)      { r.status = status }
-func (r *mcpResponseRecorder) Write(b []byte) (int, error) { return r.body.Write(b) }

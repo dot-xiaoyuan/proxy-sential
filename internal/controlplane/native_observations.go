@@ -9,10 +9,14 @@ import (
 )
 
 func (s *Server) handleNativeActionObservations(w http.ResponseWriter, r *http.Request, id string) {
-	s.operations.mu.Lock()
-	action, ok := s.operations.doc.Actions[id]
+	lookupCtx, lookupCancel := contextWithRequestTimeout(r.Context())
+	action, ok, lookupErr := s.operations.getActionScoped(lookupCtx, id)
+	lookupCancel()
+	if lookupErr != nil {
+		writeError(w, 503, "action_storage_failed", "处置记录读取失败")
+		return
+	}
 	db := s.operations.db
-	s.operations.mu.Unlock()
 	if !ok {
 		writeError(w, 404, "action_not_found", "action not found")
 		return

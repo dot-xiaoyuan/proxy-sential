@@ -56,7 +56,44 @@ func snmpCandidateScore(item map[string]any) int {
 	return score
 }
 
+type discoveryReadBackend string
+
+const (
+	discoveryReadIndexed     discoveryReadBackend = "indexed"
+	discoveryReadStreamState discoveryReadBackend = "stream_state"
+	discoveryReadEventBus    discoveryReadBackend = "eventbus"
+	discoveryReadPipelineV2  discoveryReadBackend = "pipeline_v2"
+)
+
+func resolveDiscoveryReadBackend(repo discovery.Repository) discoveryReadBackend {
+	switch {
+	case repo.ActiveStreamOnly:
+		return discoveryReadStreamState
+	case os.Getenv("PROXY_SENTINEL_DISCOVERY_EVENTBUS_READ") == "true":
+		return discoveryReadEventBus
+	case repo.PipelineV2:
+		return discoveryReadPipelineV2
+	default:
+		return discoveryReadIndexed
+	}
+}
+
+func legacy204RoutesDisabled() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_DISABLE_LEGACY_204_ROUTES")), "true")
+}
+
+func isLegacy204DiscoveryPath(path string) bool {
+	return path == "/discovery/snmp-candidates" ||
+		path == "/discovery/chassis-candidates" ||
+		path == "/discovery/scan-profiles" ||
+		strings.HasPrefix(path, "/discovery/scan-profiles/")
+}
+
 func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request, path string) {
+	if legacy204RoutesDisabled() && isLegacy204DiscoveryPath(path) {
+		writeError(w, 404, "legacy_204_route_disabled", "204 资产发现接口在当前模式已停用")
+		return
+	}
 	if strings.HasPrefix(path, "/discovery/scan-profiles") {
 		s.handleDiscoveryActive(w, r, path)
 		return
@@ -503,8 +540,9 @@ FROM candidates ORDER BY observations DESC,last_seen DESC LIMIT 100`)
 			repo.ActiveStreamOnly = true
 		}
 
+		readBackend := resolveDiscoveryReadBackend(repo)
 		if path == "/discovery/devices/position" {
-			if repo.ActiveStreamOnly || repo.PipelineV2 || os.Getenv("PROXY_SENTINEL_DISCOVERY_EVENTBUS_READ") == "true" {
+			if readBackend != discoveryReadIndexed {
 				writeError(w, 409, "position_read_path", "当前发现读取路径不支持页码定位")
 				return
 			}
@@ -531,7 +569,7 @@ FROM candidates ORDER BY observations DESC,last_seen DESC LIMIT 100`)
 			return
 		}
 		if path == "/discovery/devices/metadata" {
-			if repo.ActiveStreamOnly || repo.PipelineV2 || os.Getenv("PROXY_SENTINEL_DISCOVERY_EVENTBUS_READ") == "true" {
+			if readBackend != discoveryReadIndexed {
 				writeError(w, 409, "metadata_read_path", "当前发现读取路径不支持此统计接口")
 				return
 			}
@@ -549,13 +587,12 @@ FROM candidates ORDER BY observations DESC,last_seen DESC LIMIT 100`)
 		}
 		var page map[string]any
 		var err error
-		if repo.ActiveStreamOnly {
+		switch readBackend {
+		case discoveryReadStreamState, discoveryReadPipelineV2:
 			page, err = repo.DevicesState(ctx, query)
-		} else if os.Getenv("PROXY_SENTINEL_DISCOVERY_EVENTBUS_READ") == "true" {
+		case discoveryReadEventBus:
 			page, err = repo.DevicesEventBus(ctx, query)
-		} else if repo.PipelineV2 {
-			page, err = repo.DevicesState(ctx, query)
-		} else {
+		default:
 			page, err = repo.DevicesIndexed(ctx, query)
 		}
 		if err != nil {

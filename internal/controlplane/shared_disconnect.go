@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -80,6 +81,10 @@ func (s *Server) managedDisconnectRuntime(ctx context.Context, id string) (Nativ
 	}}
 	return runtime, item, nil
 }
+func designatedTestAccount() string {
+	return strings.TrimSpace(os.Getenv("PROXY_SENTINEL_DESIGNATED_TEST_ACCOUNT"))
+}
+
 func (s *Server) buildSharedDisconnectPreview(ctx context.Context, id string) (sharedDisconnectPreview, error) {
 	p := sharedDisconnectPreview{ReviewID: id, Blockers: []string{}, Plan: srunapi.AccountDisconnectPlan{Sessions: []srunapi.PlannedDisconnectSession{}}}
 	var account, campus, domain, generation, state string
@@ -94,7 +99,7 @@ func (s *Server) buildSharedDisconnectPreview(ctx context.Context, id string) (s
 		return p, fmt.Errorf("invalid review evidence")
 	}
 	p.ConfigVersion = result.ConfigVersion
-	if account != "yuantong" {
+	if designated := designatedTestAccount(); designated == "" || account != designated {
 		p.Blockers = append(p.Blockers, "designated_test_account_required")
 	}
 	if state != "pending" {

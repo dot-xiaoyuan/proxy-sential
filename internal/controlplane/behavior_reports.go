@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -458,12 +459,20 @@ func storeBehaviorReportChannel(channel store.BehaviorReportChannel) behaviorrep
 // startBehaviorReportWorker scans stored observations into the outbox and drains
 // it. Reporting is asynchronous and never blocks detection or enforcement.
 func (s *Server) startBehaviorReportWorker() {
+	ctx := s.bgCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
-		for {
+		for ctx.Err() == nil {
 			s.processBehaviorReports(time.Now().UTC())
-			<-ticker.C
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
 		}
 	}()
 }
@@ -526,7 +535,9 @@ func (s *Server) enqueueBehaviorReportCandidates(ctx context.Context, storage be
 				TargetType:     "window",
 				OccurredAt:     candidate.OccurredAt,
 			}
-			_ = storage.EnqueueBehaviorReport(ctx, row)
+			if err := storage.EnqueueBehaviorReport(ctx, row); err != nil {
+				log.Printf("behavior-report enqueue failed channel=%s report=%s: %v", channel.ChannelID, row.ReportID, err)
+			}
 		}
 	}
 }
@@ -542,14 +553,18 @@ func (s *Server) deliverBehaviorReportChannel(ctx context.Context, storage behav
 	secret, err := s.decryptConnectorSecret(channel.EncryptedSecret)
 	if err != nil {
 		for _, row := range rows {
-			_ = storage.MarkBehaviorReportFailed(ctx, row, 0, "上报通道密钥不可用")
+			if markErr := storage.MarkBehaviorReportFailed(ctx, row, 0, "上报通道密钥不可用"); markErr != nil {
+				log.Printf("behavior-report mark failed error channel=%s report=%s: %v", channel.ChannelID, row.ReportID, markErr)
+			}
 		}
 		return
 	}
 	sender, err := behaviorreport.NewSender(storeBehaviorReportChannel(channel), secret)
 	if err != nil {
 		for _, row := range rows {
-			_ = storage.MarkBehaviorReportFailed(ctx, row, 0, err.Error())
+			if markErr := storage.MarkBehaviorReportFailed(ctx, row, 0, err.Error()); markErr != nil {
+				log.Printf("behavior-report mark failed error channel=%s report=%s: %v", channel.ChannelID, row.ReportID, markErr)
+			}
 		}
 		return
 	}
@@ -566,7 +581,9 @@ func (s *Server) deliverBehaviorReportChannel(ctx context.Context, storage behav
 	result, sendErr := sender.Send(ctx, events)
 	if sendErr == nil {
 		for _, row := range rows {
-			_ = storage.MarkBehaviorReportSent(ctx, row, result.StatusCode, result.RemoteID)
+			if markErr := storage.MarkBehaviorReportSent(ctx, row, result.StatusCode, result.RemoteID); markErr != nil {
+				log.Printf("behavior-report mark sent error channel=%s report=%s: %v", channel.ChannelID, row.ReportID, markErr)
+			}
 		}
 		s.appendAudit(ctx, "behavior_report.delivered", channel.ChannelID, "succeeded")
 		return
@@ -574,10 +591,14 @@ func (s *Server) deliverBehaviorReportChannel(ctx context.Context, storage behav
 	permanent := behaviorreport.IsPermanent(sendErr)
 	for _, row := range rows {
 		if permanent || row.Attempts >= behaviorreport.MaxAttempts {
-			_ = storage.MarkBehaviorReportFailed(ctx, row, result.StatusCode, sendErr.Error())
+			if markErr := storage.MarkBehaviorReportFailed(ctx, row, result.StatusCode, sendErr.Error()); markErr != nil {
+				log.Printf("behavior-report mark failed error channel=%s report=%s: %v", channel.ChannelID, row.ReportID, markErr)
+			}
 			continue
 		}
-		_ = storage.MarkBehaviorReportRetry(ctx, row, result.StatusCode, sendErr.Error())
+		if markErr := storage.MarkBehaviorReportRetry(ctx, row, result.StatusCode, sendErr.Error()); markErr != nil {
+			log.Printf("behavior-report mark retry error channel=%s report=%s: %v", channel.ChannelID, row.ReportID, markErr)
+		}
 	}
 	s.appendAudit(ctx, "behavior_report.delivery_failed", channel.ChannelID, "failed")
 }

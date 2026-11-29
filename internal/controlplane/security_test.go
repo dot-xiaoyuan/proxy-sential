@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,12 +91,34 @@ func TestLoginRateLimitBlocksEleventhAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	for attempt := 0; attempt < 10; attempt++ {
-		if _, _, err := manager.login("192.0.2.99", "missing-user", "wrong-password"); err == nil || err.Error() != "invalid credentials" {
+		remote := "192.0.2.99:" + strconv.Itoa(50000+attempt)
+		if _, _, err := manager.login(remote, "missing-user", "wrong-password"); err == nil || err.Error() != "invalid credentials" {
 			t.Fatalf("attempt %d should be rejected as invalid credentials: %v", attempt+1, err)
 		}
 	}
-	if _, _, err := manager.login("192.0.2.99", "admin", "long-password-123"); err == nil || err.Error() != "too many login attempts" {
-		t.Fatalf("eleventh attempt must be rate limited: %v", err)
+	if _, _, err := manager.login("192.0.2.99:61234", "admin", "long-password-123"); err == nil || err.Error() != "too many login attempts" {
+		t.Fatalf("eleventh attempt must be rate limited across ephemeral ports: %v", err)
+	}
+}
+
+func TestCORSDisallowsWildcardWithCredentialsAndAllowsDelete(t *testing.T) {
+	t.Setenv("PROXY_SENTINEL_CORS_ORIGINS", "*,https://console.example.edu.cn")
+	s := &Server{}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodOptions, "/api/v1/session", nil)
+	r.Header.Set("Origin", "https://evil.example.com")
+	if !s.handleCORS(w, r) || w.Code != http.StatusForbidden {
+		t.Fatalf("wildcard CORS must not reflect arbitrary origin with credentials: status=%d allow=%q", w.Code, w.Header().Get("Access-Control-Allow-Origin"))
+	}
+
+	w2 := httptest.NewRecorder()
+	r2 := httptest.NewRequest(http.MethodOptions, "/api/v1/notifications/channels/c1", nil)
+	r2.Header.Set("Origin", "https://console.example.edu.cn")
+	if !s.handleCORS(w2, r2) || w2.Code != http.StatusNoContent {
+		t.Fatalf("explicit origin should succeed: status=%d", w2.Code)
+	}
+	if methods := w2.Header().Get("Access-Control-Allow-Methods"); !strings.Contains(methods, http.MethodDelete) {
+		t.Fatalf("expected DELETE in Access-Control-Allow-Methods, got %q", methods)
 	}
 }
 

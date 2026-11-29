@@ -3,6 +3,7 @@ package controlplane
 import (
 	"context"
 	"crypto/hmac"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -84,6 +85,9 @@ type Server struct {
 	startedAt                time.Time
 	runtimeSampler           *runtimeSampler
 	signalFreshness          *signalFreshnessMonitor
+	bgCtx                    context.Context
+	bgCancel                 context.CancelFunc
+	metricsCache             *metricsSnapshotCache
 
 	actionDeliveries    *actionDeliveryQueue
 	statistics          *statisticsCache
@@ -302,6 +306,7 @@ func Serve(opts Options) error {
 	if err != nil {
 		return err
 	}
+	defer server.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// Read-only mode blocks operator mutations and enforcement. Derived read
@@ -313,7 +318,11 @@ func Serve(opts Options) error {
 	}
 	if !opts.ReadOnly {
 		go server.runProxyProtocol(ctx)
-		go server.runSRun4KScheduler(ctx)
+		if embeddedSRun4KPollDisabled() {
+			log.Printf("control-plane embedded srun4k scheduler disabled via PROXY_SENTINEL_DISABLE_EMBEDDED_SRUN4K_POLL; identity polling delegated to external bridge")
+		} else {
+			go server.runSRun4KScheduler(ctx)
+		}
 	}
 	if server.operations != nil && server.operations.db != nil {
 		go server.runCompletedIdentitySnapshotChunkCleanup(ctx)
@@ -334,14 +343,24 @@ func Serve(opts Options) error {
 	return http.ListenAndServe(addr, server.Handler())
 }
 
+func (s *Server) Close() {
+	if s != nil && s.bgCancel != nil {
+		s.bgCancel()
+	}
+}
+
 func NewServer(opts Options) *Server {
 	server, err := NewServerWithError(opts)
 	if err == nil {
 		return server
 	}
+	log.Printf("control-plane startup degraded to file mode after error: %v", err)
 	fallback := opts
 	fallback.StorageMode = string(store.ModeFile)
-	server, _ = NewServerWithError(fallback)
+	server, fallbackErr := NewServerWithError(fallback)
+	if fallbackErr != nil {
+		log.Printf("control-plane file-mode fallback failed: %v", fallbackErr)
+	}
 	return server
 }
 
@@ -389,13 +408,17 @@ func NewServerWithError(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	var sharedPG *sql.DB
+	if provider, ok := reader.(store.PostgresDBProvider); ok {
+		sharedPG = provider.PostgresDB()
+	}
 	fingerprints := fingerprint.NewManager(opts.FingerprintDir)
 	fingerprints.SetOffline(!opts.FingerprintAutoUpdate)
 	authDSN := ""
 	if mode != store.ModeFile {
 		authDSN = opts.PostgresDSN
 	}
-	auth, err := newAuthManager(opts.AuthFile, opts.AuthCookieSecure, authDSN)
+	auth, err := newAuthManagerWithDB(opts.AuthFile, opts.AuthCookieSecure, authDSN, sharedPG)
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +446,7 @@ func NewServerWithError(opts Options) (*Server, error) {
 	if mode != store.ModeFile {
 		operationsDSN = opts.PostgresDSN
 	}
-	operations, err := newOperationsState(operationsFile, operationsDSN)
+	operations, err := newOperationsStateWithDB(operationsFile, operationsDSN, sharedPG)
 	if err != nil {
 		return nil, fmt.Errorf("load operations state: %w", err)
 	}
@@ -442,7 +465,7 @@ func NewServerWithError(opts Options) (*Server, error) {
 	}); ok {
 		operations.streamSharedEvidenceLoader = evidenceReader.ReadStreamSharedCaseEvidence
 	}
-	identityIngest, err := newIdentityIngestState(opts.IdentityIngestKey, operationsDSN)
+	identityIngest, err := newIdentityIngestStateWithDB(opts.IdentityIngestKey, operationsDSN, sharedPG)
 	if err != nil {
 		return nil, err
 	}
@@ -489,7 +512,9 @@ func NewServerWithError(opts Options) (*Server, error) {
 		whitelist:               newWhitelistManager(operations.db, filepath.Join(shadowDir, "whitelist.json")),
 		blacklist:               newBlacklistManager(operations.db),
 		notifications:           newNotificationManager(operations.db),
+		metricsCache:            &metricsSnapshotCache{ttl: 5 * time.Second},
 	}
+	server.bgCtx, server.bgCancel = context.WithCancel(context.Background())
 	server.bind4KCredentialProviders()
 	server.actionDeliveries = newActionDeliveryQueue(server.deliverAction)
 	server.sharedObservationEnabled = opts.SharedObservationEnabled
@@ -544,7 +569,8 @@ func NewServerWithError(opts Options) (*Server, error) {
 		server.startFingerprintBackfill(fingerprintStatus.Version)
 	}
 	if opts.SharedObservationEnabled {
-		if err := server.startSharedObservationWorker(); err != nil {
+		if err := server.startSharedObservationWorker(server.bgCtx); err != nil {
+			server.Close()
 			return nil, err
 		}
 	}
@@ -608,7 +634,7 @@ func (s *Server) handleCORS(w http.ResponseWriter, r *http.Request) bool {
 	if allowed {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Set("Access-Control-Allow-Credentials", "true")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, Idempotency-Key")
 		w.Header().Set("Access-Control-Max-Age", "600")
 	}
@@ -727,28 +753,20 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "permission_denied", "required permission: "+permission)
 		return
 	}
-	// The 4K identity bridge posts events, batches and snapshots to these routes with its own
-	// ingest token. Three other places in this tree already gate identity ingestion with
-	// `readOnly && !allowIdentityIngest` (serveAPI, bridge_catalog, identity_reconciliation),
-	// but this blanket switch only waived a single PUT route, so every snapshot upload from the
-	// bridge was rejected with 403 read_only: normalized_events stopped receiving ncu-srun4k
-	// rows at 2026-10-15 01:27, the identity materializer had no input, and devices could no
-	// longer be linked to authentication accounts. Honour the same convention here.
-	identityIngestPost := s.allowIdentityIngest && r.Method == http.MethodPost &&
-		(path == "/integrations/identity/events" ||
-			path == "/integrations/identity/event-batches" ||
-			path == "/integrations/identity/snapshots" ||
-			path == "/integrations/identity/snapshot-uploads" ||
-			strings.HasPrefix(path, "/integrations/identity/snapshot-uploads/") ||
-			path == "/integrations/identity/bridge/catalog-snapshots")
 	localObservationPost := r.Method == http.MethodPost && strings.HasPrefix(path, "/violation-cases/") && strings.HasSuffix(path, "/release-preview")
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.readOnly && !identityIngestPost && !(r.Method == http.MethodPut && path == "/integrations/identity/bridge") && !srun4KReadOnlyMutationAllowed(r.Method, path) && !organizationConfigurationAllowed(r.Method, path) && !endpointRegistrationAllowed(r.Method, path) && !localObservationPost && !(path == "/mcp" && r.Method == http.MethodPost) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.readOnly && !(r.Method == http.MethodPut && path == "/integrations/identity/bridge") && !srun4KReadOnlyMutationAllowed(r.Method, path) && !organizationConfigurationAllowed(r.Method, path) && !endpointRegistrationAllowed(r.Method, path) && !localObservationPost && !(path == "/mcp" && r.Method == http.MethodPost) {
 		writeError(w, http.StatusForbidden, "read_only", "mutating operations are disabled by the global read-only switch")
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && path != "/mcp" && s.auth.enabled {
-		current, _ := s.auth.current(r)
-		if r.Header.Get("X-CSRF-Token") == "" || !hmac.Equal([]byte(r.Header.Get("X-CSRF-Token")), []byte(current.CSRFToken)) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.auth.enabled {
+		// Reuse the CSRF token already loaded by s.authenticate(r) to avoid a second DB lookup.
+		// Cookie-authenticated POST /mcp requests must also pass CSRF validation.
+		csrfToken := session.CSRFToken
+		if csrfToken != "" && (r.Header.Get("X-CSRF-Token") == "" || !hmac.Equal([]byte(r.Header.Get("X-CSRF-Token")), []byte(csrfToken))) {
+			writeError(w, http.StatusForbidden, "csrf_failed", "valid CSRF token is required")
+			return
+		}
+		if csrfToken == "" && path != "/mcp" {
 			writeError(w, http.StatusForbidden, "csrf_failed", "valid CSRF token is required")
 			return
 		}
@@ -1096,7 +1114,7 @@ func (s *Server) handleProxyReview(w http.ResponseWriter, r *http.Request, rawCa
 	}
 	ctx, cancel := contextWithRequestTimeout(r.Context())
 	defer cancel()
-	result, err := s.reader.GetProxyReviews(ctx, store.ActivityQuery{SensorID: r.URL.Query().Get("sensor_id"), Window: window, SampleLimit: maxProxyReviewAggregateRows})
+	result, err := s.reader.GetProxyReviews(ctx, store.ActivityQuery{SensorID: r.URL.Query().Get("sensor_id"), Window: window, Q: caseID, SampleLimit: maxProxyReviewAggregateRows})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "read_proxy_review_failed", err.Error())
 		return
@@ -1428,6 +1446,11 @@ func requiredPermission(method, path string) string {
 		return "cases:read"
 	case path == "/mcp":
 		return "cases:read"
+	case strings.HasPrefix(path, "/tasks/"):
+		if method == http.MethodPost && strings.HasSuffix(path, "/cancel") {
+			return "actions:execute"
+		}
+		return "risks:read"
 	case strings.HasPrefix(path, "/organization"):
 		return "organization:read"
 	case strings.HasPrefix(path, "/actions"):
@@ -2906,7 +2929,22 @@ func (s *Server) handleIngestDiagnostic(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusBadRequest, "bad_diagnostic_id", err.Error())
 		return
 	}
-	items, err := s.reader.ListIngestDiagnostics(r.Context(), store.Query{Limit: 10000})
+	ctx, cancel := contextWithRequestTimeout(r.Context())
+	defer cancel()
+	if direct, ok := s.reader.(store.IngestDiagnosticGetter); ok {
+		item, found, err := direct.GetIngestDiagnostic(ctx, diagnosticID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "read_ingest_diagnostics_failed", err.Error())
+			return
+		}
+		if !found {
+			writeError(w, http.StatusNotFound, "not_found", "ingest diagnostic not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, item)
+		return
+	}
+	items, err := s.reader.ListIngestDiagnostics(ctx, store.Query{Limit: 10000})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "read_ingest_diagnostics_failed", err.Error())
 		return
@@ -3413,10 +3451,11 @@ func corsOriginAllowed(origin string) bool {
 func configuredCORSOriginAllowed(origin string) bool {
 	for _, item := range strings.Split(os.Getenv("PROXY_SENTINEL_CORS_ORIGINS"), ",") {
 		item = strings.TrimSpace(item)
-		if item == "" {
+		if item == "" || item == "*" {
+			// Never reflect arbitrary origins when Access-Control-Allow-Credentials is true.
 			continue
 		}
-		if item == "*" || strings.TrimRight(item, "/") == origin {
+		if strings.TrimRight(item, "/") == origin {
 			return true
 		}
 	}
@@ -3444,7 +3483,21 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func writeError(w http.ResponseWriter, status int, code string, message string) {
+	if status >= http.StatusInternalServerError && containsInternalStorageDetail(message) {
+		log.Printf("control-plane %d %s: %s", status, code, message)
+		message = "internal storage or service error"
+	}
 	writeJSON(w, status, ErrorResponse{Code: code, Message: message})
+}
+
+func containsInternalStorageDetail(message string) bool {
+	lower := strings.ToLower(message)
+	for _, token := range []string{"sqlstate", "pq:", "pgx:", "relation \"", "column \"", "syntax error at or near", "select ", "insert into ", "update ", "delete from "} {
+		if strings.Contains(lower, token) {
+			return true
+		}
+	}
+	return false
 }
 
 func writeEventQueryError(w http.ResponseWriter, err error) {

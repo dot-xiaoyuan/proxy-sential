@@ -211,25 +211,40 @@ func (m *operationsMutex) Unlock() {
 }
 
 func newOperationsState(path, postgresDSN string) (*operationsState, error) {
+	return newOperationsStateWithDB(path, postgresDSN, nil)
+}
+
+func newOperationsStateWithDB(path, postgresDSN string, sharedDB *sql.DB) (*operationsState, error) {
 	state := &operationsState{path: path, doc: emptyOperationsDocument()}
 	state.mu.owner = state
-	if strings.TrimSpace(postgresDSN) != "" {
-		db, err := sql.Open("pgx", postgresDSN)
-		if err != nil {
-			return nil, err
+	if sharedDB != nil || strings.TrimSpace(postgresDSN) != "" {
+		db := sharedDB
+		ownedDB := false
+		if db == nil {
+			var err error
+			db, err = sql.Open("pgx", postgresDSN)
+			if err != nil {
+				return nil, err
+			}
+			db.SetMaxOpenConns(store.PostgresPoolLimit(8))
+			db.SetMaxIdleConns(store.PostgresPoolLimit(4))
+			db.SetConnMaxIdleTime(5 * time.Minute)
+			ownedDB = true
 		}
-		db.SetMaxOpenConns(store.PostgresPoolLimit(8))
-		db.SetMaxIdleConns(store.PostgresPoolLimit(4))
-		db.SetConnMaxIdleTime(5 * time.Minute)
+		closeIfOwned := func() {
+			if ownedDB {
+				_ = db.Close()
+			}
+		}
 		state.db = db
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := db.PingContext(ctx); err != nil {
-			_ = db.Close()
+			closeIfOwned()
 			return nil, fmt.Errorf("connect PostgreSQL operations repository: %w", err)
 		}
 		if err := state.reloadPostgres(ctx, db); err != nil {
-			_ = db.Close()
+			closeIfOwned()
 			return nil, fmt.Errorf("load PostgreSQL operations repository: %w", err)
 		}
 		if path != "" && operationsDocumentEmpty(state.doc) {
@@ -237,20 +252,20 @@ func newOperationsState(path, postgresDSN string) (*operationsState, error) {
 			if readErr == nil {
 				var imported operationsDocument
 				if err := json.Unmarshal(data, &imported); err != nil {
-					_ = db.Close()
+					closeIfOwned()
 					return nil, fmt.Errorf("decode legacy operations state: %w", err)
 				}
 				state.mu.Lock()
 				state.doc = imported
 				state.ensureMaps()
-				err = state.saveLocked()
+				saveErr := state.saveLocked()
 				state.mu.Unlock()
-				if err != nil {
-					_ = db.Close()
-					return nil, fmt.Errorf("import legacy operations state: %w", err)
+				if saveErr != nil {
+					closeIfOwned()
+					return nil, fmt.Errorf("import legacy operations state: %w", saveErr)
 				}
 			} else if !os.IsNotExist(readErr) {
-				_ = db.Close()
+				closeIfOwned()
 				return nil, readErr
 			}
 		}
@@ -653,19 +668,31 @@ func clearCaseIdentity(item *RiskCase) {
 }
 
 func (s *Server) startCaseSynchronizer() {
+	parentCtx := s.bgCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
 	go func() {
 		// Let the initial rolling risk materialization finish before consuming
 		// snapshots left by a previous ruleset during an upgrade.
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
-			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-			err := s.syncAutomaticCasesContext(ctx, s.sensorID, "10m")
-			cancel()
-			if err != nil {
-				s.operations.setCaseSyncHealthError(fmt.Errorf("automatic case synchronization: %w", err))
-			} else {
-				s.operations.setCaseSyncHealthError(nil)
+		for {
+			select {
+			case <-parentCtx.Done():
+				return
+			case <-ticker.C:
+				ctx, cancel := context.WithTimeout(parentCtx, 45*time.Second)
+				err := s.syncAutomaticCasesContext(ctx, s.sensorID, "10m")
+				cancel()
+				if parentCtx.Err() != nil {
+					return
+				}
+				if err != nil {
+					s.operations.setCaseSyncHealthError(fmt.Errorf("automatic case synchronization: %w", err))
+				} else {
+					s.operations.setCaseSyncHealthError(nil)
+				}
 			}
 		}
 	}()

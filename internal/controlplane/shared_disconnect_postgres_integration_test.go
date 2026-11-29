@@ -27,6 +27,7 @@ func TestSharedDisconnectPersistedNormalAndChangingTargets(t *testing.T) {
 	}
 }
 func runSharedDisconnectFixture(t *testing.T, scenario string, sample ...*time.Duration) {
+	t.Setenv("PROXY_SENTINEL_DESIGNATED_TEST_ACCOUNT", "yuantong")
 	s, actor := taskIntegrationServer(t)
 	s.actionMasterKey = []byte("01234567890123456789012345678901")
 	s.exceptions = newExceptionManager(nil)

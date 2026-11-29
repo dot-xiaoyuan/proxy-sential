@@ -10,9 +10,13 @@ import (
 
 // Preview is read-only confirmation material, never an execution authorization.
 func (s *Server) handleNativeAccountPreview(w http.ResponseWriter, r *http.Request, id string) {
-	s.operations.mu.Lock()
-	connector, exists := s.operations.doc.Connectors[id]
-	s.operations.mu.Unlock()
+	lookupCtx, lookupCancel := contextWithRequestTimeout(r.Context())
+	connector, exists, lookupErr := s.operations.getConnectorScoped(lookupCtx, id)
+	lookupCancel()
+	if lookupErr != nil {
+		writeError(w, 503, "connector_storage_failed", "连接器读取失败")
+		return
+	}
 	if exists && connector.ConnectorType == "srun4k" && s.operations.db != nil {
 		s.handleManagedAccountObservation(w, r, connector)
 		return

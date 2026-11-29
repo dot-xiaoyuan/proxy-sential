@@ -270,13 +270,11 @@ func (s *Server) writeExportRows(ctx context.Context, writer *csv.Writer, job Ex
 			}
 		}
 	case "cases", "actions":
-		s.operations.mu.Lock()
 		if job.Kind == "cases" {
-			items := make([]RiskCase, 0, len(s.operations.doc.Cases))
-			for _, item := range s.operations.doc.Cases {
-				items = append(items, item)
+			items, err := s.operations.listCasesScoped(ctx)
+			if err != nil {
+				return count, err
 			}
-			s.operations.mu.Unlock()
 			sort.Slice(items, func(i, j int) bool { return items[i].UpdatedAt < items[j].UpdatedAt })
 			for _, item := range items {
 				if err := write("case", item.CaseID, item.SubjectID, item.AssessmentLevel, item.Status, fmt.Sprint(item.RiskScore), fmt.Sprint(item.RiskConfidence), item.UpdatedAt, item); err != nil {
@@ -284,11 +282,10 @@ func (s *Server) writeExportRows(ctx context.Context, writer *csv.Writer, job Ex
 				}
 			}
 		} else {
-			items := make([]EnforcementAction, 0, len(s.operations.doc.Actions))
-			for _, item := range s.operations.doc.Actions {
-				items = append(items, item)
+			items, err := s.operations.listActionsScoped(ctx)
+			if err != nil {
+				return count, err
 			}
-			s.operations.mu.Unlock()
 			sort.Slice(items, func(i, j int) bool { return items[i].UpdatedAt < items[j].UpdatedAt })
 			for _, item := range items {
 				if err := write("action", item.ActionID, item.SubjectID, "", item.Status, "", "", item.UpdatedAt, item); err != nil {

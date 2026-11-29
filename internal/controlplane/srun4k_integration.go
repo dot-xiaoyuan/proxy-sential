@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -1301,13 +1302,19 @@ func (s *Server) refreshSRunConnector(ctx context.Context, id string) {
 	}
 }
 
+func embeddedSRun4KPollDisabled() bool {
+	v := strings.TrimSpace(os.Getenv("PROXY_SENTINEL_DISABLE_EMBEDDED_SRUN4K_POLL"))
+	return strings.EqualFold(v, "true") || v == "1"
+}
+
 func (s *Server) runSRun4KScheduler(ctx context.Context) {
-	if s.operations == nil || s.operations.db == nil || s.readOnly {
+	if s.operations == nil || s.operations.db == nil || s.readOnly || embeddedSRun4KPollDisabled() {
 		return
 	}
 	run := func() {
 		items, err := s.listSRun4K(ctx)
 		if err != nil {
+			log.Printf("srun4k scheduler list failed: %v", err)
 			return
 		}
 		now := time.Now().UTC()
@@ -1315,11 +1322,15 @@ func (s *Server) runSRun4KScheduler(ctx context.Context) {
 			s.refreshSRunConnector(ctx, item.ConnectorID)
 			if item.LastSyncedAt == nil || !item.LastSyncedAt.Add(time.Duration(item.ReconcileIntervalHours)*time.Hour).After(now) {
 				syncCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-				_, _ = s.syncSRun4K(syncCtx, item.ConnectorID)
+				if _, syncErr := s.syncSRun4K(syncCtx, item.ConnectorID); syncErr != nil && !errors.Is(syncErr, context.Canceled) {
+					log.Printf("srun4k scheduler sync connector=%s failed: %v", item.ConnectorID, syncErr)
+				}
 				cancel()
 			} else if item.EventChannelState != "healthy" || item.LastIdentityEventAt == nil || now.Sub(*item.LastIdentityEventAt) >= 2*time.Minute {
 				pollCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-				_ = s.pollSRunIdentity(pollCtx, item.ConnectorID)
+				if pollErr := s.pollSRunIdentity(pollCtx, item.ConnectorID); pollErr != nil && !errors.Is(pollErr, context.Canceled) {
+					log.Printf("srun4k scheduler poll connector=%s failed: %v", item.ConnectorID, pollErr)
+				}
 				cancel()
 			}
 		}

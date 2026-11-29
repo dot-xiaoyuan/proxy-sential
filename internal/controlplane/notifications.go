@@ -873,12 +873,20 @@ func (s *Server) resolveNotificationChannel(ctx context.Context, m *notification
 // startNotificationWorker drains the delivery outbox. Delivery never happens on
 // the policy evaluation path.
 func (s *Server) startNotificationWorker() {
+	ctx := s.bgCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	go func() {
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
-		for {
+		for ctx.Err() == nil {
 			s.processNotificationOutbox(time.Now().UTC())
-			<-ticker.C
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
 		}
 	}()
 }

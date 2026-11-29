@@ -50,7 +50,15 @@ type identityIngestRequest struct {
 }
 
 func newIdentityIngestState(key, postgresDSN string) (*identityIngestState, error) {
+	return newIdentityIngestStateWithDB(key, postgresDSN, nil)
+}
+
+func newIdentityIngestStateWithDB(key, postgresDSN string, sharedDB *sql.DB) (*identityIngestState, error) {
 	state := &identityIngestState{key: strings.TrimSpace(key), batches: map[string]IdentityIngestBatch{}}
+	if sharedDB != nil {
+		state.db = sharedDB
+		return state, nil
+	}
 	if strings.TrimSpace(postgresDSN) == "" {
 		return state, nil
 	}

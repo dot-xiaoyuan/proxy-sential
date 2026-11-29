@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"time"
 
 	"proxy-sentinel/internal/policy"
@@ -116,11 +117,15 @@ func (s *Server) observeRouterCases(ctx context.Context, now time.Time) {
 				kind = "身份待核实"
 			}
 			s.recordOutboundObservation(ctx, "classification:"+id+":"+now.Format("2006-01-02"), kind, id, map[string]any{"assessment_id": id, "rule_version": item.RuleVersion, "role": item.Role, "status": item.Status, "account_count": len(accounts), "reason": "observation_only"})
-			_, _ = s.operations.db.ExecContext(ctx, `UPDATE violation_cases SET status='closed',updated_at=now() WHERE assessment_id=$1 AND status='open' AND $2`, id, fresh)
+			if _, err := s.operations.db.ExecContext(ctx, `UPDATE violation_cases SET status='closed',updated_at=now() WHERE assessment_id=$1 AND status='open' AND $2`, id, fresh); err != nil {
+				log.Printf("violation-worker close ineligible case error assessment=%s: %v", id, err)
+			}
 			continue
 		}
-		_, _ = s.operations.db.ExecContext(ctx, `UPDATE violation_cases SET status='closed',updated_at=now()
-			WHERE assessment_id=$1 AND account_id<>$2 AND status='open'`, item.AssessmentID, accounts[0])
+		if _, err := s.operations.db.ExecContext(ctx, `UPDATE violation_cases SET status='closed',updated_at=now()
+			WHERE assessment_id=$1 AND account_id<>$2 AND status='open'`, item.AssessmentID, accounts[0]); err != nil {
+			log.Printf("violation-worker close reassigned case error assessment=%s: %v", item.AssessmentID, err)
+		}
 		s.advanceViolationCase(ctx, item.AssessmentID, accounts[0], item.RuleVersion, now)
 		s.observeSanction(ctx, item.AssessmentID, accounts[0], now)
 	}
@@ -167,7 +172,9 @@ func (s *Server) advanceViolationCase(ctx context.Context, assessmentID, account
 			return
 		}
 	}
-	_ = tx.Commit()
+	if err := tx.Commit(); err != nil {
+		log.Printf("violation-worker commit case error case=%s: %v", c.CaseID, err)
+	}
 }
 
 func (s *Server) observeSanction(ctx context.Context, assessmentID, accountID string, now time.Time) {

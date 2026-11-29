@@ -1,18 +1,28 @@
 package controlplane
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"proxy-sentinel/internal/store"
 )
+
+type metricsSnapshotCache struct {
+	mu      sync.Mutex
+	ttl     time.Duration
+	expires time.Time
+	payload []byte
+}
 
 type componentHealth struct {
 	Status               string            `json:"status"`
@@ -27,31 +37,42 @@ type componentHealth struct {
 }
 
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	if s.metricsCache != nil && s.metricsCache.ttl > 0 {
+		s.metricsCache.mu.Lock()
+		if len(s.metricsCache.payload) > 0 && time.Now().Before(s.metricsCache.expires) {
+			cached := append([]byte(nil), s.metricsCache.payload...)
+			s.metricsCache.mu.Unlock()
+			_, _ = w.Write(cached)
+			return
+		}
+		s.metricsCache.mu.Unlock()
+	}
+	var buf bytes.Buffer
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	_, ready := s.healthSnapshot(ctx)
-	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	if os.Getenv("PROXY_SENTINEL_DISCOVERY_V2") == "true" {
-		s.discoveryPipelineMetrics(ctx, w)
+		s.discoveryPipelineMetrics(ctx, &buf)
 	}
 	status, err := s.reader.IngestStatus(ctx)
 	readyValue := 0
 	if ready {
 		readyValue = 1
 	}
-	fmt.Fprintf(w, "# HELP proxy_sentinel_ready Whether required control-plane components are ready.\n# TYPE proxy_sentinel_ready gauge\nproxy_sentinel_ready %d\n", readyValue)
+	fmt.Fprintf(&buf, "# HELP proxy_sentinel_ready Whether required control-plane components are ready.\n# TYPE proxy_sentinel_ready gauge\nproxy_sentinel_ready %d\n", readyValue)
 	rootFilesystem, rootErr := readRootFilesystemStatus()
-	writeRootFilesystemMetrics(w, rootFilesystem, errorString(rootErr))
+	writeRootFilesystemMetrics(&buf, rootFilesystem, errorString(rootErr))
 	healthy := 0
 	if err == nil && status.Healthy {
 		healthy = 1
 	}
-	fmt.Fprintf(w, "# HELP proxy_sentinel_ingest_healthy Whether the latest ingest state is healthy.\n# TYPE proxy_sentinel_ingest_healthy gauge\nproxy_sentinel_ingest_healthy{sensor_id=%s} %d\n", strconv.Quote(status.SensorID), healthy)
+	fmt.Fprintf(&buf, "# HELP proxy_sentinel_ingest_healthy Whether the latest ingest state is healthy.\n# TYPE proxy_sentinel_ingest_healthy gauge\nproxy_sentinel_ingest_healthy{sensor_id=%s} %d\n", strconv.Quote(status.SensorID), healthy)
 	for _, name := range []string{"read", "emitted", "skipped", "malformed"} {
-		fmt.Fprintf(w, "proxy_sentinel_ingest_last_batch_records{sensor_id=%s,result=%s} %d\n", strconv.Quote(status.SensorID), strconv.Quote(name), status.LastCounters[name])
+		fmt.Fprintf(&buf, "proxy_sentinel_ingest_last_batch_records{sensor_id=%s,result=%s} %d\n", strconv.Quote(status.SensorID), strconv.Quote(name), status.LastCounters[name])
 	}
 	if timestamp, parseErr := time.Parse(time.RFC3339Nano, status.LatestRunAt); parseErr == nil {
-		fmt.Fprintf(w, "proxy_sentinel_ingest_last_activity_timestamp_seconds{sensor_id=%s} %d\n", strconv.Quote(status.SensorID), timestamp.Unix())
+		fmt.Fprintf(&buf, "proxy_sentinel_ingest_last_activity_timestamp_seconds{sensor_id=%s} %d\n", strconv.Quote(status.SensorID), timestamp.Unix())
 	}
 	diagnostics, diagnosticErr := s.reader.ListIngestDiagnostics(ctx, store.Query{SensorID: status.SensorID, Limit: 100})
 	if diagnosticErr == nil {
@@ -63,23 +84,31 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			}
 			seen[key] = true
 			labels := fmt.Sprintf("sensor_id=%s,source_kind=%s", strconv.Quote(status.SensorID), strconv.Quote(key))
-			fmt.Fprintf(w, "proxy_sentinel_ingest_lag_bytes{%s} %.0f\n", labels, metricNumber(item.Details["lag_bytes"]))
-			fmt.Fprintf(w, "proxy_sentinel_ingest_clickhouse_write_milliseconds{%s} %.0f\n", labels, metricNumber(item.Details["clickhouse_event_write_ms"]))
-			fmt.Fprintf(w, "proxy_sentinel_ingest_postgresql_write_milliseconds{%s} %.0f\n", labels, metricNumber(item.Details["postgres_collector_write_ms"]))
+			fmt.Fprintf(&buf, "proxy_sentinel_ingest_lag_bytes{%s} %.0f\n", labels, metricNumber(item.Details["lag_bytes"]))
+			fmt.Fprintf(&buf, "proxy_sentinel_ingest_clickhouse_write_milliseconds{%s} %.0f\n", labels, metricNumber(item.Details["clickhouse_event_write_ms"]))
+			fmt.Fprintf(&buf, "proxy_sentinel_ingest_postgresql_write_milliseconds{%s} %.0f\n", labels, metricNumber(item.Details["postgres_collector_write_ms"]))
 			read := item.Counters["read"]
 			badRate := 0.0
 			if read > 0 {
 				badRate = float64(item.Counters["malformed"]) / float64(read)
 			}
-			fmt.Fprintf(w, "proxy_sentinel_ingest_malformed_ratio{%s} %g\n", labels, badRate)
+			fmt.Fprintf(&buf, "proxy_sentinel_ingest_malformed_ratio{%s} %g\n", labels, badRate)
 		}
 	}
-	s.signalMetrics(w)
-	s.applicationMetrics(ctx, w)
-	s.identityMetrics(ctx, w)
+	s.signalMetrics(&buf)
+	s.applicationMetrics(ctx, &buf)
+	s.identityMetrics(ctx, &buf)
+	payload := buf.Bytes()
+	if s.metricsCache != nil && s.metricsCache.ttl > 0 {
+		s.metricsCache.mu.Lock()
+		s.metricsCache.payload = append([]byte(nil), payload...)
+		s.metricsCache.expires = time.Now().Add(s.metricsCache.ttl)
+		s.metricsCache.mu.Unlock()
+	}
+	_, _ = w.Write(payload)
 }
 
-func (s *Server) signalMetrics(w http.ResponseWriter) {
+func (s *Server) signalMetrics(w io.Writer) {
 	if s.signalFreshness == nil {
 		return
 	}
@@ -300,20 +329,25 @@ func (s *Server) handleReadiness(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 800*time.Millisecond)
-	defer cancel()
-	components, ready := s.healthSnapshot(ctx)
+	probeCtx, probeCancel := context.WithTimeout(r.Context(), 800*time.Millisecond)
+	components, ready := s.healthSnapshot(probeCtx)
+	probeCancel()
+	if bgErr := s.operations.backgroundWorkerHealth(); bgErr != nil {
+		components["operations_workers"] = componentHealth{Status: "degraded", Error: bgErr.Error()}
+	}
 	status := "ready"
-	if !ready || components["signals"].Status == "stale" {
+	if !ready || components["signals"].Status == "stale" || components["operations_workers"].Status == "degraded" {
 		status = "degraded"
 	}
-	ingestStatus, ingestErr := s.reader.IngestStatus(ctx)
+	ingestCtx, ingestCancel := context.WithTimeout(r.Context(), 2*time.Second)
+	ingestStatus, ingestErr := s.reader.IngestStatus(ingestCtx)
+	ingestCancel()
 	readModels := map[string]any{}
-	if statusReader, ok := s.reader.(interface {
-		ReadModelStatus(context.Context) (map[string]any, error)
-	}); ok {
+	if statusReader, ok := s.reader.(store.ReadModelStatusReader); ok {
+		rmCtx, rmCancel := context.WithTimeout(r.Context(), 3*time.Second)
 		var statusErr error
-		readModels, statusErr = statusReader.ReadModelStatus(ctx)
+		readModels, statusErr = statusReader.ReadModelStatus(rmCtx)
+		rmCancel()
 		if statusErr != nil {
 			readModels = map[string]any{"error": statusErr.Error()}
 		}

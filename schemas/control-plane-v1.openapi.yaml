@@ -76,6 +76,25 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/DiscoveryTypeCatalogue' }
         '500': { description: Read failed; never replaced by an empty result }
+  /discovery/snmp-candidates:
+    get:
+      operationId: listDiscoverySNMPCandidates
+      description: Candidate SNMP discovery targets requiring operator review; requires identity:read.
+      responses:
+        '200':
+          description: Candidate SNMP targets
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /discovery/chassis-candidates:
     get:
       operationId: getDiscoveryChassisCandidates
@@ -1621,6 +1640,117 @@ paths:
                 $ref: "#/components/schemas/RiskCase"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /cases/{case_id}/assign:
+    post:
+      operationId: assignCase
+      parameters:
+        - name: case_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                assignee_id: { type: string }
+      responses:
+        '200':
+          description: Updated case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RiskCase' }
+  /cases/{case_id}/status:
+    post:
+      operationId: updateCaseStatus
+      parameters:
+        - name: case_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string }
+      responses:
+        '200':
+          description: Updated case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RiskCase' }
+  /cases/{case_id}/priority:
+    post:
+      operationId: updateCasePriority
+      parameters:
+        - name: case_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                priority: { type: string }
+      responses:
+        '200':
+          description: Updated case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RiskCase' }
+  /cases/{case_id}/disposition:
+    post:
+      operationId: resolveCaseDisposition
+      parameters:
+        - name: case_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                disposition: { type: string }
+                reason: { type: string }
+      responses:
+        '200':
+          description: Updated case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RiskCase' }
+  /cases/{case_id}/comments:
+    post:
+      operationId: commentCase
+      parameters:
+        - name: case_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                comment: { type: string }
+      responses:
+        '200':
+          description: Updated case
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RiskCase' }
   /cases/batch:
     post:
       operationId: mutateCasesBatch
@@ -1703,6 +1833,35 @@ paths:
       responses:
         "200":
           description: Scoped session plan and confirmation fingerprint; session targets contain account, instance_id, session_id, raw_online_id and binding_hash with normalized addresses.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connector_id, read_only, coverage, observed_at, plan]
+                properties:
+                  connector_id: { type: string }
+                  read_only: { type: boolean, enum: [true] }
+                  coverage: { type: string, enum: [configured_source_only, account_observation_only] }
+                  observed_at: { type: string, format: date-time }
+                  plan: { type: object, additionalProperties: true }
+        "400": { description: Invalid account. }
+        "404": { description: Native connector unavailable. }
+        "409": { description: Cannot establish current account targets. }
+        "503": { description: Complete inventory unavailable. }
+    post:
+      operationId: startNativeAccountDisconnectPreview
+      description: Start an asynchronous read-only account preview operation task for one configured source. Requires actions:read.
+      parameters:
+        - { name: connector_id, in: path, required: true, schema: { type: string } }
+        - { name: account_id, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 256 } }
+      responses:
+        "202":
+          description: Asynchronous preview task accepted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OperationTask" }
+        "200":
+          description: Synchronous preview result when task manager is disabled.
           content:
             application/json:
               schema:
@@ -7262,6 +7421,7 @@ components:
         domain_source_version: { type: string }
         domain_backfill_status: { type: string }
         domain_backfill_processed: { type: integer }
+        domain_backfill_last_error: { type: string }
     BrandInference:
       type: object
       required: [status, confidence, explanation, rule_version, window, as_of, candidates]

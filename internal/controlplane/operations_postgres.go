@@ -6,11 +6,104 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"proxy-sentinel/internal/store"
 )
 
 type operationsQuerier interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// withScopedTx runs a short, explicit PostgreSQL transaction without acquiring
+// the legacy global operations advisory lock or reloading the full operations document.
+func (s *operationsState) withScopedTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("operations PostgreSQL database is not configured")
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *operationsState) getConnectorScoped(ctx context.Context, id string) (ActionConnector, bool, error) {
+	if s.db == nil {
+		s.mu.Lock()
+		connector, ok := s.doc.Connectors[id]
+		s.mu.Unlock()
+		return connector, ok, nil
+	}
+	doc := emptyOperationsDocument()
+	if err := loadConnectors(ctx, s.db, &doc); err != nil {
+		return ActionConnector{}, false, err
+	}
+	connector, ok := doc.Connectors[id]
+	return connector, ok, nil
+}
+
+func (s *operationsState) getActionScoped(ctx context.Context, id string) (EnforcementAction, bool, error) {
+	if s.db == nil {
+		s.mu.Lock()
+		action, ok := s.doc.Actions[id]
+		s.mu.Unlock()
+		return action, ok, nil
+	}
+	doc := emptyOperationsDocument()
+	if err := loadActionsScoped(ctx, s.db, &doc, ` WHERE action_id=$1`, []any{id}); err != nil {
+		return EnforcementAction{}, false, err
+	}
+	action, ok := doc.Actions[id]
+	return action, ok, nil
+}
+
+func (s *operationsState) listCasesScoped(ctx context.Context) ([]RiskCase, error) {
+	if s.db == nil {
+		s.mu.Lock()
+		items := make([]RiskCase, 0, len(s.doc.Cases))
+		for _, item := range s.doc.Cases {
+			items = append(items, item)
+		}
+		s.mu.Unlock()
+		return items, nil
+	}
+	doc := emptyOperationsDocument()
+	if err := loadCases(ctx, s.db, &doc); err != nil {
+		return nil, err
+	}
+	items := make([]RiskCase, 0, len(doc.Cases))
+	for _, item := range doc.Cases {
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func (s *operationsState) listActionsScoped(ctx context.Context) ([]EnforcementAction, error) {
+	if s.db == nil {
+		s.mu.Lock()
+		items := make([]EnforcementAction, 0, len(s.doc.Actions))
+		for _, item := range s.doc.Actions {
+			items = append(items, item)
+		}
+		s.mu.Unlock()
+		return items, nil
+	}
+	doc := emptyOperationsDocument()
+	if err := loadActions(ctx, s.db, &doc); err != nil {
+		return nil, err
+	}
+	items := make([]EnforcementAction, 0, len(doc.Actions))
+	for _, item := range doc.Actions {
+		items = append(items, item)
+	}
+	return items, nil
 }
 
 func (s *operationsState) beginLocked() {
@@ -29,7 +122,7 @@ func (s *operationsState) beginLockedWithTimeout(setupTimeout time.Duration) {
 	setupTimer := time.AfterFunc(setupTimeout, cancel)
 	tx, err := s.db.BeginTx(txCtx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err == nil {
-		_, err = tx.ExecContext(txCtx, `SELECT pg_advisory_xact_lock(hashtext('proxy-sentinel-operations'))`)
+		_, err = tx.ExecContext(txCtx, `SELECT pg_advisory_xact_lock(hashtext($1))`, store.AdvisoryLockOperationsName)
 	}
 	if err == nil {
 		err = s.reloadPostgres(txCtx, tx)
@@ -126,27 +219,34 @@ func (s *operationsState) setQueuedBehaviorReportHealthError(err error) {
 func (s *operationsState) health(ctx context.Context) error {
 	s.healthMu.RLock()
 	err := s.healthErr
-	if err == nil {
-		err = s.dueActionHealthErr
-	}
-	if err == nil {
-		err = s.outboundObservationHealthErr
-	}
-	if err == nil {
-		err = s.caseSyncHealthErr
-	}
-	if err == nil {
-		err = s.queuedNotificationHealthErr
-	}
-	if err == nil {
-		err = s.queuedBehaviorReportHealthErr
-	}
 	s.healthMu.RUnlock()
 	if err != nil {
 		return err
 	}
 	if s.db != nil {
 		return s.db.PingContext(ctx)
+	}
+	return nil
+}
+
+// backgroundWorkerHealth reports asynchronous maintenance loop errors separately
+// so transient background sync failures do not mark the API /readyz probe 503.
+func (s *operationsState) backgroundWorkerHealth() error {
+	if s == nil {
+		return nil
+	}
+	s.healthMu.RLock()
+	defer s.healthMu.RUnlock()
+	for _, err := range []error{
+		s.dueActionHealthErr,
+		s.outboundObservationHealthErr,
+		s.caseSyncHealthErr,
+		s.queuedNotificationHealthErr,
+		s.queuedBehaviorReportHealthErr,
+	} {
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }

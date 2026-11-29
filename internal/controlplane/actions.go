@@ -105,13 +105,22 @@ type connectorRequest struct {
 }
 
 func (s *Server) startActionWorker() {
+	ctx := s.bgCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		s.processDueActions(time.Now().UTC())
-		for now := range ticker.C {
-			s.processAccountPolicies(now.UTC())
-			s.processDueActions(now.UTC())
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				s.processAccountPolicies(now.UTC())
+				s.processDueActions(now.UTC())
+			}
 		}
 	}()
 }
@@ -157,7 +166,7 @@ func (s *Server) handleActions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	parts := strings.Split(rest, "/")
-	if r.Method == http.MethodGet && len(parts) == 3 && parts[0] == "connectors" && parts[2] == "account-preview" {
+	if (r.Method == http.MethodGet || r.Method == http.MethodPost) && len(parts) == 3 && parts[0] == "connectors" && parts[2] == "account-preview" {
 		s.handleNativeAccountPreview(w, r, parts[1])
 		return
 	}

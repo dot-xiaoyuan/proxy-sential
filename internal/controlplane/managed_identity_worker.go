@@ -134,12 +134,20 @@ func (s *Server) managedIdentityRegistrationsFiltered(ctx context.Context, filte
 // Each cycle waits for its two workers before the next tick. A source is never
 // reconciled concurrently and the global number of outbound syncs is at most 2.
 func (s *Server) startManagedIdentityWorker() {
+	ctx := s.bgCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	go func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
-		for {
+		for ctx.Err() == nil {
 			s.reconcileManagedIdentityCycle()
-			<-ticker.C
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
 		}
 	}()
 }

@@ -100,6 +100,10 @@ func (s *Server) handlePolicies(w http.ResponseWriter, r *http.Request, path str
 		return
 	}
 	if strings.HasPrefix(path, "/accounts/") && strings.HasSuffix(path, "/quota") {
+		if r.Method != http.MethodGet {
+			writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "only GET is allowed for account quota")
+			return
+		}
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/accounts/"), "/quota")
 		s.policySimulation(w, r, id, "")
 		return

@@ -102,12 +102,20 @@ func (s *Server) persistSharedReview(ctx context.Context, result sharedaccess.Re
 type sharedReviewRuntime struct{ Position int }
 
 func (s *Server) startSharedReviewWorker() {
+	ctx := s.bgCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	go func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
-		for {
+		for ctx.Err() == nil {
 			s.materializeSharedReviews()
-			<-ticker.C
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
 		}
 	}()
 }
