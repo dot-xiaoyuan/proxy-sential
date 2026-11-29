@@ -49,6 +49,7 @@ func main() {
 	clientID := flag.String("client-id", "identity-event-relay", "Kafka client id")
 	interval := flag.Duration("interval", time.Second, "poll interval")
 	lookback := flag.Duration("lookback", time.Minute, "initial lookback when no cursor exists")
+	replayWindow := flag.Duration("replay-window", 2*time.Second, "safe lookback window to catch out-of-order concurrent commits before cursor")
 	flag.Parse()
 	if strings.TrimSpace(*pgDSN) == "" || strings.TrimSpace(*brokers) == "" {
 		fmt.Fprintln(os.Stderr, "identity-event-relay requires postgres-dsn and brokers")
@@ -79,11 +80,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, "identity-event-relay:", err)
 		os.Exit(2)
 	}
-	log.Printf("identity-event-relay started topic=%s brokers=%s", *topic, *brokers)
+	log.Printf("identity-event-relay started topic=%s brokers=%s replay_window=%s", *topic, *brokers, *replayWindow)
+	dedup := newRelayDedup(*replayWindow)
 	ticker := time.NewTicker(*interval)
 	defer ticker.Stop()
 	for {
-		if err := relayBatch(ctx, pool, producer, *topic); err != nil && !errors.Is(err, context.Canceled) {
+		if err := relayBatch(ctx, pool, producer, *topic, *replayWindow, dedup); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("identity-event-relay: %v", err)
 		}
 		select {
@@ -107,19 +109,80 @@ type sessionRow struct {
 	Policy                                                                           []byte
 }
 
-func relayBatch(ctx context.Context, pool *pgxpool.Pool, producer *eventbus.KafkaProducer, topic string) error {
+type relayDedup struct {
+	window time.Duration
+	seen   map[string]time.Time
+}
+
+func newRelayDedup(window time.Duration) *relayDedup {
+	if window < 0 {
+		window = 0
+	}
+	return &relayDedup{window: window, seen: make(map[string]time.Time)}
+}
+
+func (d *relayDedup) alreadySent(sessionID string, updatedAt time.Time) bool {
+	if d == nil || d.window <= 0 {
+		return false
+	}
+	prev, ok := d.seen[sessionID]
+	return ok && !updatedAt.After(prev)
+}
+
+func (d *relayDedup) markSent(sessionID string, updatedAt time.Time) {
+	if d == nil || d.window <= 0 {
+		return
+	}
+	if prev, ok := d.seen[sessionID]; !ok || updatedAt.After(prev) {
+		d.seen[sessionID] = updatedAt
+	}
+}
+
+func (d *relayDedup) prune(cursor time.Time) {
+	if d == nil || d.window <= 0 || len(d.seen) == 0 {
+		return
+	}
+	cutoff := cursor.Add(-2 * d.window)
+	for id, ts := range d.seen {
+		if ts.Before(cutoff) {
+			delete(d.seen, id)
+		}
+	}
+}
+
+func computeRelayScanStart(cursor time.Time, cursorID string, replayWindow time.Duration) (time.Time, string) {
+	if replayWindow <= 0 || cursor.IsZero() {
+		return cursor, cursorID
+	}
+	return cursor.Add(-replayWindow), ""
+}
+
+func advanceRelayCursor(prevTime time.Time, prevID string, rows []sessionRow) (time.Time, string) {
+	nextTime, nextID := prevTime, prevID
+	for _, r := range rows {
+		ts := derefTime(r.Updated)
+		if ts.After(nextTime) || (ts.Equal(nextTime) && r.SessionID > nextID) {
+			nextTime = ts
+			nextID = r.SessionID
+		}
+	}
+	return nextTime, nextID
+}
+
+func relayBatch(ctx context.Context, pool *pgxpool.Pool, producer *eventbus.KafkaProducer, topic string, replayWindow time.Duration, dedup *relayDedup) error {
 	var cursor time.Time
 	var cursorID string
 	if err := pool.QueryRow(ctx, `SELECT updated_at,session_id FROM identity_event_relay_state WHERE singleton=TRUE`).Scan(&cursor, &cursorID); err != nil {
 		return err
 	}
+	scanStart, scanID := computeRelayScanStart(cursor, cursorID, replayWindow)
 	rows, err := pool.Query(ctx, `SELECT session_id,coalesce(account_id,''),coalesce(endpoint_id,''),
 coalesce(host(ip),''),coalesce(mac,''),coalesce(source,''),coalesce(sensor_id,''),
 started_at,ended_at,last_confirmed_at,identity_confidence,coalesce(vlan,''),coalesce(host(nas_ip),''),
 coalesce(session_status,''),coalesce(policy_metadata,'{}'::jsonb),updated_at
 FROM account_sessions
 WHERE (updated_at,session_id) > ($1,$2)
-ORDER BY updated_at,session_id LIMIT 500`, cursor, cursorID)
+ORDER BY updated_at,session_id LIMIT 500`, scanStart, scanID)
 	if err != nil {
 		return err
 	}
@@ -141,10 +204,27 @@ ORDER BY updated_at,session_id LIMIT 500`, cursor, cursorID)
 	if len(list) == 0 {
 		return nil
 	}
+	toSend := make([]sessionRow, 0, len(list))
+	for _, r := range list {
+		if dedup != nil && dedup.alreadySent(r.SessionID, derefTime(r.Updated)) {
+			continue
+		}
+		toSend = append(toSend, r)
+	}
+	if len(toSend) == 0 {
+		nextTime, nextID := advanceRelayCursor(cursor, cursorID, list)
+		if nextTime.After(cursor) || (nextTime.Equal(cursor) && nextID > cursorID) {
+			if _, err := pool.Exec(ctx, `UPDATE identity_event_relay_state SET updated_at=$1,session_id=$2 WHERE singleton=TRUE`, nextTime, nextID); err != nil {
+				return err
+			}
+		}
+		dedup.prune(nextTime)
+		return nil
+	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var firstErr error
-	for _, r := range list {
+	for _, r := range toSend {
 		event := identityEvent{
 			SchemaVersion: 1, EventType: "identity_session", SessionID: r.SessionID,
 			AccountID: r.AccountID, EndpointID: r.EndpointID, IP: r.IP, MAC: r.MAC,
@@ -181,11 +261,17 @@ ORDER BY updated_at,session_id LIMIT 500`, cursor, cursorID)
 	if firstErr != nil {
 		return firstErr
 	}
-	last := list[len(list)-1]
-	if _, err := pool.Exec(ctx, `UPDATE identity_event_relay_state SET updated_at=$1,session_id=$2 WHERE singleton=TRUE`, derefTime(last.Updated), last.SessionID); err != nil {
-		return err
+	for _, r := range toSend {
+		dedup.markSent(r.SessionID, derefTime(r.Updated))
 	}
-	log.Printf("identity-event-relay: produced=%d through=%s", len(list), derefTime(last.Updated).UTC().Format(time.RFC3339Nano))
+	nextTime, nextID := advanceRelayCursor(cursor, cursorID, list)
+	if nextTime.After(cursor) || (nextTime.Equal(cursor) && nextID > cursorID) {
+		if _, err := pool.Exec(ctx, `UPDATE identity_event_relay_state SET updated_at=$1,session_id=$2 WHERE singleton=TRUE`, nextTime, nextID); err != nil {
+			return err
+		}
+	}
+	dedup.prune(nextTime)
+	log.Printf("identity-event-relay: produced=%d scanned=%d through=%s", len(toSend), len(list), nextTime.UTC().Format(time.RFC3339Nano))
 	return nil
 }
 

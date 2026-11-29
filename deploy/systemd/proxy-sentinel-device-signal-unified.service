@@ -1,0 +1,32 @@
+[Unit]
+Description=Proxy Sentinel unified multi-socket device signal collector
+After=network-online.target
+Wants=network-online.target
+
+# Opt-in unified collector that replaces the 4 separate AF_PACKET capture daemons
+# (router / shared / handshake / flow-syn) with one process hosting 4 isolated
+# BPF sockets and writing to the same per-mode JSONL paths under /opt/proxy-sentinel/data/device-signals.
+# Enable only after stopping the 4 legacy per-mode capture units to avoid duplicate capture.
+[Service]
+Type=simple
+EnvironmentFile=/opt/proxy-sentinel/config/runtime.env
+ExecStart=/opt/proxy-sentinel/current/bin/proxy-sentinel device-signal run --multi-socket --interface bond0 --sensor-id ${PROXY_SENTINEL_SENSOR_ID} --output-dir /opt/proxy-sentinel/data/device-signals --modes router,shared,handshake,flow-syn --mode-buckets router=5s,shared=60s,handshake=30s,flow-syn=30s --collector-instance-id ${PROXY_SENTINEL_COLLECTOR_INSTANCE_ID} --capture-scope-config /opt/proxy-sentinel/config/router-capture-scope.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+CPUQuota=200%
+CPUWeight=50
+MemoryHigh=1280M
+MemoryMax=1536M
+OOMPolicy=stop
+LimitNOFILE=65536
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/proxy-sentinel/data/device-signals
+
+[Install]
+WantedBy=multi-user.target

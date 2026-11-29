@@ -193,6 +193,15 @@ func runReadModel(args []string) error {
 	if *lane != "realtime" && *lane != "coarse" && *lane != "recognition" && *lane != "application" && *lane != "identity" && *lane != "inventory" && *lane != "inventory-backfill" {
 		return fmt.Errorf("--lane must be realtime, coarse, recognition, application, identity, inventory, or inventory-backfill")
 	}
+	if *lane == "inventory-backfill" {
+		// The endpoint state updater bootstraps and sweeps on its own; the separate backfill
+		// lane of the retired projection has nothing to do. Stay idle without opening DB pools.
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		fmt.Fprintln(os.Stderr, "inventory-backfill lane is retired; the inventory lane bootstraps endpoint state")
+		<-ctx.Done()
+		return nil
+	}
 	if strings.TrimSpace(*postgresDSN) == "" || strings.TrimSpace(*clickhouseDSN) == "" {
 		return fmt.Errorf("--postgres-dsn and --clickhouse-dsn are required")
 	}
@@ -611,6 +620,10 @@ func runDeviceSignal(args []string) error {
 	sharedSignalsOnly := fs.Bool("shared-signals-only", false, "capture only payload-free initial TCP SYN metadata for shared-access analysis")
 	handshakeOnly := fs.Bool("handshake-only", false, "capture only TLS ClientHello SNI/ALPN and HTTP request Host/User-Agent summaries")
 	flowSYNOnly := fs.Bool("flow-syn-only", false, "capture bounded TCP initial SYN and matched reverse SYN-ACK destination-port clues")
+	multiSocket := fs.Bool("multi-socket", false, "run multiple isolated BPF capture sockets inside one unified process")
+	modesRaw := fs.String("modes", "router,shared,handshake,flow-syn", "comma-separated capture modes for --multi-socket (router,shared,handshake,flow-syn)")
+	outputDir := fs.String("output-dir", "", "output directory for per-mode JSONL files when --multi-socket is enabled")
+	modeBucketsRaw := fs.String("mode-buckets", "", "optional per-mode aggregation buckets for --multi-socket (e.g. router=5s,shared=60s,handshake=30s,flow-syn=30s)")
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -621,7 +634,26 @@ func runDeviceSignal(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	opts := devicesignal.Options{CaptureScope: captureScope, CollectorInstanceID: *instanceID, Interface: *interfaceName, Output: *output, SensorID: *sensorID, Bucket: *bucket, StateLiveness: *stateLiveness, RouterProtocolsOnly: *routerProtocolsOnly, SharedSignalsOnly: *sharedSignalsOnly, HandshakeOnly: *handshakeOnly, FlowSYNOnly: *flowSYNOnly}
-	if opts.HandshakeOnly && os.Getenv("PROXY_SENTINEL_HANDSHAKE_CAPTURE_V2") == "true" && captureScope != nil && captureScope.SensorID == *sensorID {
+	needsHandshakePriority := opts.HandshakeOnly
+	var parsedModes []devicesignal.CaptureMode
+	var parsedBuckets map[devicesignal.CaptureMode]time.Duration
+	if *multiSocket {
+		parsedModes, err = devicesignal.ParseCaptureModes(*modesRaw)
+		if err != nil {
+			return err
+		}
+		parsedBuckets, err = devicesignal.ParseModeBuckets(*modeBucketsRaw)
+		if err != nil {
+			return err
+		}
+		for _, m := range parsedModes {
+			if m == devicesignal.ModeHandshake {
+				needsHandshakePriority = true
+				break
+			}
+		}
+	}
+	if needsHandshakePriority && os.Getenv("PROXY_SENTINEL_HANDSHAKE_CAPTURE_V2") == "true" && captureScope != nil && captureScope.SensorID == *sensorID {
 		if dsn := os.Getenv("PROXY_SENTINEL_POSTGRES_DSN"); dsn != "" {
 			pg, err := store.NewPostgresStore(store.PostgresOptions{DSN: dsn})
 			if err != nil {
@@ -630,6 +662,14 @@ func runDeviceSignal(args []string) error {
 			defer pg.Close()
 			opts.AuthenticatedRouters = handshakeRouterPriority(ctx, captureScope, 30*time.Second, pg.AuthenticatedRouterSamplingKeys)
 		}
+	}
+	if *multiSocket {
+		return devicesignal.RunMultiSocket(ctx, devicesignal.MultiSocketOptions{
+			Base:            opts,
+			OutputDir:       *outputDir,
+			Modes:           parsedModes,
+			BucketOverrides: parsedBuckets,
+		}, nil)
 	}
 	return devicesignal.Run(ctx, opts)
 }
