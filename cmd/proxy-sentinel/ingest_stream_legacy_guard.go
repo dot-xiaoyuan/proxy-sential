@@ -1,28 +1,17 @@
 package main
 
 import (
-	"errors"
-	"fmt"
+	"os"
+	"time"
 
+	"proxy-sentinel/internal/ingest"
 	"proxy-sentinel/internal/realtime"
 )
 
+func fileBirthTime(f *os.File) (time.Time, bool) {
+	return ingest.FileBirthTime(f)
+}
+
 func filterLegacyStreamOwnedSources(sensor string, sources []realtime.Source, owners map[string]string) ([]realtime.Source, []realtime.Source, error) {
-	if sensor == "" {
-		return nil, nil, errors.New("legacy source guard needs a sensor")
-	}
-	legacy := make([]realtime.Source, 0, len(sources))
-	transferred := make([]realtime.Source, 0)
-	for _, source := range sources {
-		owner := owners[source.Kind+"\x00"+source.Path]
-		if owner == "" {
-			legacy = append(legacy, source)
-			continue
-		}
-		if owner != sensor {
-			return nil, nil, fmt.Errorf("active stream source %s at %s belongs to another sensor", source.Kind, source.Path)
-		}
-		transferred = append(transferred, source)
-	}
-	return legacy, transferred, nil
+	return realtime.FilterLegacyStreamOwnedSources(sensor, sources, owners)
 }

@@ -1,6 +1,6 @@
 //go:build darwin
 
-package main
+package ingest
 
 import (
 	"os"
@@ -8,7 +8,8 @@ import (
 	"time"
 )
 
-func fileBirthTime(f *os.File) (time.Time, bool) {
+// FileBirthTime returns the file's creation timestamp when supported by the OS.
+func FileBirthTime(f *os.File) (time.Time, bool) {
 	info, err := f.Stat()
 	if err != nil {
 		return time.Time{}, false

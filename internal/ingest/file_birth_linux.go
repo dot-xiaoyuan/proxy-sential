@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package ingest
 
 import (
 	"os"
@@ -9,7 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func fileBirthTime(f *os.File) (time.Time, bool) {
+// FileBirthTime returns the file's creation timestamp via statx(2) on Linux.
+func FileBirthTime(f *os.File) (time.Time, bool) {
 	var stat unix.Statx_t
 	if err := unix.Statx(int(f.Fd()), "", unix.AT_EMPTY_PATH, unix.STATX_BTIME, &stat); err != nil || stat.Mask&unix.STATX_BTIME == 0 {
 		return time.Time{}, false
