@@ -17,14 +17,21 @@ rolling_growth_sample_file="${state_dir}/rolling-growth.sample"
 supplement_rollback="${PROXY_SENTINEL_SUPPLEMENT_ROLLBACK:-/opt/proxy-sentinel/bin/router-pilot-snmp-rollback}"
 shared_rollback="${PROXY_SENTINEL_SHARED_ROLLBACK:-/opt/proxy-sentinel/bin/router-pilot-shared-rollback}"
 
-new_services=(
-  proxy-sentinel-zeek-cluster.service
-  proxy-sentinel-device-signal.service
-  proxy-sentinel-ingest.service
-)
-if systemctl is-enabled --quiet proxy-sentinel-shared-signal.service 2>/dev/null; then
-  new_services+=(proxy-sentinel-shared-signal.service)
-fi
+max_service_restarts="${PROXY_SENTINEL_MAX_SERVICE_RESTARTS:-3}"
+
+new_services=()
+for candidate in \
+  proxy-sentinel-zeek-cluster.service \
+  proxy-sentinel-device-signal.service \
+  proxy-sentinel-handshake-signal.service \
+  proxy-sentinel-flow-syn-signal.service \
+  proxy-sentinel-shared-signal.service \
+  proxy-sentinel-device-signal-unified.service \
+  proxy-sentinel-ingest.service; do
+  if systemctl is-enabled --quiet "${candidate}" 2>/dev/null || systemctl is-active --quiet "${candidate}" 2>/dev/null; then
+    new_services+=("${candidate}")
+  fi
+done
 
 mkdir -p "${state_dir}"
 chmod 0700 "${state_dir}"
@@ -224,8 +231,8 @@ for service in "${new_services[@]}"; do
   value="$(systemctl show "${service}" -p NRestarts --value 2>/dev/null || printf '0')"
   restart_count=$((restart_count + value))
 done
-if ((restart_count > 0)); then
-  rollback "collector service restart detected"
+if ((restart_count > max_service_restarts)); then
+  rollback "collector service restarts (${restart_count}) exceeded threshold (${max_service_restarts})"
 fi
 
 printf '%s status=healthy elapsed_seconds=%s root_growth_bytes=%s rolling_growth_rate_bytes=%s root_available_bytes=%s load1=%s mem_available_kib=%s ready=%s zeek_drop_ratio=%s restarts=%s\n' \

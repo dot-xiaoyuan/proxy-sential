@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -120,6 +121,7 @@ func Run(ctx context.Context, backend Backend, opts Options) error {
 	lastAlert := map[string]time.Time{}
 	lastHeartbeat := map[string]time.Time{}
 	for {
+		anyConsumed := false
 		for _, source := range opts.Sources {
 			if ctx.Err() != nil {
 				return nil
@@ -143,6 +145,9 @@ func Run(ctx context.Context, backend Backend, opts Options) error {
 				}
 				continue
 			}
+			if consumed {
+				anyConsumed = true
+			}
 			if !consumed && time.Since(lastHeartbeat[key]) >= opts.Heartbeat {
 				if err := writeHeartbeat(ctx, backend, opts, source); err != nil && time.Since(lastAlert[key]) >= 5*time.Minute {
 					sendAlert(ctx, opts.AlertWebhook, opts.SensorID, source, err)
@@ -151,6 +156,10 @@ func Run(ctx context.Context, backend Backend, opts Options) error {
 					lastHeartbeat[key] = time.Now()
 				}
 			}
+		}
+		if anyConsumed {
+			// Drain backlog continuously instead of sleeping PollInterval after every batch.
+			continue
 		}
 		timer := time.NewTimer(opts.PollInterval)
 		select {
@@ -162,20 +171,48 @@ func Run(ctx context.Context, backend Backend, opts Options) error {
 	}
 }
 
+var (
+	alertThrottleMu sync.Mutex
+	alertLastSent   = map[string]time.Time{}
+	alertSem        = make(chan struct{}, 4)
+)
+
 func sendAlert(ctx context.Context, endpoint, sensorID string, source Source, cause error) {
 	if strings.TrimSpace(endpoint) == "" {
 		return
 	}
-	payload, _ := json.Marshal(map[string]any{"type": "ingest_failure", "sensor_id": sensorID, "source_kind": source.Kind, "source_path": source.Path, "error": cause.Error(), "timestamp": time.Now().UTC().Format(time.RFC3339Nano)})
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-	if err != nil {
+	throttleKey := endpoint + "\x00" + sensorID + "\x00" + source.Kind + "\x00" + source.Path
+	alertThrottleMu.Lock()
+	if time.Since(alertLastSent[throttleKey]) < 5*time.Minute {
+		alertThrottleMu.Unlock()
 		return
 	}
-	request.Header.Set("Content-Type", "application/json")
-	response, err := (&http.Client{Timeout: 10 * time.Second}).Do(request)
-	if err == nil {
-		response.Body.Close()
+	if len(alertLastSent) >= 256 {
+		clear(alertLastSent)
 	}
+	alertLastSent[throttleKey] = time.Now()
+	alertThrottleMu.Unlock()
+
+	select {
+	case alertSem <- struct{}{}:
+	default:
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{"type": "ingest_failure", "sensor_id": sensorID, "source_kind": source.Kind, "source_path": source.Path, "error": cause.Error(), "timestamp": time.Now().UTC().Format(time.RFC3339Nano)})
+	go func() {
+		defer func() { <-alertSem }()
+		reqCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		request, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(payload))
+		if err != nil {
+			return
+		}
+		request.Header.Set("Content-Type", "application/json")
+		response, err := (&http.Client{Timeout: 10 * time.Second}).Do(request)
+		if err == nil {
+			response.Body.Close()
+		}
+	}()
 }
 
 func ProcessOnce(ctx context.Context, backend Backend, opts Options, source Source) error {
@@ -255,7 +292,10 @@ func processOnce(ctx context.Context, backend Backend, opts Options, source Sour
 	batch.EventCount = len(events)
 	batch.Malformed = stats.Malformed
 	batch.CommittedAt = finished.Format(time.RFC3339Nano)
-	if err := backend.CommitIngestBatch(writeCtx, batch, latestTimestamp(events)); err != nil {
+	commitBudget := max(5*time.Second, opts.StoreTimeout/2)
+	commitCtx, commitCancel := context.WithTimeout(ctx, commitBudget)
+	defer commitCancel()
+	if err := backend.CommitIngestBatch(commitCtx, batch, latestTimestamp(events)); err != nil {
 		return false, failed(err)
 	}
 	if lagBytes > opts.AlertLagBytes {
@@ -677,9 +717,12 @@ func sourceLag(path, fileID string, offset int64) int64 {
 	if err == nil {
 		lag = current.Size()
 	}
-	archive, err := os.Stat(path + ".1")
-	if err == nil && fileIdentityAt(path, path+".1", archive) == fileID && archive.Size() > offset {
-		lag += archive.Size() - offset
+	for _, candidate := range rotatedSourceCandidates(path) {
+		archive, statErr := os.Stat(candidate)
+		if statErr == nil && fileIdentityAt(path, candidate, archive) == fileID && archive.Size() > offset {
+			lag += archive.Size() - offset
+			break
+		}
 	}
 	return lag
 }

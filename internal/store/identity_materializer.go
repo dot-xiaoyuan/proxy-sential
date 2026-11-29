@@ -372,6 +372,7 @@ func (s *DBStore) RunIdentityMaterializerWithOptions(ctx context.Context, option
 	}
 	batchSize := identitySignalBatchSize
 	var lastHealth time.Time
+	var lastIdleBatchLog time.Time
 	for ctx.Err() == nil {
 		if s.deferIdentityDerivedWorkWithQuota(ctx) {
 			continue
@@ -385,7 +386,12 @@ func (s *DBStore) RunIdentityMaterializerWithOptions(ctx context.Context, option
 		cancel()
 		previousSize := batchSize
 		batchSize = nextIdentityTimedBatchSize(batchSize, err, processed, time.Since(began))
-		fmt.Fprintf(os.Stderr, "identity_derived_batch sensor=%s records=%d elapsed_ms=%d batch_size=%d next_batch_size=%d failed=%t\n", s.pg.sensorID, processed, time.Since(began).Milliseconds(), previousSize, batchSize, err != nil)
+		if processed > 0 || err != nil || time.Since(lastIdleBatchLog) >= 60*time.Second {
+			fmt.Fprintf(os.Stderr, "identity_derived_batch sensor=%s records=%d elapsed_ms=%d batch_size=%d next_batch_size=%d failed=%t\n", s.pg.sensorID, processed, time.Since(began).Milliseconds(), previousSize, batchSize, err != nil)
+			if processed == 0 && err == nil {
+				lastIdleBatchLog = time.Now()
+			}
+		}
 		status := map[string]any{
 			"last_checked_at":        time.Now().UTC().Format(time.RFC3339Nano),
 			"processed_live_batch":   processed,

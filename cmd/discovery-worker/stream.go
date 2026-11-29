@@ -10,9 +10,11 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"proxy-sentinel/internal/discovery"
 	"proxy-sentinel/internal/eventbus"
 	"proxy-sentinel/internal/normalized"
@@ -358,7 +360,13 @@ func runPassiveStreamWorker(opts passiveStreamOptions) (result error) {
 					return fmt.Errorf("passive stream recovery segment %s remains unconfirmed after three bounded checks: %w", id, err)
 				}
 				log.Printf("passive stream recovery segment %s remains unconfirmed: %v", id, err)
-				time.Sleep(time.Second)
+				timer := time.NewTimer(time.Second)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return ctx.Err()
+				case <-timer.C:
+				}
 			}
 		}
 		return nil
@@ -378,7 +386,14 @@ func runPassiveStreamWorker(opts passiveStreamOptions) (result error) {
 	if err := runtimeRepo.ConfigureProtocolRuntime(ctx, opts.Node, opts.Collection); err != nil {
 		return fmt.Errorf("configure stream protocol runtime: %w", err)
 	}
+	var bgWG sync.WaitGroup
+	defer func() {
+		stop()
+		bgWG.Wait()
+	}()
+	bgWG.Add(1)
 	go func() {
+		defer bgWG.Done()
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
@@ -455,7 +470,9 @@ func runPassiveStreamWorker(opts passiveStreamOptions) (result error) {
 
 	laneResults := make(chan error, 5)
 	maintenanceResult := make(chan error, 1)
+	bgWG.Add(1)
 	go func() {
+		defer bgWG.Done()
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
@@ -476,6 +493,18 @@ func runPassiveStreamWorker(opts passiveStreamOptions) (result error) {
 			}
 		}
 	}()
+	isPermanentPgError := func(err error) bool {
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) {
+			return false
+		}
+		switch pgErr.Code {
+		case "23514", "23502", "22P02", "22001", "22003", "42703", "42P01":
+			return true
+		default:
+			return false
+		}
+	}
 	runLane := func(lane streamlog.Lane, queue <-chan string) {
 		var lastReport time.Time
 		for {
@@ -485,7 +514,7 @@ func runPassiveStreamWorker(opts passiveStreamOptions) (result error) {
 				return
 			case id := <-queue:
 				metrics.queue(string(lane), len(queue), cap(queue))
-				for {
+				for attempt := 0; ; attempt++ {
 					err := processor.DrainLane(ctx, id, lane)
 					if err == nil {
 						break
@@ -494,7 +523,7 @@ func runPassiveStreamWorker(opts passiveStreamOptions) (result error) {
 						laneResults <- nil
 						return
 					}
-					if errors.Is(err, streamlog.ErrContentConflict) || errors.Is(err, streamlog.ErrQuarantined) || errors.Is(err, streamlog.ErrPassiveWALStopped) || errors.Is(err, discovery.ErrUnsupportedStreamProjection) {
+					if errors.Is(err, streamlog.ErrContentConflict) || errors.Is(err, streamlog.ErrQuarantined) || errors.Is(err, streamlog.ErrPassiveWALStopped) || errors.Is(err, discovery.ErrUnsupportedStreamProjection) || isPermanentPgError(err) {
 						laneResults <- err
 						stop()
 						return
@@ -513,11 +542,14 @@ func runPassiveStreamWorker(opts passiveStreamOptions) (result error) {
 						log.Printf("passive stream %s lane segment %s remains unconfirmed: %v", lane, id, err)
 						lastReport = time.Now()
 					}
+					delay := min(200*time.Millisecond*time.Duration(1<<min(attempt, 6)), 10*time.Second)
+					timer := time.NewTimer(delay)
 					select {
 					case <-ctx.Done():
+						timer.Stop()
 						laneResults <- nil
 						return
-					case <-time.After(200 * time.Millisecond):
+					case <-timer.C:
 					}
 				}
 				if lane == streamlog.EventBus {

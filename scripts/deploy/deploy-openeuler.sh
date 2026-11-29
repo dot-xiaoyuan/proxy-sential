@@ -48,7 +48,7 @@ ssh -o BatchMode=yes "$target" 'set -eu; test "$(uname -s)" = Linux; test "$(una
 # whose management flags are false, so remember the live state and restore it
 # after a successful release instead of silently cutting off new evidence.
 active_field_units="$(ssh -o BatchMode=yes "$target" '
-  for unit in proxy-sentinel-device-signal.service proxy-sentinel-ingest.service; do
+  for unit in proxy-sentinel-device-signal.service proxy-sentinel-handshake-signal.service proxy-sentinel-flow-syn-signal.service proxy-sentinel-shared-signal.service proxy-sentinel-device-signal-unified.service proxy-sentinel-router-prober.service proxy-sentinel-ingest.service; do
     if systemctl is-active --quiet "$unit"; then printf "%s\n" "$unit"; fi
   done
 ')"
@@ -57,8 +57,8 @@ remote_tmp="$(ssh -o BatchMode=yes "$target" 'mktemp -d /tmp/proxy-sentinel-depl
 
 admin_secret=""
 if ! ssh -o BatchMode=yes "$target" 'docker inspect proxy-sentinel-postgres >/dev/null 2>&1 && docker exec proxy-sentinel-postgres sh -c '\''psql -Atq -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1 FROM local_users LIMIT 1"'\'' 2>/dev/null | grep -q 1'; then
-  admin_password="${PROXY_SENTINEL_INITIAL_ADMIN_PASSWORD:-Srun@4000}"
-  [[ "$admin_password" == 'Srun@4000' || ${#admin_password} -ge 12 ]] || { echo "initial administrator password must be Srun@4000 or contain at least 12 characters" >&2; exit 1; }
+  admin_password="${PROXY_SENTINEL_INITIAL_ADMIN_PASSWORD:-}"
+  [[ ${#admin_password} -ge 12 ]] || { echo "PROXY_SENTINEL_INITIAL_ADMIN_PASSWORD must be explicitly provided and contain at least 12 characters" >&2; exit 1; }
   admin_secret="$work_dir/admin-password"
   printf '%s\n' "$admin_password" > "$admin_secret"
   chmod 0600 "$admin_secret"
@@ -81,7 +81,10 @@ if [[ "$skip_backup" == true ]]; then install_args+=" --skip-backup"; fi
 ssh -tt -o BatchMode=yes "$target" "chmod 0700 '$remote_tmp/install-openeuler.sh'; '$remote_tmp/install-openeuler.sh' $install_args"
 if [[ -n "$active_field_units" ]]; then
   while IFS= read -r unit; do
-    [[ "$unit" == proxy-sentinel-device-signal.service || "$unit" == proxy-sentinel-ingest.service ]] || continue
+    case "$unit" in
+      proxy-sentinel-device-signal.service|proxy-sentinel-handshake-signal.service|proxy-sentinel-flow-syn-signal.service|proxy-sentinel-shared-signal.service|proxy-sentinel-device-signal-unified.service|proxy-sentinel-router-prober.service|proxy-sentinel-ingest.service) ;;
+      *) continue ;;
+    esac
     ssh -o BatchMode=yes "$target" "systemctl start '$unit'; systemctl is-active --quiet '$unit'"
     echo "restored pre-deployment field service: $unit"
   done <<< "$active_field_units"

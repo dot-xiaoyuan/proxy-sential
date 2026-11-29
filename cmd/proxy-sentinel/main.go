@@ -661,7 +661,9 @@ func runDeviceSignal(args []string) error {
 				return err
 			}
 			defer pg.Close()
-			opts.AuthenticatedRouters = handshakeRouterPriority(ctx, captureScope, 30*time.Second, pg.AuthenticatedRouterSamplingKeys)
+			var stopPriority func()
+			opts.AuthenticatedRouters, stopPriority = startHandshakeRouterPriority(ctx, captureScope, 30*time.Second, pg.AuthenticatedRouterSamplingKeys)
+			defer stopPriority()
 		}
 	}
 	if *multiSocket {
@@ -1375,6 +1377,11 @@ func runRiskMaterialize(args []string) error {
 	defer backend.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	var bgWG sync.WaitGroup
+	defer func() {
+		stop()
+		bgWG.Wait()
+	}()
 	var windowLeaseErrors chan error
 	if *incremental {
 		policyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -1395,7 +1402,9 @@ func runRiskMaterialize(args []string) error {
 		}
 		if !*once {
 			windowLeaseErrors = make(chan error, 1)
+			bgWG.Add(1)
 			go func() {
+				defer bgWG.Done()
 				ticker := time.NewTicker(15 * time.Second)
 				defer ticker.Stop()
 				// A single 5s timeout on a busy database used to exit the process and
@@ -1435,7 +1444,9 @@ func runRiskMaterialize(args []string) error {
 		}
 	}
 	if *incremental && !*once {
+		bgWG.Add(1)
 		go func() {
+			defer bgWG.Done()
 			ticker := time.NewTicker(15 * time.Second)
 			defer ticker.Stop()
 			for {

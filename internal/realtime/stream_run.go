@@ -218,6 +218,19 @@ func runStreamSource(ctx context.Context, journal *streamlog.Journal, writer str
 			}
 		}
 	}
+	var parkedMu sync.Mutex
+	parkedSegments := make(map[string]struct{})
+	markParked := func(id string) {
+		parkedMu.Lock()
+		parkedSegments[id] = struct{}{}
+		parkedMu.Unlock()
+	}
+	isParked := func(id string) bool {
+		parkedMu.Lock()
+		_, ok := parkedSegments[id]
+		parkedMu.Unlock()
+		return ok
+	}
 	startWorker := func(queue <-chan string, name string, run func(context.Context, string) error, release bool) {
 		drainWorker.Add(1)
 		go func() {
@@ -230,6 +243,11 @@ func runStreamSource(ctx context.Context, journal *streamlog.Journal, writer str
 				case id = <-queue:
 				}
 				for attempt := 0; ; attempt++ {
+					if name != string(streamlog.Projection) && isParked(id) {
+						// Another lane (e.g. archive) already parked this segment;
+						// release this worker instead of spinning forever on ErrUnconfirmed.
+						break
+					}
 					// The processor starts the unchanged storage budget at the
 					// actual database call. Journal fsync and source rehydration
 					// are outside that budget; the site no-progress guard still
@@ -246,14 +264,14 @@ func runStreamSource(ctx context.Context, journal *streamlog.Journal, writer str
 					}
 					if streamPermanentError(err) {
 						failure := fmt.Errorf("stream %s segment %s: %w", name, id, tracker.block(journal, source, id, name, err))
-						if !parkFailingSegments {
+						if !parkFailingSegments || name == string(streamlog.Projection) {
+							// Projection preserves source order: a permanent failure blocks all
+							// subsequent segments and must fail closed instead of silently stalling.
 							workerErrors <- failure
 							return
 						}
+						markParked(id)
 						opts.OnSourceError(source, failure)
-						if name == string(streamlog.Projection) {
-							return // Later projections depend on source order.
-						}
 						break // Other segments can still archive or search.
 					}
 					if !errors.Is(err, streamlog.ErrUnconfirmed) || errors.Is(err, store.ErrStreamConfirmationMissing) {
@@ -286,10 +304,14 @@ func runStreamSource(ctx context.Context, journal *streamlog.Journal, writer str
 		defer drainWorker.Done()
 		if err := runStreamFinalizer(sourceCtx, finalize, opts.Capture.PollInterval,
 			func(ctx context.Context, id string) error {
+				if isParked(id) {
+					return errStreamFinalizationParked
+				}
 				err := processor.FinalizeAfterLanes(ctx, id)
 				if streamPermanentError(err) {
 					failure := tracker.block(journal, source, id, "finalize", err)
 					if parkFailingSegments {
+						markParked(id)
 						opts.OnSourceError(source, failure)
 						return errStreamFinalizationParked
 					}
@@ -367,6 +389,7 @@ func runStreamSource(ctx context.Context, journal *streamlog.Journal, writer str
 		return nil
 	}
 	var archivePendingSince time.Time
+	var archivePendingAttempts int
 	var sourceGapSince time.Time
 	var smallZeekBatchSince time.Time
 	for {
@@ -441,15 +464,20 @@ func runStreamSource(ctx context.Context, journal *streamlog.Journal, writer str
 			if sourceCtx.Err() != nil {
 				return nil
 			}
+			retryDelay := opts.Capture.PollInterval
 			if errors.Is(err, ErrStreamArchivePending) {
 				if archivePendingSince.IsZero() {
 					archivePendingSince = time.Now()
+					archivePendingAttempts = 0
 				}
 				if time.Since(archivePendingSince) >= 60*time.Second {
 					return fmt.Errorf("Zeek archive not verifiable after 60 seconds: %w", ErrStreamSourceGap)
 				}
+				retryDelay = streamRetryDelay(opts.Capture.PollInterval, archivePendingAttempts, err)
+				archivePendingAttempts++
 			} else {
 				archivePendingSince = time.Time{}
+				archivePendingAttempts = 0
 			}
 			if errors.Is(err, ErrStreamSourceGap) {
 				// A logrotate rename can briefly expose the replacement before
@@ -469,12 +497,13 @@ func runStreamSource(ctx context.Context, journal *streamlog.Journal, writer str
 				return tracker.block(journal, source, id, "capture", err)
 			}
 			reportTransient(fmt.Errorf("retry stream capture: %w", err))
-			if !waitStreamPoll(sourceCtx, opts.Capture.PollInterval) {
+			if !waitStreamPoll(sourceCtx, retryDelay) {
 				return nil
 			}
 			continue
 		}
 		archivePendingSince = time.Time{}
+		archivePendingAttempts = 0
 		sourceGapSince = time.Time{}
 		tracker.finished(journal, source, "", reportTransient)
 		if captured {

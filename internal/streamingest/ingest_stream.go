@@ -200,8 +200,10 @@ func Run(args []string) error {
 		return err
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(store.PostgresPoolLimit(2))
-	db.SetMaxIdleConns(store.PostgresPoolLimit(2))
+	// Reserve enough connections for ordered projection, shared queue updates,
+	// finalizer checks and periodic progress heartbeats without starving each other.
+	db.SetMaxOpenConns(store.PostgresPoolLimit(6))
+	db.SetMaxIdleConns(store.PostgresPoolLimit(4))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *deviceManifestWrites {

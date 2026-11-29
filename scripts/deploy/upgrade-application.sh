@@ -78,7 +78,7 @@ for unit in ('proxy-sentinel-discovery.service','proxy-sentinel-passive-discover
         print(unit,end=' ')
 PY
 )"
-for unit in proxy-sentinel-control-plane proxy-sentinel-control-plane-eventbus proxy-sentinel-eventbus-consumer proxy-sentinel-ingest proxy-sentinel-eve-ingest proxy-sentinel-ingest-stream-dhcp-binding-b56 proxy-sentinel-ingest-stream-dhcp-message-r1 proxy-sentinel-ingest-stream-packet-b54 proxy-sentinel-ingest-stream-handshake-b54 proxy-sentinel-ingest-stream-packet-b76 proxy-sentinel-ingest-stream-handshake-b76 proxy-sentinel-ingest-stream-dhcp-layered-r8 proxy-sentinel-ingest-stream-packet-layered-r7 proxy-sentinel-ingest-stream-handshake-layered-r7 proxy-sentinel-ingest-stream-flow-syn proxy-sentinel-risk-materializer proxy-sentinel-device-signal proxy-sentinel-handshake-signal proxy-sentinel-flow-syn-signal proxy-sentinel-router-prober proxy-sentinel-read-model-realtime proxy-sentinel-read-model-coarse proxy-sentinel-recognition-materializer proxy-sentinel-inventory proxy-sentinel-inventory-backfill proxy-sentinel-identity-materializer proxy-sentinel-identity-event-relay proxy-sentinel-ncu-identity-materializer proxy-sentinel-application-materializer proxy-sentinel-discovery proxy-sentinel-passive-discovery proxy-sentinel-ncu-identity-sync; do
+for unit in proxy-sentinel-control-plane proxy-sentinel-control-plane-eventbus proxy-sentinel-eventbus-consumer proxy-sentinel-ingest proxy-sentinel-eve-ingest proxy-sentinel-ingest-stream-dhcp-binding-b56 proxy-sentinel-ingest-stream-dhcp-message-r1 proxy-sentinel-ingest-stream-packet-b54 proxy-sentinel-ingest-stream-handshake-b54 proxy-sentinel-ingest-stream-packet-b76 proxy-sentinel-ingest-stream-handshake-b76 proxy-sentinel-ingest-stream-dhcp-layered-r8 proxy-sentinel-ingest-stream-packet-layered-r7 proxy-sentinel-ingest-stream-handshake-layered-r7 proxy-sentinel-ingest-stream-flow-syn proxy-sentinel-risk-materializer proxy-sentinel-device-signal proxy-sentinel-handshake-signal proxy-sentinel-flow-syn-signal proxy-sentinel-shared-signal proxy-sentinel-device-signal-unified proxy-sentinel-router-prober proxy-sentinel-read-model-realtime proxy-sentinel-read-model-coarse proxy-sentinel-recognition-materializer proxy-sentinel-inventory proxy-sentinel-inventory-backfill proxy-sentinel-identity-materializer proxy-sentinel-identity-event-relay proxy-sentinel-ncu-identity-materializer proxy-sentinel-application-materializer proxy-sentinel-discovery proxy-sentinel-passive-discovery proxy-sentinel-ncu-identity-sync; do
   if [[ "$preserve_inventory" == true && "$unit" == proxy-sentinel-inventory ]]; then continue; fi
   if [[ "$preserve_discovery" == true && "$unit" == proxy-sentinel-discovery ]]; then continue; fi
   if systemctl is-active --quiet "$unit.service" || [[ " $expected_discovery_units " == *" $unit.service "* ]] ||
@@ -177,15 +177,21 @@ wait_deferred_discovery() {
   echo "deferred discovery did not naturally restart into $release within 45 minutes" >&2
   return 1
 }
+check_ncu_sync_ready() {
+  if [[ " ${units[*]} " != *" proxy-sentinel-ncu-identity-sync.service "* ]]; then
+    return 0
+  fi
+  curl -fsS --max-time 5 "${PROXY_SENTINEL_NCU_SYNC_HEALTH_URL:-http://127.0.0.1:18082/readyz}" >/dev/null
+}
 ready() {
   for _ in $(seq 1 30); do
-    if curl -fsS --max-time 5 "${PROXY_SENTINEL_HEALTH_URL:-http://127.0.0.1:18080/readyz}" >/dev/null; then
+    if curl -fsS --max-time 5 "${PROXY_SENTINEL_HEALTH_URL:-http://127.0.0.1:18080/readyz}" >/dev/null && check_ncu_sync_ready; then
       for unit in "${units[@]}"; do systemctl is-active --quiet "$unit" || return 1; done
       if python3 "$(dirname "$0")/verify-application-runtime.py" --root "$root" --release "$(readlink -f "$root/current")" --units "${units[@]}"; then
         # Type=simple may report active before a reader exits on startup.
         sleep 5
         for unit in "${units[@]}"; do systemctl is-active --quiet "$unit" || return 1; done
-        if curl -fsS --max-time 5 "${PROXY_SENTINEL_HEALTH_URL:-http://127.0.0.1:18080/readyz}" >/dev/null &&
+        if curl -fsS --max-time 5 "${PROXY_SENTINEL_HEALTH_URL:-http://127.0.0.1:18080/readyz}" >/dev/null && check_ncu_sync_ready &&
           python3 "$(dirname "$0")/verify-application-runtime.py" --root "$root" --release "$(readlink -f "$root/current")" --units "${units[@]}"; then
           return 0
         fi

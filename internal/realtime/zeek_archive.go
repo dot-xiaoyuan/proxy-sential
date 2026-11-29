@@ -38,19 +38,26 @@ type decodedZeekEntry struct {
 	data []byte
 }
 
+type decodedZeekInflight struct {
+	done chan struct{}
+	data []byte
+	info os.FileInfo
+	err  error
+}
+
 var zeekDecodedArchive = struct {
 	sync.Mutex
-	entries [2]decodedZeekEntry
-	next    int
-}{}
+	entries  [2]decodedZeekEntry
+	next     int
+	inflight map[string]*decodedZeekInflight
+}{inflight: make(map[string]*decodedZeekInflight)}
 
 func cachedDecodedZeekArchive(path string) ([]byte, os.FileInfo, error) {
-	zeekDecodedArchive.Lock()
-	defer zeekDecodedArchive.Unlock()
 	current, err := os.Stat(path)
 	if err != nil || !current.Mode().IsRegular() {
 		return nil, nil, ErrStreamArchivePending
 	}
+	zeekDecodedArchive.Lock()
 	for index := range zeekDecodedArchive.entries {
 		entry := &zeekDecodedArchive.entries[index]
 		if entry.path != path {
@@ -58,10 +65,35 @@ func cachedDecodedZeekArchive(path string) ([]byte, os.FileInfo, error) {
 		}
 		if entry.info != nil && os.SameFile(entry.info, current) && entry.info.Size() == current.Size() &&
 			entry.info.ModTime().Equal(current.ModTime()) {
-			return entry.data, current, nil
+			data, info := entry.data, current
+			zeekDecodedArchive.Unlock()
+			return data, info, nil
 		}
 		*entry = decodedZeekEntry{}
 	}
+	if flight, ok := zeekDecodedArchive.inflight[path]; ok {
+		zeekDecodedArchive.Unlock()
+		<-flight.done
+		return flight.data, flight.info, flight.err
+	}
+	flight := &decodedZeekInflight{done: make(chan struct{})}
+	zeekDecodedArchive.inflight[path] = flight
+	zeekDecodedArchive.Unlock()
+
+	data, after, decodeErr := decodeZeekArchiveUnlocked(path, current)
+	zeekDecodedArchive.Lock()
+	delete(zeekDecodedArchive.inflight, path)
+	if decodeErr == nil {
+		zeekDecodedArchive.entries[zeekDecodedArchive.next] = decodedZeekEntry{path: path, info: after, data: data}
+		zeekDecodedArchive.next = (zeekDecodedArchive.next + 1) % len(zeekDecodedArchive.entries)
+	}
+	flight.data, flight.info, flight.err = data, after, decodeErr
+	close(flight.done)
+	zeekDecodedArchive.Unlock()
+	return data, after, decodeErr
+}
+
+func decodeZeekArchiveUnlocked(path string, current os.FileInfo) ([]byte, os.FileInfo, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, nil, ErrStreamArchivePending
@@ -87,8 +119,6 @@ func cachedDecodedZeekArchive(path string) ([]byte, os.FileInfo, error) {
 	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
 		return nil, nil, ErrStreamArchivePending
 	}
-	zeekDecodedArchive.entries[zeekDecodedArchive.next] = decodedZeekEntry{path: path, info: after, data: data}
-	zeekDecodedArchive.next = (zeekDecodedArchive.next + 1) % len(zeekDecodedArchive.entries)
 	return data, after, nil
 }
 
@@ -296,7 +326,8 @@ func zeekArchiveIndexForCursor(path string, cursor streamlog.SourceCursor, archi
 	}
 	forgetZeekArchive(cacheKey)
 	matched := -1
-	for index, candidate := range archives {
+	for index := len(archives) - 1; index >= 0; index-- {
+		candidate := archives[index]
 		valid, err := zeekArchiveMatchesCursor(candidate, cursor)
 		if err != nil || !valid {
 			continue
@@ -512,7 +543,17 @@ func resolveZeekSourceRaw(segment streamlog.Segment) ([]byte, error) {
 	}
 	var matched []byte
 	var matchedPath string
-	for _, path := range archives {
+	// Scan newest archives first and prune files whose interval cannot overlap
+	// the segment's acceptance time window when AcceptedAt is recorded.
+	for index := len(archives) - 1; index >= 0; index-- {
+		path := archives[index]
+		if !segment.AcceptedAt.IsZero() {
+			if start, end, ok := zeekArchiveInterval(path); ok {
+				if end.Before(segment.AcceptedAt.Add(-48*time.Hour)) || start.After(segment.AcceptedAt.Add(24*time.Hour)) {
+					continue
+				}
+			}
+		}
 		candidate := matchingZeekArchiveSlice(path, segment, length)
 		if candidate == nil {
 			continue

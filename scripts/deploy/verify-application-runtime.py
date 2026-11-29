@@ -24,6 +24,8 @@ UNIT_BINARIES={
  'proxy-sentinel-device-signal.service':'proxy-sentinel',
  'proxy-sentinel-handshake-signal.service':'proxy-sentinel',
  'proxy-sentinel-flow-syn-signal.service':'proxy-sentinel',
+ 'proxy-sentinel-shared-signal.service':'proxy-sentinel',
+ 'proxy-sentinel-device-signal-unified.service':'proxy-sentinel',
  'proxy-sentinel-router-prober.service':'proxy-sentinel',
  'proxy-sentinel-read-model-realtime.service':'proxy-sentinel',
  'proxy-sentinel-read-model-coarse.service':'proxy-sentinel',
