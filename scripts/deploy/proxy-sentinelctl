@@ -157,8 +157,15 @@ rollback() {
 }
 
 doctor() {
-  . /etc/os-release
-  [[ "$ID" == "openEuler" && "$(uname -m)" == "x86_64" ]] || { echo "unsupported platform: $ID $(uname -m)" >&2; return 1; }
+  local platform_lib="$root/current/scripts/platform-lib.sh"
+  if [[ -r "$platform_lib" ]]; then
+    # shellcheck disable=SC1090
+    source "$platform_lib"
+    ps_check_supported_linux /etc/os-release "$(uname -m)" "$(uname -s)" || return 1
+  else
+    . /etc/os-release
+    [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" ]] || { echo "unsupported platform: ${ID:-unknown} $(uname -m)" >&2; return 1; }
+  fi
   for command in docker systemctl curl ip ss sha256sum gzip; do command -v "$command" >/dev/null || { echo "missing command: $command" >&2; return 1; }; done
   docker info >/dev/null
   if [[ "${PROXY_SENTINEL_MANAGE_SURICATA:-true}" == true || "${PROXY_SENTINEL_MANAGE_ZEEK:-false}" == true ]]; then

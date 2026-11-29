@@ -16,7 +16,7 @@ ExecStart=/opt/proxy-sentinel/current/bin/proxy-sentinel router-prober run \
   --sensor-id ${PROXY_SENTINEL_SENSOR_ID} \
   --output /opt/proxy-sentinel/data/device-signals/router-probe.jsonl \
   --capture-scope-config /opt/proxy-sentinel/config/router-capture-scope.json \
-  --controlled-interface bond0
+  --controlled-interface ${PROXY_SENTINEL_MIRROR_INTERFACE}
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=30

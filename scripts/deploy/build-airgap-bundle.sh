@@ -83,7 +83,9 @@ ssh "${ssh_options[@]}" "$dependency_host" "docker image inspect '$postgres_loca
 progress "写入离线安装器与不可变清单"
 cp "$repo_root/scripts/deploy/install-airgap-openeuler.sh" "$stage/install.sh"
 cp "$repo_root/scripts/deploy/install-openeuler.sh" "$stage/install-openeuler.sh"
-chmod 0755 "$stage/install.sh" "$stage/install-openeuler.sh"
+cp "$repo_root/scripts/deploy/install-linux.sh" "$stage/install-linux.sh"
+cp "$repo_root/scripts/deploy/platform-lib.sh" "$stage/platform-lib.sh"
+chmod 0755 "$stage/install.sh" "$stage/install-openeuler.sh" "$stage/install-linux.sh" "$stage/platform-lib.sh"
 cat > "$stage/bundle.env" <<EOF
 BUNDLE_VERSION='$version'
 BUNDLE_LIGHTWEIGHT='$lightweight'

@@ -42,7 +42,7 @@ trap cleanup EXIT
 archive="$work_dir/proxy-sentinel-$version.tar.gz"
 "$repo_root/scripts/deploy/build-release.sh" --version "$version" --output "$archive"
 
-ssh -o BatchMode=yes "$target" 'set -eu; test "$(uname -s)" = Linux; test "$(uname -m)" = x86_64; . /etc/os-release; test "$ID" = openEuler'
+ssh -o BatchMode=yes "$target" 'set -eu; test "$(uname -s)" = Linux; test "$(uname -m)" = x86_64; test -r /etc/os-release; command -v systemctl >/dev/null'
 # Some field pilots intentionally keep their custom capture units unmanaged by
 # the generic installer while still running them. A full install stops units
 # whose management flags are false, so remember the live state and restore it
@@ -68,10 +68,10 @@ fi
 if [[ -n "$remote_env" ]]; then
   ssh -o BatchMode=yes "$target" "test -r '$remote_env'" || { echo "remote environment is not readable: $remote_env" >&2; exit 1; }
   installer_env="$remote_env"
-  scp -q "$archive" "$archive.sha256" "$repo_root/scripts/deploy/install-openeuler.sh" "$target:$remote_tmp/"
+  scp -q "$archive" "$archive.sha256" "$repo_root/scripts/deploy/install-openeuler.sh" "$repo_root/scripts/deploy/platform-lib.sh" "$target:$remote_tmp/"
 else
   installer_env="$remote_tmp/$(basename "$env_file")"
-  scp -q "$archive" "$archive.sha256" "$env_file" "$repo_root/scripts/deploy/install-openeuler.sh" "$target:$remote_tmp/"
+  scp -q "$archive" "$archive.sha256" "$env_file" "$repo_root/scripts/deploy/install-openeuler.sh" "$repo_root/scripts/deploy/platform-lib.sh" "$target:$remote_tmp/"
 fi
 if [[ -n "$admin_secret" ]]; then
   scp -q "$admin_secret" "$target:$remote_tmp/admin-password"

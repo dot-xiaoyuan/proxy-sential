@@ -2,7 +2,7 @@ name: proxy-sentinel-storage
 
 services:
   postgres:
-    image: ${POSTGRES_IMAGE:?POSTGRES_IMAGE must be a Coding registry image pinned by sha256 digest}
+    image: ${POSTGRES_IMAGE:?POSTGRES_IMAGE must be pinned by sha256 digest}
     container_name: proxy-sentinel-postgres
     restart: unless-stopped
     cpus: "${POSTGRES_CPUS:-2.0}"
@@ -54,11 +54,11 @@ services:
       retries: 12
 
   clickhouse:
-    image: ${CLICKHOUSE_IMAGE:?CLICKHOUSE_IMAGE must be a Coding registry image pinned by sha256 digest}
+    image: ${CLICKHOUSE_IMAGE:?CLICKHOUSE_IMAGE must be pinned by sha256 digest}
     container_name: proxy-sentinel-clickhouse
     restart: unless-stopped
-    cpus: "8.0"
-    mem_limit: 12g
+    cpus: "${CLICKHOUSE_CPUS:-8.0}"
+    mem_limit: ${CLICKHOUSE_MEMORY:-12g}
     logging:
       driver: json-file
       options:

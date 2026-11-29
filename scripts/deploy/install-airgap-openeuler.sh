@@ -17,6 +17,7 @@ usage() {
   --sensor-id ID            传感器标识（默认：anti-proxy-node）
   --control-addr ADDR       控制面监听地址（默认：0.0.0.0:80）
   --profile MODE            部署档位：anti-proxy-hdd（默认，轻量单机机械盘）| full（含 Suricata/Zeek）
+  --size SIZE               存储资源档位：auto（默认，按宿主机内存自动匹配）| small | medium | large
   --docker-bip CIDR         自定义 docker0 网桥地址（冲突时默认自动切至 172.30.0.1/24）
   --srun4k-api-host HOST    校方 4K 北向 API/Redis 主机 IP（可选，用于网段冲突检测与配置预写入）
   --srun4k-db-host HOST     校方 4K 授权数据库主机 IP（可选）
@@ -29,6 +30,7 @@ interface=""
 sensor_id="anti-proxy-node"
 control_addr="0.0.0.0:80"
 profile="anti-proxy-hdd"
+resource_size="${PROXY_SENTINEL_RESOURCE_PROFILE:-auto}"
 docker_bip=""
 srun4k_api_host=""
 srun4k_db_host=""
@@ -41,6 +43,7 @@ while [[ $# -gt 0 ]]; do
     --sensor-id) sensor_id="${2:-}"; shift 2 ;;
     --control-addr) control_addr="${2:-}"; shift 2 ;;
     --profile) profile="${2:-}"; shift 2 ;;
+    --size) resource_size="${2:-}"; shift 2 ;;
     --docker-bip) docker_bip="${2:-}"; shift 2 ;;
     --srun4k-api-host) srun4k_api_host="${2:-}"; shift 2 ;;
     --srun4k-db-host) srun4k_db_host="${2:-}"; shift 2 ;;
@@ -121,8 +124,16 @@ PY
 }
 
 stage "校验平台、网卡、磁盘和离线包完整性"
-. /etc/os-release
-[[ "$ID" == openEuler && "$(uname -m)" == x86_64 ]] || { echo "仅支持 openEuler x86_64，当前为 ${ID:-unknown} $(uname -m)" >&2; exit 1; }
+if [[ -r "$bundle_dir/platform-lib.sh" ]]; then
+  # shellcheck disable=SC1091
+  source "$bundle_dir/platform-lib.sh"
+fi
+if declare -F ps_check_supported_linux >/dev/null 2>&1; then
+  ps_check_supported_linux /etc/os-release "$(uname -m)" "$(uname -s)"
+else
+  . /etc/os-release
+  [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || { echo "仅支持 Linux x86_64，当前为 ${ID:-unknown} $(uname -m)" >&2; exit 1; }
+fi
 ip link show "$interface" >/dev/null || { echo "采集网卡不存在：$interface" >&2; exit 1; }
 avail_kb="$(df -Pk / | awk 'NR==2{print $4}')"
 echo "根分区可用空间：$((avail_kb / 1024 / 1024)) GiB"
@@ -131,10 +142,12 @@ echo "根分区可用空间：$((avail_kb / 1024 / 1024)) GiB"
 source "$bundle_dir/bundle.env"
 
 stage "从离线包安装 Docker 与基础运行依赖"
-if compgen -G "$bundle_dir/rpms/*.rpm" >/dev/null; then
+if compgen -G "$bundle_dir/rpms/*.rpm" >/dev/null && command -v dnf >/dev/null 2>&1; then
   dnf install -y --disablerepo='*' "$bundle_dir"/rpms/*.rpm
+elif compgen -G "$bundle_dir/debs/*.deb" >/dev/null && command -v dpkg >/dev/null 2>&1; then
+  dpkg -i "$bundle_dir"/debs/*.deb
 else
-  echo "离线包未包含 RPM 目录，校验宿主已安装 Docker"
+  echo "离线包未包含当前发行版软件包目录，校验宿主已安装 Docker"
   command -v docker >/dev/null || { echo "宿主缺少 docker" >&2; exit 1; }
 fi
 
@@ -263,6 +276,7 @@ PROXY_SENTINEL_OFFLINE=true PROXY_SENTINEL_INITIAL_ADMIN_FILE="$initial_admin_fi
   --checksum "$bundle_dir/proxy-sentinel-$BUNDLE_VERSION.tar.gz.sha256" \
   --env-file "$runtime_input" \
   --admin-secret "$admin_secret" \
+  --size "$resource_size" \
   --skip-backup
 
 if [[ -x /opt/proxy-sentinel/current/scripts/converge-clickhouse-system-logs.py ]]; then
@@ -272,9 +286,13 @@ if [[ -x /opt/proxy-sentinel/current/scripts/converge-clickhouse-system-logs.py 
 fi
 
 stage "配置防火墙与本机访问边界"
-if systemctl is-active --quiet firewalld; then
+if declare -F ps_open_firewall_port >/dev/null 2>&1; then
+  ps_open_firewall_port "$control_port"
+elif command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
   firewall-cmd --permanent --add-port="${control_port}/tcp"
   firewall-cmd --reload
+elif command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qi '^Status:[[:space:]]*active'; then
+  ufw allow "${control_port}/tcp" >/dev/null
 fi
 
 stage "验证核心服务、控制面就绪与 4K 网络连通性"

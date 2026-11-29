@@ -2,10 +2,16 @@
 set -Eeuo pipefail
 
 usage() {
-  echo "usage: install-openeuler.sh --version VERSION --archive FILE --checksum FILE --env-file FILE [--admin-secret FILE] [--skip-backup] [--prepare-only] [--quiesce-writers]" >&2
+  echo "usage: install-openeuler.sh --version VERSION --archive FILE --checksum FILE --env-file FILE [--admin-secret FILE] [--size auto|small|medium|large] [--skip-backup] [--prepare-only] [--quiesce-writers]" >&2
 }
 
-version=""; archive=""; checksum=""; env_file=""; admin_secret=""; preflight_only=false; skip_backup=false; prepare_only=false; quiesce_writers=false
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -r "$script_dir/platform-lib.sh" ]]; then
+  # shellcheck disable=SC1091
+  source "$script_dir/platform-lib.sh"
+fi
+
+version=""; archive=""; checksum=""; env_file=""; admin_secret=""; resource_size="${PROXY_SENTINEL_RESOURCE_PROFILE:-auto}"; preflight_only=false; skip_backup=false; prepare_only=false; quiesce_writers=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version) version="${2:-}"; shift 2 ;;
@@ -13,6 +19,7 @@ while [[ $# -gt 0 ]]; do
     --checksum) checksum="${2:-}"; shift 2 ;;
     --env-file) env_file="${2:-}"; shift 2 ;;
     --admin-secret) admin_secret="${2:-}"; shift 2 ;;
+    --size) resource_size="${2:-}"; shift 2 ;;
     --preflight-only) preflight_only=true; shift ;;
     --quiesce-writers) quiesce_writers=true; shift ;;
     --prepare-only) prepare_only=true; shift ;;
@@ -106,9 +113,18 @@ pin_legacy_image() {
 }
 
 preflight() {
-  . /etc/os-release
-  [[ "$ID" == "openEuler" ]] || die "only openEuler is supported, found $ID"
-  [[ "$(uname -m)" == "x86_64" ]] || die "only x86_64 is supported"
+  # Supports openEuler and mainstream systemd Linux x86_64 distributions.
+  if declare -F ps_check_supported_linux >/dev/null 2>&1; then
+    ps_check_supported_linux /etc/os-release "$(uname -m)" "$(uname -s)" || die "unsupported platform"
+  else
+    . /etc/os-release
+    [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" ]] || die "only Linux x86_64 is supported"
+    [[ "${ID:-}" == "openEuler" || "${PROXY_SENTINEL_ALLOW_ANY_LINUX:-false}" == true ]] || die "unsupported Linux distribution: ${ID:-unknown}"
+  fi
+  if declare -F ps_apply_resource_profile >/dev/null 2>&1; then
+    ps_apply_resource_profile "$resource_size" || die "invalid resource profile: $resource_size"
+    log "resource profile=${PROXY_SENTINEL_EFFECTIVE_RESOURCE_PROFILE} (pg=${POSTGRES_MEMORY}/${POSTGRES_SHARED_BUFFERS}, ch=${CLICKHOUSE_CPUS}c/${CLICKHOUSE_MEMORY})"
+  fi
   for command in docker systemctl curl ip ss tar gzip sha256sum flock; do command -v "$command" >/dev/null || die "missing command: $command"; done
   docker info >/dev/null || die "Docker daemon is unavailable"
   if [[ -f "$root/config/proxy-source-scope.json" ]]; then command -v python3 >/dev/null || die "managed proxy sources require Python3"; fi
@@ -127,14 +143,24 @@ preflight() {
   if [[ -z "${PROXY_SENTINEL_ACTION_MASTER_KEY:-}" ]]; then PROXY_SENTINEL_ACTION_MASTER_KEY="$(random_secret)"; export PROXY_SENTINEL_ACTION_MASTER_KEY; fi
   if [[ "$offline_install" == true ]]; then
     for name in POSTGRES_IMAGE_ID CLICKHOUSE_IMAGE_ID POSTGRES_IMAGE_SOURCE_DIGEST CLICKHOUSE_IMAGE_SOURCE_DIGEST; do require_value "$name"; done
-    [[ "$POSTGRES_IMAGE" =~ ^srun-docker\.pkg\.coding\.net/.+:airgap-[a-f0-9]{64}$ ]] || die "POSTGRES_IMAGE must use the verified airgap digest tag"
-    [[ "$CLICKHOUSE_IMAGE" =~ ^srun-docker\.pkg\.coding\.net/.+:airgap-[a-f0-9]{64}$ ]] || die "CLICKHOUSE_IMAGE must use the verified airgap digest tag"
+    if declare -F ps_validate_storage_image >/dev/null 2>&1; then
+      ps_validate_storage_image "$POSTGRES_IMAGE" true || die "POSTGRES_IMAGE must use the verified airgap digest tag"
+      ps_validate_storage_image "$CLICKHOUSE_IMAGE" true || die "CLICKHOUSE_IMAGE must use the verified airgap digest tag"
+    else
+      [[ "$POSTGRES_IMAGE" =~ :airgap-[a-f0-9]{64}$ ]] || die "POSTGRES_IMAGE must use the verified airgap digest tag"
+      [[ "$CLICKHOUSE_IMAGE" =~ :airgap-[a-f0-9]{64}$ ]] || die "CLICKHOUSE_IMAGE must use the verified airgap digest tag"
+    fi
     [[ "$POSTGRES_IMAGE_ID" =~ ^sha256:[a-f0-9]{64}$ && "$CLICKHOUSE_IMAGE_ID" =~ ^sha256:[a-f0-9]{64}$ ]] || die "offline image IDs are invalid"
     [[ "$POSTGRES_IMAGE_SOURCE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$CLICKHOUSE_IMAGE_SOURCE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || die "offline source digests are invalid"
   else
-    [[ "$POSTGRES_IMAGE" =~ ^srun-docker\.pkg\.coding\.net/.+@sha256:[a-f0-9]{64}$ ]] || die "POSTGRES_IMAGE must be a digest-pinned Coding image"
-    [[ "$CLICKHOUSE_IMAGE" =~ ^srun-docker\.pkg\.coding\.net/.+@sha256:[a-f0-9]{64}$ ]] || die "CLICKHOUSE_IMAGE must be a digest-pinned Coding image"
-    [[ "$POSTGRES_IMAGE$CLICKHOUSE_IMAGE" != *latest* ]] || die "latest image references are forbidden"
+    if declare -F ps_validate_storage_image >/dev/null 2>&1; then
+      ps_validate_storage_image "$POSTGRES_IMAGE" false || die "POSTGRES_IMAGE must be a digest-pinned image"
+      ps_validate_storage_image "$CLICKHOUSE_IMAGE" false || die "CLICKHOUSE_IMAGE must be a digest-pinned image"
+    else
+      [[ "$POSTGRES_IMAGE" =~ @sha256:[a-f0-9]{64}$ ]] || die "POSTGRES_IMAGE must be a digest-pinned image"
+      [[ "$CLICKHOUSE_IMAGE" =~ @sha256:[a-f0-9]{64}$ ]] || die "CLICKHOUSE_IMAGE must be a digest-pinned image"
+      [[ "$POSTGRES_IMAGE$CLICKHOUSE_IMAGE" != *latest* ]] || die "latest image references are forbidden"
+    fi
   fi
   [[ "$read_only" == true || "$read_only" == false ]] || die "PROXY_SENTINEL_READ_ONLY must be true or false"
   [[ "$manage_suricata" == true || "$manage_suricata" == false ]] || die "PROXY_SENTINEL_MANAGE_SURICATA must be true or false"
@@ -630,6 +656,8 @@ RestartSec=5
 [Install]
 WantedBy=multi-user.target
 EOF
+  systemctl_bin="$(command -v systemctl 2>/dev/null || echo /usr/bin/systemctl)"
+  logrotate_bin="$(command -v logrotate 2>/dev/null || echo /usr/sbin/logrotate)"
   cat > /etc/logrotate.d/proxy-sentinel-suricata <<EOF
 $eve_path {
   hourly
@@ -642,7 +670,7 @@ $eve_path {
   create 0640 root root
   sharedscripts
   postrotate
-    /usr/bin/systemctl kill -s HUP proxy-sentinel-suricata.service >/dev/null 2>&1 || true
+    $systemctl_bin kill -s HUP proxy-sentinel-suricata.service >/dev/null 2>&1 || true
   endscript
 }
 $(dirname "$eve_path")/stats.log $(dirname "$eve_path")/fast.log $(dirname "$eve_path")/suricata.log {
@@ -656,7 +684,7 @@ $(dirname "$eve_path")/stats.log $(dirname "$eve_path")/fast.log $(dirname "$eve
   create 0640 root root
   sharedscripts
   postrotate
-    /usr/bin/systemctl kill -s HUP proxy-sentinel-suricata.service >/dev/null 2>&1 || true
+    $systemctl_bin kill -s HUP proxy-sentinel-suricata.service >/dev/null 2>&1 || true
   endscript
 }
 EOF
@@ -666,7 +694,7 @@ EOF
 Description=Rotate Proxy Sentinel Suricata EVE log
 [Service]
 Type=oneshot
-ExecStart=/usr/sbin/logrotate --state $root/data/logrotate.state /etc/logrotate.d/proxy-sentinel-suricata /etc/logrotate.d/proxy-sentinel-device-signals
+ExecStart=$logrotate_bin --state $root/data/logrotate.state /etc/logrotate.d/proxy-sentinel-suricata /etc/logrotate.d/proxy-sentinel-device-signals
 EOF
   cat > /etc/systemd/system/proxy-sentinel-logrotate.timer <<EOF
 # Managed by proxy-sentinel install-openeuler.sh
