@@ -87,14 +87,21 @@ reset_counter() {
 rollback() {
   local reason="$1"
   local report="/opt/proxy-sentinel/backups/overnight-watchdog-triggered-$(date -u +%Y%m%dT%H%M%SZ).txt"
+  mkdir -p /opt/proxy-sentinel/backups
 
   systemctl stop proxy-sentinel-ingest.service proxy-sentinel-device-signal.service \
     proxy-sentinel-shared-signal.service \
+    proxy-sentinel-handshake-signal.service \
+    proxy-sentinel-flow-syn-signal.service \
+    proxy-sentinel-device-signal-unified.service \
     proxy-sentinel-zeek-cluster.service proxy-sentinel-suricata.service || true
   timeout 60 /usr/local/zeek/bin/zeekctl stop || true
   pkill -TERM -f '/usr/local/zeek/bin/zeek' || true
   systemctl disable proxy-sentinel-ingest.service proxy-sentinel-device-signal.service \
     proxy-sentinel-shared-signal.service \
+    proxy-sentinel-handshake-signal.service \
+    proxy-sentinel-flow-syn-signal.service \
+    proxy-sentinel-device-signal-unified.service \
     proxy-sentinel-zeek-cluster.service proxy-sentinel-suricata.service || true
   systemctl enable --now dpi-capture.service
 
@@ -229,6 +236,7 @@ fi
 restart_count=0
 for service in "${new_services[@]}"; do
   value="$(systemctl show "${service}" -p NRestarts --value 2>/dev/null || printf '0')"
+  [[ "${value}" =~ ^[0-9]+$ ]] || value=0
   restart_count=$((restart_count + value))
 done
 if ((restart_count > max_service_restarts)); then

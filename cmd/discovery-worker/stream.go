@@ -343,7 +343,7 @@ func runPassiveStreamWorker(opts passiveStreamOptions) (result error) {
 				if err == nil {
 					break
 				}
-				if errors.Is(err, streamlog.ErrContentConflict) || errors.Is(err, streamlog.ErrQuarantined) || errors.Is(err, streamlog.ErrPassiveWALStopped) || errors.Is(err, discovery.ErrUnsupportedStreamProjection) {
+				if errors.Is(err, streamlog.ErrContentConflict) || errors.Is(err, streamlog.ErrQuarantined) || errors.Is(err, streamlog.ErrPassiveWALStopped) || errors.Is(err, discovery.ErrUnsupportedStreamProjection) || isPermanentPassivePgError(err) {
 					return err
 				}
 				if errors.Is(err, discovery.ErrStreamFactScopeMismatch) {
@@ -493,18 +493,6 @@ func runPassiveStreamWorker(opts passiveStreamOptions) (result error) {
 			}
 		}
 	}()
-	isPermanentPgError := func(err error) bool {
-		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) {
-			return false
-		}
-		switch pgErr.Code {
-		case "23514", "23502", "22P02", "22001", "22003", "42703", "42P01":
-			return true
-		default:
-			return false
-		}
-	}
 	runLane := func(lane streamlog.Lane, queue <-chan string) {
 		var lastReport time.Time
 		for {
@@ -523,7 +511,7 @@ func runPassiveStreamWorker(opts passiveStreamOptions) (result error) {
 						laneResults <- nil
 						return
 					}
-					if errors.Is(err, streamlog.ErrContentConflict) || errors.Is(err, streamlog.ErrQuarantined) || errors.Is(err, streamlog.ErrPassiveWALStopped) || errors.Is(err, discovery.ErrUnsupportedStreamProjection) || isPermanentPgError(err) {
+					if errors.Is(err, streamlog.ErrContentConflict) || errors.Is(err, streamlog.ErrQuarantined) || errors.Is(err, streamlog.ErrPassiveWALStopped) || errors.Is(err, discovery.ErrUnsupportedStreamProjection) || isPermanentPassivePgError(err) {
 						laneResults <- err
 						stop()
 						return
@@ -669,4 +657,17 @@ func passiveCaptureResultError(ctx context.Context, buffer *passiveDurableBuffer
 		return captureErr
 	}
 	return nil
+}
+
+func isPermanentPassivePgError(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	switch pgErr.Code {
+	case "23514", "23502", "22P02", "22001", "22003", "42703", "42P01":
+		return true
+	default:
+		return false
+	}
 }

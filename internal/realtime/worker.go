@@ -120,18 +120,24 @@ func Run(ctx context.Context, backend Backend, opts Options) error {
 	}
 	lastAlert := map[string]time.Time{}
 	lastHeartbeat := map[string]time.Time{}
+	nextPollAt := map[string]time.Time{}
 	for {
+		now := time.Now()
 		anyConsumed := false
 		for _, source := range opts.Sources {
 			if ctx.Err() != nil {
 				return nil
 			}
 			key := source.Kind + "\x00" + source.Path
+			if !nextPollAt[key].IsZero() && now.Before(nextPollAt[key]) {
+				continue
+			}
 			consumed, err := processOnce(ctx, backend, opts, source)
 			if ctx.Err() != nil {
 				return nil
 			}
 			if err != nil {
+				nextPollAt[key] = time.Now().Add(opts.PollInterval)
 				if source.Optional && errors.Is(err, os.ErrNotExist) {
 					continue
 				}
@@ -140,17 +146,20 @@ func Run(ctx context.Context, backend Backend, opts Options) error {
 				if time.Since(lastAlert[key]) >= 5*time.Minute {
 					log.Printf("realtime ingest source failed; retry scheduled: kind=%q path=%q", source.Kind, source.Path)
 					_ = writeSourceFailure(ctx, backend, opts, source, err)
-					sendAlert(ctx, opts.AlertWebhook, opts.SensorID, source, err)
+					sendAlert(ctx, opts.AlertWebhook, opts.SensorID, "source_error", source, err)
 					lastAlert[key] = time.Now()
 				}
 				continue
 			}
 			if consumed {
 				anyConsumed = true
+				delete(nextPollAt, key)
+			} else {
+				nextPollAt[key] = time.Now().Add(opts.PollInterval)
 			}
 			if !consumed && time.Since(lastHeartbeat[key]) >= opts.Heartbeat {
 				if err := writeHeartbeat(ctx, backend, opts, source); err != nil && time.Since(lastAlert[key]) >= 5*time.Minute {
-					sendAlert(ctx, opts.AlertWebhook, opts.SensorID, source, err)
+					sendAlert(ctx, opts.AlertWebhook, opts.SensorID, "heartbeat_error", source, err)
 					lastAlert[key] = time.Now()
 				} else if err == nil {
 					lastHeartbeat[key] = time.Now()
@@ -177,20 +186,16 @@ var (
 	alertSem        = make(chan struct{}, 4)
 )
 
-func sendAlert(ctx context.Context, endpoint, sensorID string, source Source, cause error) {
+func sendAlert(ctx context.Context, endpoint, sensorID, alertKind string, source Source, cause error) {
 	if strings.TrimSpace(endpoint) == "" {
 		return
 	}
-	throttleKey := endpoint + "\x00" + sensorID + "\x00" + source.Kind + "\x00" + source.Path
+	throttleKey := endpoint + "\x00" + sensorID + "\x00" + alertKind + "\x00" + source.Kind + "\x00" + source.Path
 	alertThrottleMu.Lock()
 	if time.Since(alertLastSent[throttleKey]) < 5*time.Minute {
 		alertThrottleMu.Unlock()
 		return
 	}
-	if len(alertLastSent) >= 256 {
-		clear(alertLastSent)
-	}
-	alertLastSent[throttleKey] = time.Now()
 	alertThrottleMu.Unlock()
 
 	select {
@@ -198,7 +203,14 @@ func sendAlert(ctx context.Context, endpoint, sensorID string, source Source, ca
 	default:
 		return
 	}
-	payload, _ := json.Marshal(map[string]any{"type": "ingest_failure", "sensor_id": sensorID, "source_kind": source.Kind, "source_path": source.Path, "error": cause.Error(), "timestamp": time.Now().UTC().Format(time.RFC3339Nano)})
+	alertThrottleMu.Lock()
+	if len(alertLastSent) >= 256 {
+		clear(alertLastSent)
+	}
+	alertLastSent[throttleKey] = time.Now()
+	alertThrottleMu.Unlock()
+
+	payload, _ := json.Marshal(map[string]any{"type": "ingest_failure", "alert_kind": alertKind, "sensor_id": sensorID, "source_kind": source.Kind, "source_path": source.Path, "error": cause.Error(), "timestamp": time.Now().UTC().Format(time.RFC3339Nano)})
 	go func() {
 		defer func() { <-alertSem }()
 		reqCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -299,10 +311,10 @@ func processOnce(ctx context.Context, backend Backend, opts Options, source Sour
 		return false, failed(err)
 	}
 	if lagBytes > opts.AlertLagBytes {
-		sendAlert(ctx, opts.AlertWebhook, opts.SensorID, source, fmt.Errorf("ingest lag %d bytes exceeds threshold %d", lagBytes, opts.AlertLagBytes))
+		sendAlert(ctx, opts.AlertWebhook, opts.SensorID, "lag", source, fmt.Errorf("ingest lag %d bytes exceeds threshold %d", lagBytes, opts.AlertLagBytes))
 	}
 	if stats.Read > 0 && float64(stats.Malformed)/float64(stats.Read) > opts.AlertBadRate {
-		sendAlert(ctx, opts.AlertWebhook, opts.SensorID, source, fmt.Errorf("malformed rate %.4f exceeds threshold %.4f", float64(stats.Malformed)/float64(stats.Read), opts.AlertBadRate))
+		sendAlert(ctx, opts.AlertWebhook, opts.SensorID, "malformed_rate", source, fmt.Errorf("malformed rate %.4f exceeds threshold %.4f", float64(stats.Malformed)/float64(stats.Read), opts.AlertBadRate))
 	}
 	return true, nil
 }

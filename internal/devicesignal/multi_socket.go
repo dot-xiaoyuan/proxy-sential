@@ -192,6 +192,21 @@ func BuildMultiSocketPlans(opts MultiSocketOptions) ([]Options, error) {
 
 // RunMultiSocket 在单个进程中并发调度多个隔离 BPF socket 采集器。
 // 任一子模式异常失败时立即取消其余子模式并等待全部优雅退出。
+func optionsModeName(opts Options) string {
+	switch {
+	case opts.FlowSYNOnly:
+		return string(ModeFlowSYN)
+	case opts.HandshakeOnly:
+		return string(ModeHandshake)
+	case opts.SharedSignalsOnly:
+		return string(ModeSharedSignals)
+	case opts.RouterProtocolsOnly:
+		return string(ModeRouterProtocols)
+	default:
+		return "default"
+	}
+}
+
 func RunMultiSocket(ctx context.Context, opts MultiSocketOptions, runner func(context.Context, Options) error) error {
 	plans, err := BuildMultiSocketPlans(opts)
 	if err != nil {
@@ -217,7 +232,11 @@ func RunMultiSocket(ctx context.Context, opts MultiSocketOptions, runner func(co
 			if runErr != nil && !errors.Is(runErr, context.Canceled) {
 				mu.Lock()
 				if firstErr == nil {
-					firstErr = fmt.Errorf("mode output=%s: %w", filepath.Base(plan.Output), runErr)
+					outputName := filepath.Base(plan.Output)
+					if plan.Output == "" {
+						outputName = "memory"
+					}
+					firstErr = fmt.Errorf("mode=%s output=%s: %w", optionsModeName(plan), outputName, runErr)
 				}
 				mu.Unlock()
 				cancel()

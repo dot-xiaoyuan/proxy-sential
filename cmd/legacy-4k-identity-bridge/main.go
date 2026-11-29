@@ -470,7 +470,11 @@ func processBatch(ctx context.Context, client *redis.Client, sender legacy4k.Sen
 		return false, err
 	}
 	if batch.token != "" {
-		defer releaseBatchScript.Run(ctx, client, []string{cfg.processingList + ":lease"}, batch.token)
+		defer func(token string) {
+			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			defer cancel()
+			_ = releaseBatchScript.Run(releaseCtx, client, []string{cfg.processingList + ":lease"}, token).Err()
+		}(batch.token)
 	}
 	if len(batch.Raw) == 0 {
 		return false, nil

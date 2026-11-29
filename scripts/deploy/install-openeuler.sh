@@ -430,7 +430,7 @@ admin_count="$(docker exec proxy-sentinel-postgres sh -c 'psql -Atq -U "$POSTGRE
 if [[ "$admin_count" == 0 ]]; then
   [[ -r "$admin_secret" ]] || die "initial administrator secret was not provided"
   admin_password="$(head -n 1 "$admin_secret")"
-  [[ "$admin_password" == 'Srun@4000' || ${#admin_password} -ge 12 ]] || die "initial administrator password is invalid"
+  [[ ${#admin_password} -ge 12 ]] || die "initial administrator password must be at least 12 characters"
   PROXY_SENTINEL_ADMIN_PASSWORD="$admin_password" "$stage_dir/bin/proxy-sentinel" control-plane bootstrap-admin --username "${PROXY_SENTINEL_ADMIN_USERNAME:-admin}" --name "${PROXY_SENTINEL_ADMIN_DISPLAY_NAME:-系统管理员}" >/dev/null
   unset admin_password PROXY_SENTINEL_ADMIN_PASSWORD
 fi

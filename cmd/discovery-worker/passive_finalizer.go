@@ -121,7 +121,7 @@ func runPassiveFinalizer(ctx context.Context, queue <-chan passiveFinalizerSigna
 				delete(signals, result.id)
 				continue
 			}
-			if errors.Is(result.err, streamlog.ErrContentConflict) || errors.Is(result.err, streamlog.ErrQuarantined) || errors.Is(result.err, streamlog.ErrPassiveWALStopped) {
+			if errors.Is(result.err, streamlog.ErrContentConflict) || errors.Is(result.err, streamlog.ErrQuarantined) || errors.Is(result.err, streamlog.ErrPassiveWALStopped) || isPermanentPassivePgError(result.err) {
 				return result.err
 			}
 			if time.Since(lastReport) >= 30*time.Second {

@@ -112,7 +112,33 @@ rollback() {
   ln -sfn "$current_target" "$root/previous.next"
   mv -Tf "$root/previous.next" "$root/previous"
   systemctl daemon-reload
-  for unit in proxy-sentinel-control-plane proxy-sentinel-ingest proxy-sentinel-ingest-stream-dhcp-layered-r8 proxy-sentinel-ingest-stream-packet-layered-r7 proxy-sentinel-ingest-stream-handshake-layered-r7 proxy-sentinel-risk-materializer proxy-sentinel-device-signal proxy-sentinel-read-model-realtime proxy-sentinel-read-model-coarse proxy-sentinel-recognition-materializer proxy-sentinel-application-materializer proxy-sentinel-discovery; do
+  for unit in \
+    proxy-sentinel-control-plane \
+    proxy-sentinel-control-plane-eventbus \
+    proxy-sentinel-ingest \
+    proxy-sentinel-eve-ingest \
+    proxy-sentinel-ingest-stream-dhcp-layered-r8 \
+    proxy-sentinel-ingest-stream-dhcp-message-r1 \
+    proxy-sentinel-ingest-stream-packet-layered-r7 \
+    proxy-sentinel-ingest-stream-handshake-layered-r7 \
+    proxy-sentinel-ingest-stream-flow-syn \
+    proxy-sentinel-risk-materializer \
+    proxy-sentinel-device-signal \
+    proxy-sentinel-shared-signal \
+    proxy-sentinel-handshake-signal \
+    proxy-sentinel-flow-syn-signal \
+    proxy-sentinel-device-signal-unified \
+    proxy-sentinel-router-prober \
+    proxy-sentinel-read-model-realtime \
+    proxy-sentinel-read-model-coarse \
+    proxy-sentinel-recognition-materializer \
+    proxy-sentinel-application-materializer \
+    proxy-sentinel-discovery \
+    proxy-sentinel-inventory \
+    proxy-sentinel-ncu-identity-sync \
+    proxy-sentinel-ncu-identity-materializer \
+    proxy-sentinel-identity-materializer \
+    proxy-sentinel-identity-event-relay; do
     if systemctl is-active --quiet "$unit.service"; then systemctl restart "$unit.service"; fi
   done
   wait_ready || { echo "rollback health check failed" >&2; exit 1; }
@@ -144,8 +170,12 @@ doctor() {
   fi
   if [[ "${PROXY_SENTINEL_MANAGE_ZEEK:-false}" == true ]]; then systemctl is-active proxy-sentinel-zeek.service; fi
   if [[ "${PROXY_SENTINEL_MANAGE_DEVICE_SIGNALS:-${PROXY_SENTINEL_MANAGE_SURICATA:-true}}" == true ]]; then systemctl is-active proxy-sentinel-device-signal.service; fi
-  systemctl is-active proxy-sentinel-risk-materializer.service
-  timer_scheduled proxy-sentinel-shadow.timer
+  if systemctl is-enabled --quiet proxy-sentinel-risk-materializer.service 2>/dev/null; then
+    systemctl is-active proxy-sentinel-risk-materializer.service
+  fi
+  if systemctl is-enabled --quiet proxy-sentinel-shadow.timer 2>/dev/null; then
+    timer_scheduled proxy-sentinel-shadow.timer
+  fi
   systemctl is-active proxy-sentinel-control-plane.service
   wait_ready
   echo "doctor: all checks passed"

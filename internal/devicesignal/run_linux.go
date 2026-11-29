@@ -78,12 +78,13 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		return runFlowSYN(ctx, opts)
 	}
-	priorityCIDRs, err := parseHandshakePriorityCIDRs(os.Getenv("PROXY_SENTINEL_HANDSHAKE_PRIORITY_CIDRS"))
-	if err != nil {
-		return err
-	}
-	if len(priorityCIDRs) > 0 && !opts.HandshakeOnly {
-		return fmt.Errorf("handshake priority CIDRs require handshake-only capture")
+	var priorityCIDRs []netip.Prefix
+	if opts.HandshakeOnly {
+		var err error
+		priorityCIDRs, err = parseHandshakePriorityCIDRs(os.Getenv("PROXY_SENTINEL_HANDSHAKE_PRIORITY_CIDRS"))
+		if err != nil {
+			return err
+		}
 	}
 	var routerPrevious sharedaccess.CoverageV2
 	var routerPreviousKnown bool

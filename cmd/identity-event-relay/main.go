@@ -170,8 +170,9 @@ func advanceRelayCursor(prevTime time.Time, prevID string, rows []sessionRow) (t
 }
 
 const (
-	relayPageSize       = 500
-	relayMaxPagesPerRun = 20
+	relayPageSize            = 500
+	relayMaxPagesPerRun      = 20
+	relayMaxReplayCatchupRun = 1000
 )
 
 func relayBatch(ctx context.Context, pool *pgxpool.Pool, producer *eventbus.KafkaProducer, topic string, replayWindow time.Duration, dedup *relayDedup) error {
@@ -180,12 +181,14 @@ func relayBatch(ctx context.Context, pool *pgxpool.Pool, producer *eventbus.Kafk
 	if err := pool.QueryRow(ctx, `SELECT updated_at,session_id FROM identity_event_relay_state WHERE singleton=TRUE`).Scan(&cursor, &cursorID); err != nil {
 		return err
 	}
+	origCursor, origCursorID := cursor, cursorID
 	scanStart, scanID := computeRelayScanStart(cursor, cursorID, replayWindow)
 	totalSent := 0
 	totalScanned := 0
 	nextTime, nextID := cursor, cursorID
+	forwardPages := 0
 
-	for page := 0; page < relayMaxPagesPerRun; page++ {
+	for page := 0; page < relayMaxReplayCatchupRun; page++ {
 		rows, err := pool.Query(ctx, `SELECT session_id,coalesce(account_id,''),coalesce(endpoint_id,''),
 coalesce(host(ip),''),coalesce(mac,''),coalesce(source,''),coalesce(sensor_id,''),
 started_at,ended_at,last_confirmed_at,identity_confidence,coalesce(vlan,''),coalesce(host(nas_ip),''),
@@ -277,9 +280,17 @@ ORDER BY updated_at,session_id LIMIT $3`, scanStart, scanID, relayPageSize)
 		}
 		last := list[len(list)-1]
 		lastTS := derefTime(last.Updated)
-		// 仅当本页满 500 行且尚未扫过游标（位于 replayWindow 内）时继续翻页，消除高密度更新下的回扫活锁。
-		if len(list) < relayPageSize || lastTS.After(cursor) || (lastTS.Equal(cursor) && last.SessionID >= cursorID && totalSent > 0) {
+		if len(list) < relayPageSize {
 			break
+		}
+		// 越过本轮进入时的 origCursor 后，最多连续翻 relayMaxPagesPerRun 页追平积压；
+		// 尚未越过 origCursor 时继续推进扫描窗，避免高密度 2 秒窗口超过 10,000 行陷入活锁。
+		passedOrig := lastTS.After(origCursor) || (lastTS.Equal(origCursor) && last.SessionID >= origCursorID)
+		if passedOrig {
+			forwardPages++
+			if forwardPages >= relayMaxPagesPerRun {
+				break
+			}
 		}
 		scanStart, scanID = lastTS, last.SessionID
 	}

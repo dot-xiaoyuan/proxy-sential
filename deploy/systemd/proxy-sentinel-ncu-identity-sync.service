@@ -24,7 +24,6 @@ ExecStart=/opt/proxy-sentinel/current/bin/legacy-4k-identity-bridge \
   --batch-size=500 \
   --max-records=100000 \
   --reconcile-interval=30m \
-  --read-only=true \
   --health-addr=127.0.0.1:18082
 Restart=on-failure
 RestartSec=5

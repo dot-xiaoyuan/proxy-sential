@@ -220,10 +220,12 @@ func runStreamSource(ctx context.Context, journal *streamlog.Journal, writer str
 	}
 	var parkedMu sync.Mutex
 	parkedSegments := make(map[string]struct{})
-	markParked := func(id string) {
+	markParked := func(id string) int {
 		parkedMu.Lock()
 		parkedSegments[id] = struct{}{}
+		count := len(parkedSegments)
 		parkedMu.Unlock()
+		return count
 	}
 	isParked := func(id string) bool {
 		parkedMu.Lock()
@@ -270,8 +272,14 @@ func runStreamSource(ctx context.Context, journal *streamlog.Journal, writer str
 							workerErrors <- failure
 							return
 						}
-						markParked(id)
+						parkedCount := markParked(id)
 						opts.OnSourceError(source, failure)
+						if parkedCount >= limit {
+							// Parked segments retain their permits; fail closed once all permits
+							// are exhausted instead of silently deadlocking on acquire().
+							workerErrors <- fmt.Errorf("stream parked segments exhausted permits (%d/%d): %w", parkedCount, limit, failure)
+							return
+						}
 						break // Other segments can still archive or search.
 					}
 					if !errors.Is(err, streamlog.ErrUnconfirmed) || errors.Is(err, store.ErrStreamConfirmationMissing) {

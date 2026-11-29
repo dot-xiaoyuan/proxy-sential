@@ -45,6 +45,8 @@ type EventSink interface {
 // ingest/materializer consumer with explicit capacity bounds and drop accounting.
 type BoundedMemoryBus struct {
 	ch         chan SignalEnvelope
+	closedCh   chan struct{}
+	closeOnce  sync.Once
 	dropOnFull bool
 	mu         sync.RWMutex
 	closed     bool
@@ -59,6 +61,7 @@ func NewBoundedMemoryBus(capacity int, dropOnFull bool) *BoundedMemoryBus {
 	}
 	return &BoundedMemoryBus{
 		ch:         make(chan SignalEnvelope, capacity),
+		closedCh:   make(chan struct{}),
 		dropOnFull: dropOnFull,
 	}
 }
@@ -83,6 +86,8 @@ func (b *BoundedMemoryBus) Publish(ctx context.Context, env SignalEnvelope) erro
 	case b.ch <- env:
 		b.published.Add(1)
 		return nil
+	case <-b.closedCh:
+		return ErrSinkClosed
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -103,6 +108,12 @@ func (b *BoundedMemoryBus) Receive(ctx context.Context) (SignalEnvelope, bool, e
 }
 
 func (b *BoundedMemoryBus) Close() error {
+	// 先关闭 closedCh 唤醒任何阻塞于 Publish() 的发送者以释放 RLock，再获取写锁关闭 b.ch，杜绝死锁。
+	b.closeOnce.Do(func() {
+		if b.closedCh != nil {
+			close(b.closedCh)
+		}
+	})
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.closed {
@@ -132,18 +143,31 @@ func emitSignalEvents(ctx context.Context, path string, sink EventSink, mode Cap
 		return fmt.Errorf("device signal output path or memory sink is required")
 	}
 	if sink != nil {
-		if ctx == nil {
-			ctx = context.Background()
+		pubCtx := ctx
+		var cancel context.CancelFunc
+		if pubCtx == nil {
+			pubCtx = context.Background()
+		} else if pubCtx.Err() != nil {
+			// 停机最终 flush 路径传入的 ctx 已取消，使用有界独立超时保证末批事件与覆盖率封口送达。
+			pubCtx, cancel = context.WithTimeout(context.WithoutCancel(pubCtx), 2*time.Second)
 		}
+		var sinkErr error
 		for _, ev := range events {
-			if err := sink.Publish(ctx, SignalEnvelope{
+			if err := sink.Publish(pubCtx, SignalEnvelope{
 				Mode:       mode,
 				SensorID:   sensorID,
 				ObservedAt: observedAt,
 				Event:      ev,
 			}); err != nil {
-				return err
+				sinkErr = err
+				break
 			}
+		}
+		if cancel != nil {
+			cancel()
+		}
+		if sinkErr != nil && path == "" {
+			return sinkErr
 		}
 	}
 	if path == "" {

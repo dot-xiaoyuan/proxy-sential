@@ -543,25 +543,44 @@ func resolveZeekSourceRaw(segment streamlog.Segment) ([]byte, error) {
 	}
 	var matched []byte
 	var matchedPath string
-	// Scan newest archives first and prune files whose interval cannot overlap
-	// the segment's acceptance time window when AcceptedAt is recorded.
-	for index := len(archives) - 1; index >= 0; index-- {
-		path := archives[index]
-		if !segment.AcceptedAt.IsZero() {
-			if start, end, ok := zeekArchiveInterval(path); ok {
-				if end.Before(segment.AcceptedAt.Add(-48*time.Hour)) || start.After(segment.AcceptedAt.Add(24*time.Hour)) {
+	scanArchives := func(inWindowOnly bool) error {
+		for index := len(archives) - 1; index >= 0; index-- {
+			path := archives[index]
+			if !segment.AcceptedAt.IsZero() {
+				if start, end, ok := zeekArchiveInterval(path); ok {
+					outside := end.Before(segment.AcceptedAt.Add(-48*time.Hour)) || start.After(segment.AcceptedAt.Add(24*time.Hour))
+					if inWindowOnly && outside {
+						continue
+					}
+					if !inWindowOnly && !outside {
+						continue
+					}
+				} else if !inWindowOnly {
 					continue
 				}
+			} else if !inWindowOnly {
+				continue
 			}
+			candidate := matchingZeekArchiveSlice(path, segment, length)
+			if candidate == nil {
+				continue
+			}
+			if matched != nil {
+				return streamlog.ErrContentConflict
+			}
+			matched, matchedPath = candidate, path
 		}
-		candidate := matchingZeekArchiveSlice(path, segment, length)
-		if candidate == nil {
-			continue
+		return nil
+	}
+	// First scan archives near AcceptedAt; if a delayed catch-up segment misses the window,
+	// fall back to older/outer archives so legitimate historical files are never pruned away.
+	if err := scanArchives(true); err != nil {
+		return nil, err
+	}
+	if matched == nil && !segment.AcceptedAt.IsZero() {
+		if err := scanArchives(false); err != nil {
+			return nil, err
 		}
-		if matched != nil {
-			return nil, streamlog.ErrContentConflict
-		}
-		matched, matchedPath = candidate, path
 	}
 	if matched == nil {
 		return nil, ErrStreamArchivePending

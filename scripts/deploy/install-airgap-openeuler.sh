@@ -183,6 +183,10 @@ identity_key="$(random_secret)"
 action_key="$(random_secret)"
 admin_password="$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')A1!"
 printf '%s\n' "$admin_password" > "$admin_secret"
+mkdir -p /opt/proxy-sentinel/config
+initial_admin_file="/opt/proxy-sentinel/config/initial-admin-credentials.txt"
+printf 'username=admin\npassword=%s\n' "$admin_password" > "$initial_admin_file"
+chmod 0600 "$initial_admin_file"
 
 manage_suricata="false"
 manage_zeek="false"
@@ -252,7 +256,7 @@ if [[ -n "$srun4k_db_host" ]]; then
   printf "PROXY_SENTINEL_SRUN4K_DB_HOST='%s'\n" "$srun4k_db_host" >> "$runtime_input"
 fi
 if [[ -n "$pinned_cert_dest" ]]; then
-  printf "PROXY_SENTINEL_SRUN4K_PINNED_CERT='%s'\n" "$pinned_cert_dest" >> "$runtime_input"
+  printf "PROXY_SENTINEL_SRUN4K_API_CERTIFICATE_FILE='%s'\n" "$pinned_cert_dest" >> "$runtime_input"
 fi
 
 stage "安装 Proxy Sentinel、数据库迁移和 systemd 服务"
@@ -267,8 +271,11 @@ PROXY_SENTINEL_OFFLINE=true "$bundle_dir/install-openeuler.sh" \
 stage "收敛 ClickHouse 运维日志 TTL（防止单机 HDD 膨胀）"
 if docker ps --format '{{.Names}}' | grep -qx 'proxy-sentinel-clickhouse'; then
   for ch_log in query_log processors_profile_log trace_log part_log metric_log asynchronous_metric_log; do
-    docker exec proxy-sentinel-clickhouse clickhouse-client --query \
-      "ALTER TABLE system.${ch_log} MODIFY TTL event_date + INTERVAL 3 DAY" >/dev/null 2>&1 || true
+    if ! docker exec proxy-sentinel-clickhouse clickhouse-client \
+      --user "proxy_sentinel" --password "$clickhouse_password" --query \
+      "ALTER TABLE system.${ch_log} MODIFY TTL event_date + INTERVAL 3 DAY" >/dev/null 2>&1; then
+      echo "WARN: failed to set 3-day TTL on system.${ch_log}" >&2
+    fi
   done
 fi
 
@@ -295,4 +302,4 @@ display_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if
 [[ -n "$display_ip" ]] || display_ip="$(hostname -I | awk '{print $1}')"
 printf '\n=== 安装完成（耗时 %ss）===\n' "$elapsed"
 printf '访问地址：http://%s:%s\n' "$display_ip" "$control_port"
-printf '初始管理员：admin（已生成随机初始口令，请立即登录修改；完整日志：%s）\n' "$log_file"
+printf '初始管理员：admin（随机初始口令已保存至 0600 文件 %s，请首次登录修改后立即删除；完整日志：%s）\n' "$initial_admin_file" "$log_file"
