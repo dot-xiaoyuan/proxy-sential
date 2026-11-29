@@ -1,13 +1,20 @@
 import '../styles/pages/devices.css'
 import '../styles/pages/shared-access.css'
+import { lazy, Suspense } from 'react'
 import { Tabs } from 'antd'
 import { Navigate, useSearchParams } from 'react-router-dom'
 import { deviceCenterTab } from '../shared/routing/returnTo'
+import { AppLoadingState } from '../shared/ui'
 import { useUrlState } from '../shared/ui/useUrlState'
 import { DevicesPage } from './DevicesPage'
 import { RouterObservationsPanel } from './RouterObservationsPanel'
-import { RouterSharingCandidates } from './RouterSharingCandidates'
-import { SharedDeviceProfiles } from './SharedDeviceProfiles'
+
+const RouterSharingCandidates = lazy(() =>
+  import('./RouterSharingCandidates').then((m) => ({ default: m.RouterSharingCandidates })),
+)
+const SharedDeviceProfiles = lazy(() =>
+  import('./SharedDeviceProfiles').then((m) => ({ default: m.SharedDeviceProfiles })),
+)
 
 const legacyDiscoveryTabs = new Set(['discovery', 'iot', 'records'])
 
@@ -48,9 +55,13 @@ export function DeviceCenterPage() {
             />
           </div>
           {networkView === 'candidates' ? (
-            <RouterSharingCandidates />
+            <Suspense fallback={<AppLoadingState rows={6} />}>
+              <RouterSharingCandidates />
+            </Suspense>
           ) : networkView === 'profiles' ? (
-            <SharedDeviceProfiles />
+            <Suspense fallback={<AppLoadingState rows={6} />}>
+              <SharedDeviceProfiles />
+            </Suspense>
           ) : (
             <RouterObservationsPanel />
           )}

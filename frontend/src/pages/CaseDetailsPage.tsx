@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { CaseHistoryList } from './CaseHistoryList'
 import { Link, useParams, useSearchParams, useLocation } from 'react-router-dom'
 import {
+  App as AntApp,
   Button,
   Card,
   Descriptions,
@@ -17,7 +18,6 @@ import {
   Tag,
   Timeline,
   Typography,
-  message,
 } from 'antd'
 
 import { CaseAssessment } from '../entities/risk/CaseAssessment'
@@ -26,6 +26,7 @@ import { useCase, useCaseMutation, useSession } from '../shared/api/queries'
 import { AppErrorAlert, AppLoadingState, AppPageHeader, formatDateTime } from '../shared/ui'
 
 export function CaseDetailsPage() {
+  const { message } = AntApp.useApp()
   const [params] = useSearchParams()
   const location = useLocation()
   const { caseId = '' } = useParams()

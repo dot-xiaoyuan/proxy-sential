@@ -86,11 +86,17 @@ function UsersPanel() {
           <Button
             disabled={userMutation.isPending}
             onClick={() =>
-              userMutation.mutate({
-                userId: item.user_id,
-                operation: item.disabled ? 'enable' : 'disable',
-                payload: {},
-              })
+              userMutation.mutate(
+                {
+                  userId: item.user_id,
+                  operation: item.disabled ? 'enable' : 'disable',
+                  payload: {},
+                },
+                {
+                  onSuccess: () => message.success(item.disabled ? '用户已启用' : '用户已停用'),
+                  onError: (err) => message.error(err instanceof Error ? err.message : '操作失败'),
+                },
+              )
             }
             size="small"
           >
@@ -139,15 +145,20 @@ function UsersPanel() {
         open={userOpen}
         confirmLoading={userMutation.isPending}
         onCancel={() => setUserOpen(false)}
-        onOk={() =>
-          void userForm.validateFields().then((payload) =>
-            userMutation.mutateAsync({ payload }).then(() => {
+        onOk={() => {
+          void (async () => {
+            try {
+              const payload = await userForm.validateFields()
+              await userMutation.mutateAsync({ payload })
               setUserOpen(false)
               userForm.resetFields()
               message.success('用户已创建')
-            }),
-          )
-        }
+            } catch (err) {
+              if (err && typeof err === 'object' && 'errorFields' in err) return
+              message.error(err instanceof Error ? err.message : '创建用户失败')
+            }
+          })()
+        }}
       >
         <Form form={userForm} layout="vertical">
           <Form.Item name="username" label="登录账号" rules={[{ required: true }]}>
@@ -177,22 +188,25 @@ function UsersPanel() {
           setResetTarget(null)
           resetForm.resetFields()
         }}
-        onOk={() =>
-          void resetForm.validateFields().then(({ password }) => {
-            if (!resetTarget) return
-            return userMutation
-              .mutateAsync({
+        onOk={() => {
+          void (async () => {
+            try {
+              const { password } = await resetForm.validateFields()
+              if (!resetTarget) return
+              await userMutation.mutateAsync({
                 userId: resetTarget.user_id,
                 operation: 'password',
                 payload: { password },
               })
-              .then(() => {
-                setResetTarget(null)
-                resetForm.resetFields()
-                message.success('密码已重置，原会话已失效')
-              })
-          })
-        }
+              setResetTarget(null)
+              resetForm.resetFields()
+              message.success('密码已重置，原会话已失效')
+            } catch (err) {
+              if (err && typeof err === 'object' && 'errorFields' in err) return
+              message.error(err instanceof Error ? err.message : '重置密码失败')
+            }
+          })()
+        }}
       >
         <Form form={resetForm} layout="vertical">
           <Form.Item

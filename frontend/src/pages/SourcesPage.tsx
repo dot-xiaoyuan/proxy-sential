@@ -1,12 +1,16 @@
 import '../styles/pages/system.css'
-import '../styles/pages/devices.css'
+import { lazy, Suspense } from 'react'
 import { Tabs } from 'antd'
 import { useSearchParams } from 'react-router-dom'
 import { useSession } from '../shared/api/queries'
 import { can } from '../shared/auth/permissions'
-import { ActionsPage } from './ActionsPage'
-import { IngestPage } from './IngestPage'
-import { DiscoveryPage } from './DiscoveryPage'
+import { AppLoadingState } from '../shared/ui'
+
+const ActionsPage = lazy(() => import('./ActionsPage').then((m) => ({ default: m.ActionsPage })))
+const IngestPage = lazy(() => import('./IngestPage').then((m) => ({ default: m.IngestPage })))
+const DiscoveryPage = lazy(() =>
+  import('./DiscoveryPage').then((m) => ({ default: m.DiscoveryPage })),
+)
 
 // 采集与接入整合页：扁平化单层 Tab，消除双层嵌套导航，同时兼容历史 tab/source_tab URL 参数。
 export function SourcesPage() {
@@ -71,13 +75,15 @@ export function SourcesPage() {
           <Tabs activeKey={activeTab} onChange={handleTabChange} items={flatItems} />
         </section>
       )}
-      {activeTab === 'actions' ? (
-        <ActionsPage embedded />
-      ) : activeTab === 'diagnostics' ? (
-        <IngestPage embedded />
-      ) : (
-        <DiscoveryPage configuration embedded tabParamKey="source_tab" />
-      )}
+      <Suspense fallback={<AppLoadingState rows={6} />}>
+        {activeTab === 'actions' ? (
+          <ActionsPage embedded />
+        ) : activeTab === 'diagnostics' ? (
+          <IngestPage embedded />
+        ) : (
+          <DiscoveryPage configuration embedded tabParamKey="source_tab" />
+        )}
+      </Suspense>
     </main>
   )
 }

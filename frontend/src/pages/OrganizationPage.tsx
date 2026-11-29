@@ -1,6 +1,7 @@
 import '../styles/pages/system.css'
 import { useRef, useState } from 'react'
 import {
+  App as AntApp,
   Button,
   Card,
   Form,
@@ -11,7 +12,6 @@ import {
   Tabs,
   Tag,
   Typography,
-  message,
 } from 'antd'
 import { can } from '../shared/auth/permissions'
 import {
@@ -62,7 +62,7 @@ function saveError(error: unknown) {
 }
 
 export function OrganizationPage({ embedded = false }: { embedded?: boolean } = {}) {
-  const [messageApi, messageContext] = message.useMessage()
+  const { message: messageApi } = AntApp.useApp()
   const [activeTab, setActiveTab] = useUrlState(embedded ? 'org_tab' : 'tab', 'campuses', [
     'campuses',
     'zones',
@@ -245,7 +245,6 @@ export function OrganizationPage({ embedded = false }: { embedded?: boolean } = 
   ]
   const content = (
     <>
-      {messageContext}
       <AppPageHeader
         extra={
           writable && (

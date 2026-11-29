@@ -1,62 +1,106 @@
 import '../styles/pages/system.css'
+import { lazy, Suspense } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Card, Tabs } from 'antd'
+import { useSearchParams } from 'react-router-dom'
 import { request } from '../shared/api/client'
 import { useSession } from '../shared/api/queries'
 import { can } from '../shared/auth/permissions'
-import { AppFactBar } from '../shared/ui'
-import { useUrlState } from '../shared/ui/useUrlState'
+import { AppFactBar, AppLoadingState } from '../shared/ui'
 import type { components } from '../shared/api/generated'
-import { BehaviorReportsPage } from './BehaviorReportsPage'
 import { ChannelsPanel, OutboxPanel, TemplatesPanel, TestPanel } from './notificationsPanels'
+
+const BehaviorReportsPage = lazy(() =>
+  import('./BehaviorReportsPage').then((m) => ({ default: m.BehaviorReportsPage })),
+)
 
 type TemplatePage = components['schemas']['NotificationTemplatePage']
 type ChannelPage = components['schemas']['NotificationChannelPage']
 
-// 通知与上报整合页：合并原“通知模板与通道”与“上报通道配置”。
+// 通知与上报整合页：拍平为单层 Tabs，同时向后兼容历史 tab/sub_tab URL 参数。
 export function NotificationsPage() {
   const session = useSession()
+  const [params, setParams] = useSearchParams()
   const canReadNotifications = can(session.data, 'notifications:read')
   const canReadReports =
     can(session.data, 'behavior-reports:read') || can(session.data, 'behavior-reports:manage')
-  const defaultSection = canReadNotifications ? 'notifications' : 'reports'
-  const [section, setSection] = useUrlState('tab', defaultSection, ['notifications', 'reports'])
-  const sectionItems = [
-    ...(canReadNotifications ? [{ key: 'notifications', label: '通知模板与通道' }] : []),
+
+  const flatItems = [
+    ...(canReadNotifications
+      ? [
+          { key: 'templates', label: '通知模板' },
+          { key: 'channels', label: '发送通道' },
+          { key: 'outbox', label: '投递记录' },
+          { key: 'test', label: '测试发送' },
+        ]
+      : []),
     ...(canReadReports ? [{ key: 'reports', label: '上报通道配置' }] : []),
   ]
-  const activeSection = sectionItems.some((item) => item.key === section)
-    ? section
-    : (sectionItems[0]?.key ?? 'notifications')
+
+  const rawTab = params.get('tab') || ''
+  const rawSubTab = params.get('sub_tab') || ''
+  const candidate =
+    rawTab === 'reports'
+      ? 'reports'
+      : ['templates', 'channels', 'outbox', 'test'].includes(rawTab)
+        ? rawTab
+        : ['templates', 'channels', 'outbox', 'test'].includes(rawSubTab)
+          ? rawSubTab
+          : (flatItems[0]?.key ?? 'templates')
+
+  const activeTab = flatItems.some((item) => item.key === candidate)
+    ? candidate
+    : (flatItems[0]?.key ?? 'templates')
+
+  const handleTabChange = (nextKey: string) => {
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        if (nextKey === 'reports') {
+          next.set('tab', 'reports')
+          next.delete('sub_tab')
+        } else {
+          next.set('tab', 'notifications')
+          next.set('sub_tab', nextKey)
+        }
+        return next
+      },
+      { replace: true },
+    )
+  }
 
   return (
     <main className="page notifications-page">
-      <section className="surface">
-        <Tabs activeKey={activeSection} onChange={setSection} items={sectionItems} />
-      </section>
-      {activeSection === 'reports' ? <BehaviorReportsPage embedded /> : <NotificationsSection />}
+      {flatItems.length > 1 && (
+        <section className="surface">
+          <Tabs activeKey={activeTab} onChange={handleTabChange} items={flatItems} />
+        </section>
+      )}
+      {activeTab === 'reports' ? (
+        <Suspense fallback={<AppLoadingState rows={6} />}>
+          <BehaviorReportsPage embedded />
+        </Suspense>
+      ) : (
+        <NotificationsSection activeTab={activeTab} />
+      )}
     </main>
   )
 }
 
-function NotificationsSection() {
+function NotificationsSection({ activeTab }: { activeTab: string }) {
   const session = useSession()
   const writable = can(session.data, 'notifications:manage')
   const cache = useQueryClient()
-  const [tab, setTab] = useUrlState('sub_tab', 'templates', [
-    'templates',
-    'channels',
-    'outbox',
-    'test',
-  ])
 
   const templates = useQuery({
     queryKey: ['notifications', 'templates'],
-    queryFn: () => request<TemplatePage>('/notifications/templates'),
+    queryFn: ({ signal }) => request<TemplatePage>('/notifications/templates', { signal }),
+    enabled: activeTab === 'templates' || activeTab === 'test',
   })
   const channels = useQuery({
     queryKey: ['notifications', 'channels'],
-    queryFn: () => request<ChannelPage>('/notifications/channels'),
+    queryFn: ({ signal }) => request<ChannelPage>('/notifications/channels', { signal }),
+    enabled: activeTab === 'channels' || activeTab === 'test',
   })
 
   const invalidate = () => {
@@ -73,47 +117,25 @@ function NotificationsSection() {
         ]}
       />
       <Card>
-        <Tabs
-          activeKey={tab}
-          onChange={setTab}
-          items={[
-            {
-              key: 'templates',
-              label: '通知模板',
-              children: (
-                <TemplatesPanel
-                  templates={templates}
-                  allowed={templates.data?.allowed_variables ?? []}
-                  writable={writable}
-                  invalidate={invalidate}
-                />
-              ),
-            },
-            {
-              key: 'channels',
-              label: '发送通道',
-              children: (
-                <ChannelsPanel channels={channels} writable={writable} invalidate={invalidate} />
-              ),
-            },
-            {
-              key: 'outbox',
-              label: '投递记录',
-              children: <OutboxPanel writable={writable} invalidate={invalidate} />,
-            },
-            {
-              key: 'test',
-              label: '测试发送',
-              children: (
-                <TestPanel
-                  channels={channels.data?.items ?? []}
-                  templates={templates.data?.items ?? []}
-                  writable={writable}
-                />
-              ),
-            },
-          ]}
-        />
+        {activeTab === 'templates' && (
+          <TemplatesPanel
+            templates={templates}
+            allowed={templates.data?.allowed_variables ?? []}
+            writable={writable}
+            invalidate={invalidate}
+          />
+        )}
+        {activeTab === 'channels' && (
+          <ChannelsPanel channels={channels} writable={writable} invalidate={invalidate} />
+        )}
+        {activeTab === 'outbox' && <OutboxPanel writable={writable} invalidate={invalidate} />}
+        {activeTab === 'test' && (
+          <TestPanel
+            channels={channels.data?.items ?? []}
+            templates={templates.data?.items ?? []}
+            writable={writable}
+          />
+        )}
       </Card>
     </>
   )

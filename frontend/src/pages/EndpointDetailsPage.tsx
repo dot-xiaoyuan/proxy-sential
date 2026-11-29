@@ -126,8 +126,7 @@ export function EndpointDetailsPage() {
   const [params, setParams] = useSearchParams()
   const returnTo = params.get('return_to') || ''
   const back = safeReturnTo(returnTo, '/devices')
-  const rawEndpointId = useParams().endpointId ?? ''
-  const endpointId = decodeURIComponent(rawEndpointId)
+  const endpointId = useParams().endpointId ?? ''
   const activeTab = params.get('tab') || 'overview'
   const [signalPage, setSignalPage] = useState(1)
   const [signalPageSize, setSignalPageSize] = useState(20)

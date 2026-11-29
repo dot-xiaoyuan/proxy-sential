@@ -38,8 +38,7 @@ import { displayField, statusText } from '../shared/ui/status'
 import { AppErrorAlert, AppFactBar, AppListHeader, AppTable, formatDateTime } from '../shared/ui'
 
 export function IpDetailsPage() {
-  const rawIp = useParams().ip ?? ''
-  const ip = decodeURIComponent(rawIp)
+  const ip = useParams().ip ?? ''
   const [params] = useSearchParams()
   const [activeTab, setActiveTab] = useUrlState('tab', 'devices', [
     'devices',

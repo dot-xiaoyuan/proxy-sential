@@ -8,6 +8,7 @@ interface AppPageHeaderProps<T extends ReportWindow> {
   subtitle?: string
   extra?: ReactNode
   sensorId?: string
+  sensorOptions?: { label: string; value: string }[]
   onSensorChange?: (sensorId: string) => void
   quickWindow?: T
   onQuickWindowChange?: (window: T) => void
@@ -19,12 +20,15 @@ export function AppPageHeader<T extends ReportWindow = QuickWindow>({
   subtitle,
   extra,
   sensorId = 'current-sensor',
+  sensorOptions,
   onSensorChange,
   quickWindow,
   onQuickWindowChange,
   quickWindows,
 }: AppPageHeaderProps<T>) {
-  const hasActions = Boolean(onSensorChange || onQuickWindowChange || extra)
+  const hasActions = Boolean(
+    (onSensorChange && sensorOptions && sensorOptions.length > 0) || onQuickWindowChange || extra,
+  )
   if (!title && !subtitle && !hasActions) return null
   return (
     <div className={`page-header page-header-spaced${title ? '' : ' page-header-actions-only'}`}>
@@ -42,15 +46,11 @@ export function AppPageHeader<T extends ReportWindow = QuickWindow>({
       )}
 
       <Space className="page-header-actions" size="small" wrap>
-        {onSensorChange && (
+        {onSensorChange && sensorOptions && sensorOptions.length > 0 && (
           <Select
             className="sensor-select"
             onChange={onSensorChange}
-            options={[
-              { label: '当前 sensor', value: sensorId },
-              { label: 'Sensor: datacenter-01', value: 'datacenter-01' },
-              { label: 'Sensor: edge-gateway-05', value: 'edge-gateway-05' },
-            ]}
+            options={sensorOptions}
             value={sensorId}
           />
         )}

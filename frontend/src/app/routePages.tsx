@@ -25,7 +25,6 @@ const loaders = {
   notifications: () => import('../pages/NotificationsPage'),
   security: () => import('../pages/SecuritySettingsPage'),
   audit: () => import('../pages/AuditPage'),
-  ingest: () => import('../pages/IngestPage'),
 } as const
 
 const prefetched = new Set<string>()
@@ -53,7 +52,9 @@ export function prefetchRoute(to: string) {
   const key = prefetchPathMap[path]
   if (!key || prefetched.has(key)) return
   prefetched.add(key)
-  void loaders[key]()
+  void loaders[key]().catch(() => {
+    prefetched.delete(key)
+  })
 }
 
 const AuditPage = lazy(() => loaders.audit().then((m) => ({ default: m.AuditPage })))

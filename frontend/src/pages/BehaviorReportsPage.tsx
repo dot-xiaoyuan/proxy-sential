@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import {
+  App as AntApp,
   Button,
   Card,
   Descriptions,
@@ -16,7 +17,6 @@ import {
   Tabs,
   Tag,
   Typography,
-  message,
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { request } from '../shared/api/client'
@@ -128,6 +128,7 @@ function ChannelsPanel({
   writable: boolean
   invalidate: () => void
 }) {
+  const { message } = AntApp.useApp()
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<Channel>()
   const [preview, setPreview] = useState<string>()
@@ -432,6 +433,7 @@ export function BehaviorReportRecords({
   writable?: boolean
   recordOnly?: boolean
 }) {
+  const { message } = AntApp.useApp()
   const [status, setStatus] = useUrlState('status', '', statusFilters, [
     'behavior_report_outbox_page',
   ])

@@ -10,6 +10,7 @@ import { Notice as Alert } from '../shared/ui/Notice'
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  App as AntApp,
   Button,
   Checkbox,
   Collapse,
@@ -20,7 +21,6 @@ import {
   Switch,
   Tag,
   Typography,
-  message,
 } from 'antd'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { DownloadOutlined, LoadingOutlined, ReloadOutlined } from '@ant-design/icons'
@@ -300,6 +300,7 @@ function secondaryTypeClue(item: Device, types: Record<string, string>, signal?:
 }
 
 export function PassiveDiscoveryPanel({ view }: { view: 'iot' | 'records' }) {
+  const { message } = AntApp.useApp()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -322,7 +323,7 @@ export function PassiveDiscoveryPanel({ view }: { view: 'iot' | 'records' }) {
     setViews(updated)
     setSaveViewOpen(false)
     setViewName('')
-    message.success('视图已保存')
+    message?.success?.('视图已保存')
   }
   const [qualityOpen, setQualityOpen] = useState(false)
   const [trendDays, setTrendDays] = useState(7)
@@ -832,13 +833,13 @@ export function PassiveDiscoveryPanel({ view }: { view: 'iot' | 'records' }) {
       anchor.download = `discovery-${new Date().toISOString().slice(0, 10)}.csv`
       anchor.click()
       URL.revokeObjectURL(url)
-      message.success(
+      message?.success?.(
         devices.length >= 2000
           ? '已导出前 2000 台设备，请缩小筛选范围'
           : `已导出 ${devices.length} 台设备`,
       )
     } catch (error) {
-      message.error(`导出失败：${String(error)}`)
+      message?.error?.(`导出失败：${String(error)}`)
     } finally {
       setExporting(false)
     }
@@ -1210,7 +1211,7 @@ export function PassiveDiscoveryPanel({ view }: { view: 'iot' | 'records' }) {
                           onClick={() => {
                             setViews(removeDiscoveryView(globalThis.localStorage, activeViewId))
                             setActiveViewId('')
-                            message.success('视图已删除')
+                            message?.success?.('视图已删除')
                           }}
                         >
                           删除视图

@@ -1,9 +1,9 @@
-import '../styles/pages/devices.css'
+import { lazy, Suspense, useState } from 'react'
 import { useSession } from '../shared/api/queries'
 import { can } from '../shared/auth/permissions'
-import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  App as AntApp,
   Button,
   Form,
   Input,
@@ -15,22 +15,25 @@ import {
   Tabs,
   Tag,
   Typography,
-  message,
 } from 'antd'
 import { useUrlState } from '../shared/ui/useUrlState'
 import { isDiscoveryReadPathUnsupported, request } from '../shared/api/client'
-import { RouterObservationsPanel } from './RouterObservationsPanel'
 import { routerRoleLabels } from './routerLabels'
 import type { ColumnsType } from 'antd/es/table'
 import {
   AppErrorAlert,
   AppFactBar,
   AppListHeader,
+  AppLoadingState,
   AppServerPagination,
   AppTable,
   formatDateTime,
   useCursorPagePosition,
 } from '../shared/ui'
+
+const RouterObservationsPanel = lazy(() =>
+  import('./RouterObservationsPanel').then((m) => ({ default: m.RouterObservationsPanel })),
+)
 
 type Source = {
   id: string
@@ -135,6 +138,7 @@ export function DiscoveryPage({
   )
   const [devicePage, setDevicePage] = useState(1)
   const [devicePageSize, setDevicePageSize] = useState(20)
+  const { message } = AntApp.useApp()
   const session = useSession()
   const manage = can(session.data, 'integrations:write')
   const client = useQueryClient()
@@ -577,7 +581,15 @@ export function DiscoveryPage({
     },
   ]
   const tabItems = [
-    { key: 'routers', label: '路由识别', children: <RouterObservationsPanel /> },
+    {
+      key: 'routers',
+      label: '路由识别',
+      children: (
+        <Suspense fallback={<AppLoadingState rows={6} />}>
+          <RouterObservationsPanel />
+        </Suspense>
+      ),
+    },
     {
       key: 'devices',
       label: '发现记录',
