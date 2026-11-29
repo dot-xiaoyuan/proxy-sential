@@ -124,6 +124,7 @@ type Server struct {
 	blacklist           *whitelistManager
 	notifications       *notificationManager
 	discoveryDevices    *discovery.DeviceCache
+	trendBuckets        *sharedDecisionTrendBuffer
 }
 
 type Session struct {

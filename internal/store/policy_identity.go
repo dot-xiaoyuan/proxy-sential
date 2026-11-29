@@ -27,6 +27,63 @@ func policySession(s AccountSession) policy.Session {
 	return policy.Session{Status: s.SessionStatus, ID: s.SessionID, AccountID: s.AccountID, EndpointID: s.EndpointID, IP: s.IP, MAC: s.MAC, CampusID: s.CampusID, AccessDomain: s.AccessDomain, GroupID: s.GroupID, ProductID: s.ProductID, VLAN: s.VLAN, Source: s.Source, StartedAt: start, EndedAt: end, ConfirmedAt: confirmed, HeartbeatSeconds: s.HeartbeatSeconds, ReconcileSeconds: s.ReconcileSeconds, DeviceClass: s.DeviceClass, Confirmations: []time.Time{confirmed}}
 }
 
+const maxPolicySessionFactRows = 200000
+
+func comparePolicySessionTieBreak(a, b policy.Session) bool {
+	if a.Source != b.Source {
+		return a.Source < b.Source
+	}
+	if a.SensorID != b.SensorID {
+		return a.SensorID < b.SensorID
+	}
+	if a.CampusID != b.CampusID {
+		return a.CampusID < b.CampusID
+	}
+	if a.AccessDomain != b.AccessDomain {
+		return a.AccessDomain < b.AccessDomain
+	}
+	if a.ID != b.ID {
+		return a.ID < b.ID
+	}
+	if a.IP != b.IP {
+		return a.IP < b.IP
+	}
+	if a.AccountID != b.AccountID {
+		return a.AccountID < b.AccountID
+	}
+	if a.EndpointID != b.EndpointID {
+		return a.EndpointID < b.EndpointID
+	}
+	if a.MAC != b.MAC {
+		return a.MAC < b.MAC
+	}
+	if a.Status != b.Status {
+		return a.Status < b.Status
+	}
+	if !a.StartedAt.Equal(b.StartedAt) {
+		return a.StartedAt.Before(b.StartedAt)
+	}
+	if !a.EndedAt.Equal(b.EndedAt) {
+		return a.EndedAt.Before(b.EndedAt)
+	}
+	if a.VLAN != b.VLAN {
+		return a.VLAN < b.VLAN
+	}
+	if a.GroupID != b.GroupID {
+		return a.GroupID < b.GroupID
+	}
+	if a.ProductID != b.ProductID {
+		return a.ProductID < b.ProductID
+	}
+	if a.DeviceClass != b.DeviceClass {
+		return a.DeviceClass < b.DeviceClass
+	}
+	if a.BindingConflict != b.BindingConflict {
+		return !a.BindingConflict && b.BindingConflict
+	}
+	return len(a.Confirmations) < len(b.Confirmations)
+}
+
 // foldPolicySessions replays facts by event time, retaining separate login intervals.
 // Only an explicit login after a known end may reopen a reused source session ID.
 func foldPolicySessions(rows []policy.Session) []policy.Session {
@@ -40,9 +97,7 @@ func foldPolicySessions(rows []policy.Session) []policy.Session {
 		if rows[i].EndedAt.IsZero() != rows[j].EndedAt.IsZero() {
 			return rows[i].EndedAt.IsZero()
 		}
-		left, _ := json.Marshal(rows[i])
-		right, _ := json.Marshal(rows[j])
-		return string(left) < string(right)
+		return comparePolicySessionTieBreak(rows[i], rows[j])
 	})
 	type sessionKey struct{ source, sensor, campus, domain, id, ip string }
 	latest := map[sessionKey]int{}
@@ -170,11 +225,11 @@ func (s *PostgresStore) ListPolicySessions(ctx context.Context, at time.Time) ([
 			return nil, err
 		}
 	}
-	query := `SELECT session_data FROM (SELECT observed_at,event_id,session_data FROM policy_identity_observations WHERE observed_at >= $1 AND observed_at <= $2 UNION ALL SELECT observed_at,event_id,session_data FROM identity_stream_policy_facts WHERE observed_at >= $1 AND observed_at <= $2) facts ORDER BY observed_at,event_id`
+	query := `SELECT session_data FROM (SELECT observed_at,event_id,session_data FROM policy_identity_observations WHERE observed_at >= $1 AND observed_at <= $2 UNION ALL SELECT observed_at,event_id,session_data FROM identity_stream_policy_facts WHERE observed_at >= $1 AND observed_at <= $2) facts ORDER BY observed_at DESC,event_id DESC LIMIT $3`
 	if fresh {
-		query = `SELECT session_data FROM identity_stream_policy_facts WHERE observed_at >= $1 AND observed_at <= $2 ORDER BY observed_at,batch_sequence,ordinal,variant`
+		query = `SELECT session_data FROM identity_stream_policy_facts WHERE observed_at >= $1 AND observed_at <= $2 ORDER BY observed_at DESC,batch_sequence DESC,ordinal DESC,variant DESC LIMIT $3`
 	}
-	rows, err := s.db.QueryContext(ctx, query, at.Add(-7*24*time.Hour), at)
+	rows, err := s.db.QueryContext(ctx, query, at.Add(-7*24*time.Hour), at, maxPolicySessionFactRows)
 	if err != nil {
 		return nil, err
 	}
@@ -211,11 +266,11 @@ func (s *PostgresStore) ListPolicySessionsForScope(ctx context.Context, at time.
 			return nil, err
 		}
 	}
-	query := `SELECT session_data FROM (SELECT observed_at,event_id,session_data FROM policy_identity_observations WHERE observed_at >= $1 AND observed_at <= $2 AND session_data->>'campus_id'=$3 AND session_data->>'access_domain'=$4 UNION ALL SELECT observed_at,event_id,session_data FROM identity_stream_policy_facts WHERE observed_at >= $1 AND observed_at <= $2 AND campus_id=$3 AND access_domain=$4) facts ORDER BY observed_at,event_id`
+	query := `SELECT session_data FROM (SELECT observed_at,event_id,session_data FROM policy_identity_observations WHERE observed_at >= $1 AND observed_at <= $2 AND session_data->>'campus_id'=$3 AND session_data->>'access_domain'=$4 UNION ALL SELECT observed_at,event_id,session_data FROM identity_stream_policy_facts WHERE observed_at >= $1 AND observed_at <= $2 AND campus_id=$3 AND access_domain=$4) facts ORDER BY observed_at DESC,event_id DESC LIMIT $5`
 	if fresh {
-		query = `SELECT session_data FROM identity_stream_policy_facts WHERE observed_at >= $1 AND observed_at <= $2 AND campus_id=$3 AND access_domain=$4 ORDER BY observed_at,batch_sequence,ordinal,variant`
+		query = `SELECT session_data FROM identity_stream_policy_facts WHERE observed_at >= $1 AND observed_at <= $2 AND campus_id=$3 AND access_domain=$4 ORDER BY observed_at DESC,batch_sequence DESC,ordinal DESC,variant DESC LIMIT $5`
 	}
-	rows, err := s.db.QueryContext(ctx, query, at.Add(-7*24*time.Hour), at, campus, domain)
+	rows, err := s.db.QueryContext(ctx, query, at.Add(-7*24*time.Hour), at, campus, domain, maxPolicySessionFactRows)
 	if err != nil {
 		return nil, err
 	}

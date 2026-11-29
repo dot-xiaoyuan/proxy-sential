@@ -574,6 +574,7 @@ func (p StreamDiscoveryProjector) MarkStreamRiskSubjectsDirty(ctx context.Contex
  WHERE NOT r.skip_old
    AND NOT EXISTS (SELECT 1 FROM stream_risk_fresh_cutovers c
                    WHERE c.sensor_id=r.sensor_id AND $2::timestamptz<c.accepted_after)
+ ORDER BY r.sensor_id,r.subject_type,r.subject_id
  ON CONFLICT(sensor_id,subject_type,subject_id) DO UPDATE
  SET generation=CASE WHEN risk_feature_dirty_subjects.claimed_generation IS NOT NULL
                      THEN nextval('risk_feature_dirty_generation')

@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"proxy-sentinel/internal/evidence"
 	"proxy-sentinel/internal/normalized"
 	"proxy-sentinel/internal/risk"
@@ -125,10 +128,51 @@ func (s *DBStore) ApplyStreamRiskEvaluation(ctx context.Context, sensor string, 
 		}
 		evidenceRows = append(evidenceRows, scopedEvidenceRow{Sensor: sensor, ID: fact.EvidenceID, Type: kind, Subject: id, Hash: digest, Evidence: fact, Created: created.UTC(), AsOf: asOf.UTC()})
 	}
+	claims = append([]RiskSubjectClaim(nil), claims...)
+	sort.Slice(claims, func(i, j int) bool {
+		if claims[i].SensorID != claims[j].SensorID {
+			return claims[i].SensorID < claims[j].SensorID
+		}
+		if claims[i].Type != claims[j].Type {
+			return claims[i].Type < claims[j].Type
+		}
+		return claims[i].ID < claims[j].ID
+	})
+	sort.Slice(evidenceRows, func(i, j int) bool {
+		return evidenceRows[i].ID < evidenceRows[j].ID
+	})
 	claimJSON, err := json.Marshal(claims)
 	if err != nil {
 		return 0, err
 	}
+	const maxDeadlockAttempts = 3
+	for attempt := 0; attempt < maxDeadlockAttempts; attempt++ {
+		committed, txErr := s.applyStreamRiskEvaluationTx(ctx, sensor, claims, claimJSON, rowsByKey, evidenceRows, asOf)
+		if txErr == nil {
+			return committed, nil
+		}
+		if !isPostgresDeadlock(txErr) || attempt == maxDeadlockAttempts-1 {
+			return 0, txErr
+		}
+		backoff := time.Duration(25*(attempt+1)) * time.Millisecond
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(backoff):
+		}
+	}
+	return 0, errors.New("risk evaluation deadlock retries exhausted")
+}
+
+func isPostgresDeadlock(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "40P01"
+	}
+	return strings.Contains(err.Error(), "SQLSTATE 40P01") || strings.Contains(err.Error(), "deadlock detected")
+}
+
+func (s *DBStore) applyStreamRiskEvaluationTx(ctx context.Context, sensor string, claims []RiskSubjectClaim, claimJSON []byte, rowsByKey map[string]scopedRiskRow, evidenceRows []scopedEvidenceRow, asOf time.Time) (int, error) {
 	tx, err := s.pg.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
@@ -136,7 +180,7 @@ func (s *DBStore) ApplyStreamRiskEvaluation(ctx context.Context, sensor string, 
 	defer tx.Rollback()
 	lockedRows, err := tx.QueryContext(ctx, `WITH locked AS (SELECT q.subject_type,q.subject_id FROM risk_feature_dirty_subjects q JOIN jsonb_to_recordset($1::jsonb) r(sensor_id text,subject_type text,subject_id text,generation bigint,claim_until timestamptz)
  ON q.sensor_id=r.sensor_id AND q.subject_type=r.subject_type AND q.subject_id=r.subject_id
- WHERE q.generation=r.generation AND q.claimed_generation=r.generation AND q.claim_until=r.claim_until AND q.claim_until>now() FOR UPDATE OF q)
+ WHERE q.generation=r.generation AND q.claimed_generation=r.generation AND q.claim_until=r.claim_until AND q.claim_until>now() ORDER BY q.sensor_id,q.subject_type,q.subject_id FOR UPDATE OF q)
  SELECT subject_type,subject_id FROM locked`, claimJSON)
 	if err != nil {
 		return 0, fmt.Errorf("lock incremental risk claims: %w", err)
@@ -192,7 +236,7 @@ func (s *DBStore) ApplyStreamRiskEvaluation(ctx context.Context, sensor string, 
 	priorRows, err := tx.QueryContext(ctx, `SELECT q.subject_type,q.subject_id,q.content_sha256,q.observed_at FROM stream_risk_current q
  JOIN jsonb_to_recordset($1::jsonb) r(sensor_id text,subject_type text,subject_id text)
  ON q.sensor_id=r.sensor_id AND q.subject_type=r.subject_type AND q.subject_id=r.subject_id
- WHERE q.evaluated_at>=(SELECT max(accepted_after) FROM stream_risk_fresh_cutovers WHERE sensor_id=q.sensor_id) FOR UPDATE OF q`, stableJSON)
+ WHERE q.evaluated_at>=(SELECT max(accepted_after) FROM stream_risk_fresh_cutovers WHERE sensor_id=q.sensor_id) ORDER BY q.sensor_id,q.subject_type,q.subject_id FOR UPDATE OF q`, stableJSON)
 	if err != nil {
 		return 0, err
 	}
@@ -213,7 +257,7 @@ func (s *DBStore) ApplyStreamRiskEvaluation(ctx context.Context, sensor string, 
 	if err != nil {
 		return 0, err
 	}
-	upserts := make([]scopedRiskRow, 0, len(snapshots))
+	upserts := make([]scopedRiskRow, 0, len(rowsByKey))
 	expires := make([]scopedRiskRow, 0)
 	changes := make([]scopedRiskChange, 0)
 	late := make(map[string]bool)

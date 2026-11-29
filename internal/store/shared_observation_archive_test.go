@@ -33,7 +33,8 @@ func TestSharedArchiveVerifiesBeforeRemovingHotCopy(t *testing.T) {
 			defer db.Close()
 			mock.ExpectBegin()
 			mock.ExpectExec("UPDATE shared_observation_executions SET state").WillReturnResult(sqlmock.NewResult(0, 0))
-			mock.ExpectQuery("SELECT d.document").WillReturnRows(sqlmock.NewRows([]string{"document", "observation", "first_received_at"}).AddRow(raw, item, now.Add(-31*24*time.Hour)))
+			mock.ExpectCommit()
+			mock.ExpectQuery("SELECT d.decision_id,d.document").WillReturnRows(sqlmock.NewRows([]string{"decision_id", "document", "observation", "first_received_at"}).AddRow(decision.DecisionID, raw, item, now.Add(-31*24*time.Hour)))
 			stored := ""
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
@@ -73,13 +74,16 @@ func TestSharedArchiveVerifiesBeforeRemovingHotCopy(t *testing.T) {
 				t.Fatal(err)
 			}
 			if mode == "ok" {
+				mock.ExpectBegin()
+				mock.ExpectQuery("SELECT decision_id FROM policy_decision_records").WillReturnRows(sqlmock.NewRows([]string{"decision_id"}).AddRow(decision.DecisionID))
 				mock.ExpectExec("INSERT INTO shared_observation_archive_receipts").WillReturnResult(sqlmock.NewResult(0, 1))
 				mock.ExpectExec("DELETE FROM policy_decision_records").WillReturnResult(sqlmock.NewResult(0, 1))
+				mock.ExpectExec("DELETE FROM shared_observation_archive_failures").WillReturnResult(sqlmock.NewResult(0, 0))
 				mock.ExpectExec("DELETE FROM shared_observation_executions").WillReturnResult(sqlmock.NewResult(0, 1))
 				mock.ExpectExec("DELETE FROM shared_behavior_observations").WillReturnResult(sqlmock.NewResult(0, 1))
 				mock.ExpectCommit()
 			} else {
-				mock.ExpectRollback()
+				mock.ExpectExec("INSERT INTO shared_observation_archive_failures").WillReturnResult(sqlmock.NewResult(0, 1))
 			}
 			did, err := (&DBStore{pg: &PostgresStore{db: db}, ch: ch}).ArchiveSharedObservation(context.Background())
 			if !did || (err != nil) != (mode != "ok") {

@@ -14,8 +14,10 @@ import (
 	"proxy-sentinel/internal/sharedaccess"
 	"proxy-sentinel/internal/store"
 
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -83,6 +85,10 @@ func (s *Server) startSharedObservationWorker(parentCtx context.Context) error {
 	}
 	if err := s.persistSharedObservationMappings(parentCtx); err != nil {
 		return err
+	}
+	if s.trendBuckets == nil {
+		s.trendBuckets = newSharedDecisionTrendBuffer(s.operations.db)
+		go s.trendBuckets.run(parentCtx)
 	}
 	if resolver, ok := s.reader.(store.SharedGatewayResolver); ok {
 		go func() {
@@ -561,7 +567,7 @@ func (s *Server) processSharedObservationWithLimit(ctx context.Context, now time
 			return failure(err)
 		}
 	}
-	if err = persistSharedObservationDecision(ctx, tx, &decision); err != nil {
+	if err = persistSharedObservationDecisionWithBuffer(ctx, tx, &decision, s.trendBuckets); err != nil {
 		_ = tx.Rollback()
 		return failure(err)
 	}
@@ -614,6 +620,9 @@ func (s *Server) processSharedObservationWithLimit(ctx context.Context, now time
 	if err = tx.Commit(); err != nil {
 		sharedObservationFailures.Add(1)
 		return true, err
+	}
+	if s.trendBuckets != nil && compactPolicyDecisionsEnabled() {
+		s.trendBuckets.add(&decision)
 	}
 	if wakeMode == "async" {
 		latency := time.Since(dependencyAt)
@@ -740,13 +749,150 @@ func recordSharedDecisionTrendBucket(ctx context.Context, tx *sql.Tx, d *shareda
 	return err
 }
 
+type sharedDecisionTrendDelta struct {
+	matched      int64
+	insufficient int64
+	expired      int64
+}
+
+// sharedDecisionTrendBuffer 聚合高并发 worker 产生的 5 分钟趋势桶增量，
+// 由单一后台协程按秒批量 UPSERT，消除多事务同时竞争同一桶行的 PG transactionid 行锁风暴。
+type sharedDecisionTrendBuffer struct {
+	db      *sql.DB
+	mu      sync.Mutex
+	buckets map[time.Time]sharedDecisionTrendDelta
+	notify  chan struct{}
+}
+
+func newSharedDecisionTrendBuffer(db *sql.DB) *sharedDecisionTrendBuffer {
+	return &sharedDecisionTrendBuffer{
+		db:      db,
+		buckets: make(map[time.Time]sharedDecisionTrendDelta),
+		notify:  make(chan struct{}, 1),
+	}
+}
+
+func (b *sharedDecisionTrendBuffer) add(d *sharedaccess.ObservationDecision) {
+	if b == nil || d == nil {
+		return
+	}
+	var delta sharedDecisionTrendDelta
+	switch d.Result {
+	case "matched":
+		delta.matched = 1
+	case "insufficient":
+		delta.insufficient = 1
+	case "expired":
+		delta.expired = 1
+	default:
+		return
+	}
+	bucketStart := d.EvaluatedAt.UTC().Truncate(5 * time.Minute)
+	b.mu.Lock()
+	cur := b.buckets[bucketStart]
+	cur.matched += delta.matched
+	cur.insufficient += delta.insufficient
+	cur.expired += delta.expired
+	b.buckets[bucketStart] = cur
+	total := cur.matched + cur.insufficient + cur.expired
+	b.mu.Unlock()
+	if total >= 200 {
+		select {
+		case b.notify <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (b *sharedDecisionTrendBuffer) flush(ctx context.Context) error {
+	if b == nil || b.db == nil {
+		return nil
+	}
+	b.mu.Lock()
+	if len(b.buckets) == 0 {
+		b.mu.Unlock()
+		return nil
+	}
+	snapshot := b.buckets
+	b.buckets = make(map[time.Time]sharedDecisionTrendDelta)
+	b.mu.Unlock()
+
+	type row struct {
+		BucketStart  time.Time `json:"bucket_start"`
+		Matched      int64     `json:"matched_count"`
+		Insufficient int64     `json:"insufficient_count"`
+		Expired      int64     `json:"expired_count"`
+	}
+	rows := make([]row, 0, len(snapshot))
+	for ts, d := range snapshot {
+		rows = append(rows, row{BucketStart: ts, Matched: d.matched, Insufficient: d.insufficient, Expired: d.expired})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].BucketStart.Before(rows[j].BucketStart) })
+	payload, err := json.Marshal(rows)
+	if err != nil {
+		b.requeue(snapshot)
+		return err
+	}
+	_, err = b.db.ExecContext(ctx, `INSERT INTO shared_decision_trend_buckets(bucket_start,matched_count,insufficient_count,expired_count,updated_at)
+ SELECT bucket_start,matched_count,insufficient_count,expired_count,now()
+ FROM jsonb_to_recordset($1::jsonb) r(bucket_start timestamptz,matched_count bigint,insufficient_count bigint,expired_count bigint)
+ ORDER BY bucket_start
+ ON CONFLICT(bucket_start) DO UPDATE SET
+  matched_count=shared_decision_trend_buckets.matched_count+EXCLUDED.matched_count,
+  insufficient_count=shared_decision_trend_buckets.insufficient_count+EXCLUDED.insufficient_count,
+  expired_count=shared_decision_trend_buckets.expired_count+EXCLUDED.expired_count,
+  updated_at=now()`, payload)
+	if err != nil {
+		b.requeue(snapshot)
+		return err
+	}
+	return nil
+}
+
+func (b *sharedDecisionTrendBuffer) requeue(snapshot map[time.Time]sharedDecisionTrendDelta) {
+	b.mu.Lock()
+	for ts, d := range snapshot {
+		cur := b.buckets[ts]
+		cur.matched += d.matched
+		cur.insufficient += d.insufficient
+		cur.expired += d.expired
+		b.buckets[ts] = cur
+	}
+	b.mu.Unlock()
+}
+
+func (b *sharedDecisionTrendBuffer) run(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			flushCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = b.flush(flushCtx)
+			cancel()
+			return
+		case <-ticker.C:
+		case <-b.notify:
+		}
+		flushCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		if err := b.flush(flushCtx); err != nil && ctx.Err() == nil {
+			log.Printf("shared decision trend bucket flush failed: %v", err)
+		}
+		cancel()
+	}
+}
+
 func persistSharedObservationDecision(ctx context.Context, tx *sql.Tx, d *sharedaccess.ObservationDecision) error {
+	return persistSharedObservationDecisionWithBuffer(ctx, tx, d, nil)
+}
+
+func persistSharedObservationDecisionWithBuffer(ctx context.Context, tx *sql.Tx, d *sharedaccess.ObservationDecision, trendBuf *sharedDecisionTrendBuffer) error {
 	newEpisode, err := ensureSharedObservationEpisode(ctx, tx, d)
 	if err != nil {
 		return err
 	}
 	compact := compactPolicyDecisionsEnabled()
-	if compact {
+	if compact && trendBuf == nil {
 		if err := recordSharedDecisionTrendBucket(ctx, tx, d); err != nil {
 			return err
 		}
