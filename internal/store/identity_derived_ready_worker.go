@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"sync"
 	"time"
 )
@@ -15,15 +14,11 @@ import (
 // explicitly enabling this path. Missing schema is reported, never silently
 // redirected back to the expensive global claim query.
 func identityDerivedReadyEnabled() bool {
-	return os.Getenv("PROXY_SENTINEL_IDENTITY_DERIVED_READY") == "true"
+	return LoadRuntimeFlags().IdentityDerivedReady
 }
 
 func identityDerivedWorkerCount() int {
-	n, err := strconv.Atoi(os.Getenv("PROXY_SENTINEL_IDENTITY_DERIVED_WORKERS"))
-	if err != nil || n < 1 {
-		return 1
-	}
-	return min(n, 6)
+	return LoadRuntimeFlags().IdentityDerivedWorkers
 }
 
 func (s *DBStore) runIdentityFragmentDerivedReady(ctx context.Context) {

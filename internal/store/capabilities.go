@@ -32,6 +32,30 @@ type DomainRecognitionStarter interface {
 	StartDomainRecognition()
 }
 
+type SharedObservationEnabler interface {
+	EnableSharedObservation()
+}
+
+type SharedBehaviorOptionsSetter interface {
+	SetSharedBehaviorOptions(skipCaptureVerification bool, minDeviceBound int)
+}
+
+type StorageHealthChecker interface {
+	Health(ctx context.Context) error
+}
+
+type StatisticsReadModelHealthChecker interface {
+	StatisticsReadModelHealth(ctx context.Context) error
+}
+
+type ApplicationReadModelHealthChecker interface {
+	ApplicationReadModelHealth(ctx context.Context) error
+}
+
+type StatisticsReadModelPreparer interface {
+	PrepareStatisticsReadModel(ctx context.Context) error
+}
+
 type SharedGatewayResolver interface {
 	ResolveSharedGateway(ctx context.Context, cfg sharedaccess.Config, now time.Time) (bool, error)
 }
@@ -42,7 +66,15 @@ type SharedObservationArchiver interface {
 
 // Compile-time assertions that *DBStore satisfies every exported capability.
 var (
-	_ PostgresDBProvider     = (*DBStore)(nil)
-	_ IngestDiagnosticGetter = (*DBStore)(nil)
-	_ ReadModelStatusReader  = (*DBStore)(nil)
+	_ PostgresDBProvider                = (*DBStore)(nil)
+	_ IngestDiagnosticGetter            = (*DBStore)(nil)
+	_ ReadModelStatusReader             = (*DBStore)(nil)
+	_ ApplicationReadModelRunner        = (*DBStore)(nil)
+	_ DomainRecognitionStarter          = (*DBStore)(nil)
+	_ SharedObservationEnabler          = (*DBStore)(nil)
+	_ SharedBehaviorOptionsSetter       = (*DBStore)(nil)
+	_ StorageHealthChecker              = (*DBStore)(nil)
+	_ StatisticsReadModelHealthChecker  = (*DBStore)(nil)
+	_ ApplicationReadModelHealthChecker = (*DBStore)(nil)
+	_ StatisticsReadModelPreparer       = (*DBStore)(nil)
 )

@@ -5,13 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 )
 
 var ErrSharedStreamBinding = errors.New("shared stream binding is missing or stale")
 
-func SharedStreamRequired() bool { return os.Getenv("PROXY_SENTINEL_STREAM_SHARED_REQUIRED") == "true" }
+func SharedStreamRequired() bool { return LoadRuntimeFlags().SharedStreamRequired }
 
 // Hold the current binding rows until the decision and its durable ACK commit.
 func LockSharedStreamEpochs(ctx context.Context, tx *sql.Tx, sensor, generation string, expected map[string]string) error {

@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +21,7 @@ type domainBatch struct {
 }
 
 func (s *DBStore) StartDomainRecognition() {
-	if os.Getenv("PROXY_SENTINEL_DOMAIN_RECOGNITION_DISABLED") == "true" {
+	if LoadRuntimeFlags().DomainRecognitionDisabled {
 		return
 	}
 	if s.pg == nil || s.ch == nil {
@@ -56,14 +54,10 @@ func (s *DBStore) StartDomainRecognition() {
 // 其余由对账窗口补齐。身份写入本身由事务级 advisory lock 串行，多 worker 主要让域名处理、
 // ClickHouse 观测写入与锁等待彼此重叠。默认 1 保持原行为。
 func domainWorkerCount() int {
-	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_DOMAIN_WORKERS")))
-	if err != nil || n < 1 || n > 16 {
-		return 1
-	}
-	return n
+	return LoadRuntimeFlags().DomainWorkers
 }
 func (s *DBStore) enqueueDomainEvents(events []normalized.Event) {
-	if os.Getenv("PROXY_SENTINEL_DOMAIN_RECOGNITION_DISABLED") == "true" {
+	if LoadRuntimeFlags().DomainRecognitionDisabled {
 		return
 	}
 	if s.pg == nil || s.ch == nil {
@@ -169,11 +163,7 @@ func (s *DBStore) writeIdentityEventsChunked(ctx context.Context, events []norma
 // The knob exists so the field can be swept without a redeploy; the default keeps the
 // historical bound.
 func domainIdentityChunkSize() int {
-	n, err := strconv.Atoi(os.Getenv("PROXY_SENTINEL_DOMAIN_IDENTITY_CHUNK"))
-	if err != nil || n < identitySignalBatchSize || n > 5000 {
-		return identitySignalBatchSize
-	}
-	return n
+	return LoadRuntimeFlags().DomainIdentityChunk
 }
 
 // writeInChunks 按大小切分并顺序写出，任一块失败立即返回该错误。

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"proxy-sentinel/internal/normalized"
 	"proxy-sentinel/internal/policy"
@@ -165,7 +164,7 @@ func (s *DBStore) ListPolicySessionsForScope(ctx context.Context, at time.Time, 
 	return s.pg.ListPolicySessionsForScope(ctx, at, campus, domain)
 }
 func (s *PostgresStore) ListPolicySessions(ctx context.Context, at time.Time) ([]policy.Session, error) {
-	fresh := os.Getenv("PROXY_SENTINEL_IDENTITY_POLICY_FRESH_ONLY") == "true"
+	fresh := LoadRuntimeFlags().IdentityPolicyFreshOnly
 	if fresh {
 		if err := s.assertFreshIdentityPolicyCutover(ctx); err != nil {
 			return nil, err
@@ -206,7 +205,7 @@ func (s *PostgresStore) ListPolicySessions(ctx context.Context, at time.Time) ([
 	return policySessionsFromProjection(out, log, members, at), nil
 }
 func (s *PostgresStore) ListPolicySessionsForScope(ctx context.Context, at time.Time, campus, domain string) ([]policy.Session, error) {
-	fresh := os.Getenv("PROXY_SENTINEL_IDENTITY_POLICY_FRESH_ONLY") == "true"
+	fresh := LoadRuntimeFlags().IdentityPolicyFreshOnly
 	if fresh {
 		if err := s.assertFreshIdentityPolicyCutover(ctx); err != nil {
 			return nil, err

@@ -3,8 +3,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"os"
-	"strings"
 	"time"
 )
 
@@ -28,7 +26,7 @@ func (s *DBStore) PrepareStatisticsReadModel(ctx context.Context) error {
 }
 
 func (s *DBStore) StatisticsReadModelHealth(ctx context.Context) error {
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_ACTIVITY_READ_MODEL_V3")), "true") {
+	if LoadRuntimeFlags().ActivityReadModelV3 {
 		lag, err := s.activityV3RealtimeLag(ctx, time.Now().UTC())
 		if err != nil {
 			return fmt.Errorf("activity v3 read model is not ready: %w", err)
@@ -94,5 +92,5 @@ func applicationLegacyBackfillRequired() bool {
 	if applicationHistoryDisabled() {
 		return false
 	}
-	return strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_RUN_LEGACY_BACKFILL")), "true")
+	return LoadRuntimeFlags().RunLegacyBackfill
 }

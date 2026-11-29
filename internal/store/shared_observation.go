@@ -5,12 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"proxy-sentinel/internal/normalized"
 	"proxy-sentinel/internal/policy"
 	"proxy-sentinel/internal/sharedaccess"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -25,8 +23,7 @@ func WithSharedIngestBatch(ctx context.Context, id string) context.Context {
 func (s *DBStore) EnableSharedObservation() { s.pg.sharedObservationEnabled = true }
 
 func SharedObservationEnabled() bool {
-	enabled, _ := strconv.ParseBool(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_SHARED_OBSERVATION_ENABLED")))
-	return enabled
+	return LoadRuntimeFlags().SharedObservationEnabled
 }
 
 type SharedObservationScope struct {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"os"
 	"sort"
 	"time"
 
@@ -193,7 +192,7 @@ SELECT p.source,p.sensor_id,p.campus_id,p.access_domain,p.confirmed_at,p.documen
 func projectionPolicyInputs(ctx context.Context, db *sql.DB, at time.Time, campus, domain string) ([]snapshotMeta, []projectionMember, error) {
 	since := at.Add(-policyIdentityWindow)
 	logSQL := policySnapshotLogSQL
-	delta := os.Getenv("PROXY_SENTINEL_IDENTITY_DELTA_ENABLED") == "true"
+	delta := LoadRuntimeFlags().IdentityDeltaEnabled
 	if delta {
 		logSQL = `SELECT l.*,r.capture_started_at FROM (` + policySnapshotLogSQL + `) l LEFT JOIN identity_delta_runs r USING(source,sensor_id,campus_id,access_domain,snapshot_id)`
 	}

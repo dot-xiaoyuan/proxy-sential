@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 )
@@ -19,7 +18,7 @@ func maxTime(a, b time.Time) time.Time {
 // leading edge to a five-minute bucket and use the latest published revision
 // for the current bucket; interactive queries never fall back to raw events.
 func activityChartFactRowsSQL(query ActivityQuery, window time.Duration, dimensions []string) (string, error) {
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_ACTIVITY_READ_MODEL_V3")), "true") {
+	if LoadRuntimeFlags().ActivityReadModelV3 {
 		return activityChartFactRowsV3SQL(query, window, dimensions)
 	}
 	to := time.Now().UTC()
@@ -87,7 +86,7 @@ func activityChartFactRowsV3SQL(query ActivityQuery, window time.Duration, dimen
 		}
 	}
 	from := to.Add(-window)
-	if rawCutover := strings.TrimSpace(os.Getenv("PROXY_SENTINEL_ACTIVITY_V3_CUTOVER")); rawCutover != "" {
+	if rawCutover := LoadRuntimeFlags().ActivityV3Cutover; rawCutover != "" {
 		cutover, err := time.Parse(time.RFC3339Nano, rawCutover)
 		if err != nil {
 			return "", fmt.Errorf("parse PROXY_SENTINEL_ACTIVITY_V3_CUTOVER: %w", err)

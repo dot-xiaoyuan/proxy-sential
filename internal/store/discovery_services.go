@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +22,7 @@ func (s *ClickHouseStore) DiscoveryServiceClues(ctx context.Context, targets []s
 	if sql == "" {
 		return map[string][]DiscoveryServiceClue{}, nil
 	}
-	if os.Getenv("PROXY_SENTINEL_DISCOVERY_SERVICE_CLUES_READ_MODEL") == "true" {
+	if LoadRuntimeFlags().DiscoveryServiceCluesModel {
 		ready, err := s.discoveryServiceCluesModelReady(ctx, since)
 		if err != nil {
 			return nil, err

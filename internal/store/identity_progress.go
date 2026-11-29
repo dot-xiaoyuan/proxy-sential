@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"os"
 	"strings"
 	"time"
 
@@ -12,7 +11,7 @@ import (
 )
 
 func identitySplitProgressEnabled() bool {
-	return os.Getenv("PROXY_SENTINEL_IDENTITY_SPLIT_PROGRESS") == "true"
+	return LoadRuntimeFlags().IdentitySplitProgress
 }
 
 // Only SELECT callers use this compatibility view. Lease locks and writes go

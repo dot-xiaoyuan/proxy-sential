@@ -1698,14 +1698,43 @@ func writeIdentityEndpointsTx(ctx context.Context, tx *sql.Tx, events []normaliz
 	return writeEndpointDeviceProfiles(ctx, tx, state)
 }
 
+func identityBatchLockScope(events []normalized.Event) string {
+	scope := ""
+	for _, ev := range events {
+		candidate := ""
+		if ev.Observer != nil {
+			if raw, ok := ev.Observer["sensor_id"].(string); ok {
+				candidate = strings.TrimSpace(raw)
+			}
+		}
+		if candidate == "" {
+			candidate = strings.TrimSpace(ev.Source)
+		}
+		if candidate == "" {
+			return ""
+		}
+		if scope == "" {
+			scope = candidate
+		} else if scope != candidate {
+			// Mixed-scope batches fall back to the shared global identity lock.
+			return ""
+		}
+	}
+	return scope
+}
+
 func writeIdentityEventsShapedTx(ctx context.Context, tx *sql.Tx, events []normalized.Event, history, endpoints bool) (identityHistoryStats, error) {
 	// Identity writes come from four places on the field (two identity materializers, the
 	// domain reconcile worker and the ingest path) and all of them touch the same endpoint
 	// and history rows. Without serialising them the field measured writers blocked on each
 	// other's row locks for 30-50 seconds inside two-minute transactions, so every batch
-	// expired. One writer at a time is slower on paper but is the only shape that makes
-	// progress on a saturated database.
-	if err := lockIdentityWrite(ctx, tx); err != nil {
+	// expired. By default a global advisory lock is used; when PROXY_SENTINEL_IDENTITY_SCOPED_WRITE_LOCK=true
+	// is set, homogeneous single-scope batches acquire a per-scope advisory lock instead.
+	lockScope := ""
+	if LoadRuntimeFlags().IdentityScopedLock {
+		lockScope = identityBatchLockScope(events)
+	}
+	if err := lockIdentityWriteScoped(ctx, tx, lockScope); err != nil {
 		return identityHistoryStats{}, err
 	}
 	authorityEvents, err := legacyAuthorityEvents(ctx, tx, events)

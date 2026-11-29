@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"database/sql"
-	"os"
 	"time"
 
 	"proxy-sentinel/internal/policy"
@@ -66,7 +65,7 @@ func publishSnapshotTx(ctx context.Context, tx *sql.Tx, snapshot IdentitySnapsho
 		_, err := tx.ExecContext(ctx, snapshotPublishFailedSQL, key, snapshot.ObservedAt, "session_account_conflict")
 		return err
 	}
-	if os.Getenv("PROXY_SENTINEL_IDENTITY_DELTA_ENABLED") == "true" {
+	if LoadRuntimeFlags().IdentityDeltaEnabled {
 		var delta bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM identity_delta_settings WHERE scope_key=$1 AND mode IN ('shadow','delta'))`, key).Scan(&delta); err != nil {
 			return err
