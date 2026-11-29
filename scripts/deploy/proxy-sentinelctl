@@ -117,8 +117,14 @@ rollback() {
     proxy-sentinel-control-plane-eventbus \
     proxy-sentinel-ingest \
     proxy-sentinel-eve-ingest \
+    proxy-sentinel-eventbus-consumer \
+    proxy-sentinel-ingest-stream-dhcp-binding-b56 \
     proxy-sentinel-ingest-stream-dhcp-layered-r8 \
     proxy-sentinel-ingest-stream-dhcp-message-r1 \
+    proxy-sentinel-ingest-stream-packet-b54 \
+    proxy-sentinel-ingest-stream-handshake-b54 \
+    proxy-sentinel-ingest-stream-packet-b76 \
+    proxy-sentinel-ingest-stream-handshake-b76 \
     proxy-sentinel-ingest-stream-packet-layered-r7 \
     proxy-sentinel-ingest-stream-handshake-layered-r7 \
     proxy-sentinel-ingest-stream-flow-syn \
@@ -134,12 +140,16 @@ rollback() {
     proxy-sentinel-recognition-materializer \
     proxy-sentinel-application-materializer \
     proxy-sentinel-discovery \
+    proxy-sentinel-passive-discovery \
     proxy-sentinel-inventory \
+    proxy-sentinel-inventory-backfill \
     proxy-sentinel-ncu-identity-sync \
     proxy-sentinel-ncu-identity-materializer \
     proxy-sentinel-identity-materializer \
     proxy-sentinel-identity-event-relay; do
-    if systemctl is-active --quiet "$unit.service"; then systemctl restart "$unit.service"; fi
+    if systemctl is-active --quiet "$unit.service" || (systemctl is-failed --quiet "$unit.service" && systemctl is-enabled --quiet "$unit.service" 2>/dev/null); then
+      systemctl restart "$unit.service"
+    fi
   done
   wait_ready || { echo "rollback health check failed" >&2; exit 1; }
   echo "rolled back to $(basename "$previous_target")"
@@ -172,9 +182,13 @@ doctor() {
   if [[ "${PROXY_SENTINEL_MANAGE_DEVICE_SIGNALS:-${PROXY_SENTINEL_MANAGE_SURICATA:-true}}" == true ]]; then systemctl is-active proxy-sentinel-device-signal.service; fi
   if systemctl is-enabled --quiet proxy-sentinel-risk-materializer.service 2>/dev/null; then
     systemctl is-active proxy-sentinel-risk-materializer.service
+  else
+    echo "doctor: proxy-sentinel-risk-materializer.service skipped (disabled)"
   fi
   if systemctl is-enabled --quiet proxy-sentinel-shadow.timer 2>/dev/null; then
     timer_scheduled proxy-sentinel-shadow.timer
+  else
+    echo "doctor: proxy-sentinel-shadow.timer skipped (disabled)"
   fi
   systemctl is-active proxy-sentinel-control-plane.service
   wait_ready

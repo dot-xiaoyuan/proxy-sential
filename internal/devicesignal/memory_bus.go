@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -166,8 +167,11 @@ func emitSignalEvents(ctx context.Context, path string, sink EventSink, mode Cap
 		if cancel != nil {
 			cancel()
 		}
-		if sinkErr != nil && path == "" {
-			return sinkErr
+		if sinkErr != nil {
+			if path == "" {
+				return sinkErr
+			}
+			log.Printf("device signal memory sink publish failed (mode=%s sensor=%s); continuing JSONL write: %v", mode, sensorID, sinkErr)
 		}
 	}
 	if path == "" {

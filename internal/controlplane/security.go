@@ -256,10 +256,17 @@ var (
 	passwordVerifySem     = make(chan struct{}, 8)
 )
 
-func verifyPasswordBounded(hash, password string) bool {
-	passwordVerifySem <- struct{}{}
-	defer func() { <-passwordVerifySem }()
-	return verifyPassword(hash, password)
+func verifyPasswordBounded(ctx context.Context, hash, password string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case passwordVerifySem <- struct{}{}:
+		defer func() { <-passwordVerifySem }()
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	return verifyPassword(hash, password), nil
 }
 
 func dummyPasswordHash() string {
@@ -305,7 +312,13 @@ func (a *authManager) login(remoteAddr, username, password string) (string, auth
 	if ok && !user.Disabled && user.PasswordHash != "" {
 		hashToCheck = user.PasswordHash
 	}
-	matched := verifyPasswordBounded(hashToCheck, password) && ok && !user.Disabled
+	verifyCtx, verifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	okPwd, verifyErr := verifyPasswordBounded(verifyCtx, hashToCheck, password)
+	verifyCancel()
+	if verifyErr != nil {
+		return "", authSession{}, errors.New("too many login attempts")
+	}
+	matched := okPwd && ok && !user.Disabled
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -399,7 +412,11 @@ func (a *authManager) loginPostgres(rateKey, username, password string) (string,
 	if userErr == nil && !user.Disabled && user.PasswordHash != "" {
 		hashToCheck = user.PasswordHash
 	}
-	matched := verifyPasswordBounded(hashToCheck, password) && userErr == nil && !user.Disabled
+	okPwd, verifyErr := verifyPasswordBounded(ctx, hashToCheck, password)
+	if verifyErr != nil {
+		return "", authSession{}, errors.New("too many login attempts")
+	}
+	matched := okPwd && userErr == nil && !user.Disabled
 
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {

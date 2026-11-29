@@ -572,12 +572,14 @@ func resolveZeekSourceRaw(segment streamlog.Segment) ([]byte, error) {
 		}
 		return nil
 	}
-	// First scan archives near AcceptedAt; if a delayed catch-up segment misses the window,
-	// fall back to older/outer archives so legitimate historical files are never pruned away.
+	// First scan archives near AcceptedAt. Only fall back to outer historical archives
+	// when the segment is genuinely delayed catch-up (>2h old or carrying events older
+	// than the 48h window); live hourly-rotation ErrStreamArchivePending segments must
+	// not trigger full historical gzip decompression on every retry.
 	if err := scanArchives(true); err != nil {
 		return nil, err
 	}
-	if matched == nil && !segment.AcceptedAt.IsZero() {
+	if matched == nil && !segment.AcceptedAt.IsZero() && zeekSegmentMayBeDelayedCatchup(segment) {
 		if err := scanArchives(false); err != nil {
 			return nil, err
 		}
@@ -587,6 +589,19 @@ func resolveZeekSourceRaw(segment streamlog.Segment) ([]byte, error) {
 	}
 	rememberZeekArchive(cacheKey, matchedPath)
 	return matched, nil
+}
+
+func zeekSegmentMayBeDelayedCatchup(segment streamlog.Segment) bool {
+	if time.Since(segment.AcceptedAt) > 2*time.Hour {
+		return true
+	}
+	cutoff := segment.AcceptedAt.Add(-48 * time.Hour)
+	for _, ev := range segment.Events {
+		if ts, err := time.Parse(time.RFC3339Nano, ev.Timestamp); err == nil && ts.Before(cutoff) {
+			return true
+		}
+	}
+	return false
 }
 
 func matchingZeekArchiveSlice(path string, segment streamlog.Segment, length int64) []byte {

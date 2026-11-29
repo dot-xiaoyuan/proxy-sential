@@ -183,10 +183,7 @@ identity_key="$(random_secret)"
 action_key="$(random_secret)"
 admin_password="$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')A1!"
 printf '%s\n' "$admin_password" > "$admin_secret"
-mkdir -p /opt/proxy-sentinel/config
 initial_admin_file="/opt/proxy-sentinel/config/initial-admin-credentials.txt"
-printf 'username=admin\npassword=%s\n' "$admin_password" > "$initial_admin_file"
-chmod 0600 "$initial_admin_file"
 
 manage_suricata="false"
 manage_zeek="false"
@@ -260,24 +257,13 @@ if [[ -n "$pinned_cert_dest" ]]; then
 fi
 
 stage "安装 Proxy Sentinel、数据库迁移和 systemd 服务"
-PROXY_SENTINEL_OFFLINE=true "$bundle_dir/install-openeuler.sh" \
+PROXY_SENTINEL_OFFLINE=true PROXY_SENTINEL_INITIAL_ADMIN_FILE="$initial_admin_file" "$bundle_dir/install-openeuler.sh" \
   --version "$BUNDLE_VERSION" \
   --archive "$bundle_dir/proxy-sentinel-$BUNDLE_VERSION.tar.gz" \
   --checksum "$bundle_dir/proxy-sentinel-$BUNDLE_VERSION.tar.gz.sha256" \
   --env-file "$runtime_input" \
   --admin-secret "$admin_secret" \
   --skip-backup
-
-stage "收敛 ClickHouse 运维日志 TTL（防止单机 HDD 膨胀）"
-if docker ps --format '{{.Names}}' | grep -qx 'proxy-sentinel-clickhouse'; then
-  for ch_log in query_log processors_profile_log trace_log part_log metric_log asynchronous_metric_log; do
-    if ! docker exec proxy-sentinel-clickhouse clickhouse-client \
-      --user "proxy_sentinel" --password "$clickhouse_password" --query \
-      "ALTER TABLE system.${ch_log} MODIFY TTL event_date + INTERVAL 3 DAY" >/dev/null 2>&1; then
-      echo "WARN: failed to set 3-day TTL on system.${ch_log}" >&2
-    fi
-  done
-fi
 
 stage "配置防火墙与本机访问边界"
 if systemctl is-active --quiet firewalld; then

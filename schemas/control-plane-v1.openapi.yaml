@@ -2347,7 +2347,9 @@ paths:
         - IdentityBearer: []
       description: Record a 4K identity bridge synchronization run receipt.
       responses:
-        '200': { description: Bridge run receipt recorded }
+        '204': { description: Bridge run receipt recorded }
+        '400': { description: Invalid bridge run receipt }
+        '503': { description: Bridge run storage unavailable }
   /integrations/identity/batches:
     get:
       operationId: listIdentityBatches

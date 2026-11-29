@@ -432,6 +432,11 @@ if [[ "$admin_count" == 0 ]]; then
   admin_password="$(head -n 1 "$admin_secret")"
   [[ ${#admin_password} -ge 12 ]] || die "initial administrator password must be at least 12 characters"
   PROXY_SENTINEL_ADMIN_PASSWORD="$admin_password" "$stage_dir/bin/proxy-sentinel" control-plane bootstrap-admin --username "${PROXY_SENTINEL_ADMIN_USERNAME:-admin}" --name "${PROXY_SENTINEL_ADMIN_DISPLAY_NAME:-系统管理员}" >/dev/null
+  if [[ -n "${PROXY_SENTINEL_INITIAL_ADMIN_FILE:-}" && ! -e "$PROXY_SENTINEL_INITIAL_ADMIN_FILE" ]]; then
+    mkdir -p "$(dirname "$PROXY_SENTINEL_INITIAL_ADMIN_FILE")"
+    (umask 077 && printf 'username=%s\npassword=%s\n' "${PROXY_SENTINEL_ADMIN_USERNAME:-admin}" "$admin_password" > "$PROXY_SENTINEL_INITIAL_ADMIN_FILE")
+    chmod 0600 "$PROXY_SENTINEL_INITIAL_ADMIN_FILE"
+  fi
   unset admin_password PROXY_SENTINEL_ADMIN_PASSWORD
 fi
 rm -f "$admin_secret" 2>/dev/null || true

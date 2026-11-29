@@ -98,6 +98,18 @@ func birthAwareStandardEventRaw(segment streamlog.Segment) bool {
 	return segment.RawSHA256 == hex.EncodeToString(sum[:])
 }
 
+// sourceBackedSettledRaw proves a source-backed (for example Zeek) segment whose
+// raw bytes were re-resolved from the rotated source under the operator lease:
+// the resolved interval length and SHA-256 must match the immutable journal.
+func sourceBackedSettledRaw(segment streamlog.Segment) bool {
+	if !segment.SourceBackedRaw || segment.RawIsStandardEvents || len(segment.Raw) == 0 || len(segment.Events) == 0 ||
+		segment.RawSHA256 == "" || segment.EndOffset-segment.StartOffset != int64(len(segment.Raw)) {
+		return false
+	}
+	sum := sha256.Sum256(segment.Raw)
+	return segment.RawSHA256 == hex.EncodeToString(sum[:])
+}
+
 // Passive capture has no retained packet bytes. Its immutable journal segment
 // is the evidence for this lane. The operator CLI first loads and hashes that
 // segment under the source lease; this second proof ties every event to the
@@ -338,11 +350,11 @@ func (s *ClickHouseStore) RetryProvenUnsentStreamRiskFeatures(ctx context.Contex
 // ClickHouse feature rows and the PostgreSQL risk wake after restart.
 func (s *ClickHouseStore) ReconcileSettledStreamRiskFeatures(ctx context.Context, id string, segment streamlog.Segment) error {
 	age := time.Since(segment.AcceptedAt)
+	packetProof := segment.Source == "device-signals" && filepath.Base(segment.SourcePath) == "ttl.jsonl" && birthAwareStandardEventRaw(segment)
 	if id == "" || id != streamlog.SourceSegmentID(segment) ||
 		age < time.Hour || age >= 7*24*time.Hour ||
-		segment.Source != "device-signals" || filepath.Base(segment.SourcePath) != "ttl.jsonl" ||
 		!segment.RiskFeaturesRequired || !segment.SplitRiskFeatures ||
-		!birthAwareStandardEventRaw(segment) {
+		(!packetProof && !sourceBackedSettledRaw(segment)) {
 		return fmt.Errorf("settled packet risk feature proof is incomplete: %w", streamlog.ErrUnconfirmed)
 	}
 	features, err := prepareStreamRiskFeatures(segment)

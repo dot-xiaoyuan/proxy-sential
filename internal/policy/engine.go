@@ -382,10 +382,13 @@ func modeSafetyRank(mode string) int {
 // applySafetyTightening ensures emergency downgrades (disabling a running
 // policy, lowering mode from automatic->manual->observe, or enabling
 // RecordOnly) take effect immediately even on already-violating executions.
-// Returns true whenever the effective policy is disabled.
-func applySafetyTightening(live Definition, frozen *Definition) bool {
+// When an execution has not started yet (or has recovered) and live is re-enabled,
+// frozen.Enabled is restored so the policy can resume cleanly.
+func applySafetyTightening(live Definition, frozen *Definition, started bool) bool {
 	if !live.Enabled {
 		frozen.Enabled = false
+	} else if !started {
+		frozen.Enabled = true
 	}
 	if modeSafetyRank(live.Mode) < modeSafetyRank(frozen.Mode) {
 		frozen.Mode = live.Mode
@@ -426,7 +429,7 @@ func Advance(p Definition, e Execution, in Input, now time.Time) Decision {
 	e.LastEvaluated = now
 	e.Reasons = in.Reasons
 	e.EvidenceIDs = in.EvidenceIDs
-	if applySafetyTightening(p, &e.Definition) {
+	if applySafetyTightening(p, &e.Definition, !e.StartedAt.IsZero()) {
 		return Decision{Execution: e}
 	}
 	if now.Before(e.CooldownUntil) {
