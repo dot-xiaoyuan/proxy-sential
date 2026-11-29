@@ -32,9 +32,13 @@ function usePagedQuery<
   const queryRef = useRef(query)
   if (JSON.stringify(queryRef.current) !== queryFingerprint) queryRef.current = query
   const stableQuery = queryRef.current
+  const keyForRef = useRef(keyFor)
+  keyForRef.current = keyFor
+  const loadRef = useRef(load)
+  loadRef.current = load
   const result = useQuery({
     queryKey: keyFor(stableQuery),
-    queryFn: () => load(stableQuery),
+    queryFn: () => loadRef.current(stableQuery),
     enabled,
     refetchInterval,
     refetchIntervalInBackground: false,
@@ -47,10 +51,10 @@ function usePagedQuery<
     if (!enabled || !nextCursor) return
     const nextQuery = { ...stableQuery, cursor: nextCursor }
     void client.prefetchQuery({
-      queryKey: keyFor(nextQuery),
-      queryFn: () => load(nextQuery),
+      queryKey: keyForRef.current(nextQuery),
+      queryFn: () => loadRef.current(nextQuery),
     })
-  }, [client, enabled, keyFor, load, nextCursor, queryFingerprint, stableQuery])
+  }, [client, enabled, nextCursor, queryFingerprint, stableQuery])
   return result
 }
 
@@ -712,7 +716,7 @@ export function useActionMutation() {
   })
 }
 export function useUsers(query: ListQuery = {}) {
-  return usePagedQuery(query, () => [...queryKeys.users, query] as const, api.users)
+  return usePagedQuery(query, (value) => [...queryKeys.users, value] as const, api.users)
 }
 export function useUserMutation() {
   const client = useQueryClient()
@@ -731,7 +735,7 @@ export function useUserMutation() {
 export function useCampusExceptions(query: ListQuery = {}) {
   return usePagedQuery(
     query,
-    () => [...queryKeys.campusExceptions, query] as const,
+    (value) => [...queryKeys.campusExceptions, value] as const,
     api.campusExceptions,
   )
 }

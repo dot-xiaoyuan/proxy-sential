@@ -1,4 +1,4 @@
-import { request, getApiBase } from '../../shared/api/client'
+import { request, requestBlob } from '../../shared/api/client'
 export interface ApplicationJob {
   status: string
   version: string
@@ -129,11 +129,8 @@ export const applicationAPI = {
     request<ApplicationExport>(`/exports/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   exportStatus: (id: string) => request<ApplicationExport>(`/exports/${encodeURIComponent(id)}`),
   downloadExport: async (id: string) => {
-    const response = await fetch(`${getApiBase()}/exports/${encodeURIComponent(id)}/download`, {
-      credentials: 'include',
-    })
-    if (!response.ok) throw new Error('待补特征域名下载失败')
-    const url = URL.createObjectURL(await response.blob())
+    const blob = await requestBlob(`/exports/${encodeURIComponent(id)}/download`)
+    const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
     a.download = 'unknown-domains.jsonl'

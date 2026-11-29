@@ -65,7 +65,7 @@ export function qualityReportCSV(
   rows.push(['系统 Top', '数量'])
   for (const item of summary.top_os ?? []) rows.push([item.os, String(item.count)])
   rows.push([])
-  rows.push(['未识别原因', '数量'])
+  rows.push(['空值类型原因', '数量'])
   for (const item of summary.untyped_reasons ?? []) rows.push([item.reason, String(item.count)])
   if (trends?.top_types?.length) {
     rows.push([])

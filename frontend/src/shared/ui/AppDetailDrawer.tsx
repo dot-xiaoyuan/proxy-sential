@@ -37,7 +37,7 @@ export function AppDetailDrawer({
   extra,
   children,
 }: AppDetailDrawerProps) {
-  const isMobile = useMediaQuery('(max-width: 640px)')
+  const isMobile = useMediaQuery('(max-width: 560px)')
 
   return (
     <Drawer
@@ -74,8 +74,10 @@ export function AppDetailDrawer({
               </>
             )}
             {detailHref && (
-              <Link className="ant-btn ant-btn-default ant-btn-sm" to={detailHref}>
-                <ExportOutlined /> <span>{detailLabel}</span>
+              <Link to={detailHref}>
+                <Button size="small" icon={<ExportOutlined />}>
+                  {detailLabel}
+                </Button>
               </Link>
             )}
             {extra}

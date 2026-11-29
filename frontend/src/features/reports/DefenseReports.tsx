@@ -4,7 +4,7 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import { Select, Tag } from 'antd'
 import { Link } from 'react-router-dom'
 
-import { routerStatusLabels } from '../../pages/routerLabels'
+import { routerStatusLabels } from '../../entities/device/routerLabels'
 import { request } from '../../shared/api/client'
 import type { components } from '../../shared/api/generated'
 import { AppErrorAlert, AppLoadingState, formatDateTime } from '../../shared/ui'

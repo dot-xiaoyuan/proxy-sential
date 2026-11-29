@@ -1,4 +1,10 @@
 import type { ReactNode } from 'react'
+import {
+  CheckCircleOutlined,
+  CloseCircleOutlined,
+  ExclamationCircleOutlined,
+  InfoCircleOutlined,
+} from '@ant-design/icons'
 
 type NoticeProps = {
   title?: ReactNode
@@ -11,6 +17,13 @@ type NoticeProps = {
   onClose?: () => void
 }
 
+const noticeIcons = {
+  info: <InfoCircleOutlined />,
+  success: <CheckCircleOutlined />,
+  warning: <ExclamationCircleOutlined />,
+  error: <CloseCircleOutlined />,
+} as const
+
 /** A compact status note that sits in the reading flow instead of a banner. */
 export function Notice({
   title,
@@ -18,6 +31,7 @@ export function Notice({
   type = 'info',
   className = '',
   action,
+  showIcon,
   closable,
   onClose,
 }: NoticeProps) {
@@ -26,6 +40,11 @@ export function Notice({
       className={`app-notice app-notice-${type} ${className}`.trim()}
       role={type === 'error' ? 'alert' : 'status'}
     >
+      {showIcon && (
+        <span className="app-notice-icon" aria-hidden="true">
+          {noticeIcons[type]}
+        </span>
+      )}
       <div className="app-notice-content">
         {title && <strong className="app-notice-title">{title}</strong>}
         {description && <div className="app-notice-description">{description}</div>}

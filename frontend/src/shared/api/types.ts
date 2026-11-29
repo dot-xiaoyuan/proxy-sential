@@ -26,7 +26,7 @@ export type Session = Omit<components['schemas']['Session'], 'permissions'> & {
   csrf_token?: string
 }
 
-export type LoginRequest = { username: string; password: string }
+export type LoginRequest = components['schemas']['LoginRequest']
 export type RiskCase = {
   case_id: string
   subject_type: string
@@ -141,65 +141,15 @@ export type ActionConnector = {
   shadow_accuracy?: number
   updated_at: string
 }
-export type FourKSyncResult = {
-  connector_id: string
-  source: string
-  online_total: number
-  identity_accounts: number
-  identity_sessions: number
-  products: number
-  groups: number
-  controls: number
-  capabilities: string[]
-  directory_ready: boolean
-}
+export type FourKSyncResult = components['schemas']['FourKSyncResult']
 export type SRun4KCredentials = {
   database_username?: string
   database_password?: string
   redis_password?: string
   northbound_certificate?: string
 }
-export type SRun4KIntegrationRequest = {
-  authorization_database_host: string
-  online_redis_host: string
-  catalog_redis_host: string
-  event_redis_host?: string
-  northbound_api_host: string
-  reconcile_interval_hours?: number
-  credentials?: SRun4KCredentials
-}
-export type SRun4KIntegration = {
-  connector_id: string
-  host: string
-  authorization_database_host: string
-  online_redis_host: string
-  catalog_redis_host: string
-  event_redis_host?: string
-  northbound_api_host: string
-  credentials?: {
-    database_configured: boolean
-    redis_configured: boolean
-    certificate_configured: boolean
-  }
-  authorization_ready: boolean
-  authorization_refreshed_at?: string
-  source: string
-  sensor_id: string
-  reconcile_interval_hours: number
-  event_channel_state: string
-  connection_state: string
-  channels: Record<string, string>
-  last_error?: string
-  last_tested_at?: string
-  last_synced_at?: string
-  last_identity_poll_at?: string
-  last_identity_event_at?: string
-  identity_accounts: number
-  identity_sessions: number
-  products: number
-  groups: number
-  controls: number
-}
+export type SRun4KIntegrationRequest = components['schemas']['SRun4KIntegrationRequest']
+export type SRun4KIntegration = components['schemas']['SRun4KIntegration']
 export type SRun4KTestResult = {
   connector_id: string
   checked_at: string
@@ -207,20 +157,7 @@ export type SRun4KTestResult = {
   channels: Record<string, string>
   enforcement_ready: boolean
 }
-export type SRun4KSyncResult = {
-  connector_id: string
-  source: string
-  synced_at: string
-  identity_accounts: number
-  identity_sessions: number
-  address_records: number
-  products: number
-  groups: number
-  controls: number
-  event_channel_state: string
-  connection_state: string
-  enforcement_ready: boolean
-}
+export type SRun4KSyncResult = components['schemas']['SRun4KSyncResult']
 export type IdentityBridge = components['schemas']['IdentityBridge']
 export type IdentityBridgeRun = components['schemas']['IdentityBridgeRun']
 export type IdentityBridgeRunPage = components['schemas']['IdentityBridgeRunPage']
@@ -456,53 +393,9 @@ export type ListQuery = { limit?: number; cursor?: string; q?: string }
 export type ShadowRunListResponse = { runs: ShadowRun[]; page: Page }
 export type AuditLogListResponse = { logs: AuditLog[]; page: Page }
 export type IngestDiagnosticListResponse = { diagnostics: IngestDiagnostic[]; page: Page }
-export type DeviceFingerprintLibraryStatus = {
-  domain_available?: boolean
-  brand_eligible_rule_count?: number
-  domain_processing_error?: string
-  active_domain_version?: string
-  pending_domain_version?: string
-  domain_sources?: {
-    name: string
-    version: string
-    rule_count: number
-    brand_eligible_rule_count: number
-  }[]
-  version: string
-  status: 'ready' | 'checking' | 'degraded'
-  source: string
-  checksum: string
-  updated_at?: string
-  last_checked_at?: string
-  last_error?: string
-  offline_mode: boolean
-  rule_count: number
-  oui_count: number
-  dhcp_rule_count: number
-  sources?: DeviceFingerprintBundleSource[]
-  licenses?: string[]
-  backfill_status?: string
-  backfill_processed?: number
-  domain_rule_count: number
-  domain_ecosystem_count: number
-  domain_source_version?: string
-  domain_backfill_status?: string
-  domain_backfill_processed?: number
-  domain_backfill_last_error?: string
-}
-export type DeviceFingerprintBundleSource = {
-  name: string
-  version: string
-  url: string
-  license: string
-}
-export type DeviceFingerprintBundleManifest = {
-  schema_version: string
-  version: string
-  created_at: string
-  sources: DeviceFingerprintBundleSource[]
-  files: Record<string, { size: number; sha256: string }>
-}
+export type DeviceFingerprintLibraryStatus = components['schemas']['DeviceFingerprintLibraryStatus']
+export type DeviceFingerprintBundleSource = components['schemas']['DeviceFingerprintBundleSource']
+export type DeviceFingerprintBundleManifest = components['schemas']['DeviceFingerprintBundleManifest']
 export type DeviceRecognitionSummary = components['schemas']['DeviceRecognitionSummary']
 
 export type DeviceQuery = {
@@ -562,20 +455,8 @@ export type IdentityQuery = {
 
 export type ProxyProtocolEvidence = components['schemas']['ProxyProtocolEvidence']
 
-export type FourKDatabaseConfig = {
-  host: string
-  port: number
-  database: string
-  username: string
-  password?: string
-  tls: boolean
-  authorization_id?: number
-}
-export type FourKDatabaseResponse = {
-  configuration: FourKDatabaseConfig
-  password_configured: boolean
-  credential_source: '4k_database'
-}
+export type FourKDatabaseConfig = components['schemas']['FourKDatabaseConfig']
+export type FourKDatabaseResponse = components['schemas']['FourKDatabaseResponse']
 export type FourKAuthorizationCheck = {
   read_only: true
   authorization_id: number
@@ -586,24 +467,40 @@ export type FourKAuthorizationCheck = {
   management_api_verified: false
 }
 
-export type ManagedIdentityConfiguration = {
-  kind: 'online_equipment' | 'complete_inventory'
-  source: string
-  sensor_id: string
+export type ManagedIdentityConfiguration = components['schemas']['ManagedIdentityConfiguration']
+export type ManagedIdentitySource = components['schemas']['ManagedIdentitySource']
+
+export type SharedPolicyDecision = {
+  decision_id: string
+  observation_id: string
+  policy_id?: string
+  policy_revision: number
+  evidence_version: string
+  account_id: string
+  ip: string
   campus_id: string
   access_domain: string
-  user_cidrs: string[]
-  inventory_url?: string
-  token?: string
-  max_records: number
-  enabled: boolean
-}
-export type ManagedIdentitySource = {
-  configuration: ManagedIdentityConfiguration
-  config_version: number
-  token_configured: boolean
-  state: string
-  blocker: string
+  evaluated_at: string
+  evidence_expires_at: string
+  mode: 'manual' | 'observe'
+  planned_action: string
+  delivery_status: 'record_only' | 'not_sent'
+  result: 'matched' | 'insufficient' | 'expired' | 'whitelist_suppressed'
+  reasons: string[]
+  evidence_review_status?:
+    | 'rule_verified'
+    | 'pending_review'
+    | 'insufficient_evidence'
+    | 'unverified'
+  evidence_review_reason?: string
+  evidence?: {
+    authenticated_router?: { assessment_id: string }
+    rule_version?: string
+    from?: string
+    to?: string
+    device_lower_bound?: number
+    records?: { event_id: string; source: string; collector_instance_id?: string }[]
+  }
 }
 
 export type RulesStatus = components['schemas']['RulesStatus']

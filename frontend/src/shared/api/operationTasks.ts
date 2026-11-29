@@ -86,6 +86,7 @@ export function clearOperationTasks() {
 export function awaitOperationTask(
   initial: OperationTask,
   read: (id: string) => Promise<OperationTask>,
+  signal?: AbortSignal,
 ): Promise<OperationTask> {
   const key = `${generation}:${initial.task_id}`
   const existing = polling.get(key)
@@ -93,7 +94,7 @@ export function awaitOperationTask(
   const startedGeneration = generation
   // Defer the first notification until the shared promise is registered.
   const pending = Promise.resolve()
-    .then(() => pollOperationTask(initial, read, startedGeneration))
+    .then(() => pollOperationTask(initial, read, startedGeneration, signal))
     .finally(() => polling.delete(key))
   polling.set(key, pending)
   return pending
@@ -102,15 +103,37 @@ async function pollOperationTask(
   initial: OperationTask,
   read: (id: string) => Promise<OperationTask>,
   startedGeneration: number,
+  signal?: AbortSignal,
 ): Promise<OperationTask> {
   let job = initial
+  let transientFailures = 0
   const deadline = Date.now() + 30 * 60 * 1000
   for (;;) {
+    if (signal?.aborted) throw new Error('已取消等待任务结果')
     if (generation !== startedGeneration) throw new Error('登录状态已变化，已停止查询此前的任务')
     trackOperationTask(job)
     if (['completed', 'failed', 'cancelled'].includes(job.status)) return job
     if (Date.now() >= deadline) throw new Error('任务仍可能在后台执行，请通过任务状态继续查看')
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-    job = await boundedRead(() => read(job.task_id))
+    const waitMs = transientFailures > 0 ? Math.min(8000, 1000 * 2 ** transientFailures) : 1000
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort)
+        resolve()
+      }, waitMs)
+      const onAbort = () => {
+        clearTimeout(timer)
+        reject(new Error('已取消等待任务结果'))
+      }
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
+    try {
+      job = await boundedRead(() => read(job.task_id))
+      transientFailures = 0
+    } catch (err) {
+      const status = (err as { status?: number })?.status
+      if (status && status >= 400 && status < 500) throw err
+      transientFailures++
+      if (transientFailures > 5) throw err
+    }
   }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { CheckCircleOutlined, CloseOutlined, CodeOutlined, TagOutlined } from '@ant-design/icons'
-import { Button, Card, Descriptions, Drawer, message, Space, Typography } from 'antd'
+import { App as AntApp, Button, Card, Descriptions, Drawer, Space, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 
 import { RiskLevelTag } from '../../entities/risk/RiskLevelTag'
@@ -22,6 +22,7 @@ interface FlowInspectorDrawerProps {
 }
 
 export function FlowInspectorDrawer({ ip, open, onClose, context }: FlowInspectorDrawerProps) {
+  const { message } = AntApp.useApp()
   const [selectedFlow, setSelectedFlow] = useState<DpiFlowSample | null>(null)
   const session = useSession()
   const permissions = session.data?.permissions ?? []

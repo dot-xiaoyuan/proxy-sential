@@ -138,9 +138,73 @@ export function getApiBase(): string {
   return '/api/v1'
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
+
+function combineAbortSignals(
+  externalSignal?: AbortSignal | null,
+  timeoutMs?: number,
+): { signal: AbortSignal | undefined; cleanup: () => void } {
+  const effectiveTimeout = timeoutMs === undefined ? DEFAULT_REQUEST_TIMEOUT_MS : timeoutMs
+  if (!effectiveTimeout || effectiveTimeout <= 0) {
+    return { signal: externalSignal ?? undefined, cleanup: () => {} }
+  }
+  const controller = new AbortController()
+  const onExternalAbort = () => controller.abort(externalSignal?.reason)
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason)
+      return { signal: controller.signal, cleanup: () => {} }
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+  const timer = globalThis.setTimeout(
+    () => controller.abort(new DOMException('Request timeout', 'TimeoutError')),
+    effectiveTimeout,
+  )
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      globalThis.clearTimeout(timer)
+      externalSignal?.removeEventListener('abort', onExternalAbort)
+    },
+  }
+}
+
+export async function requestBlob(
+  path: string,
+  init?: RequestInit & { timeoutMs?: number },
+): Promise<Blob> {
+  const baseUrl = getApiBase()
+  const cleanPath = path.startsWith('/') ? path : `/${path}`
+  const headers = new Headers(init?.headers)
+  if (init?.method && init.method !== 'GET' && csrfToken) headers.set('X-CSRF-Token', csrfToken)
+  const { timeoutMs, signal: externalSignal, ...fetchInit } = init ?? {}
+  const { signal, cleanup } = combineAbortSignals(externalSignal, timeoutMs ?? 120_000)
+  try {
+    const response = await fetch(`${baseUrl}${cleanPath}`, {
+      credentials: 'include',
+      ...fetchInit,
+      signal,
+      headers,
+    })
+    if (!response.ok) {
+      if (response.status === 401 && !sessionEndpoints.has(cleanPath.split('?')[0])) {
+        csrfToken = ''
+        clearOperationTasks()
+        unauthorizedHandler?.()
+      }
+      const text = await response.text()
+      throw new ApiError(response.status, text || `HTTP ${response.status}`)
+    }
+    return await response.blob()
+  } finally {
+    cleanup()
+  }
+}
+
 export async function request<T>(
   path: string,
-  init?: RequestInit & { deferTaskPolling?: boolean },
+  init?: RequestInit & { deferTaskPolling?: boolean; timeoutMs?: number },
 ): Promise<T> {
   const baseUrl = getApiBase()
   const cleanPath = path.startsWith('/') ? path : `/${path}`
@@ -148,16 +212,26 @@ export async function request<T>(
   if (!(init?.body instanceof FormData) && !headers.has('content-type'))
     headers.set('content-type', 'application/json')
   if (init?.method && init.method !== 'GET' && csrfToken) headers.set('X-CSRF-Token', csrfToken)
-  const { deferTaskPolling, ...fetchInit } = init ?? {}
-  const response = await fetch(`${baseUrl}${cleanPath}`, {
-    credentials: 'include',
-    ...fetchInit,
-    headers,
-  })
+  const { deferTaskPolling, timeoutMs, signal: externalSignal, ...fetchInit } = init ?? {}
+  const { signal, cleanup } = combineAbortSignals(externalSignal, timeoutMs)
+  let response: Response
+  try {
+    response = await fetch(`${baseUrl}${cleanPath}`, {
+      credentials: 'include',
+      ...fetchInit,
+      signal,
+      headers,
+    })
+  } finally {
+    cleanup()
+  }
 
   if (!response.ok) {
-    if (response.status === 401 && !sessionEndpoints.has(cleanPath.split('?')[0]))
+    if (response.status === 401 && !sessionEndpoints.has(cleanPath.split('?')[0])) {
+      csrfToken = ''
+      clearOperationTasks()
       unauthorizedHandler?.()
+    }
     const text = await response.text()
     throw new ApiError(response.status, text || `HTTP ${response.status}`)
   }
@@ -166,8 +240,10 @@ export async function request<T>(
 
   const payload: unknown = await response.json()
   if (response.status === 202 && !deferTaskPolling && isOperationTask(payload)) {
-    const task = await awaitOperationTask(payload, (id) =>
-      request<OperationTask>(`/tasks/${encodeURIComponent(id)}`),
+    const task = await awaitOperationTask(
+      payload,
+      (id) => request<OperationTask>(`/tasks/${encodeURIComponent(id)}`, { signal: externalSignal }),
+      externalSignal ?? undefined,
     )
     if (task.status !== 'completed')
       throw new ApiError(

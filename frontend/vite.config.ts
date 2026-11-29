@@ -44,6 +44,11 @@ export default defineConfig(({ mode }) => {
                 test: /node_modules[\\/]@ant-design[\\/]icons/,
                 priority: 18,
               },
+              {
+                name: 'antd-core',
+                test: /node_modules[\\/](antd|@ant-design|@rc-component|rc-)/,
+                priority: 15,
+              },
             ],
           },
         },

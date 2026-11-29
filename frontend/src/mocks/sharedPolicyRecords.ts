@@ -1,4 +1,4 @@
-import type { SharedPolicyDecision } from '../pages/SharedPolicyRecords'
+import type { SharedPolicyDecision } from '../shared/api/types'
 export const sharedDecisionFixture: SharedPolicyDecision = {
   decision_id: 'shared-observe-demo',
   observation_id: 'shared-behavior-test',

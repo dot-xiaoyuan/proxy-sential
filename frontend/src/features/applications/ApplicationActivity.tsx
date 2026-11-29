@@ -1,6 +1,6 @@
 import { Notice as Alert } from '../../shared/ui/Notice'
 import { useUrlState } from '../../shared/ui/useUrlState'
-import { detailPath } from '../../app/navigation'
+import { detailPath } from '../../shared/routing/returnTo'
 import { useLocation } from 'react-router-dom'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
