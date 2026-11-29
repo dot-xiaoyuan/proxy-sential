@@ -26,10 +26,8 @@ func TestOverviewDoesNotScanRawEvents(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"level", "count"}).AddRow("high", 2))
 	mock.ExpectQuery(`SELECT type,evidence_count FROM evidence_type_counts`).
 		WillReturnRows(sqlmock.NewRows([]string{"type", "evidence_count"}).AddRow("ttl_clusters", 3))
-	mock.ExpectQuery(`FROM risk_snapshots`).
-		WillReturnRows(sqlmock.NewRows([]string{"ip"}))
-	mock.ExpectQuery(`FROM labels`).
-		WillReturnRows(sqlmock.NewRows([]string{"label_id"}))
+	mock.ExpectQuery(`FROM risk_snapshots rs LEFT JOIN LATERAL`).WithArgs("unreviewed").
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	var rawScans atomic.Int32
 	chServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rawScans.Add(1)
