@@ -191,8 +191,12 @@ func Evaluate(w Window, cfg Config, ss []policy.Session, now time.Time, lookback
 	// supplied by a producer or borrowing the account's session quota.
 	if w.StrongAnchor != "" {
 		if w.GatewayMAC != "" {
+			gatewayMAC := normalizeMACForCompare(w.GatewayMAC)
 			for _, s := range ss {
-				if s.State(w.To) == "active" && !strings.EqualFold(s.MAC, w.GatewayMAC) {
+				if s.IP != w.IP || s.CampusID != w.CampusID || s.AccessDomain != w.AccessDomain {
+					continue
+				}
+				if s.State(w.To) == "active" && normalizeMACForCompare(s.MAC) != gatewayMAC {
 					return fail("gateway_authentication_mac_mismatch")
 				}
 			}
@@ -237,7 +241,7 @@ func Evaluate(w Window, cfg Config, ss []policy.Session, now time.Time, lookback
 		r.Reasons = append(r.Reasons, "shared_device_quantity_unknown")
 	}
 
-	if cfg.SkipCaptureVerification && account != "" {
+	if cfg.SkipCaptureVerification && account != "" && len(r.SignalGroups) > 0 {
 		r.State = "basis_present"
 		r.Confidence = 0.30
 		r.Reasons = append(r.Reasons, "capture_verification_bypassed")
@@ -350,8 +354,14 @@ func diversity(values []string) int {
 // Results must cover the account's relevant access scopes. Callers add an
 // insufficient result for every scope without a complete, fresh observation.
 func Input(account string, results []Result, mode string) policy.Input {
+	return InputWithRecordOnly(account, results, mode, false)
+}
+
+// InputWithRecordOnly aligns shared-access policy evaluation with
+// policy.Definition.Validate: observe, manual, and automatic+RecordOnly are allowed.
+func InputWithRecordOnly(account string, results []Result, mode string, recordOnly bool) policy.Input {
 	in := policy.Input{AccountID: account, Reasons: []string{}, EvidenceIDs: []string{}}
-	if mode != "observe" && mode != "manual" {
+	if mode != "observe" && mode != "manual" && !(mode == "automatic" && recordOnly) {
 		in.Reasons = []string{"shared_access_automatic_forbidden"}
 		return in
 	}

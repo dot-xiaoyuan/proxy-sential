@@ -361,6 +361,62 @@ func StableID(parts ...string) string {
 	h := sha256.Sum256(raw)
 	return hex.EncodeToString(h[:16])
 }
+const (
+	maxExecutionEpisodes     = 256
+	maxStageHistoryActionIDs = 256
+)
+
+func modeSafetyRank(mode string) int {
+	switch mode {
+	case "observe":
+		return 0
+	case "manual":
+		return 1
+	case "automatic":
+		return 2
+	default:
+		return 0
+	}
+}
+
+// applySafetyTightening ensures emergency downgrades (disabling a running
+// policy, lowering mode from automatic->manual->observe, or enabling
+// RecordOnly) take effect immediately even on already-violating executions.
+// Returns true if an active policy was explicitly disabled mid-execution.
+func applySafetyTightening(live Definition, frozen *Definition) bool {
+	disabled := frozen.Enabled && !live.Enabled
+	if disabled {
+		frozen.Enabled = false
+	}
+	if modeSafetyRank(live.Mode) < modeSafetyRank(frozen.Mode) {
+		frozen.Mode = live.Mode
+	}
+	if live.RecordOnly && !frozen.RecordOnly {
+		frozen.RecordOnly = true
+	}
+	return disabled
+}
+
+func pruneExecutionEpisodes(episodes []time.Time, now time.Time, windowSeconds int) []time.Time {
+	if len(episodes) == 0 {
+		return episodes
+	}
+	window := time.Duration(windowSeconds) * time.Second
+	if window > 0 {
+		kept := episodes[:0]
+		for _, at := range episodes {
+			if now.Sub(at) <= window {
+				kept = append(kept, at)
+			}
+		}
+		episodes = kept
+	}
+	if len(episodes) > maxExecutionEpisodes {
+		episodes = append([]time.Time(nil), episodes[len(episodes)-maxExecutionEpisodes:]...)
+	}
+	return episodes
+}
+
 func Advance(p Definition, e Execution, in Input, now time.Time) Decision {
 	if e.ID == "" {
 		e = Execution{ID: StableID(p.ID, in.AccountID), PolicyID: p.ID, AccountID: in.AccountID, State: "normal", Definition: p, Stages: []StageState{}, Episodes: []time.Time{}}
@@ -371,6 +427,9 @@ func Advance(p Definition, e Execution, in Input, now time.Time) Decision {
 	e.LastEvaluated = now
 	e.Reasons = in.Reasons
 	e.EvidenceIDs = in.EvidenceIDs
+	if applySafetyTightening(p, &e.Definition) && !e.StartedAt.IsZero() {
+		return Decision{Execution: e}
+	}
 	if now.Before(e.CooldownUntil) {
 		return Decision{Execution: e}
 	}
@@ -418,10 +477,11 @@ func Advance(p Definition, e Execution, in Input, now time.Time) Decision {
 		e.Episode++
 		e.StartedAt = now
 		e.Stages = []StageState{}
-		e.Episodes = append(e.Episodes, now)
+		e.Episodes = pruneExecutionEpisodes(append(e.Episodes, now), now, p.WindowSeconds)
 		e.Definition = p
 	}
 	p = e.Definition
+	e.Episodes = pruneExecutionEpisodes(e.Episodes, now, p.WindowSeconds)
 	if p.ActionModel == "dpi-strategy/v1" {
 		return advanceDPIActions(p, e, now)
 	}
@@ -496,10 +556,18 @@ func advanceDPIActions(p Definition, e Execution, now time.Time) Decision {
 			}
 			continue
 		case "succeeded", "shadow_succeeded":
-			if stage.IntervalSeconds <= 0 || now.Sub(state.CompletedAt) < time.Duration(stage.IntervalSeconds)*time.Second {
+			pausedDelta := e.PausedSeconds - state.CompletedPausedSeconds
+			if pausedDelta < 0 {
+				pausedDelta = 0
+			}
+			effectiveElapsed := now.Sub(state.CompletedAt) - time.Duration(pausedDelta)*time.Second
+			if stage.IntervalSeconds <= 0 || effectiveElapsed < time.Duration(stage.IntervalSeconds)*time.Second {
 				continue
 			}
 			state.HistoryActionIDs = append(state.HistoryActionIDs, state.ActionIDs...)
+			if len(state.HistoryActionIDs) > maxStageHistoryActionIDs {
+				state.HistoryActionIDs = append([]string(nil), state.HistoryActionIDs[len(state.HistoryActionIDs)-maxStageHistoryActionIDs:]...)
+			}
 			state.ActionIDs = []string{}
 			state.Status = "waiting"
 			state.CompletedAt = time.Time{}

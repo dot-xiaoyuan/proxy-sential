@@ -269,11 +269,23 @@ ORDER BY CASE status WHEN 'confirmed' THEN 0 WHEN 'likely' THEN 1 ELSE 2 END,
 	}
 
 	raw = nil
-	err = s.pg.db.QueryRowContext(ctx, `SELECT d.data,d.observed_at,d.valid_until FROM discovery_observation_latest d
-LEFT JOIN discovery_identity_links l ON l.observation_id=d.id
-WHERE (($1<>'' AND l.endpoint_id=$1) OR ($2<>'' AND regexp_replace(lower(coalesce(d.data->>'mac','')),'[^0-9a-f]','','g')=$2) OR ($1='' AND $2='' AND $3<>'' AND d.data->>'ip'=$3))
- AND coalesce(d.data->>'device_type','') IN('router','gateway','access_point','switch','network_device')
-ORDER BY d.observed_at DESC,d.id DESC LIMIT 1`, job.EndpointID, mac, job.IP).Scan(&raw, &last, &expires)
+	// Split cross-table OR branches into UNION ALL subqueries so each branch
+	// uses its own index (discovery_identity_links endpoint_id, MAC, or IP).
+	err = s.pg.db.QueryRowContext(ctx, `SELECT data,observed_at,valid_until FROM (
+ SELECT d.id,d.data,d.observed_at,d.valid_until FROM discovery_identity_links l
+ JOIN discovery_observation_latest d ON d.id=l.observation_id
+ WHERE $1<>'' AND l.endpoint_id=$1
+  AND coalesce(d.data->>'device_type','') IN('router','gateway','access_point','switch','network_device')
+ UNION ALL
+ SELECT d.id,d.data,d.observed_at,d.valid_until FROM discovery_observation_latest d
+ WHERE $2<>'' AND regexp_replace(lower(coalesce(d.data->>'mac','')),'[^0-9a-f]','','g')=$2
+  AND coalesce(d.data->>'device_type','') IN('router','gateway','access_point','switch','network_device')
+ UNION ALL
+ SELECT d.id,d.data,d.observed_at,d.valid_until FROM discovery_observation_latest d
+ WHERE $1='' AND $2='' AND $3<>'' AND d.data->>'ip'=$3
+  AND coalesce(d.data->>'device_type','') IN('router','gateway','access_point','switch','network_device')
+) matched
+ORDER BY observed_at DESC,id DESC LIMIT 1`, job.EndpointID, mac, job.IP).Scan(&raw, &last, &expires)
 	if err == nil {
 		var item discovery.Observation
 		if err = json.Unmarshal(raw, &item); err != nil {
@@ -289,12 +301,31 @@ ORDER BY d.observed_at DESC,d.id DESC LIMIT 1`, job.EndpointID, mac, job.IP).Sca
 
 	raw = nil
 	var currentShared bool
-	err = s.pg.db.QueryRowContext(ctx, `SELECT observation,first_seen,last_seen,expires_at,current FROM shared_behavior_observations
-WHERE status='confirmed' AND (observation->>'confirmation_basis'='authenticated_router' OR (coverage_state='verified'
- AND coalesce(observation->>'strong_anchor','') IN('ieee1905_association','coexisting_device_models')
- AND coalesce((observation->>'device_lower_bound')::int,0)>=2))
- AND (($1<>'' AND endpoint_id=$1) OR ($1='' AND $2<>'' AND ip=$2::inet))
-ORDER BY last_seen DESC,observation_id DESC LIMIT 1`, job.EndpointID, job.IP).Scan(&raw, &first, &last, &expires, &currentShared)
+	var sharedQuery string
+	var sharedArg any
+	switch {
+	case job.EndpointID != "":
+		sharedQuery = `SELECT observation,first_seen,last_seen,expires_at,current FROM shared_behavior_observations
+WHERE status='confirmed' AND (confirmation_basis='authenticated_router' OR (coverage_state='verified'
+ AND strong_anchor IN('ieee1905_association','coexisting_device_models')
+ AND device_lower_bound>=2))
+ AND endpoint_id=$1
+ORDER BY last_seen DESC,observation_id DESC LIMIT 1`
+		sharedArg = job.EndpointID
+	case job.IP != "":
+		sharedQuery = `SELECT observation,first_seen,last_seen,expires_at,current FROM shared_behavior_observations
+WHERE status='confirmed' AND (confirmation_basis='authenticated_router' OR (coverage_state='verified'
+ AND strong_anchor IN('ieee1905_association','coexisting_device_models')
+ AND device_lower_bound>=2))
+ AND ip=$1::inet
+ORDER BY last_seen DESC,observation_id DESC LIMIT 1`
+		sharedArg = job.IP
+	}
+	if sharedQuery != "" {
+		err = s.pg.db.QueryRowContext(ctx, sharedQuery, sharedArg).Scan(&raw, &first, &last, &expires, &currentShared)
+	} else {
+		err = sql.ErrNoRows
+	}
 	if err == nil {
 		var item sharedaccess.BehaviorAssessment
 		if err = json.Unmarshal(raw, &item); err != nil {

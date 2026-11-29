@@ -17,7 +17,7 @@ func TestMigrationsSequenceAndIntegrity(t *testing.T) {
 		min int
 	}{
 		{rel: filepath.Join("..", "..", "migrations", "postgres"), min: 262},
-		{rel: filepath.Join("..", "..", "migrations", "clickhouse"), min: 77},
+		{rel: filepath.Join("..", "..", "migrations", "clickhouse"), min: 78},
 	}
 
 	// Historical already-applied duplicate migration numbers that must never be

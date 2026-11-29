@@ -72,8 +72,8 @@ func (s *ClickHouseStore) ListStreamRiskFeatureEvents(ctx context.Context, senso
 	// an unnecessarily broad scan. Each bounded lookup uses its own index.
 	for _, selection := range selections {
 		query := fmt.Sprintf(`SELECT scope_id,event_key,content_sha256,feature_sha256,feature_version,feature_json,sensor_id,subject_ip,account_id,observed_at
-FROM stream_risk_features_v1 WHERE sensor_id=%s AND observed_at>=%s AND observed_at<=%s AND accepted_at>=%s AND feature_version=%s AND %s
-ORDER BY observed_at,event_key LIMIT %d SETTINGS max_threads=1,max_execution_time=3 FORMAT JSONEachRow`,
+FROM stream_risk_features_v1 PREWHERE sensor_id=%s AND observed_at>=%s AND observed_at<=%s AND accepted_at>=%s AND feature_version=%s AND %s
+ORDER BY observed_at,event_key LIMIT %d SETTINGS max_threads=2,max_execution_time=3 FORMAT JSONEachRow`,
 			chQuote(sensor), chQuote(from.UTC().Format("2006-01-02 15:04:05.000000")),
 			chQuote(to.UTC().Format("2006-01-02 15:04:05.000000")), chQuote(acceptedAfter.UTC().Format("2006-01-02 15:04:05.000000")), chQuote(evidence.FeatureEventVersion),
 			selection, limit+1)
@@ -204,9 +204,9 @@ func (s *ClickHouseStore) StreamRiskFeatureEvents(ctx context.Context, sensor st
 		rowLimit := maxRiskFeaturePhysicalRows - physicalRows + 1
 		byteLimit := maxRiskFeaturePhysicalBytes - physicalBytes
 		query := fmt.Sprintf(`SELECT scope_id,event_key,content_sha256,feature_sha256,feature_version,feature_json,sensor_id,subject_ip,account_id,observed_at
-FROM stream_risk_features_v1 WHERE sensor_id=%s AND observed_at>=%s AND observed_at<=%s AND accepted_at>=%s AND accepted_at<=%s AND feature_version=%s AND %s
+FROM stream_risk_features_v1 PREWHERE sensor_id=%s AND observed_at>=%s AND observed_at<=%s AND accepted_at>=%s AND accepted_at<=%s AND feature_version=%s AND %s
 ORDER BY observed_at,event_key,scope_id,content_sha256,feature_sha256,subject_ip,account_id LIMIT %d
-SETTINGS max_threads=1,max_execution_time=3,max_block_size=%d,max_result_rows=%d,max_result_bytes=%d,result_overflow_mode='throw',http_write_exception_in_output_format=0 FORMAT JSONEachRow`,
+SETTINGS max_threads=2,max_execution_time=3,max_block_size=%d,max_result_rows=%d,max_result_bytes=%d,result_overflow_mode='throw',http_write_exception_in_output_format=0 FORMAT JSONEachRow`,
 			chQuote(sensor), chQuote(from.UTC().Format("2006-01-02 15:04:05.000000")),
 			chQuote(to.UTC().Format("2006-01-02 15:04:05.000000")), chQuote(acceptedAfter.UTC().Format("2006-01-02 15:04:05.000000")),
 			chQuote(to.UTC().Format("2006-01-02 15:04:05.000000")), chQuote(evidence.FeatureEventVersion), selection,

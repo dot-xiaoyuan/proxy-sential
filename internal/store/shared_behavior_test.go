@@ -118,7 +118,7 @@ func TestSharedBehaviorDefaultIncludesCurrentCandidatesForOperations(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{"current=true", "window_end>now()-interval '20 minutes'", "? 'ieee1905_association'"} {
+	for _, part := range []string{"current=true", "window_end>now()-interval '20 minutes'", "signal_groups @> ARRAY['ieee1905_association']::text[]", "confirmation_basis='authenticated_router'"} {
 		if !strings.Contains(where, part) {
 			t.Fatalf("missing discovery gate %q in %s", part, where)
 		}
@@ -134,7 +134,12 @@ func TestSharedBehaviorDefaultIncludesCurrentCandidatesForOperations(t *testing.
 
 func TestProtocolOnlyCurrentWindowsRemainInHistoricalClues(t *testing.T) {
 	where, _, err := sharedBehaviorWhere(SharedBehaviorQuery{View: "history", HistoryBasis: "clues"})
-	if err != nil || !strings.Contains(where, "window_end<=now() AND (COALESCE(observation->'signal_groups','[]'::jsonb) ? 'ieee1905_association' OR COALESCE(observation->>'confirmation_basis','')='authenticated_router'))") || strings.Contains(where, "coexisting_device_models") {
+	if err != nil || !strings.Contains(where, "window_end<=now() AND (signal_groups @> ARRAY['ieee1905_association']::text[] OR confirmation_basis='authenticated_router'))") || strings.Contains(where, "coexisting_device_models") {
 		t.Fatalf("weak current evidence hidden or UA models counted as strong: %s %v", where, err)
+	}
+	t.Setenv("PROXY_SENTINEL_SHARED_BEHAVIOR_STRUCTURED_FILTER", "false")
+	fallbackWhere, _, err := sharedBehaviorWhere(SharedBehaviorQuery{View: "history", HistoryBasis: "clues"})
+	if err != nil || !strings.Contains(fallbackWhere, "COALESCE(observation->>'confirmation_basis','')='authenticated_router'") {
+		t.Fatalf("explicit structured-filter disable fallback broken: %s %v", fallbackWhere, err)
 	}
 }

@@ -95,7 +95,7 @@ func LoadRuntimeFlags() RuntimeFlags {
 		RecognitionSummaryV1:           envBool("PROXY_SENTINEL_RECOGNITION_SUMMARY_V1"),
 		DisableLegacyShadowBus:         envBool("PROXY_SENTINEL_DISABLE_LEGACY_SHADOW_BUS"),
 		RunLegacyBackfill:              envBool("PROXY_SENTINEL_RUN_LEGACY_BACKFILL"),
-		SharedBehaviorStructuredFilter: envBool("PROXY_SENTINEL_SHARED_BEHAVIOR_STRUCTURED_FILTER"),
+		SharedBehaviorStructuredFilter: !strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_SHARED_BEHAVIOR_STRUCTURED_FILTER")), "false"),
 		SharedObservationEnabled:       envParseBool("PROXY_SENTINEL_SHARED_OBSERVATION_ENABLED"),
 		SharedStreamRequired:           envBoolExact("PROXY_SENTINEL_STREAM_SHARED_REQUIRED"),
 		SharedSubjectIndexAfter:        os.Getenv("PROXY_SENTINEL_SHARED_SUBJECT_INDEX_AFTER"),

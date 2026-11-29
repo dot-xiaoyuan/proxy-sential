@@ -21,7 +21,7 @@ func TestFreshPolicyReadUsesOnlyPositionFactsAfterCutover(t *testing.T) {
 	fact := policy.Session{ID: "session-1", AccountID: "account-1", Source: "ncu-srun4k", SensorID: "ncu-auth-redis", CampusID: "ncu", AccessDomain: "campus-auth", ConfirmedAt: at.Add(-time.Second)}
 	raw, _ := json.Marshal(fact)
 	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM stream_source_cutovers`).WillReturnRows(sqlmock.NewRows([]string{"active"}).AddRow(true))
-	mock.ExpectQuery(`SELECT session_data FROM identity_stream_policy_facts WHERE`).WithArgs(sqlmock.AnyArg(), at).WillReturnRows(sqlmock.NewRows([]string{"session_data"}).AddRow(raw))
+	mock.ExpectQuery(`SELECT session_data FROM identity_stream_policy_facts WHERE`).WithArgs(sqlmock.AnyArg(), at, maxPolicySessionFactRows).WillReturnRows(sqlmock.NewRows([]string{"session_data"}).AddRow(raw))
 	sessions, err := (&PostgresStore{db: db}).ListPolicySessions(context.Background(), at)
 	if err != nil {
 		t.Fatal(err)

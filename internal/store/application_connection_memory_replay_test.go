@@ -54,13 +54,12 @@ func TestApplicationConnectionMemoryRetryPreservesCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		mock.ExpectBegin()
 		mock.ExpectExec("INSERT INTO application_connection_read_model_v2_cursor").WillReturnResult(sqlmock.NewResult(0, 0))
 		mock.ExpectQuery("SELECT cursor_document").WillReturnRows(sqlmock.NewRows([]string{"cursor_document"}).AddRow([]byte("{}")))
 		mock.ExpectQuery("SELECT nextval").WillReturnRows(sqlmock.NewRows([]string{"revision"}).AddRow(42 + i))
-		if i == 0 {
-			mock.ExpectRollback()
-		} else {
+		if i == 1 {
+			mock.ExpectBegin()
+			mock.ExpectQuery("SELECT cursor_document").WillReturnRows(sqlmock.NewRows([]string{"cursor_document"}).AddRow([]byte("{}")))
 			mock.ExpectExec("UPDATE application_connection_read_model_v2_cursor").WithArgs(sqlmock.AnyArg(), "2026-10-05T11:00:00Z").WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectCommit()
 		}

@@ -399,7 +399,13 @@ func (s *PostgresStore) ListRouterObservations(ctx context.Context, query Router
 	// The correlated winner lookup uses router_assessment_device_rank. It makes
 	// the chosen row independent of page boundaries without sorting/counting
 	// every current assessment before LIMIT.
-	rows, err := s.db.QueryContext(ctx, `WITH filtered AS NOT MATERIALIZED (
+	cteModifier := "NOT MATERIALIZED"
+	if strings.TrimSpace(query.Keyword) != "" || query.HasAuthBinding != nil {
+		// Materialize once when expensive keyword ILIKE or auth-binding predicates
+		// are present so the correlated winner subquery does not re-evaluate them.
+		cteModifier = "MATERIALIZED"
+	}
+	rows, err := s.db.QueryContext(ctx, `WITH filtered AS `+cteModifier+` (
  SELECT assessment_id,assessment,confidence,first_seen,last_seen,expires_at,
   device_key,status_rank,(endpoint_id<>'') AS has_endpoint
  FROM router_assessments `+where+`

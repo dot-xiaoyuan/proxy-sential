@@ -92,7 +92,7 @@ type SharedBehaviorReader interface {
 }
 
 func sharedBehaviorWhere(query SharedBehaviorQuery) (string, []any, error) {
-	clauses := []string{"current=true", "rule_version='" + sharedaccess.BehaviorRuleVersion + "'", "expires_at>now()", "window_end>now()-interval '20 minutes'", "window_end<=now()", "COALESCE(observation->'signal_groups','[]'::jsonb) ? 'ieee1905_association'", "generation_id=COALESCE((SELECT min(cancel_id) FROM stream_shared_source_cutovers c WHERE c.sensor_id=shared_behavior_observations.sensor_id AND c.state='active'),'')"}
+	clauses := []string{"current=true", "rule_version='" + sharedaccess.BehaviorRuleVersion + "'", "expires_at>now()", "window_end>now()-interval '20 minutes'", "window_end<=now()", "signal_groups @> ARRAY['ieee1905_association']::text[]", "generation_id=COALESCE((SELECT min(cancel_id) FROM stream_shared_source_cutovers c WHERE c.sensor_id=shared_behavior_observations.sensor_id AND c.state='active'),'')"}
 	if query.View != "" && query.View != "current" && query.View != "traffic" && query.View != "history" && query.View != "period" {
 		return "", nil, fmt.Errorf("invalid shared behavior view")
 	}
@@ -110,10 +110,10 @@ func sharedBehaviorWhere(query SharedBehaviorQuery) (string, []any, error) {
 	if query.View == "history" {
 		var strong string
 		if structured {
-			clauses = []string{"NOT (current AND rule_version='" + sharedaccess.BehaviorRuleVersion + "' AND expires_at>now() AND window_end>now()-interval '20 minutes' AND window_end<=now() AND (COALESCE(observation->'signal_groups','[]'::jsonb) ? 'ieee1905_association' OR confirmation_basis='authenticated_router'))"}
+			clauses = []string{"NOT (current AND rule_version='" + sharedaccess.BehaviorRuleVersion + "' AND expires_at>now() AND window_end>now()-interval '20 minutes' AND window_end<=now() AND (signal_groups @> ARRAY['ieee1905_association']::text[] OR confirmation_basis='authenticated_router'))"}
 			strong = `((status IN ('confirmed','candidate') AND coverage_state='verified' AND strong_anchor='ieee1905_association' AND device_lower_bound>=2 AND NOT has_conflicts) OR (status='confirmed' AND confirmation_basis='authenticated_router'))`
 		} else {
-			clauses = []string{"NOT (current AND rule_version='" + sharedaccess.BehaviorRuleVersion + "' AND expires_at>now() AND window_end>now()-interval '20 minutes' AND window_end<=now() AND (COALESCE(observation->'signal_groups','[]'::jsonb) ? 'ieee1905_association' OR COALESCE(observation->>'confirmation_basis','')='authenticated_router'))"}
+			clauses = []string{"NOT (current AND rule_version='" + sharedaccess.BehaviorRuleVersion + "' AND expires_at>now() AND window_end>now()-interval '20 minutes' AND window_end<=now() AND (signal_groups @> ARRAY['ieee1905_association']::text[] OR COALESCE(observation->>'confirmation_basis','')='authenticated_router'))"}
 			// Old scores and router projections do not prove downstream devices.
 			// Filter by evidence before choosing the newest historical episode.
 			strong = `(status IN ('confirmed','candidate') AND coverage_state='verified' AND COALESCE(observation->>'strong_anchor','') ='ieee1905_association' AND CASE WHEN observation->>'device_lower_bound' ~ '^[0-9]{1,9}$' THEN (observation->>'device_lower_bound')::int ELSE 0 END>=2 AND COALESCE(NULLIF(observation->'conflicts','null'::jsonb),'[]'::jsonb)='[]'::jsonb)`

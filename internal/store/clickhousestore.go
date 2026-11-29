@@ -455,6 +455,7 @@ PREWHERE %s
 GROUP BY type, subject_ip, sensor_id, campus_id, account_id, endpoint_id, dst_ip, dst_port, proto, sni, server_name, host, query, ja3, ja4, signature, category, action, severity, metadata_json
 ORDER BY last_seen DESC
 LIMIT %d
+SETTINGS max_threads=2,max_memory_usage=268435456,max_bytes_before_external_group_by=67108864,max_execution_time=5
 FORMAT JSONEachRow`, strings.Join(clauses, " AND "), limit)
 	data, err := s.query(ctx, sql)
 	if err != nil {

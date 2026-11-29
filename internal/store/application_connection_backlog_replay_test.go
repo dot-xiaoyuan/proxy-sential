@@ -48,10 +48,11 @@ func TestApplicationConnectionBacklogReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 			mock.ExpectQuery("SELECT EXTRACT").WillReturnRows(sqlmock.NewRows([]string{"lag"}).AddRow(lag))
-			mock.ExpectBegin()
 			mock.ExpectExec("INSERT INTO application_connection_read_model_v2_cursor").WillReturnResult(sqlmock.NewResult(0, 0))
 			mock.ExpectQuery("SELECT cursor_document").WillReturnRows(sqlmock.NewRows([]string{"cursor_document"}).AddRow([]byte("{}")))
 			mock.ExpectQuery("SELECT nextval").WillReturnRows(sqlmock.NewRows([]string{"revision"}).AddRow(42))
+			mock.ExpectBegin()
+			mock.ExpectQuery("SELECT cursor_document").WillReturnRows(sqlmock.NewRows([]string{"cursor_document"}).AddRow([]byte("{}")))
 			mock.ExpectExec("UPDATE application_connection_read_model_v2_cursor").WithArgs(sqlmock.AnyArg(), written).WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectCommit()
 			model := &DBStore{pg: &PostgresStore{db: db}, ch: ch}

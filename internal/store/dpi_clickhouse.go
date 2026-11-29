@@ -150,6 +150,12 @@ func (s *ClickHouseStore) QueryDPIProtocolFlows(ctx context.Context, query Activ
 }
 
 func (s *ClickHouseStore) QueryDPIFingerprintConflicts(ctx context.Context, query ActivityQuery, risks map[string]risk.Snapshot) ([]DPIFingerprintConflict, error) {
+	return s.QueryDPIFingerprintConflictsWithLookup(ctx, query, func(context.Context, []string) (map[string]risk.Snapshot, error) {
+		return risks, nil
+	})
+}
+
+func (s *ClickHouseStore) QueryDPIFingerprintConflictsWithLookup(ctx context.Context, query ActivityQuery, lookup func(context.Context, []string) (map[string]risk.Snapshot, error)) ([]DPIFingerprintConflict, error) {
 	_, duration, err := NormalizeActivityWindow(query.Window)
 	if err != nil {
 		return nil, err
@@ -172,6 +178,19 @@ func (s *ClickHouseStore) QueryDPIFingerprintConflicts(ctx context.Context, quer
 	}
 	if err := decodeJSONEachRow(data, &rows); err != nil {
 		return nil, err
+	}
+	var risks map[string]risk.Snapshot
+	if lookup != nil && len(rows) > 0 {
+		ips := make([]string, 0, len(rows))
+		for _, row := range rows {
+			if row.IP != "" {
+				ips = append(ips, row.IP)
+			}
+		}
+		risks, err = lookup(ctx, ips)
+		if err != nil {
+			return nil, err
+		}
 	}
 	items := []DPIFingerprintConflict{}
 	for _, row := range rows {

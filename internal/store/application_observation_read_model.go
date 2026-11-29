@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -17,29 +18,35 @@ type applicationObservationCursor struct {
 }
 
 func (s *DBStore) updateApplicationObservationReadModel(ctx context.Context) (bool, error) {
-	tx, err := s.pg.db.BeginTx(ctx, nil)
-	if err != nil {
+	if _, err := s.pg.db.ExecContext(ctx, `INSERT INTO application_observation_read_model_cursor_v2(id) VALUES(1) ON CONFLICT DO NOTHING`); err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `INSERT INTO application_observation_read_model_cursor_v2(id) VALUES(1) ON CONFLICT DO NOTHING`); err != nil {
-		return false, err
-	}
-	var raw []byte
+	var prevRaw []byte
 	var cursor applicationObservationCursor
-	if err = tx.QueryRowContext(ctx, `SELECT cursor_document FROM application_observation_read_model_cursor_v2 WHERE id=1 FOR UPDATE`).Scan(&raw); err != nil {
+	if err := s.pg.db.QueryRowContext(ctx, `SELECT cursor_document FROM application_observation_read_model_cursor_v2 WHERE id=1`).Scan(&prevRaw); err != nil {
 		return false, err
 	}
-	if err = json.Unmarshal(raw, &cursor); err != nil {
+	if err := json.Unmarshal(prevRaw, &cursor); err != nil {
 		return false, err
 	}
 	if applicationHistoryDisabled() && cursor.WrittenAt == "" {
-		cursor, raw, err = freshApplicationObservationCursor(time.Now().UTC())
+		freshCursor, freshRaw, err := freshApplicationObservationCursor(time.Now().UTC())
 		if err != nil {
 			return false, err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE application_observation_read_model_cursor_v2 SET cursor_document=$1,updated_at=now() WHERE id=1 AND cursor_document='{}'::jsonb`, raw); err != nil {
+		res, err := s.pg.db.ExecContext(ctx, `UPDATE application_observation_read_model_cursor_v2 SET cursor_document=$1,updated_at=now() WHERE id=1 AND cursor_document='{}'::jsonb`, freshRaw)
+		if err != nil {
 			return false, err
+		}
+		if affected, _ := res.RowsAffected(); affected > 0 {
+			cursor, prevRaw = freshCursor, freshRaw
+		} else {
+			if err = s.pg.db.QueryRowContext(ctx, `SELECT cursor_document FROM application_observation_read_model_cursor_v2 WHERE id=1`).Scan(&prevRaw); err != nil {
+				return false, err
+			}
+			if err = json.Unmarshal(prevRaw, &cursor); err != nil {
+				return false, err
+			}
 		}
 	}
 	where := "1"
@@ -49,7 +56,7 @@ func (s *DBStore) updateApplicationObservationReadModel(ctx context.Context) (bo
 	// Multiple receipts for the same bucket are represented by their latest
 	// receipt. Rebuilding canonical revisions once covers all earlier receipts;
 	// order by that receipt keeps the persisted watermark stable.
-	raw, err = s.ch.query(ctx, `SELECT concat(replaceOne(toString(latest_receipt),' ','T'),'Z') AS written_at,formatDateTime(window_start,'%Y-%m-%dT%H:%i:%SZ','UTC') AS window_start,sensor_id,campus_id FROM (SELECT max(written_at) AS latest_receipt,window_start,sensor_id,campus_id FROM application_observation_dirty_log WHERE `+where+` GROUP BY window_start,sensor_id,campus_id) ORDER BY latest_receipt,window_start,sensor_id,campus_id LIMIT 20 SETTINGS max_threads=1 FORMAT JSONEachRow`)
+	raw, err := s.ch.query(ctx, `SELECT concat(replaceOne(toString(latest_receipt),' ','T'),'Z') AS written_at,formatDateTime(window_start,'%Y-%m-%dT%H:%i:%SZ','UTC') AS window_start,sensor_id,campus_id FROM (SELECT max(written_at) AS latest_receipt,window_start,sensor_id,campus_id FROM application_observation_dirty_log WHERE `+where+` GROUP BY window_start,sensor_id,campus_id) ORDER BY latest_receipt,window_start,sensor_id,campus_id LIMIT 20 SETTINGS max_threads=1 FORMAT JSONEachRow`)
 	if err != nil {
 		return false, err
 	}
@@ -60,18 +67,18 @@ func (s *DBStore) updateApplicationObservationReadModel(ctx context.Context) (bo
 	if len(rows) == 0 {
 		// An idle poll runs every second; refreshing the check time on each one cost a
 		// dead tuple per second and hundreds of autovacuums a day for a one-row cursor.
-		if _, err = tx.ExecContext(ctx, `UPDATE application_observation_read_model_cursor_v2 SET updated_at=now() WHERE id=1 AND updated_at<now()-interval '30 seconds'`); err != nil {
+		if _, err = s.pg.db.ExecContext(ctx, `UPDATE application_observation_read_model_cursor_v2 SET updated_at=now() WHERE id=1 AND updated_at<now()-interval '30 seconds'`); err != nil {
 			return false, err
 		}
-		return false, tx.Commit()
+		return false, nil
 	}
 	keys := []string{}
 	seen := map[string]bool{}
 	var first, last time.Time
 	for _, row := range rows {
-		stamp, err := time.Parse(time.RFC3339Nano, row.WindowStart)
-		if err != nil {
-			return false, err
+		stamp, parseErr := time.Parse(time.RFC3339Nano, row.WindowStart)
+		if parseErr != nil {
+			return false, parseErr
 		}
 		if first.IsZero() || stamp.Before(first) {
 			first = stamp
@@ -86,7 +93,7 @@ func (s *DBStore) updateApplicationObservationReadModel(ctx context.Context) (bo
 		}
 	}
 	var revision uint64
-	if err = tx.QueryRowContext(ctx, `SELECT nextval('application_connection_summary_revision_seq')`).Scan(&revision); err != nil {
+	if err = s.pg.db.QueryRowContext(ctx, `SELECT nextval('application_connection_summary_revision_seq')`).Scan(&revision); err != nil {
 		return false, err
 	}
 	sourceWhere := "timestamp>=parseDateTime64BestEffort(" + chQuote(first.Format(time.RFC3339Nano)) + ",6) AND timestamp<parseDateTime64BestEffort(" + chQuote(last.Add(5*time.Minute).Format(time.RFC3339Nano)) + ",6) AND (toStartOfFiveMinutes(timestamp),sensor_id,campus_id) IN(" + strings.Join(keys, ",") + ")"
@@ -107,8 +114,19 @@ func (s *DBStore) updateApplicationObservationReadModel(ctx context.Context) (bo
 	if err != nil {
 		return false, err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE application_observation_read_model_cursor_v2 SET cursor_document=$1,updated_at=$2::timestamptz WHERE id=1`, raw, rows[len(rows)-1].WrittenAt); err != nil {
+	tx, err := s.pg.db.BeginTx(ctx, nil)
+	if err != nil {
 		return false, err
+	}
+	defer tx.Rollback()
+	var currentRaw []byte
+	if err = tx.QueryRowContext(ctx, `SELECT cursor_document FROM application_observation_read_model_cursor_v2 WHERE id=1 FOR UPDATE`).Scan(&currentRaw); err != nil {
+		return false, err
+	}
+	if bytes.Equal(currentRaw, prevRaw) {
+		if _, err = tx.ExecContext(ctx, `UPDATE application_observation_read_model_cursor_v2 SET cursor_document=$1,updated_at=$2::timestamptz WHERE id=1`, raw, rows[len(rows)-1].WrittenAt); err != nil {
+			return false, err
+		}
 	}
 	return true, tx.Commit()
 }

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -81,6 +82,8 @@ func parseReadModelTime(raw string) (time.Time, error) {
 
 // dispatchActivityV3Jobs advances a cheap receipt cursor independently of all
 // ClickHouse aggregation. Repeated receipts collapse into one PostgreSQL job.
+// ClickHouse polling happens outside any PostgreSQL transaction so CH latency
+// never holds PG row locks, and job writes use bounded unnest batches.
 func (s *DBStore) dispatchActivityV3Jobs(ctx context.Context) (int, error) {
 	cutover, err := s.ensureActivityV3Cutover(ctx)
 	if err != nil {
@@ -89,20 +92,15 @@ func (s *DBStore) dispatchActivityV3Jobs(ctx context.Context) (int, error) {
 	if _, err = s.repairActivityV3Finalization(ctx); err != nil {
 		return 0, err
 	}
-	tx, err := s.pg.db.BeginTx(ctx, nil)
-	if err != nil {
+	if _, err = s.pg.db.ExecContext(ctx, `INSERT INTO read_model_runtime_state(name,state) VALUES($1,'{}') ON CONFLICT(name) DO NOTHING`, activityV3DispatchState); err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `INSERT INTO read_model_runtime_state(name,state) VALUES($1,'{}') ON CONFLICT(name) DO NOTHING`, activityV3DispatchState); err != nil {
-		return 0, err
-	}
-	var raw []byte
-	if err = tx.QueryRowContext(ctx, `SELECT state FROM read_model_runtime_state WHERE name=$1 FOR UPDATE`, activityV3DispatchState).Scan(&raw); err != nil {
+	var prevRaw []byte
+	if err = s.pg.db.QueryRowContext(ctx, `SELECT state FROM read_model_runtime_state WHERE name=$1`, activityV3DispatchState).Scan(&prevRaw); err != nil {
 		return 0, err
 	}
 	var cursor activityChartCursor
-	if err = json.Unmarshal(raw, &cursor); err != nil {
+	if err = json.Unmarshal(prevRaw, &cursor); err != nil {
 		return 0, err
 	}
 	where := "l.written_at>=parseDateTime64BestEffort(" + chQuote(cutover.Format(time.RFC3339Nano)) + ",9)" +
@@ -131,13 +129,18 @@ func (s *DBStore) dispatchActivityV3Jobs(ctx context.Context) (int, error) {
 		// which is exactly the shape that carries no information. It runs on every dispatch
 		// cycle, and each autocommit pays a WAL fsync (~230 ms on the field). Keep the liveness
 		// marker fresh to within ten seconds instead of touching it every cycle.
-		_, err = tx.ExecContext(ctx, `UPDATE read_model_runtime_state SET updated_at=now() WHERE name=$1 AND updated_at < now() - interval '10 seconds'`, activityV3DispatchState)
-		if err != nil {
-			return 0, err
-		}
-		return 0, tx.Commit()
+		_, err = s.pg.db.ExecContext(ctx, `UPDATE read_model_runtime_state SET updated_at=now() WHERE name=$1 AND updated_at < now() - interval '10 seconds'`, activityV3DispatchState)
+		return 0, err
 	}
+	type batchGroup struct {
+		buckets    []time.Time
+		sensors    []string
+		campuses   []string
+		notBefores []time.Time
+	}
+	var openBatch, historicalBatch batchGroup
 	seen := map[[3]string]bool{}
+	now := time.Now().UTC()
 	for _, row := range rows {
 		bucket, parseErr := time.Parse(time.RFC3339Nano, row.WindowStart)
 		if parseErr != nil {
@@ -153,7 +156,6 @@ func (s *DBStore) dispatchActivityV3Jobs(ctx context.Context) (int, error) {
 			// taken from the last row of this result set and must still advance past it.
 			continue
 		}
-		now := time.Now().UTC()
 		// A five-minute bucket stays open for its own width, and every dirty receipt used to
 		// schedule another rebuild, so one bucket was written ~10-13 times (field: closed
 		// buckets carry 20-30 revisions, and only the newest is ever read). Each rebuild
@@ -161,24 +163,66 @@ func (s *DBStore) dispatchActivityV3Jobs(ctx context.Context) (int, error) {
 		// the in-progress bar reasonably fresh while cutting those writes several-fold.
 		notBefore := now.Add(openBucketRebuildDelay)
 		historical := bucket.Add(5*time.Minute + 90*time.Second).Before(now)
+		target := &openBatch
 		if historical {
 			// Old buckets are normally produced while ingest catches up. Debounce
 			// them until receipts have been quiet for 90 seconds, instead of
 			// rebuilding the same immutable bucket after every replay batch.
 			notBefore = now.Add(90 * time.Second)
+			target = &historicalBatch
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO read_model_jobs(model,bucket_start,sensor_id,campus_id,not_before)
-VALUES($1,$2,$3,$4,$5) ON CONFLICT(model,bucket_start,sensor_id,campus_id) DO UPDATE SET
+		target.buckets = append(target.buckets, bucket)
+		target.sensors = append(target.sensors, row.SensorID)
+		target.campuses = append(target.campuses, row.CampusID)
+		target.notBefores = append(target.notBefores, notBefore)
+	}
+	last, err := json.Marshal(rows[len(rows)-1])
+	if err != nil {
+		return 0, err
+	}
+	tx, err := s.pg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var currentRaw []byte
+	if err = tx.QueryRowContext(ctx, `SELECT state FROM read_model_runtime_state WHERE name=$1 FOR UPDATE`, activityV3DispatchState).Scan(&currentRaw); err != nil {
+		return 0, err
+	}
+	if !bytes.Equal(currentRaw, prevRaw) {
+		// Another dispatcher already advanced this cursor; do not overwrite it.
+		return 0, nil
+	}
+	upsertBatch := func(group batchGroup, historical bool) error {
+		const chunkSize = 500
+		notBeforeExpr := `LEAST(read_model_jobs.not_before,EXCLUDED.not_before)`
+		if historical {
+			notBeforeExpr = `GREATEST(read_model_jobs.not_before,EXCLUDED.not_before)`
+		}
+		stmt := `INSERT INTO read_model_jobs(model,bucket_start,sensor_id,campus_id,not_before)
+SELECT $1,t.bucket_start,t.sensor_id,t.campus_id,t.not_before
+FROM unnest($2::timestamptz[],$3::text[],$4::text[],$5::timestamptz[]) AS t(bucket_start,sensor_id,campus_id,not_before)
+ON CONFLICT(model,bucket_start,sensor_id,campus_id) DO UPDATE SET
 dirty_generation=CASE
  WHEN read_model_jobs.status='running' THEN GREATEST(read_model_jobs.dirty_generation,read_model_jobs.processed_generation+2)
  WHEN read_model_jobs.processed_generation<read_model_jobs.dirty_generation THEN read_model_jobs.dirty_generation
  ELSE read_model_jobs.dirty_generation+1 END,
-not_before=CASE WHEN $6 THEN GREATEST(read_model_jobs.not_before,EXCLUDED.not_before) ELSE LEAST(read_model_jobs.not_before,EXCLUDED.not_before) END,
-status=CASE WHEN read_model_jobs.status='running' THEN 'running' ELSE 'pending' END,updated_at=now()`, activityV3FiveMinuteModel, bucket, row.SensorID, row.CampusID, notBefore, historical); err != nil {
-			return 0, err
+not_before=` + notBeforeExpr + `,
+status=CASE WHEN read_model_jobs.status='running' THEN 'running' ELSE 'pending' END,updated_at=now()`
+		for start := 0; start < len(group.buckets); start += chunkSize {
+			end := min(start+chunkSize, len(group.buckets))
+			if _, execErr := tx.ExecContext(ctx, stmt, activityV3FiveMinuteModel, group.buckets[start:end], group.sensors[start:end], group.campuses[start:end], group.notBefores[start:end]); execErr != nil {
+				return execErr
+			}
 		}
+		return nil
 	}
-	last, _ := json.Marshal(rows[len(rows)-1])
+	if err = upsertBatch(openBatch, false); err != nil {
+		return 0, err
+	}
+	if err = upsertBatch(historicalBatch, true); err != nil {
+		return 0, err
+	}
 	if _, err = tx.ExecContext(ctx, `UPDATE read_model_runtime_state SET state=$2,updated_at=now() WHERE name=$1`, activityV3DispatchState, last); err != nil {
 		return 0, err
 	}

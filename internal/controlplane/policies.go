@@ -413,7 +413,7 @@ func (s *Server) policySimulation(w http.ResponseWriter, r *http.Request, accoun
 			if sharedErr == nil {
 				rows := sharedaccess.AccountResults(account, sharedRows, s.sharedConfig, sessions, at, time.Duration(p.WindowSeconds)*time.Second)
 				item["shared_evaluation"] = rows
-				input = sharedaccess.Input(account, rows, p.Mode)
+				input = sharedaccess.InputWithRecordOnly(account, rows, p.Mode, p.RecordOnly)
 			} else {
 				item["shared_error"] = sharedErr.Error()
 			}
@@ -525,7 +525,7 @@ func (s *Server) handlePolicyExecutionMutation(w http.ResponseWriter, r *http.Re
 			return
 		}
 		if e.Definition.Trigger == "shared_access" {
-			input := sharedaccess.Input(e.AccountID, sharedaccess.AccountResults(e.AccountID, approvalSharedRows, s.sharedConfig, approvalSessions, now, time.Duration(e.Definition.WindowSeconds)*time.Second), e.Definition.Mode)
+			input := sharedaccess.InputWithRecordOnly(e.AccountID, sharedaccess.AccountResults(e.AccountID, approvalSharedRows, s.sharedConfig, approvalSessions, now, time.Duration(e.Definition.WindowSeconds)*time.Second), e.Definition.Mode, e.Definition.RecordOnly)
 			if approvalSharedErr != nil || !input.Known || !input.Violated || !reflect.DeepEqual(input.EvidenceIDs, e.EvidenceIDs) {
 				s.operations.mu.Unlock()
 				writeError(w, 409, "shared_review_invalid", "共享证据已变化、过期或账号身份无法确认，请重新试算")

@@ -162,7 +162,7 @@ func (s *DBStore) GetActivityOverview(ctx context.Context, query ActivityQuery) 
 	if query.SensorID == "" {
 		query.SensorID = s.pg.sensorID
 	}
-	risks, err := s.pg.RiskSnapshotMap(ctx)
+	risks, err := s.pg.NonNormalRiskSnapshotMap(ctx)
 	if err != nil {
 		return ActivityOverview{}, err
 	}
@@ -300,7 +300,7 @@ func (s *DBStore) GetDPIOverview(ctx context.Context, query ActivityQuery) (DPIO
 }
 
 func (s *DBStore) ListDPITrends(ctx context.Context, query ActivityQuery) ([]DPITrendPoint, error) {
-	risks, err := s.pg.RiskSnapshotMap(ctx)
+	risks, err := s.pg.NonNormalRiskSnapshotMap(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -312,11 +312,7 @@ func (s *DBStore) ListDPIProtocolFlows(ctx context.Context, query ActivityQuery)
 }
 
 func (s *DBStore) ListDPIFingerprintConflicts(ctx context.Context, query ActivityQuery) ([]DPIFingerprintConflict, error) {
-	risks, err := s.pg.RiskSnapshotMap(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.ch.QueryDPIFingerprintConflicts(ctx, query, risks)
+	return s.ch.QueryDPIFingerprintConflictsWithLookup(ctx, query, s.pg.RiskSnapshotsByIPs)
 }
 
 func (s *DBStore) ListDPIFlows(ctx context.Context, query Query) (DPIFlowPage, error) {
@@ -360,7 +356,13 @@ func (s *DBStore) dpiEventSet(ctx context.Context, query ActivityQuery) (string,
 	if err != nil {
 		return "", nil, nil, "", err
 	}
-	risks, err := s.pg.RiskSnapshotMap(ctx)
+	ips := make([]string, 0, len(events))
+	for _, event := range events {
+		if ip := subjectIP(event); ip != "" {
+			ips = append(ips, ip)
+		}
+	}
+	risks, err := s.pg.RiskSnapshotsByIPs(ctx, ips)
 	if err != nil {
 		return "", nil, nil, "", err
 	}

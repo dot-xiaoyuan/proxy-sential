@@ -259,10 +259,19 @@ LIMIT $%d OFFSET $%d`, where, len(args)+1, len(args)+2), pageArgs...)
 		}
 		return RiskPage{Items: items, Page: Page{Limit: limit, NextCursor: next, Total: total}}, nil
 	}
+	levelWhere := where
+	switch query.Level {
+	case "confirmed":
+		levelWhere = appendSQLWhere(levelWhere, `level = 'confirmed'`)
+	case "high":
+		levelWhere = appendSQLWhere(levelWhere, `level IN ('high', 'confirmed')`)
+	case "suspicious":
+		levelWhere = appendSQLWhere(levelWhere, `level IN ('suspicious', 'high', 'confirmed')`)
+	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT host(ip), score, level, confidence, "window", evidence_ids, summary, recommended_action, updated_at,
        COALESCE(assessment_level, level), COALESCE(review_disposition, ''), automation_eligible, automation_blockers, detection_basis, independent_signal_groups
-FROM risk_snapshots`+where+`
+FROM risk_snapshots`+levelWhere+`
 ORDER BY
   CASE level WHEN 'confirmed' THEN 3 WHEN 'high' THEN 2 WHEN 'suspicious' THEN 1 ELSE 0 END DESC,
   score DESC,
@@ -275,11 +284,15 @@ ORDER BY
 	if err != nil {
 		return RiskPage{}, err
 	}
-	labels, err := s.ListLabels(ctx, 0)
+	ips := make([]string, 0, len(items))
+	for _, item := range items {
+		ips = append(ips, item.IP)
+	}
+	labels, err := s.latestLabelsForIPs(ctx, ips)
 	if err != nil {
 		return RiskPage{}, err
 	}
-	items = applyLatestReviewLabels(items, latestLabelMap(labels))
+	items = applyLatestReviewLabels(items, labels)
 	items, err = filterRisks(items, query)
 	if err != nil {
 		return RiskPage{}, err
@@ -340,6 +353,30 @@ FROM risk_snapshots`)
 	return riskSnapshotMap(items), nil
 }
 
+func appendSQLWhere(where, clause string) string {
+	if strings.TrimSpace(where) == "" {
+		return " WHERE " + clause
+	}
+	return where + " AND " + clause
+}
+
+func (s *PostgresStore) NonNormalRiskSnapshotMap(ctx context.Context) (map[string]risk.Snapshot, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT host(ip), score, level, confidence, "window", evidence_ids, summary, recommended_action, updated_at,
+       COALESCE(assessment_level, level), COALESCE(review_disposition, ''), automation_eligible, automation_blockers, detection_basis, independent_signal_groups
+FROM risk_snapshots
+WHERE level <> 'normal' AND level <> ''`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items, err := scanRiskRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	return riskSnapshotMap(items), nil
+}
+
 // RiskSnapshotsByIPs loads risk snapshots only for a bounded set of IPs instead
 // of scanning the entire risk_snapshots table on request paths.
 func (s *PostgresStore) RiskSnapshotsByIPs(ctx context.Context, ips []string) (map[string]risk.Snapshot, error) {
@@ -347,14 +384,16 @@ func (s *PostgresStore) RiskSnapshotsByIPs(ctx context.Context, ips []string) (m
 	seen := make(map[string]struct{}, len(ips))
 	for _, ip := range ips {
 		trimmed := strings.TrimSpace(ip)
-		if trimmed == "" {
+		parsed := net.ParseIP(trimmed)
+		if parsed == nil {
 			continue
 		}
-		if _, ok := seen[trimmed]; ok {
+		canonical := parsed.String()
+		if _, ok := seen[canonical]; ok {
 			continue
 		}
-		seen[trimmed] = struct{}{}
-		cleaned = append(cleaned, trimmed)
+		seen[canonical] = struct{}{}
+		cleaned = append(cleaned, canonical)
 	}
 	if len(cleaned) == 0 {
 		return map[string]risk.Snapshot{}, nil
@@ -363,7 +402,7 @@ func (s *PostgresStore) RiskSnapshotsByIPs(ctx context.Context, ips []string) (m
 SELECT host(ip), score, level, confidence, "window", evidence_ids, summary, recommended_action, updated_at,
        COALESCE(assessment_level, level), COALESCE(review_disposition, ''), automation_eligible, automation_blockers, detection_basis, independent_signal_groups
 FROM risk_snapshots
-WHERE host(ip) = ANY($1::text[])`, cleaned)
+WHERE ip = ANY($1::inet[])`, cleaned)
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -30,29 +31,35 @@ func (s *DBStore) updateApplicationConnectionReadModel(ctx context.Context) (boo
 }
 
 func (s *DBStore) updateApplicationConnectionBatch(ctx context.Context, limit int) (bool, error) {
-	tx, err := s.pg.db.BeginTx(ctx, nil)
-	if err != nil {
+	if _, err := s.pg.db.ExecContext(ctx, `INSERT INTO application_connection_read_model_v2_cursor(id) VALUES(1) ON CONFLICT DO NOTHING`); err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `INSERT INTO application_connection_read_model_v2_cursor(id) VALUES(1) ON CONFLICT DO NOTHING`); err != nil {
-		return false, err
-	}
-	var raw []byte
+	var prevRaw []byte
 	var cursor applicationConnectionCursor
-	if err = tx.QueryRowContext(ctx, `SELECT cursor_document FROM application_connection_read_model_v2_cursor WHERE id=1 FOR UPDATE`).Scan(&raw); err != nil {
+	if err := s.pg.db.QueryRowContext(ctx, `SELECT cursor_document FROM application_connection_read_model_v2_cursor WHERE id=1`).Scan(&prevRaw); err != nil {
 		return false, err
 	}
-	if err = json.Unmarshal(raw, &cursor); err != nil {
+	if err := json.Unmarshal(prevRaw, &cursor); err != nil {
 		return false, err
 	}
 	if applicationHistoryDisabled() && cursor.WrittenAt == "" {
-		cursor, raw, err = freshApplicationConnectionCursor(time.Now().UTC())
+		freshCursor, freshRaw, err := freshApplicationConnectionCursor(time.Now().UTC())
 		if err != nil {
 			return false, err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE application_connection_read_model_v2_cursor SET cursor_document=$1,updated_at=now() WHERE id=1 AND cursor_document='{}'::jsonb`, raw); err != nil {
+		res, err := s.pg.db.ExecContext(ctx, `UPDATE application_connection_read_model_v2_cursor SET cursor_document=$1,updated_at=now() WHERE id=1 AND cursor_document='{}'::jsonb`, freshRaw)
+		if err != nil {
 			return false, err
+		}
+		if affected, _ := res.RowsAffected(); affected > 0 {
+			cursor, prevRaw = freshCursor, freshRaw
+		} else {
+			if err = s.pg.db.QueryRowContext(ctx, `SELECT cursor_document FROM application_connection_read_model_v2_cursor WHERE id=1`).Scan(&prevRaw); err != nil {
+				return false, err
+			}
+			if err = json.Unmarshal(prevRaw, &cursor); err != nil {
+				return false, err
+			}
 		}
 	}
 	where := "1"
@@ -60,7 +67,7 @@ func (s *DBStore) updateApplicationConnectionBatch(ctx context.Context, limit in
 		where = "(l.written_at,l.sensor_id,l.campus_id,l.connection_id)>(parseDateTime64BestEffort(" + chQuote(cursor.WrittenAt) + ",9)," + chQuote(cursor.SensorID) + "," + chQuote(cursor.CampusID) + "," + chQuote(cursor.ConnectionID) + ")"
 	}
 	query := `SELECT concat(replaceOne(toString(l.written_at),' ','T'),'Z') AS written_at,sensor_id,campus_id,connection_id FROM application_recognized_connection_dirty_log l WHERE ` + where + ` ORDER BY l.written_at,l.sensor_id,l.campus_id,l.connection_id LIMIT ` + fmt.Sprint(limit) + ` SETTINGS max_threads=1 FORMAT JSONEachRow`
-	raw, err = s.ch.query(ctx, query)
+	raw, err := s.ch.query(ctx, query)
 	if err != nil {
 		return false, err
 	}
@@ -71,10 +78,10 @@ func (s *DBStore) updateApplicationConnectionBatch(ctx context.Context, limit in
 	if len(rows) == 0 {
 		// An idle poll runs every second; refreshing the check time on each one cost a
 		// dead tuple per second and hundreds of autovacuums a day for a one-row cursor.
-		if _, err = tx.ExecContext(ctx, `UPDATE application_connection_read_model_v2_cursor SET updated_at=now() WHERE id=1 AND updated_at<now()-interval '30 seconds'`); err != nil {
+		if _, err = s.pg.db.ExecContext(ctx, `UPDATE application_connection_read_model_v2_cursor SET updated_at=now() WHERE id=1 AND updated_at<now()-interval '30 seconds'`); err != nil {
 			return false, err
 		}
-		return false, tx.Commit()
+		return false, nil
 	}
 	keys := make([]string, 0, len(rows))
 	seen := map[string]bool{}
@@ -86,7 +93,7 @@ func (s *DBStore) updateApplicationConnectionBatch(ctx context.Context, limit in
 		}
 	}
 	var revision uint64
-	if err = tx.QueryRowContext(ctx, `SELECT nextval('application_connection_summary_revision_seq')`).Scan(&revision); err != nil {
+	if err = s.pg.db.QueryRowContext(ctx, `SELECT nextval('application_connection_summary_revision_seq')`).Scan(&revision); err != nil {
 		return false, err
 	}
 	query = applicationConnectionRebuildSQL(revision, keys)
@@ -97,8 +104,19 @@ func (s *DBStore) updateApplicationConnectionBatch(ctx context.Context, limit in
 	if err != nil {
 		return false, err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE application_connection_read_model_v2_cursor SET cursor_document=$1,updated_at=$2::timestamptz WHERE id=1`, raw, rows[len(rows)-1].WrittenAt); err != nil {
+	tx, err := s.pg.db.BeginTx(ctx, nil)
+	if err != nil {
 		return false, err
+	}
+	defer tx.Rollback()
+	var currentRaw []byte
+	if err = tx.QueryRowContext(ctx, `SELECT cursor_document FROM application_connection_read_model_v2_cursor WHERE id=1 FOR UPDATE`).Scan(&currentRaw); err != nil {
+		return false, err
+	}
+	if bytes.Equal(currentRaw, prevRaw) {
+		if _, err = tx.ExecContext(ctx, `UPDATE application_connection_read_model_v2_cursor SET cursor_document=$1,updated_at=$2::timestamptz WHERE id=1`, raw, rows[len(rows)-1].WrittenAt); err != nil {
+			return false, err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return false, err

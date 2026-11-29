@@ -230,4 +230,23 @@ func TestAuthenticatedRouterWithoutDownstreamClients(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("other IP session of same account does not cancel router match", func(t *testing.T) {
+		multiSessions := append(append([]policy.Session(nil), sessions...), policy.Session{
+			ID: "phone-login", AccountID: "student", Source: "auth", SensorID: "auth", CampusID: "ncu", AccessDomain: "access",
+			IP: "192.0.2.99", MAC: "02:00:00:00:00:99", StartedAt: now.Add(-time.Hour), ConfirmedAt: now, HeartbeatSeconds: 60,
+		})
+		r := EvaluateObservation(w, cfg, multiSessions, now)
+		if r.State != "basis_present" || r.ConfirmationBasis != AuthenticatedRouter {
+			t.Fatalf("multi-device same-account session on another IP broke router proof: %+v", r)
+		}
+		in := InputWithRecordOnly("student", []Result{r}, "automatic", true)
+		if !in.Known || !in.Violated {
+			t.Fatalf("automatic+RecordOnly should be accepted for shared_access: %+v", in)
+		}
+		blocked := InputWithRecordOnly("student", []Result{r}, "automatic", false)
+		if blocked.Known || blocked.Violated {
+			t.Fatalf("automatic without RecordOnly must stay blocked: %+v", blocked)
+		}
+	})
 }

@@ -130,7 +130,7 @@ func (s *Server) processAccountPolicies(now time.Time) {
 			if p.Trigger == "shared_access" {
 				in = policy.Input{AccountID: account, Reasons: []string{"shared_evidence_unavailable"}}
 				if sharedErr == nil {
-					in = sharedaccess.Input(account, sharedaccess.AccountResults(account, sharedRows, s.sharedConfig, ss, now, time.Duration(p.WindowSeconds)*time.Second), p.Mode)
+					in = sharedaccess.InputWithRecordOnly(account, sharedaccess.AccountResults(account, sharedRows, s.sharedConfig, ss, now, time.Duration(p.WindowSeconds)*time.Second), p.Mode, p.RecordOnly)
 				}
 			}
 			if p.Trigger == "blacklist_hit" {
@@ -536,7 +536,7 @@ func (s *Server) validatePolicyDeliveryContext(parent context.Context, a Enforce
 		if err != nil {
 			return err
 		}
-		input := sharedaccess.Input(a.AccountID, sharedaccess.AccountResults(a.AccountID, rows, s.sharedConfig, ss, now, time.Duration(ex.Definition.WindowSeconds)*time.Second), ex.Definition.Mode)
+		input := sharedaccess.InputWithRecordOnly(a.AccountID, sharedaccess.AccountResults(a.AccountID, rows, s.sharedConfig, ss, now, time.Duration(ex.Definition.WindowSeconds)*time.Second), ex.Definition.Mode, ex.Definition.RecordOnly)
 		if !input.Known || !input.Violated {
 			return fmt.Errorf("shared evidence expired or identity changed")
 		}

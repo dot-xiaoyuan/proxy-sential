@@ -59,15 +59,35 @@ func (w Window) HasRouterProof() bool {
 	})
 }
 
+func normalizeMACForCompare(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if mac, err := net.ParseMAC(trimmed); err == nil {
+		return mac.String()
+	}
+	return strings.ToLower(trimmed)
+}
+
 func routerSessionMatches(w Window, ss []policy.Session) bool {
+	proofMAC := normalizeMACForCompare(w.RouterProof.MAC)
+	if proofMAC == "" {
+		return false
+	}
+	matched := false
 	for _, s := range ss {
+		if s.IP != w.IP || s.CampusID != w.CampusID || s.AccessDomain != w.AccessDomain {
+			continue
+		}
 		if s.State(w.Activity.At) != "active" {
 			continue
 		}
-		mac, err := net.ParseMAC(s.MAC)
-		if err != nil || mac.String() != w.RouterProof.MAC || s.ID != w.RouterProof.Session || s.AccountID != w.RouterProof.Account {
+		mac, err := net.ParseMAC(strings.TrimSpace(s.MAC))
+		if err != nil || mac.String() != proofMAC || s.ID != w.RouterProof.Session || s.AccountID != w.RouterProof.Account {
 			return false
 		}
+		matched = true
 	}
-	return true
+	return matched
 }

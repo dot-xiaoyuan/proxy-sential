@@ -295,3 +295,45 @@ func TestQuotaCanUseRouterDeviceClassAsIndependentCondition(t *testing.T) {
 		t.Fatalf("unexpected router reasons: %+v", q.Reasons)
 	}
 }
+
+func TestAdvanceAppliesSafetyTighteningAndCapsHistory(t *testing.T) {
+	now := time.Now().UTC()
+	p := Definition{
+		ID: "hot-downgrade", Name: "热降级测试", Enabled: true, Mode: "automatic", Trigger: "quota_exceeded",
+		ActionModel: "dpi-strategy/v1", WindowSeconds: 3600,
+		Stages: []Stage{{Action: "notify", AfterSeconds: 0, IntervalSeconds: 60}},
+	}
+	in := Input{AccountID: "a", Known: true, Violated: true}
+	first := Advance(p, Execution{}, in, now)
+	if first.Intent == nil || first.Intent.Mode != "automatic" {
+		t.Fatalf("expected initial automatic intent: %+v", first)
+	}
+	// Mark first stage completed, then downgrade live policy to observe + RecordOnly.
+	ex := first.Execution
+	ex.Stages[0].Status = "succeeded"
+	ex.Stages[0].CompletedAt = now
+	ex.Stages[0].CompletedPausedSeconds = 0
+	ex.Stages[0].ActionIDs = []string{"act-1"}
+
+	// Pause for 40 seconds; interval 60s must deduct paused time.
+	paused := Advance(p, ex, Input{AccountID: "a", Known: false}, now.Add(10*time.Second)).Execution
+	resumed := Advance(p, paused, in, now.Add(50*time.Second))
+	if resumed.Intent != nil {
+		t.Fatalf("interval fired without deducting paused duration: %+v", resumed)
+	}
+	// Downgrade live policy to observe + record_only before interval elapses.
+	downgraded := p
+	downgraded.Mode = "observe"
+	downgraded.RecordOnly = true
+	next := Advance(downgraded, resumed.Execution, in, now.Add(105*time.Second))
+	if next.Intent == nil || next.Intent.Mode != "observe" || !next.Execution.Definition.RecordOnly {
+		t.Fatalf("safety tightening did not apply immediately: %+v", next)
+	}
+	// Disabling an active policy immediately stops further actions.
+	disabled := downgraded
+	disabled.Enabled = false
+	stopped := Advance(disabled, next.Execution, in, now.Add(200*time.Second))
+	if stopped.Intent != nil {
+		t.Fatalf("disabled policy still emitted intent: %+v", stopped)
+	}
+}
