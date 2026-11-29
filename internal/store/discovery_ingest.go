@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
 	"proxy-sentinel/internal/discovery"
 	"proxy-sentinel/internal/ingest"
 	"proxy-sentinel/internal/normalized"
@@ -13,10 +12,10 @@ import (
 // StageDiscoveryBatch links work to the original file batch before export.
 // A pending task is not eligible until that same ledger batch is committed.
 func (s *DBStore) StageDiscoveryBatch(ctx context.Context, batch ingest.Batch, events []normalized.Event) error {
-	if os.Getenv("PROXY_SENTINEL_DISCOVERY_V2") != "true" {
+	if !LoadRuntimeFlags().DiscoveryV2Enabled {
 		return nil
 	}
-	config, err := discovery.LoadCollectionConfig(os.Getenv("PROXY_SENTINEL_DISCOVERY_CONFIG"))
+	config, err := discovery.LoadCollectionConfig(LoadRuntimeFlags().DiscoveryConfigPath)
 	if err != nil {
 		return err
 	}

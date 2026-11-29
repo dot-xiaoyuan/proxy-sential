@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"os"
 	"strconv"
 	"time"
 
@@ -72,9 +71,9 @@ func (s *PostgresStore) acceptIdentityBatch(ctx context.Context, id, hash string
 	format := "legacy_json"
 	streamEpoch := ""
 	var fragments []identityInboxFragment
-	if os.Getenv("PROXY_SENTINEL_IDENTITY_FRAGMENT_WRITES") == "true" {
+	if LoadRuntimeFlags().IdentityFragmentWrites {
 		format = "fragments"
-		streamEpoch = os.Getenv("PROXY_SENTINEL_IDENTITY_STREAM_EPOCH")
+		streamEpoch = LoadRuntimeFlags().IdentityStreamEpoch
 		if streamEpoch == "" {
 			return receipt, ErrInvalidIdentityBatch
 		}
@@ -439,7 +438,7 @@ func (s *PostgresStore) applyIdentityInbox(ctx context.Context, w identityInboxW
 }
 
 func identityInboxCapacity() int {
-	value, err := strconv.Atoi(os.Getenv("PROXY_SENTINEL_IDENTITY_INBOX_MAX_RECORDS"))
+	value, err := strconv.Atoi(LoadRuntimeFlags().IdentityInboxMaxRecordsRaw)
 	if err != nil || value < 10000 {
 		return 1000000
 	}

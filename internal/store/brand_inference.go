@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"os"
 	"time"
 
 	"proxy-sentinel/internal/fingerprint"
@@ -35,9 +34,9 @@ func (s *PostgresStore) activeDomainVersion(ctx context.Context) (string, bool, 
 	var enabled bool
 	err := s.db.QueryRowContext(ctx, `SELECT active_version,enabled FROM domain_recognition_state WHERE singleton`).Scan(&version, &enabled)
 	if err == sql.ErrNoRows {
-		return fingerprint.Default().Version(), os.Getenv("PROXY_SENTINEL_BRAND_INFERENCE_ENABLED") != "false", nil
+		return fingerprint.Default().Version(), LoadRuntimeFlags().BrandInferenceEnabled, nil
 	}
-	return version, enabled && os.Getenv("PROXY_SENTINEL_BRAND_INFERENCE_ENABLED") != "false", err
+	return version, enabled && LoadRuntimeFlags().BrandInferenceEnabled, err
 }
 
 // The event ledger, not lifetime counters or the UI's evidence limit, defines

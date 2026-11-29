@@ -203,7 +203,7 @@ func (s *DBStore) passiveDiscoveryEvents(ctx context.Context, sensorID string, c
 	stamp := "parseDateTime64BestEffort(" + chQuote(cursor.Timestamp.UTC().Format(time.RFC3339Nano)) + ",6)"
 	upper := "parseDateTime64BestEffort(" + chQuote(cutoff.UTC().Format(time.RFC3339Nano)) + ",6)"
 	where := "sensor_id=" + chQuote(sensorID) + " AND timestamp>=" + stamp + " AND timestamp<" + upper + " AND (" + chAfterBound([]chBoundKey{{Expr: "timestamp", Value: stamp}, {Expr: "event_id", Value: chQuote(cursor.EventID)}}) + ")"
-	if os.Getenv("PROXY_SENTINEL_PASSIVE_DISCOVERY_DHCP_ONLY") == "true" {
+	if LoadRuntimeFlags().PassiveDiscoveryDHCPOnly {
 		where += " AND source_event_type='dhcp'"
 	} else {
 		where += " AND source_event_type IN ('dhcp','arp','ndp','mdns','ssdp','ws_discovery','lldp','cdp','ieee1905_client_association','ieee1905_topology','ttl','http-device','snmp','tls','ssl','x509','sip','rtsp')"
@@ -257,7 +257,7 @@ func boundedPassiveDiscoveryRows(raw []byte, maxBytes int) ([]byte, error) {
 
 func passiveDiscoveryReadCutoff(now time.Time) (time.Time, error) {
 	holdback := 2 * time.Minute
-	if raw := strings.TrimSpace(os.Getenv("PROXY_SENTINEL_PASSIVE_DISCOVERY_HOLDBACK")); raw != "" {
+	if raw := LoadRuntimeFlags().PassiveDiscoveryHoldback; raw != "" {
 		parsed, err := time.ParseDuration(raw)
 		if err != nil || parsed < 30*time.Second || parsed > 30*time.Minute {
 			return time.Time{}, fmt.Errorf("invalid passive discovery holdback %q: expected 30s..30m", raw)
@@ -323,7 +323,7 @@ func passiveInterface(event normalized.Event) string {
 	if value := passiveString(event.Observer, "interface"); value != "" {
 		return value
 	}
-	return strings.TrimSpace(os.Getenv("PROXY_SENTINEL_MIRROR_INTERFACE"))
+	return LoadRuntimeFlags().MirrorInterface
 }
 
 func passiveTTL(payload map[string]any, fallback int) int {
@@ -1463,7 +1463,7 @@ lease_owner='',lease_until='-infinity',last_success_at=now(),last_error='',updat
 
 func (s *DBStore) runPassiveDiscoveryMaterializer(ctx context.Context, sensorID string) {
 	// Snapshot development can exercise recognition without replaying discovery.
-	if os.Getenv("PROXY_SENTINEL_PASSIVE_DISCOVERY_DISABLED") == "true" {
+	if LoadRuntimeFlags().PassiveDiscoveryDisabled {
 		return
 	}
 	observer := discovery.NewPipelineObserver()
@@ -1493,7 +1493,7 @@ func (s *DBStore) runPassiveDiscoveryMaterializer(ctx context.Context, sensorID 
 	for ctx.Err() == nil {
 		workCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		requestedLimit := batchTuner.limit
-		scope, err := parsePassiveDiscoveryScope(os.Getenv("PROXY_SENTINEL_DISCOVERY_CIDRS"))
+		scope, err := parsePassiveDiscoveryScope(LoadRuntimeFlags().DiscoveryCIDRs)
 		claimed := false
 		batchEvents := 0
 		batchTruncated := false
@@ -1562,7 +1562,7 @@ func (s *DBStore) runPassiveDiscoveryMaterializer(ctx context.Context, sensorID 
 // RunPassiveDiscoveryMaterializer provides the dedicated worker entry point.
 // The same persisted cursor and lease prevent duplicate concurrent consumption.
 func (s *DBStore) RunPassiveDiscoveryMaterializer(ctx context.Context, sensorID string) {
-	if os.Getenv("PROXY_SENTINEL_PASSIVE_DISCOVERY_DISABLED") == "true" {
+	if LoadRuntimeFlags().PassiveDiscoveryDisabled {
 		return
 	}
 	liveDone := make(chan struct{})

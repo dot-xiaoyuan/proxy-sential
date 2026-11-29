@@ -769,39 +769,12 @@ type EndpointDeviceInventory struct {
 }
 
 type Reader interface {
-	Overview(ctx context.Context) (Overview, error)
-	ListRisks(ctx context.Context, query Query) (RiskPage, error)
-	GetIPRisk(ctx context.Context, ip string) (risk.Snapshot, error)
-	GetIPEvidence(ctx context.Context, ip string, limit int) ([]evidence.Evidence, error)
-	GetIPActivity(ctx context.Context, ip string, limit int) (ActivityProfile, error)
-	GetAccountIdentity(ctx context.Context, accountID string, query Query) (AccountIdentityProfile, bool, error)
-	GetEndpointIdentity(ctx context.Context, endpointID string, query Query) (EndpointIdentityProfile, bool, error)
-	ListEndpointDevices(ctx context.Context, query Query) (EndpointDevicePage, error)
-	GetIPDeviceInventory(ctx context.Context, ip string, query ActivityQuery) (IPDeviceInventory, error)
-	ListDeviceInventories(ctx context.Context, query Query) (DevicePage, error)
-	GetDevice(ctx context.Context, deviceID string, query Query) (ObservedDevice, bool, error)
-	ListDeviceSignals(ctx context.Context, query Query) ([]DeviceSignal, error)
-	ListDeviceFingerprintConflicts(ctx context.Context, query Query) ([]DeviceConflict, error)
-	GetActivityOverview(ctx context.Context, query ActivityQuery) (ActivityOverview, error)
-	GetProxyReviews(ctx context.Context, query ActivityQuery) (ProxyReviewResponse, error)
-	GetDPIOverview(ctx context.Context, query ActivityQuery) (DPIOverview, error)
-	ListDPITrends(ctx context.Context, query ActivityQuery) ([]DPITrendPoint, error)
-	ListDPIProtocolFlows(ctx context.Context, query ActivityQuery) ([]DPIProtocolFlow, error)
-	ListDPIFingerprintConflicts(ctx context.Context, query ActivityQuery) ([]DPIFingerprintConflict, error)
-	ListDPIFlows(ctx context.Context, query Query) (DPIFlowPage, error)
-	GetDPIFlow(ctx context.Context, flowID string) (DPIFlowDetail, bool, error)
-	ListIPDPIFlows(ctx context.Context, ip string, query Query) (DPIFlowPage, error)
-	ListEvents(ctx context.Context, query Query) (EventPage, error)
-	ListEventSamples(ctx context.Context, query Query) ([]normalized.Event, error)
-	GetEvent(ctx context.Context, eventID string) (normalized.Event, bool, error)
-	ListRuns(ctx context.Context, limit int) ([]Run, error)
-	ListAuditLogs(ctx context.Context, limit int) ([]AuditLog, error)
-	CreateLabel(ctx context.Context, label Label) (Label, error)
-	UpdateEndpointRegistration(ctx context.Context, update EndpointRegistrationUpdate) (EndpointEntity, error)
-	IngestStatus(ctx context.Context) (ingest.Status, error)
-	ListIngestDiagnostics(ctx context.Context, query Query) ([]ingest.Diagnostic, error)
-	ListIngestEventTypes(ctx context.Context) ([]ingest.EventTypeCount, error)
-	ListIngestErrors(ctx context.Context, limit int) ([]ingest.Diagnostic, error)
+	RiskStoreReader
+	IdentityStoreReader
+	DeviceStoreReader
+	TelemetryStoreReader
+	IngestStoreReader
+	GovernanceStoreReader
 }
 
 type Writer interface {

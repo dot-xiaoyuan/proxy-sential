@@ -274,7 +274,7 @@ func (s *DBStore) exportIdentityInboxBatch(ctx context.Context) error {
 // worker count remain bounded, and one worker is the safe default.
 func identityExportWorkerCount() int {
 	const defaultCount = 1
-	raw := strings.TrimSpace(os.Getenv("PROXY_SENTINEL_IDENTITY_EXPORT_WORKERS"))
+	raw := LoadRuntimeFlags().IdentityExportWorkersRaw
 	if raw == "" {
 		return defaultCount
 	}

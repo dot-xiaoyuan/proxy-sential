@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
 	"proxy-sentinel/internal/normalized"
@@ -63,7 +62,7 @@ func (row passiveLivePTRStreamRow) normalizedEvent() (normalized.Event, time.Tim
 }
 
 func passiveLivePTRStart(now time.Time) (time.Time, error) {
-	raw := strings.TrimSpace(os.Getenv("PROXY_SENTINEL_PASSIVE_LIVE_PTR_START"))
+	raw := LoadRuntimeFlags().PassiveLivePTRStart
 	if raw == "" {
 		return now.Add(-2 * time.Hour).UTC(), nil
 	}
@@ -242,14 +241,14 @@ DELETE FROM passive_live_ptr_current WHERE ctid IN (SELECT ctid FROM stale)`)
 }
 
 func (s *DBStore) runPassiveLivePTRMaterializer(ctx context.Context, sensorID string) {
-	if os.Getenv("PROXY_SENTINEL_PASSIVE_LIVE_PTR_DISABLED") == "true" {
+	if LoadRuntimeFlags().PassiveLivePTRDisabled {
 		return
 	}
 	owner := fmt.Sprintf("passive-live-ptr-%d", os.Getpid())
 	nextSweep := time.Time{}
 	for ctx.Err() == nil {
 		workCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-		scope, err := parsePassiveDiscoveryScope(os.Getenv("PROXY_SENTINEL_DISCOVERY_CIDRS"))
+		scope, err := parsePassiveDiscoveryScope(LoadRuntimeFlags().DiscoveryCIDRs)
 		var cursor passiveLivePTRCursor
 		claimed := false
 		count := 0

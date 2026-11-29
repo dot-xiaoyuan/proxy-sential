@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -75,7 +74,7 @@ func (s *ClickHouseStore) listStreamSharedSignalRefs(ctx context.Context, scope 
 		field = "subject_mac"
 	}
 	table := "stream_event_search"
-	if raw := os.Getenv("PROXY_SENTINEL_SHARED_SUBJECT_INDEX_AFTER"); raw != "" {
+	if raw := LoadRuntimeFlags().SharedSubjectIndexAfter; raw != "" {
 		// The deployment sets this to a verified time after the materialized
 		// view starts receiving inserts. A window crossing that time must keep
 		// reading the original index so no older event disappears.

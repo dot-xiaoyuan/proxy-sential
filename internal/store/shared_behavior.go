@@ -99,15 +99,26 @@ func sharedBehaviorWhere(query SharedBehaviorQuery) (string, []any, error) {
 	if query.View == "traffic" {
 		clauses[5] = "(" + clauses[5] + " OR (signal_groups @> ARRAY['router_identity']::text[] AND (observation ? 'authenticated_outlet' OR observation->'router'->>'assessment_id' <> '')) OR signal_groups @> ARRAY['ttl_path','tls_stack']::text[])"
 	}
+	structured := LoadRuntimeFlags().SharedBehaviorStructuredFilter
 	if query.View == "" || query.View == "current" {
-		clauses[5] = "(" + clauses[5] + " OR observation->>'confirmation_basis'='authenticated_router')"
+		if structured {
+			clauses[5] = "(" + clauses[5] + " OR confirmation_basis='authenticated_router')"
+		} else {
+			clauses[5] = "(" + clauses[5] + " OR observation->>'confirmation_basis'='authenticated_router')"
+		}
 	}
 	if query.View == "history" {
-		clauses = []string{"NOT (current AND rule_version='" + sharedaccess.BehaviorRuleVersion + "' AND expires_at>now() AND window_end>now()-interval '20 minutes' AND window_end<=now() AND (COALESCE(observation->'signal_groups','[]'::jsonb) ? 'ieee1905_association' OR COALESCE(observation->>'confirmation_basis','')='authenticated_router'))"}
-		// Old scores and router projections do not prove downstream devices.
-		// Filter by evidence before choosing the newest historical episode.
-		strong := `(status IN ('confirmed','candidate') AND coverage_state='verified' AND COALESCE(observation->>'strong_anchor','') ='ieee1905_association' AND CASE WHEN observation->>'device_lower_bound' ~ '^[0-9]{1,9}$' THEN (observation->>'device_lower_bound')::int ELSE 0 END>=2 AND COALESCE(NULLIF(observation->'conflicts','null'::jsonb),'[]'::jsonb)='[]'::jsonb)`
-		strong = "(" + strong + " OR (status='confirmed' AND COALESCE(observation->>'confirmation_basis','')='authenticated_router'))"
+		var strong string
+		if structured {
+			clauses = []string{"NOT (current AND rule_version='" + sharedaccess.BehaviorRuleVersion + "' AND expires_at>now() AND window_end>now()-interval '20 minutes' AND window_end<=now() AND (COALESCE(observation->'signal_groups','[]'::jsonb) ? 'ieee1905_association' OR confirmation_basis='authenticated_router'))"}
+			strong = `((status IN ('confirmed','candidate') AND coverage_state='verified' AND strong_anchor='ieee1905_association' AND device_lower_bound>=2 AND NOT has_conflicts) OR (status='confirmed' AND confirmation_basis='authenticated_router'))`
+		} else {
+			clauses = []string{"NOT (current AND rule_version='" + sharedaccess.BehaviorRuleVersion + "' AND expires_at>now() AND window_end>now()-interval '20 minutes' AND window_end<=now() AND (COALESCE(observation->'signal_groups','[]'::jsonb) ? 'ieee1905_association' OR COALESCE(observation->>'confirmation_basis','')='authenticated_router'))"}
+			// Old scores and router projections do not prove downstream devices.
+			// Filter by evidence before choosing the newest historical episode.
+			strong = `(status IN ('confirmed','candidate') AND coverage_state='verified' AND COALESCE(observation->>'strong_anchor','') ='ieee1905_association' AND CASE WHEN observation->>'device_lower_bound' ~ '^[0-9]{1,9}$' THEN (observation->>'device_lower_bound')::int ELSE 0 END>=2 AND COALESCE(NULLIF(observation->'conflicts','null'::jsonb),'[]'::jsonb)='[]'::jsonb)`
+			strong = "(" + strong + " OR (status='confirmed' AND COALESCE(observation->>'confirmation_basis','')='authenticated_router'))"
+		}
 		switch query.HistoryBasis {
 		case "", "shared":
 			// 显式限定非当前且状态为 confirmed/candidate，使 PostgreSQL 命中 shared_behavior_history_strong_idx 部分索引。
@@ -162,7 +173,11 @@ func sharedBehaviorWhere(query SharedBehaviorQuery) (string, []any, error) {
 		}
 		add(`status=$%d`, value)
 		if value == "confirmed" && query.View != "history" {
-			clauses = append(clauses, "COALESCE(observation->>'strong_anchor','')<>''")
+			if structured {
+				clauses = append(clauses, "strong_anchor<>''")
+			} else {
+				clauses = append(clauses, "COALESCE(observation->>'strong_anchor','')<>''")
+			}
 		}
 	}
 	if value := strings.TrimSpace(query.CoverageState); value != "" {

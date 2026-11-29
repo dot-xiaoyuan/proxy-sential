@@ -187,11 +187,11 @@ func (s *DBStore) streamRouterSignalBatch(ctx context.Context, sensor string, cu
 }
 
 func (s *DBStore) runStreamRouterRecognitionMaterializer(ctx context.Context, sensor string) {
-	if os.Getenv("PROXY_SENTINEL_STREAM_ROUTER_DISABLED") == "true" {
+	if LoadRuntimeFlags().StreamRouterDisabled {
 		fmt.Fprintln(os.Stderr, "stream router recognition disabled by operator")
 		return
 	}
-	claimBudget, budgetErr := parseStreamRouterClaimBudget(os.Getenv("PROXY_SENTINEL_STREAM_ROUTER_CLAIM_BUDGET"))
+	claimBudget, budgetErr := parseStreamRouterClaimBudget(LoadRuntimeFlags().StreamRouterClaimBudgetRaw)
 	if budgetErr != nil {
 		fmt.Fprintf(os.Stderr, "stream router recognition disabled: %v\n", budgetErr)
 		return

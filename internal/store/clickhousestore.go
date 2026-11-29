@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -70,7 +69,7 @@ func NewClickHouseStore(opts ClickHouseOptions) (*ClickHouseStore, error) {
 		requestTimeout = 2 * time.Minute
 	}
 	cutover := opts.EventIDIndexCutover.UTC()
-	if raw := strings.TrimSpace(os.Getenv("PROXY_SENTINEL_EVENT_ID_INDEX_CUTOVER")); cutover.IsZero() && raw != "" {
+	if raw := LoadRuntimeFlags().EventIDIndexCutover; cutover.IsZero() && raw != "" {
 		cutover, err = time.Parse(time.RFC3339Nano, raw)
 		if err != nil {
 			return nil, fmt.Errorf("parse PROXY_SENTINEL_EVENT_ID_INDEX_CUTOVER: %w", err)
@@ -78,7 +77,7 @@ func NewClickHouseStore(opts ClickHouseOptions) (*ClickHouseStore, error) {
 		cutover = cutover.UTC()
 	}
 	v2Cutover := opts.EventIDIndexV2Cutover.UTC()
-	if raw := strings.TrimSpace(os.Getenv("PROXY_SENTINEL_EVENT_ID_INDEX_V2_CUTOVER")); v2Cutover.IsZero() && raw != "" {
+	if raw := LoadRuntimeFlags().EventIDIndexV2Cutover; v2Cutover.IsZero() && raw != "" {
 		v2Cutover, err = time.Parse(time.RFC3339Nano, raw)
 		if err != nil {
 			return nil, fmt.Errorf("parse PROXY_SENTINEL_EVENT_ID_INDEX_V2_CUTOVER: %w", err)
@@ -195,7 +194,7 @@ func (s *ClickHouseStore) insertNormalizedEvents(ctx context.Context, events []n
 // 会按内容哈希被 ClickHouse 丢弃，逐 id 扫描因此可以跳过。默认仍走扫描，只有现场显式
 // 设置 PROXY_SENTINEL_EVENT_ID_IDEMPOTENCY=clickhouse 才跳过。
 func eventIDScanDisabled() bool {
-	return strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_EVENT_ID_IDEMPOTENCY")), "clickhouse")
+	return strings.EqualFold(LoadRuntimeFlags().EventIDIdempotency, "clickhouse")
 }
 
 func (s *ClickHouseStore) existingEventIDs(ctx context.Context, events []normalized.Event) (map[string]struct{}, error) {

@@ -1,9 +1,7 @@
 package store
 
 import (
-	"os"
 	"strconv"
-	"strings"
 )
 
 // PostgresPoolLimit applies the deployment-wide lower bound to one SQL pool.
@@ -13,7 +11,7 @@ func PostgresPoolLimit(defaultLimit int) int {
 	if defaultLimit < 1 {
 		defaultLimit = 1
 	}
-	configured, err := strconv.Atoi(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_POSTGRES_MAX_OPEN_CONNS")))
+	configured, err := strconv.Atoi(LoadRuntimeFlags().PostgresMaxOpenConnsRaw)
 	if err == nil && configured > 0 && configured < defaultLimit {
 		return configured
 	}

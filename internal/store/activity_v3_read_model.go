@@ -31,7 +31,7 @@ type readModelJob struct {
 }
 
 func (s *DBStore) ensureActivityV3Cutover(ctx context.Context) (time.Time, error) {
-	requested := strings.TrimSpace(os.Getenv("PROXY_SENTINEL_ACTIVITY_V3_CUTOVER"))
+	requested := LoadRuntimeFlags().ActivityV3Cutover
 	cutover := time.Now().UTC()
 	if requested != "" {
 		parsed, err := time.Parse(time.RFC3339Nano, requested)
@@ -697,7 +697,7 @@ func (s *DBStore) ReadModelStatus(ctx context.Context) (map[string]any, error) {
 		"recognition":               map[string]any{"pending": recognitionPending, "failed_ten_times": recognitionFailures},
 		"router_recognition":        routerState,
 		"application_processing":    applicationState,
-		"event_id_index_cutover":    strings.TrimSpace(os.Getenv("PROXY_SENTINEL_EVENT_ID_INDEX_CUTOVER")),
-		"event_id_index_v2_cutover": strings.TrimSpace(os.Getenv("PROXY_SENTINEL_EVENT_ID_INDEX_V2_CUTOVER")),
+		"event_id_index_cutover":    LoadRuntimeFlags().EventIDIndexCutover,
+		"event_id_index_v2_cutover": LoadRuntimeFlags().EventIDIndexV2Cutover,
 	}, nil
 }

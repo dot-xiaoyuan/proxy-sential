@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"sort"
 	"strings"
 )
@@ -89,7 +88,7 @@ func deviceFilterFacets(items []EndpointDeviceInventory) DeviceFilterFacets {
 
 // Load recognition metadata in two queries; do not load every endpoint's IP/session history.
 func (s *PostgresStore) loadEndpointRecognitionCatalog(ctx context.Context) ([]EndpointDeviceInventory, error) {
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_RECOGNITION_SUMMARY_V1")), "true") {
+	if LoadRuntimeFlags().RecognitionSummaryV1 {
 		rows, err := s.db.QueryContext(ctx, `SELECT summary FROM endpoint_recognition_summary ORDER BY endpoint_id`)
 		if err != nil {
 			return nil, err

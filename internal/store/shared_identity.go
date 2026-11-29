@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"proxy-sentinel/internal/policy"
 	"proxy-sentinel/internal/sharedaccess"
 	"time"
@@ -215,7 +214,7 @@ func (s *DBStore) SharedIdentitySessions(ctx context.Context, m sharedaccess.Ide
 // has explicitly moved to its new origin.
 func (s *PostgresStore) querySharedIdentityFacts(ctx context.Context, m sharedaccess.IdentityMapping, ip string, from, to time.Time) (*sql.Rows, error) {
 	scope := IdentityScopeKey(IdentityScope{Source: m.Source, SensorID: m.IdentitySensorID, CampusID: m.IdentityCampusID, AccessDomain: m.IdentityAccessDomain})
-	if os.Getenv("PROXY_SENTINEL_IDENTITY_POLICY_FRESH_ONLY") == "true" {
+	if LoadRuntimeFlags().IdentityPolicyFreshOnly {
 		if err := s.assertFreshIdentityPolicyCutover(ctx); err != nil {
 			return nil, err
 		}

@@ -71,7 +71,7 @@ func identityHistoryWindow() time.Duration {
 	if identityHistoryWindowCache.loaded {
 		return identityHistoryWindowCache.value
 	}
-	raw := os.Getenv(identityHistoryWindowEnv)
+	raw := LoadRuntimeFlags().IdentityHistoryWindowRaw
 	value, err := parseIdentityHistoryWindow(raw)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "identity history window: %v; using default %s\n", err, defaultIdentityHistoryWindow)

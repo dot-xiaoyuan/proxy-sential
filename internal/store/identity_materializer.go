@@ -321,8 +321,8 @@ func (s *DBStore) RunIdentityMaterializerWithOptions(ctx context.Context, option
 	}
 	s.identityDeviceOnly = options.DeviceOnly
 	s.identitySkipHistory = options.SkipHistory
-	if id := os.Getenv("PROXY_SENTINEL_IDENTITY_DERIVED_CUTOVER"); id != "" {
-		if !options.SkipHistory || !identityDerivedReadyEnabled() || os.Getenv("PROXY_SENTINEL_IDENTITY_FRAGMENT_DERIVED") != "true" {
+	if id := LoadRuntimeFlags().IdentityDerivedCutover; id != "" {
+		if !options.SkipHistory || !identityDerivedReadyEnabled() || !LoadRuntimeFlags().IdentityFragmentDerived {
 			fmt.Fprintln(os.Stderr, "identity fresh cutover requires bounded fragment consumer and skip-history mode")
 			return
 		}
@@ -345,7 +345,7 @@ func (s *DBStore) RunIdentityMaterializerWithOptions(ctx context.Context, option
 	}
 	start(s.runIdentityInbox)
 	start(s.runIdentityInboxExport)
-	if os.Getenv("PROXY_SENTINEL_IDENTITY_FRAGMENT_DERIVED") == "true" {
+	if LoadRuntimeFlags().IdentityFragmentDerived {
 		start(s.runIdentityFragmentDerived)
 	}
 	// Snapshots publish when they commit (publishSnapshotTx); there is no background calibration.

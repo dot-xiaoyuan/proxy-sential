@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -71,7 +70,7 @@ func NewPostgresStore(opts PostgresOptions) (*PostgresStore, error) {
 	// registered sensors row, and an undeclared field is left blank.
 	return &PostgresStore{
 		db:                   db,
-		identityDeltaEnabled: os.Getenv("PROXY_SENTINEL_IDENTITY_DELTA_ENABLED") == "true",
+		identityDeltaEnabled: LoadRuntimeFlags().IdentityDeltaEnabled,
 		dsn:                  opts.DSN,
 		sensorID:             sensorID,
 		collectorKind:        strings.TrimSpace(opts.CollectorKind),
