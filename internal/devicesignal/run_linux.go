@@ -40,11 +40,12 @@ type Options struct {
 	// registered source range. It does not infer a device MAC or service state.
 	FlowSYNOnly bool
 	SourceCIDRs []netip.Prefix
+	Sink        EventSink
 }
 
 func Run(ctx context.Context, opts Options) error {
-	if opts.Interface == "" || opts.Output == "" || opts.SensorID == "" {
-		return fmt.Errorf("interface, output and sensor id are required")
+	if opts.Interface == "" || (opts.Output == "" && opts.Sink == nil) || opts.SensorID == "" {
+		return fmt.Errorf("interface, output (or memory sink) and sensor id are required")
 	}
 	if opts.Bucket <= 0 {
 		opts.Bucket = 5 * time.Second

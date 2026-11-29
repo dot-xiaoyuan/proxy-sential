@@ -36,6 +36,7 @@ type MultiSocketOptions struct {
 	OutputDir       string
 	Modes           []CaptureMode
 	BucketOverrides map[CaptureMode]time.Duration
+	Sink            EventSink
 }
 
 // ParseCaptureModes 解析逗号分隔的采集模式列表（支持简称与全称）并去重。
@@ -130,8 +131,12 @@ func BuildMultiSocketPlans(opts MultiSocketOptions) ([]Options, error) {
 		return nil, fmt.Errorf("interface is required for multi-socket capture")
 	}
 	outDir := strings.TrimSpace(opts.OutputDir)
-	if outDir == "" {
-		return nil, fmt.Errorf("output-dir is required for multi-socket capture")
+	sink := opts.Sink
+	if sink == nil {
+		sink = opts.Base.Sink
+	}
+	if outDir == "" && sink == nil {
+		return nil, fmt.Errorf("output-dir or memory sink is required for multi-socket capture")
 	}
 	modes := opts.Modes
 	if len(modes) == 0 {
@@ -149,7 +154,12 @@ func BuildMultiSocketPlans(opts MultiSocketOptions) ([]Options, error) {
 			return nil, err
 		}
 		child := opts.Base
-		child.Output = filepath.Join(outDir, filename)
+		if outDir != "" {
+			child.Output = filepath.Join(outDir, filename)
+		} else {
+			child.Output = ""
+		}
+		child.Sink = sink
 		child.RouterProtocolsOnly = mode == ModeRouterProtocols
 		child.SharedSignalsOnly = mode == ModeSharedSignals
 		child.HandshakeOnly = mode == ModeHandshake

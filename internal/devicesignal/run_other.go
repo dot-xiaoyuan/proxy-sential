@@ -23,6 +23,7 @@ type Options struct {
 	SharedSignalsOnly           bool
 	FlowSYNOnly                 bool
 	SourceCIDRs                 []netip.Prefix
+	Sink                        EventSink
 }
 
 func Run(context.Context, Options) error {
