@@ -14270,7 +14270,21 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Bridge run receipt recorded */
-            200: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid bridge run receipt */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bridge run storage unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

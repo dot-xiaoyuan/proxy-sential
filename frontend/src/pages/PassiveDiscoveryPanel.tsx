@@ -389,7 +389,9 @@ export function PassiveDiscoveryPanel({ view }: { view: 'iot' | 'records' }) {
       { replace: true },
     )
   }
-  useEffect(() => setDraft(search), [search])
+  useEffect(() => {
+    setDraft((cur) => (cur.trim() === search ? cur : search))
+  }, [search])
   useEffect(() => {
     const timer = globalThis.setTimeout(() => {
       const next = draft.trim()

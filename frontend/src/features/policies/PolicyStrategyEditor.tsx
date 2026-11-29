@@ -445,11 +445,22 @@ export function PolicyStrategyEditor({
             ['limits', 'pc'],
             ['limits', 'router'],
           ]
-    await form.validateFields(fields)
+    try {
+      await form.validateFields(fields)
+    } catch (err) {
+      if (err && typeof err === 'object' && 'errorFields' in err) return
+      throw err
+    }
     setStep((current) => Math.min(current + 1, 2))
   }
   const finish = async () => {
-    const values = await form.validateFields()
+    let values: StrategyForm
+    try {
+      values = await form.validateFields()
+    } catch (err) {
+      if (err && typeof err === 'object' && 'errorFields' in err) return
+      throw err
+    }
     if (
       values.limits?.total == null &&
       values.limits?.mobile == null &&

@@ -111,7 +111,7 @@ function RouterRoleObservationsPanel() {
   const [moreOpen, setMoreOpen] = useState(false)
   const [inspectAssessmentId, setInspectAssessmentId] = useState<string | null>(null)
   useEffect(() => {
-    setSearchDraft(currentKeyword)
+    setSearchDraft((cur) => (cur.trim() === currentKeyword ? cur : currentKeyword))
   }, [currentKeyword])
   useEffect(() => {
     form.setFieldsValue(query)

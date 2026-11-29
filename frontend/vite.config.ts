@@ -45,11 +45,6 @@ export default defineConfig(({ mode }) => {
                 priority: 18,
               },
               {
-                name: 'antd-table',
-                test: /node_modules[\\/](antd[\\/]es[\\/](table|pagination)|@rc-component[\\/](table|pagination))/,
-                priority: 17,
-              },
-              {
                 name: 'antd-core',
                 test: /node_modules[\\/](antd|@ant-design|@rc-component|rc-)/,
                 priority: 15,

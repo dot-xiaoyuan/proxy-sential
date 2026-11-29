@@ -388,7 +388,7 @@ a:hover {
   height: 100%;
 }
 
-.metric-card > .ant-card-body {
+.app-content .metric-card > .ant-card-body {
   padding: 16px 18px;
 }
 

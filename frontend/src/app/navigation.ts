@@ -190,6 +190,7 @@ export function routePermission(path: string, search: string): Permission | unde
   if (path === '/settings/rules' && tab === 'application-domains') return 'dpi:read'
   if (path === '/settings/rules' && tab === 'fingerprints') return 'identity:read'
   if (path === '/settings/security' && tab === 'organization') return 'organization:read'
+  if (path === '/settings/security' && tab === 'exceptions') return 'policies:read'
   if (path === '/settings/organization') return 'organization:read'
   if (path === '/settings/notifications' && tab === 'reports') return 'behavior-reports:read'
   if (path === '/settings/behavior-reports') return 'behavior-reports:read'

@@ -86,7 +86,7 @@ export function SharedDeviceProfiles() {
   }, [pagination, profiles.data])
   const [searchInput, setSearchInput] = useState(keyword)
   useEffect(() => {
-    setSearchInput(keyword)
+    setSearchInput((cur) => (cur.trim() === keyword ? cur : keyword))
   }, [keyword])
   useEffect(() => {
     const timer = globalThis.setTimeout(() => {
