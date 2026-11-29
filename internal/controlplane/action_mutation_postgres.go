@@ -59,10 +59,9 @@ func (s *Server) targetActionMutation(ctx context.Context, id string) (*Server, 
 	if err = loadConnectorsScoped(ctx, tx, &doc, ` WHERE connector_id=$1`, []any{connector}); err != nil {
 		return nil, nil, err
 	}
-	view := *s
-	view.operations = &operationsState{db: s.operations.db, tx: tx, doc: doc, readView: true, recordBaseline: operationFingerprints(doc), recordVersionBaseline: operationRecordVersions(doc)}
+	view := s.withOperationsView(&operationsState{db: s.operations.db, tx: tx, doc: doc, readView: true, recordBaseline: operationFingerprints(doc), recordVersionBaseline: operationRecordVersions(doc)})
 	failed = false
-	return &view, tx, nil
+	return view, tx, nil
 }
 
 func (s *Server) finishActionPostgres(id, status, remoteID, lastError string) error {

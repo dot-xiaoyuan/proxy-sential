@@ -189,7 +189,6 @@ func (s *Server) actionReadPostgres(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	view := *s
-	view.operations = &operationsState{db: s.operations.db, doc: doc, readView: true}
+	view := s.withOperationsView(&operationsState{db: s.operations.db, doc: doc, readView: true})
 	view.handleActions(w, r.WithContext(ctx))
 }

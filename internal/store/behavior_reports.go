@@ -231,29 +231,53 @@ func (s *PostgresStore) ClaimBehaviorReportBatch(ctx context.Context, channelID 
 }
 
 func (s *PostgresStore) MarkBehaviorReportSent(ctx context.Context, row BehaviorReportOutboxRow, httpStatus int, remoteID string) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE behavior_report_outbox SET status='sent',lease_until=NULL,last_error='',http_status=$2,remote_id=$3,next_attempt_at=NULL,sent_at=now(),updated_at=now() WHERE report_id=$1`, row.ReportID, httpStatus, remoteID); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	return s.recordBehaviorReportAttempt(ctx, row, "sent", httpStatus, remoteID, "")
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE behavior_report_outbox SET status='sent',lease_until=NULL,last_error='',http_status=$2,remote_id=$3,next_attempt_at=NULL,sent_at=now(),updated_at=now() WHERE report_id=$1`, row.ReportID, httpStatus, remoteID); err != nil {
+		return err
+	}
+	if err := recordBehaviorReportAttemptTx(ctx, tx, row, "sent", httpStatus, remoteID, ""); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *PostgresStore) MarkBehaviorReportFailed(ctx context.Context, row BehaviorReportOutboxRow, httpStatus int, message string) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE behavior_report_outbox SET status='failed',lease_until=NULL,last_error=$2,http_status=$3,next_attempt_at=NULL,updated_at=now() WHERE report_id=$1`, row.ReportID, message, httpStatus); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	return s.recordBehaviorReportAttempt(ctx, row, "failed", httpStatus, "", message)
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE behavior_report_outbox SET status='failed',lease_until=NULL,last_error=$2,http_status=$3,next_attempt_at=NULL,updated_at=now() WHERE report_id=$1`, row.ReportID, message, httpStatus); err != nil {
+		return err
+	}
+	if err := recordBehaviorReportAttemptTx(ctx, tx, row, "failed", httpStatus, "", message); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *PostgresStore) MarkBehaviorReportRetry(ctx context.Context, row BehaviorReportOutboxRow, httpStatus int, message string) error {
 	next := time.Now().UTC().Add(behaviorreport.Backoff(row.Attempts))
-	if _, err := s.db.ExecContext(ctx, `UPDATE behavior_report_outbox SET status='queued',lease_until=NULL,last_error=$2,http_status=$3,next_attempt_at=$4,updated_at=now() WHERE report_id=$1`, row.ReportID, message, httpStatus, next); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	return s.recordBehaviorReportAttempt(ctx, row, "failed", httpStatus, "", message)
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE behavior_report_outbox SET status='queued',lease_until=NULL,last_error=$2,http_status=$3,next_attempt_at=$4,updated_at=now() WHERE report_id=$1`, row.ReportID, message, httpStatus, next); err != nil {
+		return err
+	}
+	if err := recordBehaviorReportAttemptTx(ctx, tx, row, "failed", httpStatus, "", message); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-func (s *PostgresStore) recordBehaviorReportAttempt(ctx context.Context, row BehaviorReportOutboxRow, status string, httpStatus int, remoteID, message string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO behavior_report_attempts(attempt_id,report_id,attempt,status,http_status,remote_id,error,started_at,finished_at) VALUES($1,$2,$3,$4,$5,$6,$7,now(),now()) ON CONFLICT(attempt_id) DO NOTHING`,
+func recordBehaviorReportAttemptTx(ctx context.Context, tx *sql.Tx, row BehaviorReportOutboxRow, status string, httpStatus int, remoteID, message string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO behavior_report_attempts(attempt_id,report_id,attempt,status,http_status,remote_id,error,started_at,finished_at) VALUES($1,$2,$3,$4,$5,$6,$7,now(),now()) ON CONFLICT(attempt_id) DO NOTHING`,
 		"attempt-"+shortStoreToken(12), row.ReportID, row.Attempts, status, httpStatus, remoteID, message)
 	return err
 }

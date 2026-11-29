@@ -5,6 +5,8 @@ info:
   description: Control-plane contract for the Proxy Sentinel frontend. The API exposes normalized events, evidence, risk snapshots, labels, shadow runs, audit logs, and session state.
 servers:
   - url: /api/v1
+security:
+  - SessionCookie: []
 paths:
   /violation-cases:
     get:
@@ -1026,6 +1028,7 @@ paths:
   /auth/login:
     post:
       operationId: login
+      security: []
       requestBody:
         required: true
         content:
@@ -1050,6 +1053,7 @@ paths:
   /auth/oidc/start:
     get:
       operationId: startOIDCLogin
+      security: []
       responses:
         "302":
           description: Redirect to the configured OIDC provider using PKCE, state, and nonce.
@@ -1058,6 +1062,7 @@ paths:
   /auth/oidc/callback:
     get:
       operationId: completeOIDCLogin
+      security: []
       parameters:
         - { name: code, in: query, required: true, schema: { type: string } }
         - { name: state, in: query, required: true, schema: { type: string } }
@@ -1450,6 +1455,48 @@ paths:
       responses:
         "200": {description: "Findings page", content: {application/json: {schema: {$ref: "#/components/schemas/DestinationTargetFindingPage"}}}}
         "503": {description: "Detection storage unavailable"}
+  /behavior-reports:
+    get:
+      operationId: getBehaviorReportsOverview
+      description: Read behavior-reporting configuration and summary; requires behavior-reports:read or behavior-reports:manage.
+      responses:
+        "200": { description: Behavior reporting overview }
+  /destination-targets:
+    get:
+      operationId: getDestinationTargetsOverview
+      description: Read destination-target rules and findings overview; requires risks:read.
+      responses:
+        "200": { description: Destination target overview }
+  /notifications:
+    get:
+      operationId: getNotificationsOverview
+      description: Read notification channels, templates, and observation-mode records; requires notifications:read.
+      responses:
+        "200": { description: Notification overview }
+  /integrations/identity/bridge/catalog-snapshots:
+    post:
+      operationId: postIdentityBridgeCatalogSnapshot
+      security:
+        - IdentityBearer: []
+      description: Upload read-only 4K bridge product/control catalog snapshot.
+      responses:
+        "200": { description: Catalog snapshot recorded }
+  /integrations/identity/bridge/heartbeat:
+    post:
+      operationId: postIdentityBridgeHeartbeat
+      security:
+        - IdentityBearer: []
+      description: Report 4K identity bridge liveness and queue telemetry.
+      responses:
+        "200": { description: Heartbeat accepted }
+  /integrations/identity/bridge/runtime-config:
+    get:
+      operationId: getIdentityBridgeRuntimeConfig
+      security:
+        - IdentityBearer: []
+      description: Fetch active read-only runtime configuration for 4K identity bridge.
+      responses:
+        "200": { description: Active bridge runtime configuration }
   /behavior-reports/channels:
     get:
       operationId: listBehaviorReportChannels
@@ -1620,26 +1667,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/CaseHistoryResponse" }
         "404": { $ref: "#/components/responses/NotFound" }
-  /cases/{case_id}/{operation}:
-    post:
-      operationId: updateCase
-      parameters:
-        - { name: case_id, in: path, required: true, schema: { type: string } }
-        - { name: operation, in: path, required: true, schema: { type: string, enum: [assign, status, priority, disposition, comments] } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { type: object, additionalProperties: true }
-      responses:
-        "200":
-          description: Updated case.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RiskCase"
-        "403":
-          $ref: "#/components/responses/Forbidden"
   /cases/{case_id}/assign:
     post:
       operationId: assignCase
@@ -4509,6 +4536,8 @@ paths:
   /rules/reload:
     post:
       operationId: reloadRules
+      deprecated: true
+      description: Legacy shadow rule reload endpoint; kept for backward compatibility.
       responses:
         "202":
           description: Rule reload accepted in shadow mode.
@@ -5870,6 +5899,11 @@ paths:
           description: Required indexed storage or page positioning is unavailable.
 components:
   securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: proxy_sentinel_session
+      description: Authenticated browser session cookie paired with X-CSRF-Token on mutating requests.
     IdentityBearer:
       type: http
       scheme: bearer

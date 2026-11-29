@@ -1,6 +1,9 @@
 package controlplane
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 // The durable source of truth remains enforcement_actions. This queue only
 // wakes two workers; a full queue leaves the intent pending for the scheduler.
@@ -10,6 +13,9 @@ type actionDeliveryQueue struct {
 	active  map[string]bool
 	queue   chan actionDeliveryIntent
 	deliver func(string, bool)
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
 }
 
 type actionDeliveryIntent struct {
@@ -18,18 +24,42 @@ type actionDeliveryIntent struct {
 }
 
 func newActionDeliveryQueue(deliver func(string, bool)) *actionDeliveryQueue {
-	return &actionDeliveryQueue{active: make(map[string]bool), queue: make(chan actionDeliveryIntent, 128), deliver: deliver}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &actionDeliveryQueue{active: make(map[string]bool), queue: make(chan actionDeliveryIntent, 128), deliver: deliver, ctx: ctx, cancel: cancel}
+}
+
+func (q *actionDeliveryQueue) close() {
+	if q == nil {
+		return
+	}
+	if q.cancel != nil {
+		q.cancel()
+	}
+	q.wg.Wait()
 }
 
 func (q *actionDeliveryQueue) submit(id string, revoke bool) bool {
+	if q.ctx != nil && q.ctx.Err() != nil {
+		return false
+	}
 	q.once.Do(func() {
 		for i := 0; i < 2; i++ {
+			q.wg.Add(1)
 			go func() {
-				for intent := range q.queue {
-					q.deliver(intent.id, intent.revoke)
-					q.mu.Lock()
-					delete(q.active, intent.id)
-					q.mu.Unlock()
+				defer q.wg.Done()
+				for {
+					select {
+					case <-q.ctx.Done():
+						return
+					case intent, ok := <-q.queue:
+						if !ok {
+							return
+						}
+						q.deliver(intent.id, intent.revoke)
+						q.mu.Lock()
+						delete(q.active, intent.id)
+						q.mu.Unlock()
+					}
 				}
 			}()
 		}

@@ -35,6 +35,9 @@ func passiveStreamCaptureHealth(ctx context.Context, db *sql.DB, sensor string) 
  WHERE c.sensor_id=$1 AND c.source_kind='passive-discovery' AND c.state='active'
  ORDER BY c.cutover_at DESC LIMIT 1`, sensor).Scan(&epoch, &acceptedAt, &projectedAt)
 	if errors.Is(err, sql.ErrNoRows) {
+		if enabled == 0 && !captureError.Valid {
+			return componentHealth{Status: "disabled"}
+		}
 		if item.Status == "ready" {
 			item.Status = "initializing"
 		}

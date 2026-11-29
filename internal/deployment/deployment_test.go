@@ -78,10 +78,13 @@ func TestOpenEulerDeploymentScriptsAndPinnedImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	airgapText := string(airgapInstaller)
-	for _, required := range []string{"[失败] 阶段", "sha256sum -c SHA256SUMS", "--disablerepo='*'", "POSTGRES_IMAGE_ID", "CLICKHOUSE_IMAGE_ID", "airgap-${postgres_source_digest#sha256:}", "proxy-sentinelctl doctor", "Srun@4000", "请登录后立即"} {
+	for _, required := range []string{"[失败] 阶段", "sha256sum -c SHA256SUMS", "--disablerepo='*'", "POSTGRES_IMAGE_ID", "CLICKHOUSE_IMAGE_ID", "airgap-${postgres_source_digest#sha256:}", "proxy-sentinelctl doctor", "/dev/urandom", "已生成随机初始口令，请立即登录修改"} {
 		if !strings.Contains(airgapText, required) {
 			t.Fatalf("airgap installer is missing offline-install guard %q", required)
 		}
+	}
+	if strings.Contains(airgapText, "Srun@4000") {
+		t.Fatal("airgap installer must not embed a hardcoded default administrator password")
 	}
 	if strings.Contains(airgapText, "/root/proxy-sentinel-admin-password") {
 		t.Fatal("airgap installer must not persist the documented initial administrator password")

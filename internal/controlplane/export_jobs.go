@@ -1,6 +1,7 @@
 package controlplane
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -178,17 +179,29 @@ func (m *exportManager) claim() (string, error) {
 
 func (m *exportManager) startWorkers(s *Server) {
 	m.start.Do(func() {
+		bgCtx := s.bgCtx
+		if bgCtx == nil {
+			bgCtx = context.Background()
+		}
 		for i := 0; i < 2; i++ {
 			go func() {
 				for {
+					if bgCtx.Err() != nil {
+						return
+					}
 					id, err := m.claim()
 					if err == nil && id != "" {
 						s.runExport(id)
 						continue
 					}
+					timer := time.NewTimer(time.Second)
 					select {
+					case <-bgCtx.Done():
+						timer.Stop()
+						return
 					case <-m.wake:
-					case <-time.After(time.Second):
+						timer.Stop()
+					case <-timer.C:
 					}
 				}
 			}()

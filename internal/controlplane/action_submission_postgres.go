@@ -92,8 +92,7 @@ func (s *Server) executeActionPostgres(w http.ResponseWriter, r *http.Request) {
 		}
 		doc.Connectors[connector.ConnectorID] = connector
 	}
-	view := *s
-	view.operations = &operationsState{db: s.operations.db, tx: tx, doc: doc, readView: true, shadowMetricsPrepared: true, recordBaseline: baseline, recordVersionBaseline: versions}
+	view := s.withOperationsView(&operationsState{db: s.operations.db, tx: tx, doc: doc, readView: true, shadowMetricsPrepared: true, recordBaseline: baseline, recordVersionBaseline: versions})
 	r = r.Clone(ctx)
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	view.handleExecuteAction(w, r)

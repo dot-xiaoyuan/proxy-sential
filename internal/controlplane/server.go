@@ -341,13 +341,54 @@ func Serve(opts Options) error {
 	if server.signalFreshness != nil {
 		go server.signalFreshness.run(ctx)
 	}
-	return http.ListenAndServe(addr, server.Handler())
+	httpServer := &http.Server{
+		Addr:              addr,
+		Handler:           server.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- httpServer.ListenAndServe()
+	}()
+	select {
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer shutdownCancel()
+		_ = httpServer.Shutdown(shutdownCtx)
+		server.Close()
+		return nil
+	}
 }
 
 func (s *Server) Close() {
-	if s != nil && s.bgCancel != nil {
+	if s == nil {
+		return
+	}
+	if s.bgCancel != nil {
 		s.bgCancel()
 	}
+	if s.productPolicies != nil {
+		s.productPolicies.close()
+	}
+	if s.actionDeliveries != nil {
+		s.actionDeliveries.close()
+	}
+}
+
+// withOperationsView creates a request-scoped shallow Server view that swaps
+// only the operations state (e.g. transaction-bound read/write view).
+// All synchronization primitives on Server must remain pointer fields.
+func (s *Server) withOperationsView(state *operationsState) *Server {
+	view := *s
+	view.operations = state
+	return &view
 }
 
 func NewServer(opts Options) *Server {
@@ -656,6 +697,12 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	}()
 	w = observed
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1")
+	if r.Body != nil && (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete) &&
+		!strings.HasPrefix(path, "/integrations/identity/snapshot") &&
+		!strings.HasPrefix(path, "/integrations/identity/bridge/") &&
+		!strings.HasPrefix(path, "/integrations/product-policy/") {
+		r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
+	}
 	if path == "/integrations/identity/bridge/catalog-snapshots" && r.Method == http.MethodPost {
 		s.handleIdentityBridgeCatalogSnapshot(w, r)
 		return
@@ -842,7 +889,7 @@ func (s *Server) handleActivityReport(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	result, err := reader.GetActivityReport(ctx, store.ActivityReportQuery{ActivityQuery: activityQuery, Dimension: dimension, Limit: limit})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_activity_report", err.Error())
+		writeQueryOrStorageError(w, "bad_activity_report", "activity_report_failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
@@ -1899,7 +1946,7 @@ func (s *Server) handleRisks(w http.ResponseWriter, r *http.Request) {
 		Cursor:     cursor,
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_risk_query", err.Error())
+		writeQueryOrStorageError(w, "bad_risk_query", "read_risks_failed", err)
 		return
 	}
 	s.enrichRiskDevices(r.Context(), page.Items)
@@ -2492,7 +2539,7 @@ func (s *Server) handleDPIFlows(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	page, err := s.reader.ListDPIFlows(ctx, query)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_dpi_flow_query", err.Error())
+		writeQueryOrStorageError(w, "bad_dpi_flow_query", "read_dpi_flows_failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
@@ -2540,7 +2587,7 @@ func (s *Server) handleDPIIP(w http.ResponseWriter, r *http.Request, rest string
 	defer cancel()
 	page, err := s.reader.ListIPDPIFlows(ctx, ip, query)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_dpi_flow_query", err.Error())
+		writeQueryOrStorageError(w, "bad_dpi_flow_query", "read_dpi_flows_failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
@@ -2840,7 +2887,7 @@ func (s *Server) handleEventCount(w http.ResponseWriter, r *http.Request, dpi bo
 	queriedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	total, err := counter.CountEvents(ctx, query)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_event_count_query", err.Error())
+		writeQueryOrStorageError(w, "bad_event_count_query", "event_count_failed", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, EventCountResponse{Total: total, QueriedAt: queriedAt})
@@ -3286,16 +3333,30 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func writeError(w http.ResponseWriter, status int, code string, message string) {
-	if status >= http.StatusInternalServerError && containsInternalStorageDetail(message) {
+	if status >= http.StatusBadRequest && containsInternalStorageDetail(message) {
 		log.Printf("control-plane %d %s: %s", status, code, message)
 		message = "internal storage or service error"
 	}
 	writeJSON(w, status, ErrorResponse{Code: code, Message: message})
 }
 
+func writeQueryOrStorageError(w http.ResponseWriter, badCode, storageCode string, err error) {
+	if err == nil {
+		return
+	}
+	lower := strings.ToLower(err.Error())
+	for _, clientHint := range []string{"unknown level", "invalid ", "bad ", "must be ", "unsupported "} {
+		if strings.Contains(lower, clientHint) && !containsInternalStorageDetail(err.Error()) {
+			writeError(w, http.StatusBadRequest, badCode, err.Error())
+			return
+		}
+	}
+	writeError(w, http.StatusServiceUnavailable, storageCode, err.Error())
+}
+
 func containsInternalStorageDetail(message string) bool {
 	lower := strings.ToLower(message)
-	for _, token := range []string{"sqlstate", "pq:", "pgx:", "relation \"", "column \"", "syntax error at or near", "select ", "insert into ", "update ", "delete from "} {
+	for _, token := range []string{"sqlstate", "pq:", "pgx:", "relation \"", "column \"", "syntax error at or near", "select ", "insert into ", "update ", "delete from ", "clickhouse", "db::exception", "dial tcp ", "connection refused", "context deadline exceeded"} {
 		if strings.Contains(lower, token) {
 			return true
 		}

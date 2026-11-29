@@ -149,7 +149,11 @@ func (s *Server) runExport(id string) {
 	if job.Status != "running" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	parentCtx := s.bgCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 30*time.Minute)
 	defer cancel()
 	s.exports.mu.Lock()
 	if current := s.exports.jobs[id]; current.Status != "running" {

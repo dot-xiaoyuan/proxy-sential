@@ -66,8 +66,7 @@ func (s *Server) saveConnectorPostgres(w http.ResponseWriter, r *http.Request) {
 		}
 		doc.Connectors[request.ConnectorID] = connector
 	}
-	view := *s
-	view.operations = &operationsState{db: s.operations.db, tx: tx, doc: doc, readView: true, shadowMetricsPrepared: true, recordBaseline: baseline, recordVersionBaseline: versionBaseline}
+	view := s.withOperationsView(&operationsState{db: s.operations.db, tx: tx, doc: doc, readView: true, shadowMetricsPrepared: true, recordBaseline: baseline, recordVersionBaseline: versionBaseline})
 	r = r.Clone(ctx)
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	view.handleConnectors(w, r)
@@ -88,8 +87,7 @@ func (s *Server) connectorTestPostgres(w http.ResponseWriter, r *http.Request, i
 		writeError(w, 503, "connector_storage_failed", err.Error())
 		return
 	}
-	view := *s
-	view.operations = &operationsState{db: s.operations.db, doc: doc, readView: true}
+	view := s.withOperationsView(&operationsState{db: s.operations.db, doc: doc, readView: true})
 	// Do not hold a database transaction or a connector lock during network I/O.
 	view.handleConnectorTest(w, r, id)
 }

@@ -215,8 +215,12 @@ func (a *authManager) updateUser(ctx context.Context, id, operation string, body
 		if !validRole(body.Role) || strings.TrimSpace(body.Name) == "" {
 			return userView{}, fmt.Errorf("display_name and valid role are required")
 		}
+		roleChanged := user.Role != body.Role
 		user.Name = strings.TrimSpace(body.Name)
 		user.Role = body.Role
+		if roleChanged {
+			a.deleteUserSessionsLocked(id)
+		}
 	case "password":
 		if len(body.Password) < 12 {
 			return userView{}, fmt.Errorf("password must contain at least 12 characters")

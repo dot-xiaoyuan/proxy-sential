@@ -8,11 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"proxy-sentinel/internal/policy"
 	"proxy-sentinel/internal/productpolicy"
 )
@@ -21,20 +24,35 @@ type productPolicyState struct {
 	key       string
 	db        *sql.DB
 	decisions chan queuedPolicyDecision
+	ctx       context.Context
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
 }
 
 func newProductPolicyState(key string, db *sql.DB) *productPolicyState {
-	state := &productPolicyState{key: strings.TrimSpace(key), db: db}
+	bgCtx, cancel := context.WithCancel(context.Background())
+	state := &productPolicyState{key: strings.TrimSpace(key), db: db, ctx: bgCtx, cancel: cancel}
 	if db != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
+		ctx, cancelTimeout := context.WithTimeout(bgCtx, 2*time.Second)
+		defer cancelTimeout()
 		var table sql.NullString
 		if db.QueryRowContext(ctx, `SELECT to_regclass('policy_decision_records')::text`).Scan(&table) == nil && table.Valid {
 			state.decisions = make(chan queuedPolicyDecision, 4096)
+			state.wg.Add(1)
 			go state.runDecisionWriter()
 		}
 	}
 	return state
+}
+
+func (s *productPolicyState) close() {
+	if s == nil {
+		return
+	}
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.wg.Wait()
 }
 
 type queuedPolicyDecision struct {
@@ -54,16 +72,55 @@ type productPolicyCoverage struct {
 	products   map[string]bool
 }
 
+func isPermanentPolicyDecisionError(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	switch pgErr.Code {
+	case "23514", "23502", "22P02", "22001", "22003", "42703", "42P01":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *productPolicyState) runDecisionWriter() {
-	for item := range s.decisions {
-		for {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			_, err := s.db.ExecContext(ctx, `INSERT INTO policy_decision_records(decision_id,execution_id,policy_id,policy_revision,account_id,known,violated,evaluated_at,document) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(decision_id) DO NOTHING`, item.decisionID, item.executionID, item.policyID, item.policyRevision, item.accountID, item.known, item.violated, item.evaluatedAt, item.document)
-			cancel()
-			if err == nil {
-				break
+	defer s.wg.Done()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case item, ok := <-s.decisions:
+			if !ok {
+				return
 			}
-			time.Sleep(time.Second)
+			for attempt := 0; attempt < 20; attempt++ {
+				if s.ctx.Err() != nil {
+					return
+				}
+				ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+				_, err := s.db.ExecContext(ctx, `INSERT INTO policy_decision_records(decision_id,execution_id,policy_id,policy_revision,account_id,known,violated,evaluated_at,document) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(decision_id) DO NOTHING`, item.decisionID, item.executionID, item.policyID, item.policyRevision, item.accountID, item.known, item.violated, item.evaluatedAt, item.document)
+				cancel()
+				if err == nil {
+					break
+				}
+				if s.ctx.Err() != nil {
+					return
+				}
+				if isPermanentPolicyDecisionError(err) {
+					log.Printf("policy decision write permanent error (dropping decision_id=%s): %v", item.decisionID, err)
+					break
+				}
+				delay := min(time.Second*time.Duration(1<<min(attempt, 5)), 30*time.Second)
+				timer := time.NewTimer(delay)
+				select {
+				case <-s.ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
 		}
 	}
 }

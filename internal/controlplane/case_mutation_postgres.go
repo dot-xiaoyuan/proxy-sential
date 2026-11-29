@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"sort"
 )
 
 // State transitions and appended history commit atomically under the target
@@ -38,8 +39,7 @@ func (s *Server) mutateCasePostgres(w http.ResponseWriter, r *http.Request, id, 
 	for _, row := range item.EvidenceHistory {
 		state.persistedHistory[[2]string{"snapshot", row.SnapshotID}] = true
 	}
-	view := *s
-	view.operations = state
+	view := s.withOperationsView(state)
 	view.mutateCase(w, r.WithContext(ctx), id, operation)
 }
 
@@ -53,13 +53,23 @@ func (s *Server) mutateCasesBatchPostgres(w http.ResponseWriter, r *http.Request
 	}
 	defer tx.Rollback()
 
-	doc := emptyOperationsDocument()
-	caseVersions := make(map[string]string, len(caseIDs))
-	persisted := make(map[[2]string]bool)
+	// Deduplicate and lock case rows in deterministic ascending order to prevent
+	// concurrent batch operations from deadlocking on overlapping case sets.
+	sortedIDs := make([]string, 0, len(caseIDs))
+	seenIDs := make(map[string]struct{}, len(caseIDs))
 	for _, id := range caseIDs {
-		if _, loaded := doc.Cases[id]; loaded {
+		if _, dup := seenIDs[id]; dup {
 			continue
 		}
+		seenIDs[id] = struct{}{}
+		sortedIDs = append(sortedIDs, id)
+	}
+	sort.Strings(sortedIDs)
+
+	doc := emptyOperationsDocument()
+	caseVersions := make(map[string]string, len(sortedIDs))
+	persisted := make(map[[2]string]bool)
+	for _, id := range sortedIDs {
 		item, err := readCaseWithinTransaction(ctx, tx, id, true)
 		if err == sql.ErrNoRows {
 			writeError(w, http.StatusNotFound, "case_not_found", "case not found: "+id)
@@ -91,8 +101,7 @@ func (s *Server) mutateCasesBatchPostgres(w http.ResponseWriter, r *http.Request
 		caseVersionBaseline:   caseVersions,
 		persistedHistory:      persisted,
 	}
-	view := *s
-	view.operations = state
+	view := s.withOperationsView(state)
 	view.applyCasesBatch(w, r.WithContext(ctx), caseIDs, operation, assigneeID)
 }
 
@@ -151,7 +160,6 @@ func (s *Server) applyCaseDispositionByTargetPostgres(targetID, disposition, act
 		caseVersionBaseline:   caseVersions,
 		persistedHistory:      persisted,
 	}
-	view := *s
-	view.operations = state
+	view := s.withOperationsView(state)
 	view.applyCaseDispositionByTarget(targetID, disposition, actor)
 }

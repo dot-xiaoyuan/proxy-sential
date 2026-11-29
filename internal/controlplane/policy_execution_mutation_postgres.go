@@ -121,7 +121,6 @@ func (s *Server) mutatePolicyExecutionPostgres(w http.ResponseWriter, r *http.Re
 		fail(err)
 		return
 	}
-	view := *s
-	view.operations = &operationsState{db: s.operations.db, tx: tx, doc: doc, readView: true, recordBaseline: operationFingerprints(doc), recordVersionBaseline: operationRecordVersions(doc)}
+	view := s.withOperationsView(&operationsState{db: s.operations.db, tx: tx, doc: doc, readView: true, recordBaseline: operationFingerprints(doc), recordVersionBaseline: operationRecordVersions(doc)})
 	view.handlePolicyExecutionMutation(w, r.WithContext(ctx), path)
 }

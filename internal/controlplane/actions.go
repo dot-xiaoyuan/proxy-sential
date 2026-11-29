@@ -1098,12 +1098,20 @@ func (s *Server) processDueActions(now time.Time) {
 }
 
 func (s *Server) listActions(w http.ResponseWriter, r *http.Request) {
+	limit, err := boundedInt(r.URL.Query().Get("limit"), 20, 1, 50)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_limit", err.Error())
+		return
+	}
+	cursor, err := cursorOffset(r.URL.Query().Get("cursor"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_cursor", err.Error())
+		return
+	}
 	s.operations.mu.Lock()
 	items := mapValues(s.operations.doc.Actions)
 	s.operations.mu.Unlock()
 	sort.Slice(items, func(i, j int) bool { return items[i].CreatedAt > items[j].CreatedAt })
-	limit, _ := boundedInt(r.URL.Query().Get("limit"), 20, 1, 50)
-	cursor, _ := cursorOffset(r.URL.Query().Get("cursor"))
 	paged, page := paginate(items, cursor, limit)
 	writeJSON(w, 200, map[string]any{"items": paged, "page": page})
 }

@@ -22,7 +22,5 @@ func (s *Server) operationsReadView(ctx context.Context) (*Server, error) {
 		return nil, err
 	}
 	doc.GlobalStop = string(raw) == "true"
-	view := *s
-	view.operations = &operationsState{db: s.operations.db, doc: doc, readView: true}
-	return &view, nil
+	return s.withOperationsView(&operationsState{db: s.operations.db, doc: doc, readView: true}), nil
 }

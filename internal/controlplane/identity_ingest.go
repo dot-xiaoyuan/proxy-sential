@@ -295,6 +295,16 @@ func (s *Server) handleIdentityBatches(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.identityIngest.db == nil {
+		limit, err := boundedInt(r.URL.Query().Get("limit"), 20, 1, 50)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_limit", err.Error())
+			return
+		}
+		cursor, err := cursorOffset(r.URL.Query().Get("cursor"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_cursor", err.Error())
+			return
+		}
 		s.identityIngest.mu.Lock()
 		items := make([]IdentityIngestBatch, 0, len(s.identityIngest.batches))
 		for _, item := range s.identityIngest.batches {
@@ -302,8 +312,6 @@ func (s *Server) handleIdentityBatches(w http.ResponseWriter, r *http.Request) {
 		}
 		s.identityIngest.mu.Unlock()
 		sort.Slice(items, func(i, j int) bool { return items[i].ReceivedAt > items[j].ReceivedAt })
-		limit, _ := boundedInt(r.URL.Query().Get("limit"), 20, 1, 50)
-		cursor, _ := cursorOffset(r.URL.Query().Get("cursor"))
 		pageItems, page := paginate(items, cursor, limit)
 		writeJSON(w, http.StatusOK, map[string]any{"items": pageItems, "page": page})
 		return

@@ -16,7 +16,7 @@ func TestMigrationsSequenceAndIntegrity(t *testing.T) {
 		rel string
 		min int
 	}{
-		{rel: filepath.Join("..", "..", "migrations", "postgres"), min: 262},
+		{rel: filepath.Join("..", "..", "migrations", "postgres"), min: 263},
 		{rel: filepath.Join("..", "..", "migrations", "clickhouse"), min: 78},
 	}
 

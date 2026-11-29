@@ -488,16 +488,40 @@ func ApplyNegativeEvidence(snapshot Snapshot, negatives []NegativeEvidence) Snap
 	if snapshot.RawScore == 0 && snapshot.Score > 0 {
 		snapshot.RawScore = snapshot.Score
 	}
-	if snapshot.RawScore == 0 && snapshot.RawLevel != "" && snapshot.RawLevel != "normal" {
-		snapshot.RawScore = snapshot.Score
+	// Merge with existing negative evidence deduplicated by Type so repeated
+	// invocations never overwrite prior negative evidence or double-subtract.
+	merged := make([]NegativeEvidence, 0, len(snapshot.NegativeEvidence)+len(negatives))
+	seenTypes := make(map[string]int, len(snapshot.NegativeEvidence)+len(negatives))
+	for _, existing := range snapshot.NegativeEvidence {
+		if existing.Type == "" {
+			continue
+		}
+		seenTypes[existing.Type] = len(merged)
+		merged = append(merged, existing)
 	}
-	score := snapshot.Score
-	levelCap := ""
-	applied := make([]NegativeEvidence, 0, len(negatives))
+	added := make([]NegativeEvidence, 0, len(negatives))
 	for _, negative := range negatives {
 		if negative.Type == "" {
 			continue
 		}
+		if idx, exists := seenTypes[negative.Type]; exists {
+			merged[idx] = negative
+		} else {
+			seenTypes[negative.Type] = len(merged)
+			merged = append(merged, negative)
+		}
+		added = append(added, negative)
+	}
+	if len(added) == 0 {
+		return snapshot
+	}
+	baseScore := snapshot.RawScore
+	if baseScore == 0 && snapshot.Score > 0 {
+		baseScore = snapshot.Score
+	}
+	score := baseScore
+	levelCap := ""
+	for _, negative := range merged {
 		score += negative.ScoreDelta
 		if negative.MaxScore > 0 && score > negative.MaxScore {
 			score = negative.MaxScore
@@ -505,7 +529,6 @@ func ApplyNegativeEvidence(snapshot Snapshot, negatives []NegativeEvidence) Snap
 		if negative.LevelCap != "" && strongerLevel(negative.LevelCap, levelCap) {
 			levelCap = negative.LevelCap
 		}
-		applied = append(applied, negative)
 	}
 	if score < 0 {
 		score = 0
@@ -525,10 +548,27 @@ func ApplyNegativeEvidence(snapshot Snapshot, negatives []NegativeEvidence) Snap
 	}
 	snapshot.Score = score
 	snapshot.Level = level
+	if snapshot.AssessmentLevel == "" || levelExceeds(snapshot.AssessmentLevel, level) {
+		snapshot.AssessmentLevel = level
+	}
+	if level == "normal" || level == "suspicious" {
+		snapshot.AutomationEligible = false
+		hasBlocker := false
+		for _, b := range snapshot.AutomationBlockers {
+			if b == "negative_evidence_downgraded" {
+				hasBlocker = true
+				break
+			}
+		}
+		if !hasBlocker {
+			snapshot.AutomationBlockers = append(snapshot.AutomationBlockers, "negative_evidence_downgraded")
+		}
+	}
 	snapshot.RecommendedAction = actionFor(level)
-	snapshot.NegativeEvidence = append([]NegativeEvidence{}, applied...)
-	if len(applied) > 0 {
-		snapshot.Summary = snapshot.Summary + "；已应用负证据降权：" + negativeEvidenceSummary(applied)
+	snapshot.NegativeEvidence = merged
+	summarySuffix := "；已应用负证据降权：" + negativeEvidenceSummary(added)
+	if !strings.Contains(snapshot.Summary, summarySuffix) {
+		snapshot.Summary = snapshot.Summary + summarySuffix
 	}
 	return snapshot
 }
