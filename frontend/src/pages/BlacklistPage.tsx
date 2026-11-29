@@ -113,7 +113,7 @@ export function BlacklistPage() {
     }
   }
   useEffect(() => {
-    setSearchInput(keyword)
+    setSearchInput((cur) => (cur.trim() === keyword ? cur : keyword))
   }, [keyword])
   useEffect(() => {
     const timer = globalThis.setTimeout(() => {

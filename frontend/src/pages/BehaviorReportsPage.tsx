@@ -11,6 +11,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Popconfirm,
   Select,
   Space,
   Switch,
@@ -183,7 +184,16 @@ function ChannelsPanel({
     form.resetFields()
     form.setFieldsValue(
       item
-        ? { ...item, secret: undefined }
+        ? {
+            ...item,
+            secret: undefined,
+            field_mapping: item.field_mapping
+              ? JSON.stringify(item.field_mapping, null, 2)
+              : '',
+            success_status_codes: Array.isArray(item.success_status_codes)
+              ? item.success_status_codes.join(',')
+              : '200',
+          }
         : {
             auth_type: 'none',
             token_method: 'GET',
@@ -237,6 +247,7 @@ function ChannelsPanel({
         <Space wrap>
           <Button
             size="small"
+            disabled={!writable}
             loading={test.isPending && test.variables === row.channel_id}
             onClick={() => test.mutate(row.channel_id)}
           >
@@ -244,6 +255,7 @@ function ChannelsPanel({
           </Button>
           <Button
             size="small"
+            disabled={!writable}
             loading={runPreview.isPending && runPreview.variables === row.channel_id}
             onClick={() => {
               setPreview(undefined)
@@ -255,14 +267,23 @@ function ChannelsPanel({
           <Button size="small" disabled={!writable} onClick={() => edit(row)}>
             编辑
           </Button>
-          <Button
-            size="small"
-            danger
-            disabled={!writable}
-            onClick={() => remove.mutate(row.channel_id)}
+          <Popconfirm
+            title="确认删除该上报通道？"
+            okText="删除"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            disabled={!writable || remove.isPending}
+            onConfirm={() => remove.mutate(row.channel_id)}
           >
-            删除
-          </Button>
+            <Button
+              size="small"
+              danger
+              loading={remove.isPending && remove.variables === row.channel_id}
+              disabled={!writable || remove.isPending}
+            >
+              删除
+            </Button>
+          </Popconfirm>
         </Space>
       ),
     },
@@ -313,9 +334,14 @@ function ChannelsPanel({
             .then((value) => {
               let mapping: Record<string, string> = {}
               try {
-                mapping = value.field_mapping
-                  ? (JSON.parse(String(value.field_mapping)) as Record<string, string>)
-                  : {}
+                if (value.field_mapping) {
+                  const parsed: unknown = JSON.parse(String(value.field_mapping))
+                  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+                    message.error('字段映射必须是 JSON 对象')
+                    return
+                  }
+                  mapping = parsed as Record<string, string>
+                }
               } catch {
                 message.error('字段映射必须是 JSON 对象')
                 return

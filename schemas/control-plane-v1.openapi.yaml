@@ -7369,6 +7369,7 @@ components:
         - dpi:read
         - device-fingerprint-library:update
         - exports:read
+        - exports:create
         - cases:read
         - cases:write
         - identity:read

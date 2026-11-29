@@ -48,6 +48,8 @@ export function LabelPanel({
               message.success('标注已写入审计队列')
               form.resetFields()
             },
+            onError: (error: unknown) =>
+              message.error(error instanceof Error ? error.message : '提交标注失败'),
           },
         )
       }}

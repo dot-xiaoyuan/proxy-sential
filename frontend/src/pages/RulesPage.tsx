@@ -283,7 +283,11 @@ export function RulesPage() {
                                         {
                                           uid: bundleFile.name,
                                           name: bundleFile.name,
-                                          status: manifest ? 'done' : 'uploading',
+                                          status: manifest
+                                            ? 'done'
+                                            : validateBundle.isError
+                                              ? 'error'
+                                              : 'uploading',
                                         },
                                       ]
                                     : []

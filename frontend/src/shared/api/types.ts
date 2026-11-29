@@ -8,6 +8,7 @@ export type Permission =
   | 'policies:authorize'
   | components['schemas']['Permission']
   | 'exports:read'
+  | 'exports:create'
   | 'cases:read'
   | 'cases:write'
   | 'identity:read'

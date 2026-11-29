@@ -43,10 +43,18 @@ export function CaseDetailsPage() {
   const mutate = (
     operation: 'assign' | 'status' | 'priority' | 'disposition' | 'comment',
     value: string,
+    onSuccess?: () => void,
   ) =>
     mutation.mutate(
       { caseId: data.case_id, operation, value },
-      { onSuccess: () => message.success('案件已更新') },
+      {
+        onSuccess: () => {
+          message.success('案件已更新')
+          onSuccess?.()
+        },
+        onError: (err: unknown) =>
+          message.error(err instanceof Error ? err.message : '案件更新失败'),
+      },
     )
   return (
     <main className="page">
@@ -181,11 +189,9 @@ export function CaseDetailsPage() {
                   />
                   <Button
                     className="margin-top-sm"
-                    disabled={!writable || comment.trim().length < 2}
-                    onClick={() => {
-                      mutate('comment', comment)
-                      setComment('')
-                    }}
+                    loading={mutation.isPending}
+                    disabled={!writable || mutation.isPending || comment.trim().length < 2}
+                    onClick={() => mutate('comment', comment, () => setComment(''))}
                   >
                     添加记录
                   </Button>

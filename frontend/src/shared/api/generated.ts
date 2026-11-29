@@ -7130,7 +7130,7 @@ export interface components {
             end_minute?: number | null;
         };
         /** @enum {string} */
-        Permission: "policies:read" | "policies:manage" | "policies:authorize" | "risks:read" | "evidence:read" | "events:read" | "labels:create" | "endpoints:write" | "shadow:read" | "audit:read" | "rules:reload" | "ingest:read" | "dpi:read" | "device-fingerprint-library:update" | "exports:read" | "cases:read" | "cases:write" | "identity:read" | "organization:read" | "organization:write" | "actions:read" | "actions:execute" | "actions:revoke" | "integrations:write" | "users:manage" | "notifications:read" | "notifications:manage" | "destination-targets:read" | "destination-targets:manage" | "behavior-reports:read" | "behavior-reports:manage";
+        Permission: "policies:read" | "policies:manage" | "policies:authorize" | "risks:read" | "evidence:read" | "events:read" | "labels:create" | "endpoints:write" | "shadow:read" | "audit:read" | "rules:reload" | "ingest:read" | "dpi:read" | "device-fingerprint-library:update" | "exports:read" | "exports:create" | "cases:read" | "cases:write" | "identity:read" | "organization:read" | "organization:write" | "actions:read" | "actions:execute" | "actions:revoke" | "integrations:write" | "users:manage" | "notifications:read" | "notifications:manage" | "destination-targets:read" | "destination-targets:manage" | "behavior-reports:read" | "behavior-reports:manage";
         Page: {
             limit: number;
             next_cursor: string | null;

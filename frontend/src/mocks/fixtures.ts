@@ -38,6 +38,7 @@ export const mockSession: Session = {
     'ingest:read',
     'dpi:read',
     'exports:read',
+    'exports:create',
     'device-fingerprint-library:update',
     'cases:read',
     'cases:write',

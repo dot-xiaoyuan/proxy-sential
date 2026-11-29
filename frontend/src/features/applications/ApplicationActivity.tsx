@@ -151,7 +151,7 @@ export function ApplicationActivity({ ip, window = '24h' }: { ip?: string; windo
         <Button
           loading={exportSubmitting}
           disabled={
-            !can(session.data, 'exports:read') ||
+            !can(session.data, 'exports:create') ||
             ['queued', 'running'].includes(exportJob.data?.status || '')
           }
           onClick={() => {
