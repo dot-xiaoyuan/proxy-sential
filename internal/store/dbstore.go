@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -168,7 +167,7 @@ func (s *DBStore) GetActivityOverview(ctx context.Context, query ActivityQuery) 
 		return ActivityOverview{}, err
 	}
 	query.Window = window
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_ACTIVITY_READ_MODEL_V3")), "true") {
+	if LoadRuntimeFlags().ActivityReadModelV3 {
 		freshness, freshnessErr := s.activityV3Freshness(ctx, duration, query.AsOf)
 		if freshnessErr != nil {
 			return ActivityOverview{}, freshnessErr
@@ -279,7 +278,7 @@ func (s *DBStore) GetDPIOverview(ctx context.Context, query ActivityQuery) (DPIO
 	if query.SensorID == "" {
 		query.SensorID = s.pg.sensorID
 	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_ACTIVITY_READ_MODEL_V3")), "true") {
+	if LoadRuntimeFlags().ActivityReadModelV3 {
 		freshness, e := s.activityV3Freshness(ctx, duration, query.AsOf)
 		if e != nil {
 			return DPIOverview{}, e
@@ -565,8 +564,19 @@ func (s *DBStore) IngestStatus(ctx context.Context) (ingest.Status, error) {
 	return status, nil
 }
 
+func (s *DBStore) PostgresDB() *sql.DB {
+	if s == nil || s.pg == nil {
+		return nil
+	}
+	return s.pg.DB()
+}
+
 func (s *DBStore) ListIngestDiagnostics(ctx context.Context, query Query) ([]ingest.Diagnostic, error) {
 	return s.ch.ListIngestDiagnostics(ctx, query)
+}
+
+func (s *DBStore) GetIngestDiagnostic(ctx context.Context, diagnosticID string) (ingest.Diagnostic, bool, error) {
+	return s.ch.GetIngestDiagnostic(ctx, diagnosticID)
 }
 
 func (s *DBStore) ListIngestDiagnosticsPage(ctx context.Context, query Query, errorsOnly bool) ([]ingest.Diagnostic, Page, error) {

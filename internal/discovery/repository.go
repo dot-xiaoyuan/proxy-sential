@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 type Repository struct {
@@ -37,9 +39,10 @@ type deviceCacheEntry struct {
 }
 
 type DeviceCache struct {
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	ttl     time.Duration
 	entries map[string]deviceCacheEntry
+	group   singleflight.Group
 }
 
 func NewDeviceCache(ttl time.Duration) *DeviceCache {
@@ -53,23 +56,45 @@ func (c *DeviceCache) load(key string, loader func() ([]DeviceView, error)) ([]D
 	if c == nil {
 		return loader()
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	now := time.Now()
+	c.mu.RLock()
 	if entry, ok := c.entries[key]; ok && entry.expires.After(now) {
-		return append([]DeviceView(nil), entry.items...), nil
+		items := append([]DeviceView(nil), entry.items...)
+		c.mu.RUnlock()
+		return items, nil
 	}
-	items, err := loader()
+	c.mu.RUnlock()
+
+	value, err, _ := c.group.Do(key, func() (any, error) {
+		checkNow := time.Now()
+		c.mu.RLock()
+		if entry, ok := c.entries[key]; ok && entry.expires.After(checkNow) {
+			items := append([]DeviceView(nil), entry.items...)
+			c.mu.RUnlock()
+			return items, nil
+		}
+		c.mu.RUnlock()
+
+		items, err := loader()
+		if err != nil {
+			return nil, err
+		}
+		storeNow := time.Now()
+		copied := append([]DeviceView(nil), items...)
+		c.mu.Lock()
+		for existingKey, entry := range c.entries {
+			if !entry.expires.After(storeNow) {
+				delete(c.entries, existingKey)
+			}
+		}
+		c.entries[key] = deviceCacheEntry{expires: storeNow.Add(c.ttl), items: copied}
+		c.mu.Unlock()
+		return copied, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	for existingKey, entry := range c.entries {
-		if !entry.expires.After(now) {
-			delete(c.entries, existingKey)
-		}
-	}
-	c.entries[key] = deviceCacheEntry{expires: now.Add(c.ttl), items: append([]DeviceView(nil), items...)}
-	return append([]DeviceView(nil), items...), nil
+	return append([]DeviceView(nil), value.([]DeviceView)...), nil
 }
 
 type Task struct {

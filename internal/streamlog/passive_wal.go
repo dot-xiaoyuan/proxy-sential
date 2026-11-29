@@ -174,6 +174,9 @@ func OpenPassiveWALJournal(legacy *Journal, path string, opts PassiveWALOptions)
 	if legacy == nil || path == "" {
 		return nil, errors.New("passive WAL requires legacy journal and source path")
 	}
+	if opts.WriteEnabled && strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_FORBID_EXPERIMENTAL_PASSIVE_WAL_WRITE")), "true") {
+		return nil, ErrPassiveWALWritesDisabled
+	}
 	if opts.MaxSegments == 0 {
 		opts.MaxSegments = 4096
 	}

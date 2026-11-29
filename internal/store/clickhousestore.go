@@ -873,6 +873,32 @@ FORMAT JSONEachRow`, where, limit)
 	return decodeDiagnosticRows(data)
 }
 
+func (s *ClickHouseStore) GetIngestDiagnostic(ctx context.Context, diagnosticID string) (ingest.Diagnostic, bool, error) {
+	diagnosticID = strings.TrimSpace(diagnosticID)
+	if diagnosticID == "" {
+		return ingest.Diagnostic{}, false, nil
+	}
+	sql := fmt.Sprintf(`
+SELECT timestamp, diagnostic_id, schema_version, sensor_id, collector_kind, collector_version, interface_name, stage, type, severity, summary, counters_json, by_type_json, raw_ref_json, details_json
+FROM ingest_diagnostics
+WHERE diagnostic_id = %s
+ORDER BY timestamp DESC
+LIMIT 1
+FORMAT JSONEachRow`, chQuote(diagnosticID))
+	data, err := s.query(ctx, sql)
+	if err != nil {
+		return ingest.Diagnostic{}, false, err
+	}
+	items, err := decodeDiagnosticRows(data)
+	if err != nil {
+		return ingest.Diagnostic{}, false, err
+	}
+	if len(items) == 0 {
+		return ingest.Diagnostic{}, false, nil
+	}
+	return items[0], true, nil
+}
+
 func (s *ClickHouseStore) ListIngestDiagnosticsPage(ctx context.Context, query Query, errorsOnly bool) ([]ingest.Diagnostic, Page, error) {
 	limit := query.Limit
 	if limit <= 0 {

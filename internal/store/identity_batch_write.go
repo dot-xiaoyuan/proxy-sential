@@ -829,10 +829,14 @@ func tryIdentityWriteLock(ctx context.Context, tx *sql.Tx) (bool, error) {
 // lockIdentityWrite waits for the identity write lock. The transaction's deadline bounds
 // the wait, and this transaction already holding the lock may take it again.
 func lockIdentityWrite(ctx context.Context, tx *sql.Tx) error {
+	return lockIdentityWriteScoped(ctx, tx, "")
+}
+
+func lockIdentityWriteScoped(ctx context.Context, tx *sql.Tx, scope string) error {
 	if err := boundIdentityStatements(ctx, tx); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('proxy-sentinel-identity-write', 7137))`)
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, $2))`, IdentityWriteLockName(scope), AdvisoryLockIdentityWriteSeed)
 	return err
 }
 
@@ -840,28 +844,21 @@ func lockIdentityWrite(ctx context.Context, tx *sql.Tx) error {
 // lock. The cursor does not move, so the batch is retried; the error keeps the stall visible.
 var ErrIdentityWriteLockBusy = errors.New("identity write lock busy")
 
-// awaitIdentityWriteLock waits up to budget for the identity write lock and reports
-// whether this transaction now holds it.
-//
-// The wait queues in PostgreSQL instead of polling. PostgreSQL grants a contended advisory
-// lock to waiters in arrival order, so every writer gets its turn. Polling with
-// pg_try_advisory_xact_lock every 250 ms lost almost every race to a writer that
-// re-acquired immediately after committing: after stability1 the router-pilot and NCU
-// lanes reported 61 lock-busy batches in 12 minutes and their live cursors fell further
-// behind on every pass. lock_timeout bounds the wait inside the server.
 func awaitIdentityWriteLock(ctx context.Context, tx *sql.Tx, budget time.Duration) (bool, error) {
+	return awaitIdentityWriteLockScoped(ctx, tx, "", budget)
+}
+
+func awaitIdentityWriteLockScoped(ctx context.Context, tx *sql.Tx, scope string, budget time.Duration) (bool, error) {
 	if err := boundIdentityStatements(ctx, tx); err != nil {
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('lock_timeout',$1,true)`, strconv.FormatInt(max(1, budget.Milliseconds()), 10)); err != nil {
 		return false, err
 	}
-	// Run the wait under a savepoint: a lock_timeout cancellation aborts the statement,
-	// and rolling back to the savepoint keeps the caller's transaction usable.
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT identity_write_lock`); err != nil {
 		return false, err
 	}
-	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('proxy-sentinel-identity-write', 7137))`)
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, $2))`, IdentityWriteLockName(scope), AdvisoryLockIdentityWriteSeed)
 	if err != nil {
 		var pgErr interface{ SQLState() string }
 		if errors.As(err, &pgErr) && pgErr.SQLState() == "55P03" {

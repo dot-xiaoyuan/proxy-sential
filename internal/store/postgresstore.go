@@ -119,6 +119,10 @@ func (s *PostgresStore) Close() error {
 	return s.db.Close()
 }
 
+func (s *PostgresStore) DB() *sql.DB {
+	return s.db
+}
+
 func (s *PostgresStore) Health(ctx context.Context) error {
 	return s.db.PingContext(ctx)
 }
@@ -152,22 +156,17 @@ func (s *PostgresStore) Overview(ctx context.Context) (Overview, error) {
 	if err != nil {
 		return Overview{}, err
 	}
-	risks, err := s.RiskSnapshotMap(ctx)
+	pendingReviews, err := s.countPendingReviewRisks(ctx)
 	if err != nil {
 		return Overview{}, err
 	}
-	riskItems := make([]risk.Snapshot, 0, len(risks))
-	for _, item := range risks {
-		riskItems = append(riskItems, item)
-	}
-	reviewed := applyLatestReviewLabels(riskItems, latestLabelMap(s.allLabels(ctx, 0)))
 	latest := Run{SensorID: s.sensorID, Normalized: NormalizedCounts{ByType: map[string]int{}}}
 	if len(runs) > 0 {
 		latest = runs[0]
 	}
 	return Overview{
 		LevelCounts:    counts,
-		PendingReviews: pendingReviewCount(reviewed),
+		PendingReviews: pendingReviews,
 		LatestRun:      latest,
 		Throughput: map[string]int{
 			"events":   latest.Normalized.Emitted,
@@ -176,6 +175,23 @@ func (s *PostgresStore) Overview(ctx context.Context) (Overview, error) {
 		},
 		TopEvidence: topEvidence,
 	}, nil
+}
+
+func (s *PostgresStore) countPendingReviewRisks(ctx context.Context) (int, error) {
+	var pending int
+	err := s.db.QueryRowContext(ctx, `
+SELECT COUNT(*)
+FROM risk_snapshots rs
+LEFT JOIN LATERAL (
+	SELECT label
+	FROM labels
+	WHERE lower(trim(target_type)) = 'ip' AND trim(target_id) = host(rs.ip)
+	ORDER BY created_at DESC, label_id DESC
+	LIMIT 1
+) latest_label ON TRUE
+WHERE rs.level IN ('high', 'confirmed')
+  AND (latest_label.label IS NULL OR latest_label.label = '' OR latest_label.label = $1)`, ReviewStatusUnreviewed).Scan(&pending)
+	return pending, err
 }
 
 func (s *PostgresStore) ListRisks(ctx context.Context, query Query) (RiskPage, error) {
@@ -199,6 +215,51 @@ func (s *PostgresStore) ListRisks(ctx context.Context, query Query) (RiskPage, e
 	if err != nil {
 		return RiskPage{}, err
 	}
+	// Fast path: when no review-dependent level filter is requested,
+	// push pagination directly into SQL and fetch latest labels only for the returned page.
+	if query.Level == "" {
+		var total int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM risk_snapshots`+where, args...).Scan(&total); err != nil {
+			return RiskPage{}, err
+		}
+		cursor := query.Cursor
+		if cursor > total {
+			cursor = total
+		}
+		pageArgs := append(append([]any{}, args...), limit, cursor)
+		rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
+SELECT host(ip), score, level, confidence, "window", evidence_ids, summary, recommended_action, updated_at,
+       COALESCE(assessment_level, level), COALESCE(review_disposition, ''), automation_eligible, automation_blockers, detection_basis, independent_signal_groups
+FROM risk_snapshots%s
+ORDER BY
+  CASE level WHEN 'confirmed' THEN 3 WHEN 'high' THEN 2 WHEN 'suspicious' THEN 1 ELSE 0 END DESC,
+  score DESC,
+  ip ASC
+LIMIT $%d OFFSET $%d`, where, len(args)+1, len(args)+2), pageArgs...)
+		if err != nil {
+			return RiskPage{}, err
+		}
+		defer rows.Close()
+		items, err := scanRiskRows(rows)
+		if err != nil {
+			return RiskPage{}, err
+		}
+		ips := make([]string, 0, len(items))
+		for _, item := range items {
+			ips = append(ips, item.IP)
+		}
+		labels, err := s.latestLabelsForIPs(ctx, ips)
+		if err != nil {
+			return RiskPage{}, err
+		}
+		items = applyLatestReviewLabels(items, labels)
+		var next *string
+		if cursor+len(items) < total {
+			value := fmt.Sprintf("%d", cursor+len(items))
+			next = &value
+		}
+		return RiskPage{Items: items, Page: Page{Limit: limit, NextCursor: next, Total: total}}, nil
+	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT host(ip), score, level, confidence, "window", evidence_ids, summary, recommended_action, updated_at,
        COALESCE(assessment_level, level), COALESCE(review_disposition, ''), automation_eligible, automation_blockers, detection_basis, independent_signal_groups
@@ -215,7 +276,11 @@ ORDER BY
 	if err != nil {
 		return RiskPage{}, err
 	}
-	items = applyLatestReviewLabels(items, latestLabelMap(s.allLabels(ctx, 0)))
+	labels, err := s.ListLabels(ctx, 0)
+	if err != nil {
+		return RiskPage{}, err
+	}
+	items = applyLatestReviewLabels(items, latestLabelMap(labels))
 	items, err = filterRisks(items, query)
 	if err != nil {
 		return RiskPage{}, err
@@ -250,10 +315,14 @@ FROM risk_snapshots WHERE ip = $1::inet`, ip)
 	if err != nil {
 		return risk.Snapshot{}, err
 	}
-	if len(items) == 0 {
-		return applyLatestReviewLabel(normalRisk(ip), latestLabelMap(s.allLabels(ctx, 0))), nil
+	labels, err := s.latestLabelsForIPs(ctx, []string{ip})
+	if err != nil {
+		return risk.Snapshot{}, err
 	}
-	return applyLatestReviewLabel(items[0], latestLabelMap(s.allLabels(ctx, 0))), nil
+	if len(items) == 0 {
+		return applyLatestReviewLabel(normalRisk(ip), labels), nil
+	}
+	return applyLatestReviewLabel(items[0], labels), nil
 }
 
 func (s *PostgresStore) RiskSnapshotMap(ctx context.Context) (map[string]risk.Snapshot, error) {
@@ -261,6 +330,41 @@ func (s *PostgresStore) RiskSnapshotMap(ctx context.Context) (map[string]risk.Sn
 SELECT host(ip), score, level, confidence, "window", evidence_ids, summary, recommended_action, updated_at,
        COALESCE(assessment_level, level), COALESCE(review_disposition, ''), automation_eligible, automation_blockers, detection_basis, independent_signal_groups
 FROM risk_snapshots`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items, err := scanRiskRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	return riskSnapshotMap(items), nil
+}
+
+// RiskSnapshotsByIPs loads risk snapshots only for a bounded set of IPs instead
+// of scanning the entire risk_snapshots table on request paths.
+func (s *PostgresStore) RiskSnapshotsByIPs(ctx context.Context, ips []string) (map[string]risk.Snapshot, error) {
+	cleaned := make([]string, 0, len(ips))
+	seen := make(map[string]struct{}, len(ips))
+	for _, ip := range ips {
+		trimmed := strings.TrimSpace(ip)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		cleaned = append(cleaned, trimmed)
+	}
+	if len(cleaned) == 0 {
+		return map[string]risk.Snapshot{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT host(ip), score, level, confidence, "window", evidence_ids, summary, recommended_action, updated_at,
+       COALESCE(assessment_level, level), COALESCE(review_disposition, ''), automation_eligible, automation_blockers, detection_basis, independent_signal_groups
+FROM risk_snapshots
+WHERE host(ip) = ANY($1::text[])`, cleaned)
 	if err != nil {
 		return nil, err
 	}
@@ -1227,12 +1331,48 @@ ORDER BY created_at DESC, label_id DESC`
 	return labels, rows.Err()
 }
 
-func (s *PostgresStore) allLabels(ctx context.Context, limit int) []Label {
-	labels, err := s.ListLabels(ctx, limit)
-	if err != nil {
-		return []Label{}
+func (s *PostgresStore) latestLabelsForIPs(ctx context.Context, ips []string) (map[string]Label, error) {
+	cleaned := make([]string, 0, len(ips))
+	seen := make(map[string]struct{}, len(ips))
+	for _, ip := range ips {
+		trimmed := strings.TrimSpace(ip)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		cleaned = append(cleaned, trimmed)
 	}
-	return labels
+	if len(cleaned) == 0 {
+		return map[string]Label{}, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT DISTINCT ON (trim(target_id))
+       label_id, target_type, target_id, label, reason, evidence_ids, created_by, created_at
+FROM labels
+WHERE lower(trim(target_type)) = 'ip' AND trim(target_id) = ANY($1::text[])
+ORDER BY trim(target_id), created_at DESC, label_id DESC`, cleaned)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make(map[string]Label, len(cleaned))
+	for rows.Next() {
+		var label Label
+		var evidenceIDs []byte
+		var created time.Time
+		if err := rows.Scan(&label.LabelID, &label.TargetType, &label.TargetID, &label.Label, &label.Reason, &evidenceIDs, &label.CreatedBy, &created); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(evidenceIDs, &label.EvidenceIDs)
+		label.CreatedAt = created.Format(time.RFC3339Nano)
+		if key := reviewLabelKey(label.TargetType, label.TargetID); key != "" {
+			result[key] = label
+		}
+	}
+	return result, rows.Err()
 }
 
 func (s *PostgresStore) UpdateEndpointRegistration(ctx context.Context, update EndpointRegistrationUpdate) (EndpointEntity, error) {
