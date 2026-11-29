@@ -1,6 +1,6 @@
 import '../styles/pages/devices.css'
 import { Notice as Alert } from '../shared/ui/Notice'
-import { detailPath, safeReturnTo } from '../app/navigation'
+import { detailPath, safeReturnTo } from '../shared/routing/returnTo'
 import { DiscoveryEvidence } from '../entities/device/DiscoveryEvidence'
 import { DeviceBrandSummary, deviceTypeLabel } from '../entities/device/DeviceInventoryCells'
 import { DeviceNamePanel, DeviceNameView } from '../entities/device/DeviceNameView'

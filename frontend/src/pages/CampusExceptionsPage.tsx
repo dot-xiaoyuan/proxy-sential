@@ -1,7 +1,7 @@
 import '../styles/pages/policies.css'
 import { AppListHeader, AppTable, formatDateTime } from '../shared/ui'
 import { useState } from 'react'
-import { Button, Card, Form, Input, Select, Tag, message } from 'antd'
+import { App as AntApp, Button, Card, Form, Input, Select, Tag } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 
 import { useCampusExceptionMutation, useCampusExceptions } from '../shared/api/queries'
@@ -18,6 +18,7 @@ import { useSession } from '../shared/api/queries'
 import { can } from '../shared/auth/permissions'
 import { statusColor } from '../shared/ui/status'
 export function CampusExceptionsPage() {
+  const { message } = AntApp.useApp()
   const session = useSession()
   const writable = can(session.data, 'rules:reload')
   const exceptionPage = useServerPagination('exceptions_')

@@ -37,6 +37,7 @@ import {
   useServerPagination,
   useCursorPagePosition,
 } from '../shared/ui'
+import { observedTimeLabel } from '../shared/ui/observedTime'
 
 export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
   const [params, setParams] = useSearchParams()
@@ -463,7 +464,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
                 )}
                 {devices.data?.as_of && (
                   <Typography.Text type="secondary">
-                    画像更新时间 {shortTime(devices.data.as_of)}
+                    画像更新时间 {observedTimeLabel(devices.data.as_of)}
                   </Typography.Text>
                 )}
                 {devices.data?.read_model_updating && (
@@ -840,7 +841,7 @@ function ObservedTime({ value }: { value?: string }) {
       className="device-observed-time"
       title={value ? formatDateTime(value) : undefined}
     >
-      {shortTime(value)}
+      {observedTimeLabel(value)}
     </Typography.Text>
   )
 }
@@ -868,31 +869,4 @@ function brandFilterLabel(value: string) {
   if (value === 'unknown') return '空值'
   const brand = resolveDeviceBrand({ brand: value })
   return brand.name === value ? value : `${brand.name}（${value}）`
-}
-
-function shortTime(value?: string) {
-  if (!value) return ''
-  const at = new Date(value),
-    now = new Date()
-  if (!Number.isFinite(at.getTime())) return ''
-  const minutes = Math.floor((now.getTime() - at.getTime()) / 60000)
-  if (minutes >= 0 && minutes < 1) return '刚刚'
-  if (minutes >= 1 && minutes < 60) return `${minutes} 分钟前`
-  const clock = at.toLocaleTimeString('zh-CN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-  if (at.toDateString() === now.toDateString()) return `今天 ${clock}`
-  const yesterday = new Date(now)
-  yesterday.setDate(now.getDate() - 1)
-  if (at.toDateString() === yesterday.toDateString()) return `昨天 ${clock}`
-  return at.toLocaleString('zh-CN', {
-    year: at.getFullYear() !== now.getFullYear() ? 'numeric' : undefined,
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
 }

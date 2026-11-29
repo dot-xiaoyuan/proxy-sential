@@ -1,7 +1,7 @@
 import '../styles/pages/devices.css'
 import '../styles/pages/shared-access.css'
 import { Notice as Alert } from '../shared/ui/Notice'
-import { safeReturnTo } from '../app/navigation'
+import { safeReturnTo } from '../shared/routing/returnTo'
 import { useQuery } from '@tanstack/react-query'
 import { Descriptions, Progress, Space, Tag, Timeline, Typography } from 'antd'
 import { Link, useParams, useSearchParams } from 'react-router-dom'

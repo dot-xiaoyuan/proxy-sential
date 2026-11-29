@@ -2,7 +2,7 @@ import { reasonNames } from '../features/policies/reasonMeta'
 import { statusColor, statusText } from '../shared/ui/status'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Tag, message } from 'antd'
+import { App as AntApp, Button, Tag } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { ApprovalPreview } from '../features/policies/ApprovalPreview'
 import { ProxyProtocolView } from '../entities/evidence/ProxyProtocolView'
@@ -21,6 +21,7 @@ import {
 } from '../shared/ui'
 
 export function PolicyExecutions() {
+  const { message } = AntApp.useApp()
   const pagination = useServerPagination('executions_')
   const cache = useQueryClient()
   const session = useSession()

@@ -17,7 +17,7 @@ import {
 } from '../shared/ui'
 import { useAIRelayUsages } from '../shared/api/queries'
 import type { AIRelayUsageQuery } from '../shared/api/types'
-import { detailPath } from '../app/navigation'
+import { detailPath } from '../shared/routing/returnTo'
 
 const ranges = [
   { label: '近 1 小时', value: '1h', hours: 1 },

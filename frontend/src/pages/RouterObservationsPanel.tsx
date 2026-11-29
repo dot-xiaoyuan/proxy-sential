@@ -1,6 +1,6 @@
 import { observedTimeLabel, observedTimeTitle } from '../shared/ui/observedTime'
 import { DeviceAddress } from '../entities/device/DeviceAddress'
-import { detailPath } from '../app/navigation'
+import { detailPath } from '../shared/routing/returnTo'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Checkbox, Form, Input, InputNumber, Select, Switch, Tag, Tooltip } from 'antd'

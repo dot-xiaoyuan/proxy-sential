@@ -1,6 +1,6 @@
 import '../styles/pages/system.css'
 import { statusText } from '../shared/ui/status'
-import { detailPath } from '../app/navigation'
+import { detailPath } from '../shared/routing/returnTo'
 import { useUrlState } from '../shared/ui/useUrlState'
 import { Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'

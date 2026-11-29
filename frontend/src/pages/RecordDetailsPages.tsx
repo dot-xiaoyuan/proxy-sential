@@ -1,4 +1,4 @@
-import { safeReturnTo } from '../app/navigation'
+import { safeReturnTo } from '../shared/routing/returnTo'
 import { statusText, displayField, severityText } from '../shared/ui/status'
 import { ProxyProtocolView } from '../entities/evidence/ProxyProtocolView'
 import type { ProxyProtocolEvidence } from '../shared/api/types'

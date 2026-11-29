@@ -17,7 +17,7 @@ import {
   useServerPagination,
 } from '../shared/ui'
 import { useUrlState } from '../shared/ui/useUrlState'
-import { detailPath } from '../app/navigation'
+import { detailPath } from '../shared/routing/returnTo'
 import { routerStatusLabels } from './routerLabels'
 
 type Profiles = components['schemas']['SharedDeviceProfilePage']

@@ -1210,10 +1210,11 @@ pre.wrap-code {
 }
 
 .dpi-drawer-json {
-  background: #0f172a;
-  color: #38bdf8;
+  background: var(--surface-subtle, #f8fafc);
+  color: var(--text-primary, #0f172a);
+  border: 1px solid var(--border-subtle, #e2e8f0);
   padding: 12px;
-  border-radius: 6px;
+  border-radius: 8px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
   line-height: 1.5;
@@ -1689,7 +1690,7 @@ pre.wrap-code {
   min-width: 0;
 }
 
-@media (max-width: 559px) {
+@media (max-width: 560px) {
   .application-toolbar .ant-input-affix-wrapper,
   .application-toolbar .ant-select {
     flex: 1 1 140px;
@@ -1826,7 +1827,7 @@ pre.wrap-code {
   }
 }
 
-@media (max-width: 559px) {
+@media (max-width: 560px) {
   .application-task-card {
     padding: 14px;
   }

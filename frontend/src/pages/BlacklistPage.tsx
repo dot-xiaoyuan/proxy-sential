@@ -1,7 +1,7 @@
 import '../styles/pages/policies.css'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Form, Input, Select, Space, Switch, Tag, Typography, message } from 'antd'
+import { App as AntApp, Button, Form, Input, Select, Space, Switch, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { request } from '../shared/api/client'
 import { useSession } from '../shared/api/queries'
@@ -49,6 +49,7 @@ const local = (value?: string) =>
     : ''
 
 export function BlacklistPage() {
+  const { message } = AntApp.useApp()
   const session = useSession(),
     writable = can(session.data, 'policies:manage'),
     cache = useQueryClient()
@@ -112,15 +113,17 @@ export function BlacklistPage() {
     }
   }
   useEffect(() => {
+    setSearchInput(keyword)
+  }, [keyword])
+  useEffect(() => {
     const timer = globalThis.setTimeout(() => {
       const next = searchInput.trim()
       if (next !== keyword) {
         setKeyword(next)
-        pagination.reset()
       }
     }, 300)
     return () => globalThis.clearTimeout(timer)
-  }, [searchInput])
+  }, [keyword, searchInput, setKeyword])
   const now = Date.parse(entries.data?.checked_at || new Date().toISOString())
   const columns: ColumnsType<Entry> = [
     {

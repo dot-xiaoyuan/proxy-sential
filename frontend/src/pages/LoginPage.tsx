@@ -4,7 +4,7 @@ import { useState } from 'react'
 
 import { ApiError } from '../shared/api/client'
 import { useLogin } from '../shared/api/queries'
-import { AppErrorAlert, BrandLogo } from '../shared/ui'
+import { AppBrandLogo, AppErrorAlert } from '../shared/ui'
 
 function loginErrorMessage(error: unknown) {
   if (!(error instanceof ApiError)) return '无法连接登录服务，请检查网络后重试。'
@@ -35,7 +35,7 @@ export function LoginPage() {
         <div className="login-main">
           <section className="login-card" aria-labelledby="login-card-title">
             <header className="login-brand-bar">
-              <BrandLogo className="login-brand-logo" size={28} />
+              <AppBrandLogo className="login-brand-logo" size={28} />
               <div className="login-brand-copy">
                 <strong>Proxy Sentinel</strong>
                 <span>高校网络防代理与风险运营平台</span>

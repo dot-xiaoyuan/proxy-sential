@@ -552,7 +552,7 @@ body {
   }
 }
 
-@media (max-width: 559px) {
+@media (max-width: 560px) {
   .endpoint-details-page .ant-tabs-tab-active {
     background: #eff6ff;
     border-radius: 8px;
@@ -660,7 +660,7 @@ body {
   }
 }
 
-@media (max-width: 559px) {
+@media (max-width: 560px) {
   .device-center-page .ant-tabs-tab {
     margin-left: 0;
     padding: 12px 0;

@@ -3,7 +3,7 @@ import { Button, Drawer, Select, Space, Tag, Typography } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
-import { detailPath } from '../app/navigation'
+import { detailPath } from '../shared/routing/returnTo'
 import { request } from '../shared/api/client'
 import {
   AppEmptyState,

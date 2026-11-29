@@ -1,0 +1,315 @@
+import '../styles/pages/devices.css'
+import '../styles/pages/shared-access.css'
+import { useState } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Button, Card, Form, Input, Modal, Select, Space, Tag } from 'antd'
+import { request } from '../shared/api/client'
+import { useSession } from '../shared/api/queries'
+import { can } from '../shared/auth/permissions'
+import { safeReturnTo } from '../shared/routing/returnTo'
+import { AppErrorAlert, AppListSection, AppLoadingState, AppPageHeader } from '../shared/ui'
+import { Notice as Alert } from '../shared/ui/Notice'
+import { statusText } from '../shared/ui/status'
+import { SharedDisconnectPanel } from './SharedDisconnectPanel'
+import {
+  ReviewPagination,
+  blockers,
+  states,
+  time,
+  timeRange,
+  useReviewPagination,
+  type Page,
+  type Review,
+  type SharedResult,
+  type Status,
+} from './sharedAccessShared'
+
+export function SharedReviewDetailsPage() {
+  const [params] = useSearchParams()
+  const session = useSession()
+  const { id } = useParams()
+  const cache = useQueryClient()
+  const [confirmVersion, setConfirmVersion] = useState<number>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [form] = Form.useForm<{ conclusion: string; reason: string }>()
+  const root = `/shared-access/reviews/${encodeURIComponent(id ?? '')}`
+  const evidenceCursor = useReviewPagination(`${root}/evidence`, 'evidence')
+  const executionCursor = useReviewPagination(`${root}/executions`, 'executions')
+  const identityStatus = useQuery({
+    queryKey: ['shared-access-status'],
+    queryFn: () => request<Status>('/shared-access/status'),
+    refetchInterval: 5000,
+  })
+  const detail = useQuery({ queryKey: ['shared-review', id], queryFn: () => request<Review>(root) })
+  const evidence = useQuery({
+    queryKey: [
+      'shared-review-evidence',
+      id,
+      evidenceCursor.cursor,
+      evidenceCursor.pageSize,
+      evidenceCursor.snapshot,
+    ],
+    queryFn: () =>
+      request<
+        Page<{
+          version: number
+          evidence: {
+            result: SharedResult
+            window: {
+              feature_samples?: Record<string, Record<string, { count: number; buckets: number[] }>>
+              records?: { event_id: string; source: string }[]
+            }
+          }
+          created_at: string
+        }>
+      >(
+        `${root}/evidence?limit=${evidenceCursor.pageSize}&cursor=${encodeURIComponent(evidenceCursor.cursor)}&snapshot=${encodeURIComponent(evidenceCursor.snapshot)}`,
+      ),
+    enabled: evidenceCursor.ready,
+  })
+  const executions = useQuery({
+    queryKey: [
+      'shared-review-executions',
+      id,
+      executionCursor.cursor,
+      executionCursor.pageSize,
+      executionCursor.snapshot,
+    ],
+    queryFn: () =>
+      request<Page<{ action_id: string; status: string; mode: string }>>(
+        `${root}/executions?limit=${executionCursor.pageSize}&cursor=${encodeURIComponent(executionCursor.cursor)}&snapshot=${encodeURIComponent(executionCursor.snapshot)}`,
+      ),
+    enabled: executionCursor.ready,
+    refetchInterval: 5000,
+  })
+  if (detail.isLoading) return <AppLoadingState rows={4} />
+  if (detail.isError || !detail.data) return <AppErrorAlert title="共享复核详情读取失败" />
+  const review = detail.data
+  const save = async () => {
+    const values = await form.validateFields()
+    setBusy(true)
+    setError('')
+    try {
+      await request(`${root}/conclusion`, {
+        method: 'POST',
+        body: JSON.stringify({ ...values, evidence_version: confirmVersion }),
+      })
+      setConfirmVersion(undefined)
+      form.resetFields()
+      await cache.invalidateQueries({ queryKey: ['shared-review', id] })
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '复核保存失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="page shared-access-page">
+      <AppPageHeader
+        title={`账号归属核验：${review.account_id}`}
+        subtitle={`${review.campus_id} / ${review.access_domain}`}
+        extra={
+          <Space wrap>
+            <Link to={safeReturnTo(params.get('return_to'), '/shared-access?tab=reviews')}>
+              返回核验队列
+            </Link>
+            {can(session.data, 'cases:write') && (
+              <Button
+                onClick={() => {
+                  setConfirmVersion(review.latest_version)
+                  setError('')
+                }}
+              >
+                记录人工结论
+              </Button>
+            )}
+          </Space>
+        }
+      />
+      <Alert
+        type="warning"
+        showIcon
+        title="人工处置须通过身份、证据与指定账号授权检查"
+        description="证据不足不能解释为恢复正常；人工结论不会自动执行处罚。"
+      />
+      {error && <AppErrorAlert title={error} />}
+      <Card title="身份来源">
+        {identityStatus.isError ? (
+          <AppErrorAlert title="当前身份状态不可用，不能处置" />
+        ) : (
+          identityStatus.data?.identity
+            .filter(
+              (source) =>
+                source.scope.campus_id === review.campus_id &&
+                source.scope.access_domain === review.access_domain,
+            )
+            .map((source) => (
+              <article
+                className="shared-access-item"
+                key={
+                  source.connector_id || `${source.scope.campus_id}/${source.scope.access_domain}`
+                }
+              >
+                {states[source.state] && (
+                  <Tag color={source.fresh ? 'green' : 'orange'}>{states[source.state]}</Tag>
+                )}
+                <p>当前源观测：{time(source.observed_at)}</p>
+                {blockers[source.blocker] && <p>{blockers[source.blocker]}</p>}
+              </article>
+            ))
+        )}
+      </Card>
+      <Card title="当前依据">
+        <Space wrap>
+          {states[review.latest_result.state] && <Tag>{states[review.latest_result.state]}</Tag>}
+          <Tag>版本 {review.latest_version}</Tag>
+          <Tag>独立轮次 {review.episode}</Tag>
+        </Space>
+        {timeRange(review.latest_result.from, review.latest_result.to) && (
+          <p>时间范围：{timeRange(review.latest_result.from, review.latest_result.to)}</p>
+        )}
+        {review.latest_result.quantity_known && (
+          <p>已确认设备下界：{review.latest_result.device_lower_bound}</p>
+        )}
+        {!!review.latest_result.signal_groups?.length && (
+          <p>独立信号：{review.latest_result.signal_groups.join('、')}</p>
+        )}
+        <p className="shared-access-id">会话代次：{review.session_generation}</p>
+        {review.last_conclusion && (
+          <article className="shared-access-item">
+            <strong>
+              最近人工结论：
+              {(
+                { shared: '共享依据成立', normal: '正常', insufficient: '证据不足' } as Record<
+                  string,
+                  string
+                >
+              )[review.last_conclusion.conclusion] ?? ''}
+            </strong>
+            <p>{review.last_conclusion.reason}</p>
+            <p>
+              操作者：{review.last_conclusion.operator_id} · 依据版本{' '}
+              {review.last_conclusion.evidence_version}
+            </p>
+            {review.last_conclusion.evidence_version !== review.latest_version && (
+              <Tag color="orange">依据已更新，需重新复核</Tag>
+            )}
+          </article>
+        )}
+      </Card>
+      <Card title="证据版本与时间共现">
+        {evidence.isError || evidenceCursor.metadata.isError || evidenceCursor.position.isError ? (
+          <AppErrorAlert title="证据历史读取失败" />
+        ) : evidence.isLoading ||
+          evidenceCursor.metadata.isPending ||
+          evidenceCursor.position.isLocating ? (
+          <AppLoadingState rows={2} />
+        ) : (
+          evidence.data?.items.map((item) => (
+            <article className="shared-access-item" key={item.version}>
+              <strong>依据版本 {item.version}</strong>
+              <p>{time(item.created_at)}</p>
+              {Object.entries(item.evidence.window.feature_samples ?? {}).map(
+                ([family, features]) => (
+                  <div key={family}>
+                    <strong>{family}</strong>
+                    {Object.entries(features).map(([value, sample]) => (
+                      <p className="shared-access-id" key={value}>
+                        {value}：{sample.count} 个去重观测，{sample.buckets.length} 个五秒桶；桶：
+                        {sample.buckets.join('、')}
+                      </p>
+                    ))}
+                  </div>
+                ),
+              )}
+              <details>
+                <summary>原始证据引用（有界摘要）</summary>
+                {item.evidence.window.records?.map((record, index) => (
+                  <p className="shared-access-id" key={index}>
+                    {record.source} / {record.event_id}
+                  </p>
+                ))}
+              </details>
+            </article>
+          ))
+        )}
+        <ReviewPagination value={evidenceCursor} loading={evidence.isFetching} />
+      </Card>
+      <SharedDisconnectPanel id={review.review_id} />
+      <Card title="关联执行记录">
+        {
+          <AppListSection
+            isError={
+              executions.isError ||
+              executionCursor.metadata.isError ||
+              executionCursor.position.isError
+            }
+            errorTitle="执行记录读取失败"
+            isLoading={
+              executions.isLoading ||
+              executionCursor.metadata.isPending ||
+              executionCursor.position.isLocating
+            }
+            loadingRows={2}
+            isEmpty={!executions.data?.items.length}
+            emptyText="暂无执行记录；复核结论不会自动下线"
+          >
+            {(executions.data?.items ?? []).map((item) => (
+              <article className="shared-access-item" key={item.action_id}>
+                <p className="shared-access-id">{item.action_id}</p>
+                <Tag>{statusText(item.mode)}</Tag>
+                <p>{statusText(item.status)}</p>
+                {can(session.data, 'actions:revoke') &&
+                  ['pending', 'running', 'blocked'].includes(item.status) && (
+                    <Button
+                      onClick={() =>
+                        void request(`/actions/${encodeURIComponent(item.action_id)}/revoke`, {
+                          method: 'POST',
+                        })
+                          .then(() =>
+                            cache.invalidateQueries({ queryKey: ['shared-review-executions', id] }),
+                          )
+                          .catch((reason) =>
+                            setError(reason instanceof Error ? reason.message : '撤销失败'),
+                          )
+                      }
+                    >
+                      停止后续发送
+                    </Button>
+                  )}
+              </article>
+            ))}
+          </AppListSection>
+        }
+        <ReviewPagination value={executionCursor} loading={executions.isFetching} />
+      </Card>
+      <Modal
+        title={`人工复核 · 依据版本 ${confirmVersion ?? ''}`}
+        open={confirmVersion !== undefined}
+        onCancel={() => setConfirmVersion(undefined)}
+        onOk={() => void save()}
+        confirmLoading={busy}
+        okText="保存结论"
+        cancelText="取消"
+      >
+        {error && <AppErrorAlert title={error} />}
+        <Form form={form} layout="vertical">
+          <Form.Item name="conclusion" label="复核结论" rules={[{ required: true }]}>
+            <Select
+              options={[
+                { value: 'shared', label: '共享依据成立' },
+                { value: 'normal', label: '正常' },
+                { value: 'insufficient', label: '证据不足' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="reason" label="复核理由" rules={[{ required: true }]}>
+            <Input.TextArea rows={3} maxLength={4096} />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </section>
+  )
+}

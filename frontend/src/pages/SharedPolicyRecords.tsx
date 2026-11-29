@@ -22,35 +22,8 @@ import { formatDateTime } from '../shared/ui/format'
 import { statusColor } from '../shared/ui/status'
 import { evidenceReviewReason } from '../shared/evidenceReview'
 
-export type SharedPolicyDecision = {
-  decision_id: string
-  observation_id: string
-  policy_id?: string
-  policy_revision: number
-  evidence_version: string
-  account_id: string
-  ip: string
-  campus_id: string
-  access_domain: string
-  evaluated_at: string
-  evidence_expires_at: string
-  mode: 'manual' | 'observe'
-  planned_action: string
-  delivery_status: 'record_only' | 'not_sent'
-  result: 'matched' | 'insufficient' | 'expired' | 'whitelist_suppressed'
-  reasons: string[]
-  evidence_review_status?:
-    'rule_verified' | 'pending_review' | 'insufficient_evidence' | 'unverified'
-  evidence_review_reason?: string
-  evidence?: {
-    authenticated_router?: { assessment_id: string }
-    rule_version?: string
-    from?: string
-    to?: string
-    device_lower_bound?: number
-    records?: { event_id: string; source: string; collector_instance_id?: string }[]
-  }
-}
+import type { SharedPolicyDecision } from '../shared/api/types'
+export type { SharedPolicyDecision }
 const reasons: Record<string, string> = {
   authenticated_router_access: '认证出口的设备承担路由器角色',
   whitelist_suppressed: '命中有效白名单',

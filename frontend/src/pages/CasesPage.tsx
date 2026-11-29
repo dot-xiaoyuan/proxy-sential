@@ -1,6 +1,6 @@
 import '../styles/pages/shared-access.css'
 import '../styles/pages/devices.css'
-import { detailPath } from '../app/navigation'
+import { detailPath } from '../shared/routing/returnTo'
 import { useUrlState } from '../shared/ui/useUrlState'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { App as AntApp, Button, Input, Popover, Select, Space, Switch, Tag, Typography } from 'antd'

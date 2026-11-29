@@ -73,7 +73,6 @@ const EndpointDetailsPage = lazy(() =>
   loaders.endpointDetails().then((m) => ({ default: m.EndpointDetailsPage })),
 )
 const IpDetailsPage = lazy(() => loaders.ipDetails().then((m) => ({ default: m.IpDetailsPage })))
-const IngestPage = lazy(() => loaders.ingest().then((m) => ({ default: m.IngestPage })))
 const OverviewPage = lazy(() => loaders.overview().then((m) => ({ default: m.OverviewPage })))
 const ReportsPage = lazy(() => loaders.reports().then((m) => ({ default: m.ReportsPage })))
 const ReviewDetailsPage = lazy(() =>
@@ -101,10 +100,14 @@ const SharedAccessPage = lazy(() =>
   loaders.sharedAccess().then((m) => ({ default: m.SharedAccessPage })),
 )
 const SharedBehaviorDetailsPage = lazy(() =>
-  loaders.sharedAccess().then((m) => ({ default: m.SharedBehaviorDetailsPage })),
+  import('../pages/SharedBehaviorDetailsPage').then((m) => ({
+    default: m.SharedBehaviorDetailsPage,
+  })),
 )
 const SharedReviewDetailsPage = lazy(() =>
-  loaders.sharedAccess().then((m) => ({ default: m.SharedReviewDetailsPage })),
+  import('../pages/SharedReviewDetailsPage').then((m) => ({
+    default: m.SharedReviewDetailsPage,
+  })),
 )
 const RouterObservationDetailsPage = lazy(() =>
   loaders.routerDetails().then((m) => ({ default: m.RouterObservationDetailsPage })),
@@ -149,13 +152,6 @@ export function IpDetailsRoute() {
   return (
     <RouteSuspense>
       <IpDetailsPage />
-    </RouteSuspense>
-  )
-}
-export function IngestRoute() {
-  return (
-    <RouteSuspense>
-      <IngestPage />
     </RouteSuspense>
   )
 }

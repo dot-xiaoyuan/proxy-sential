@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useStreamRiskCutover } from '../shared/api/queries'
-import { AppErrorAlert } from '../shared/ui'
+import { AppErrorAlert, formatDateTime } from '../shared/ui'
 
 /**
  * 历史缺口审计结论。属于可追溯的状态记录，不是列表主操作区；
@@ -35,7 +35,7 @@ export function StreamRiskCutoverNotice({
           {status.prior_canceled_subjects > 0 && (
             <>此前审计取消 {status.prior_canceled_subjects.toLocaleString()} 个主体。</>
           )}
-          新输入从 {new Date(status.accepted_after).toLocaleString('zh-CN')} 起单独处理。
+          新输入从 {formatDateTime(status.accepted_after)} 起单独处理。
         </p>
         {(status.source_gaps?.length
           ? status.source_gaps
@@ -51,7 +51,7 @@ export function StreamRiskCutoverNotice({
                 : gap.source_owner}{' '}
             旧来源 {gap.canceled_records.toLocaleString()} 条、{gap.canceled_bytes.toLocaleString()}{' '}
             字节已分 {gap.audit_batches.toLocaleString()} 批审计取消，保留原始文件；新来源从{' '}
-            {new Date(gap.cutoff_at).toLocaleString('zh-CN')}{' '}
+            {formatDateTime(gap.cutoff_at)}{' '}
             的文件截止点继续。历史缺口不计入新鲜输入达标统计。
           </p>
         ))}
@@ -62,7 +62,7 @@ export function StreamRiskCutoverNotice({
             {status.prior_router_canceled_index_rows > 0 && (
               <>此前审计取消 {status.prior_router_canceled_index_rows.toLocaleString()} 条。</>
             )}
-            识别从 {new Date(status.router_gap.indexed_after).toLocaleString('zh-CN')}{' '}
+            识别从 {formatDateTime(status.router_gap.indexed_after)}{' '}
             的索引截止点继续；历史缺口不计入新鲜输入达标统计。
           </p>
         )}

@@ -7,7 +7,7 @@ import { PolicyStrategyEditor } from '../features/policies/PolicyStrategyEditor'
 import { ProxyProtocolView } from '../entities/evidence/ProxyProtocolView'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Card, Input, Switch, Tag, Typography, message } from 'antd'
+import { App as AntApp, Button, Card, Input, Switch, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { policiesAPI, type Policy, type Simulation } from '../features/policies/api'
 import { useActionConnectors, useSession } from '../shared/api/queries'
@@ -50,6 +50,7 @@ const emptyPolicy = (): Policy => ({
   stages: [],
 })
 export function PoliciesPage() {
+  const { message } = AntApp.useApp()
   const query = useQuery({ queryKey: ['policies'], queryFn: policiesAPI.list })
   const executions = useQuery({ queryKey: ['policy-executions'], queryFn: policiesAPI.executions })
   const cache = useQueryClient()

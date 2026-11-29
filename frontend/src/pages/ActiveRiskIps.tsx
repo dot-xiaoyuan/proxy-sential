@@ -7,7 +7,7 @@ import type { ColumnsType } from 'antd/es/table'
 import { RiskLevelTag } from '../entities/risk/RiskLevelTag'
 import { RiskScore } from '../entities/risk/RiskScore'
 import { FlowInspectorDrawer } from '../features/dpi/FlowInspectorDrawer'
-import { detailPath } from '../app/navigation'
+import { detailPath } from '../shared/routing/returnTo'
 import type { ActivityCount, ActivityIpSummary } from '../shared/api/types'
 import type { ReportWindow } from '../shared/ui'
 export function ActiveRiskIps({ items }: { items: ActivityIpSummary[] }) {

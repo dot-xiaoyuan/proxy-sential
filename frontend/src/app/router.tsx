@@ -1,5 +1,6 @@
 import { Navigate, createBrowserRouter } from 'react-router-dom'
 
+import { AppErrorBoundary, NotFoundPage, RouteErrorFallback } from './AppErrorBoundary'
 import { LegacyRedirect, LegacySettingsEntry, LegacyDiscoveryRedirect } from './LegacyRedirect'
 import { AppShell } from './AppShell'
 import {
@@ -33,7 +34,12 @@ import {
 export const router = createBrowserRouter([
   {
     path: '/',
-    element: <AppShell />,
+    element: (
+      <AppErrorBoundary>
+        <AppShell />
+      </AppErrorBoundary>
+    ),
+    errorElement: <RouteErrorFallback />,
     children: [
       { index: true, element: <Navigate replace to="/overview" /> },
       { path: 'overview', element: <OverviewRoute /> },
@@ -107,6 +113,7 @@ export const router = createBrowserRouter([
         path: 'settings/behavior-reports',
         element: <Navigate replace to="/settings/notifications?tab=reports" />,
       },
+      { path: '*', element: <NotFoundPage /> },
     ],
   },
 ])

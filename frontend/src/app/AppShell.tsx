@@ -17,8 +17,8 @@ import type { MenuProps } from 'antd'
 
 import { useLogout, useSession } from '../shared/api/queries'
 import { LoginPage } from '../pages/LoginPage'
-import { can } from '../shared/auth/permissions'
-import { BrandLogo } from '../shared/ui'
+import { can, formatRoleLabel } from '../shared/auth/permissions'
+import { AppBrandLogo } from '../shared/ui'
 import { routeOwner, routePermission, visibleNavigation } from './navigation'
 import { prefetchRoute } from './routePages'
 import type { Session } from '../shared/api/types'
@@ -58,7 +58,7 @@ function buildNavItems(session: Session): MenuProps['items'] {
 }
 
 function SentinelLogo() {
-  return <BrandLogo className="brand-logo-svg" size={26} />
+  return <AppBrandLogo className="brand-logo-svg" size={26} />
 }
 
 export function AppShell() {
@@ -167,7 +167,7 @@ export function AppShell() {
                 {session.data.user.name}
               </Typography.Text>
               <Typography.Text type="secondary" className="font-size-sm">
-                ({session.data.role})
+                ({formatRoleLabel(session.data.role)})
               </Typography.Text>
               <Button
                 loading={logout.isPending}

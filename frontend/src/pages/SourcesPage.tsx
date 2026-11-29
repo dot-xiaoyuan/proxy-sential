@@ -4,41 +4,19 @@ import { Tabs } from 'antd'
 import { useSearchParams } from 'react-router-dom'
 import { useSession } from '../shared/api/queries'
 import { can } from '../shared/auth/permissions'
-import { useUrlState } from '../shared/ui/useUrlState'
 import { ActionsPage } from './ActionsPage'
 import { IngestPage } from './IngestPage'
 import { DiscoveryPage } from './DiscoveryPage'
 
-// 采集与接入整合页：合并原“数据源与采集”与“认证与处置接入”。
+// 采集与接入整合页：扁平化单层 Tab，消除双层嵌套导航，同时兼容历史 tab/source_tab URL 参数。
 export function SourcesPage() {
   const session = useSession()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const canReadIngest = can(session.data, 'ingest:read')
   const canReadIdentity = can(session.data, 'identity:read')
-  const canReadSources = canReadIngest || canReadIdentity
   const canReadActions = can(session.data, 'actions:read')
-  const defaultSection = canReadSources ? 'sources' : 'actions'
-  const [tab, setTab] = useUrlState('tab', defaultSection, ['sources', 'actions'])
-  const legacySubTab = ['scan', 'tasks'].includes(params.get('tab') || '')
-    ? (params.get('tab') as 'scan' | 'tasks')
-    : undefined
-  const defaultSourceTab = canReadIngest ? 'diagnostics' : 'sources'
-  const [sourceTab, setSourceTab] = useUrlState('source_tab', legacySubTab ?? defaultSourceTab, [
-    'diagnostics',
-    'sources',
-    'scan',
-    'tasks',
-  ])
 
-  const sectionItems = [
-    ...(canReadSources ? [{ key: 'sources', label: '数据源与采集' }] : []),
-    ...(canReadActions ? [{ key: 'actions', label: '认证与处置接入' }] : []),
-  ]
-  const activeSection = sectionItems.some((item) => item.key === tab)
-    ? tab
-    : (sectionItems[0]?.key ?? 'sources')
-
-  const sourceSubItems = [
+  const flatItems = [
     ...(canReadIngest ? [{ key: 'diagnostics', label: '采集诊断' }] : []),
     ...(canReadIdentity
       ? [
@@ -47,31 +25,58 @@ export function SourcesPage() {
           { key: 'tasks', label: '发现任务' },
         ]
       : []),
+    ...(canReadActions ? [{ key: 'actions', label: '认证与处置接入' }] : []),
   ]
-  const activeSourceTab = sourceSubItems.some((item) => item.key === sourceTab)
-    ? sourceTab
-    : (sourceSubItems[0]?.key ?? 'diagnostics')
+
+  const rawTab = params.get('tab') || ''
+  const rawSourceTab = params.get('source_tab') || ''
+  const resolvedCandidate =
+    rawTab === 'actions'
+      ? 'actions'
+      : ['diagnostics', 'scan', 'tasks'].includes(rawTab)
+        ? rawTab
+        : ['diagnostics', 'sources', 'scan', 'tasks'].includes(rawSourceTab)
+          ? rawSourceTab
+          : rawTab === 'sources'
+            ? canReadIngest
+              ? 'diagnostics'
+              : 'sources'
+            : (flatItems[0]?.key ?? 'diagnostics')
+
+  const activeTab = flatItems.some((item) => item.key === resolvedCandidate)
+    ? resolvedCandidate
+    : (flatItems[0]?.key ?? 'diagnostics')
+
+  const handleTabChange = (nextKey: string) => {
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        if (nextKey === 'actions') {
+          next.set('tab', 'actions')
+          next.delete('source_tab')
+        } else {
+          next.set('tab', 'sources')
+          next.set('source_tab', nextKey)
+        }
+        return next
+      },
+      { replace: true },
+    )
+  }
 
   return (
     <main className="page sources-page">
-      <section className="surface">
-        <Tabs activeKey={activeSection} onChange={setTab} items={sectionItems} />
-      </section>
-      {activeSection === 'actions' ? (
+      {flatItems.length > 1 && (
+        <section className="surface">
+          <Tabs activeKey={activeTab} onChange={handleTabChange} items={flatItems} />
+        </section>
+      )}
+      {activeTab === 'actions' ? (
         <ActionsPage embedded />
+      ) : activeTab === 'diagnostics' ? (
+        <IngestPage embedded />
       ) : (
-        <>
-          {sourceSubItems.length > 1 && (
-            <section className="surface">
-              <Tabs activeKey={activeSourceTab} onChange={setSourceTab} items={sourceSubItems} />
-            </section>
-          )}
-          {activeSourceTab === 'diagnostics' ? (
-            <IngestPage embedded />
-          ) : (
-            <DiscoveryPage configuration embedded tabParamKey="source_tab" />
-          )}
-        </>
+        <DiscoveryPage configuration embedded tabParamKey="source_tab" />
       )}
     </main>
   )

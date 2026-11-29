@@ -68,8 +68,8 @@ export function StreamRiskCurrentPanel() {
   }
 
   return (
-    <section className="stream-risk-panel" aria-label="新流风险结果">
-      <p>只展示新鲜起点之后已处理且仍在有效窗口内的结果。上方缺口卡片显示当前待处理数量。</p>
+    <section className="stream-risk-panel" aria-label="实时风险结果">
+      <p>仅展示统计起点之后已处理且仍在有效窗口内的风险结果，上方状态条显示当前待处理数量。</p>
       <div className="stream-risk-controls">
         <label>
           对象类型
@@ -116,7 +116,7 @@ export function StreamRiskCurrentPanel() {
       {position.ready && !current.isError && current.data && (
         <>
           <p className="stream-risk-cutoff">
-            新鲜起点：{formatDateTime(current.data.accepted_after)}
+            统计起点：{formatDateTime(current.data.accepted_after)}
           </p>
           {current.data.items.length === 0 && <p>当前筛选没有风险结果。</p>}
           <div className="stream-risk-cards">
@@ -189,7 +189,10 @@ export function StreamRiskCurrentPanel() {
           <>
             <p className="stream-risk-evidence-id">{fact.data.evidence_id}</p>
             <p>{fact.data.reason}</p>
-            <pre className="stream-risk-evidence-json">{JSON.stringify(fact.data, null, 2)}</pre>
+            <details>
+              <summary>技术诊断原始数据</summary>
+              <pre className="stream-risk-evidence-json">{JSON.stringify(fact.data, null, 2)}</pre>
+            </details>
           </>
         )}
       </Drawer>

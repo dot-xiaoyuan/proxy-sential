@@ -1,7 +1,7 @@
 import '../styles/pages/devices.css'
 import '../styles/pages/shared-access.css'
 import { Notice as Alert } from '../shared/ui/Notice'
-import { safeReturnTo } from '../app/navigation'
+import { safeReturnTo } from '../shared/routing/returnTo'
 import { useUrlState } from '../shared/ui/useUrlState'
 import { ApplicationActivity } from '../features/applications/ApplicationActivity'
 import { IpTrafficObservations } from '../widgets/IpTrafficObservations'

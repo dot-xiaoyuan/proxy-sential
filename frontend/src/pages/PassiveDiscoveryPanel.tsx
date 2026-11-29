@@ -1519,7 +1519,7 @@ export function PassiveDiscoveryPanel({ view }: { view: 'iot' | 'records' }) {
                   ) : null}
                   {quality.data.untyped_reasons?.length ? (
                     <span className="recognition-quality-brands">
-                      <Typography.Text type="secondary">未识别原因</Typography.Text>
+                      <Typography.Text type="secondary">空值类型原因</Typography.Text>
                       {quality.data.untyped_reasons.map((item) => (
                         <Tag key={item.reason}>
                           {item.reason} {item.count}

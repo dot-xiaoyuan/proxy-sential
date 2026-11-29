@@ -1,28 +1,23 @@
 import '../styles/pages/system.css'
-import { AppListHeader, AppTable } from '../shared/ui'
 import { useState } from 'react'
-import { Button, Card, Form, Input, Modal, Select, Space, Tabs, Tag, message } from 'antd'
+import { App as AntApp, Button, Card, Form, Input, Select, Space, Tabs, Tag } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 
 import { useSession, useUserMutation, useUsers } from '../shared/api/queries'
 import type { LocalUser, UserMutation } from '../shared/api/types'
-import { can } from '../shared/auth/permissions'
+import { can, roleLabels } from '../shared/auth/permissions'
 import {
   AppErrorAlert,
+  AppFormModal,
+  AppListHeader,
   AppLoadingState,
   AppServerPagination,
+  AppTable,
   useServerPagination,
 } from '../shared/ui'
 import { statusColor } from '../shared/ui/status'
 import { useUrlState } from '../shared/ui/useUrlState'
 import { OrganizationPage } from './OrganizationPage'
-
-const roleLabels: Record<string, string> = {
-  viewer: '只读查看',
-  reviewer: '风险复核',
-  operator: '运营处置',
-  admin: '系统管理员',
-}
 
 // 组织与权限整合页：合并原“用户权限”与“校区与网络区域”。
 export function SecuritySettingsPage() {
@@ -50,11 +45,14 @@ export function SecuritySettingsPage() {
 }
 
 function UsersPanel() {
+  const { message } = AntApp.useApp()
   const userPage = useServerPagination('users_')
   const users = useUsers({ limit: userPage.pageSize, cursor: userPage.cursor })
   const userMutation = useUserMutation()
   const [userOpen, setUserOpen] = useState(false)
+  const [resetTarget, setResetTarget] = useState<LocalUser | null>(null)
   const [userForm] = Form.useForm<UserMutation>()
+  const [resetForm] = Form.useForm<{ password: string }>()
   if (users.isLoading) return <AppLoadingState rows={6} />
   if (users.isError) return <AppErrorAlert title="用户权限读取失败" />
   const userColumns: ColumnsType<LocalUser> = [
@@ -101,20 +99,8 @@ function UsersPanel() {
           <Button
             disabled={userMutation.isPending}
             onClick={() => {
-              Modal.confirm({
-                title: `重置 ${item.username} 的密码`,
-                content: <Input.Password id="reset-password" placeholder="至少 12 位" />,
-                onOk: async () => {
-                  const input = document.getElementById('reset-password') as HTMLInputElement | null
-                  if (!input || input.value.length < 12) throw new Error('密码至少 12 位')
-                  await userMutation.mutateAsync({
-                    userId: item.user_id,
-                    operation: 'password',
-                    payload: { password: input.value },
-                  })
-                  message.success('密码已重置，原会话已失效')
-                },
-              })
+              resetForm.resetFields()
+              setResetTarget(item)
             }}
             size="small"
           >
@@ -148,7 +134,7 @@ function UsersPanel() {
           onChange={userPage.update}
         />
       </Card>
-      <Modal
+      <AppFormModal
         title="新建本地用户"
         open={userOpen}
         confirmLoading={userMutation.isPending}
@@ -182,7 +168,42 @@ function UsersPanel() {
             <Input.Password />
           </Form.Item>
         </Form>
-      </Modal>
+      </AppFormModal>
+      <AppFormModal
+        title={resetTarget ? `重置 ${resetTarget.username} 的密码` : '重置密码'}
+        open={resetTarget !== null}
+        confirmLoading={userMutation.isPending}
+        onCancel={() => {
+          setResetTarget(null)
+          resetForm.resetFields()
+        }}
+        onOk={() =>
+          void resetForm.validateFields().then(({ password }) => {
+            if (!resetTarget) return
+            return userMutation
+              .mutateAsync({
+                userId: resetTarget.user_id,
+                operation: 'password',
+                payload: { password },
+              })
+              .then(() => {
+                setResetTarget(null)
+                resetForm.resetFields()
+                message.success('密码已重置，原会话已失效')
+              })
+          })
+        }
+      >
+        <Form form={resetForm} layout="vertical">
+          <Form.Item
+            name="password"
+            label="新密码"
+            rules={[{ required: true, min: 12, message: '密码至少 12 位' }]}
+          >
+            <Input.Password placeholder="至少 12 位" autoComplete="new-password" />
+          </Form.Item>
+        </Form>
+      </AppFormModal>
     </>
   )
 }

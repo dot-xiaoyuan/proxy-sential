@@ -1,7 +1,7 @@
 import '../styles/pages/shared-access.css'
 import '../styles/pages/devices.css'
 import { Notice as Alert } from '../shared/ui/Notice'
-import { safeReturnTo, detailPath } from '../app/navigation'
+import { safeReturnTo, detailPath } from '../shared/routing/returnTo'
 import { useState } from 'react'
 import { CaseHistoryList } from './CaseHistoryList'
 import { Link, useParams, useSearchParams, useLocation } from 'react-router-dom'
