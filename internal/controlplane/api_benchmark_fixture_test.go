@@ -79,7 +79,7 @@ func TestAPIBenchmarkFixtureServer(t *testing.T) {
 			t.Fatal("missing application read models")
 		}
 		prepareCtx, prepareCancel := context.WithTimeout(context.Background(), 10*time.Minute)
-		if preparer, ok := s.reader.(interface{ PrepareStatisticsReadModel(context.Context) error }); ok {
+		if preparer, ok := s.reader.(store.StatisticsReadModelPreparer); ok {
 			if err = preparer.PrepareStatisticsReadModel(prepareCtx); err != nil {
 				prepareCancel()
 				t.Fatal(err)

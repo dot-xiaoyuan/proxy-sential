@@ -1133,31 +1133,39 @@ func (s *Server) mutateCasesBatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "assignee_required", "assignee_id is required")
 		return
 	}
+	if s.operations.db != nil && !s.operations.readView {
+		s.mutateCasesBatchPostgres(w, r, body.CaseIDs, body.Operation, body.AssigneeID)
+		return
+	}
+	s.applyCasesBatch(w, r, body.CaseIDs, body.Operation, body.AssigneeID)
+}
+
+func (s *Server) applyCasesBatch(w http.ResponseWriter, r *http.Request, caseIDs []string, operation, assigneeID string) {
 	actor := sessionFromContext(r.Context()).User.ID
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	s.operations.mu.Lock()
 	defer s.operations.mu.Unlock()
-	for _, caseID := range body.CaseIDs {
+	for _, caseID := range caseIDs {
 		item, ok := s.operations.doc.Cases[caseID]
 		if !ok {
 			writeError(w, http.StatusNotFound, "case_not_found", "case not found: "+caseID)
 			return
 		}
-		if body.Operation == "close" && !caseStatusTransitions[item.Status]["closed"] {
+		if operation == "close" && !caseStatusTransitions[item.Status]["closed"] {
 			writeError(w, http.StatusConflict, "invalid_case_transition", "only resolved cases can be closed: "+caseID)
 			return
 		}
-		if body.Operation == "assign" && (item.Status == "resolved" || item.Status == "closed") {
+		if operation == "assign" && (item.Status == "resolved" || item.Status == "closed") {
 			writeError(w, http.StatusConflict, "case_not_open", "resolved or closed cases must be reopened before assignment: "+caseID)
 			return
 		}
 	}
-	items := make([]RiskCase, 0, len(body.CaseIDs))
-	for _, caseID := range body.CaseIDs {
+	items := make([]RiskCase, 0, len(caseIDs))
+	for _, caseID := range caseIDs {
 		item := s.operations.doc.Cases[caseID]
 		before := map[string]any{"status": item.Status, "assignee_id": item.AssigneeID}
-		if body.Operation == "assign" {
-			item.AssigneeID = body.AssigneeID
+		if operation == "assign" {
+			item.AssigneeID = assigneeID
 			if item.Status == "new" || item.Status == "reopened" {
 				item.Status = "assigned"
 			}
@@ -1165,7 +1173,7 @@ func (s *Server) mutateCasesBatch(w http.ResponseWriter, r *http.Request) {
 			item.Status = "closed"
 		}
 		item.UpdatedAt = now
-		item.Timeline = append(item.Timeline, CaseTimeline{EventID: "timeline-" + shortToken(8), ActorID: actor, Type: "case.batch_" + body.Operation, Before: before, After: map[string]any{"status": item.Status, "assignee_id": item.AssigneeID}, CreatedAt: now})
+		item.Timeline = append(item.Timeline, CaseTimeline{EventID: "timeline-" + shortToken(8), ActorID: actor, Type: "case.batch_" + operation, Before: before, After: map[string]any{"status": item.Status, "assignee_id": item.AssigneeID}, CreatedAt: now})
 		s.operations.doc.Cases[caseID] = item
 		items = append(items, item)
 	}
@@ -1303,6 +1311,10 @@ func mapValues[K comparable, V any](source map[K]V) []V {
 }
 
 func (s *Server) applyCaseDispositionByTarget(targetID, disposition, actor string) {
+	if s.operations.db != nil && !s.operations.readView {
+		s.applyCaseDispositionByTargetPostgres(targetID, disposition, actor)
+		return
+	}
 	s.operations.mu.Lock()
 	defer s.operations.mu.Unlock()
 	now := time.Now().UTC().Format(time.RFC3339Nano)

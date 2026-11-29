@@ -312,7 +312,7 @@ func Serve(opts Options) error {
 	// Read-only mode blocks operator mutations and enforcement. Derived read
 	// models still need their cursors advanced so statistics remain queryable.
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_EMBEDDED_READ_MODELS")), "true") {
-		if models, ok := server.reader.(interface{ RunApplicationReadModels(context.Context) }); ok {
+		if models, ok := server.reader.(store.ApplicationReadModelRunner); ok {
 			go models.RunApplicationReadModels(ctx)
 		}
 	}
@@ -519,7 +519,7 @@ func NewServerWithError(opts Options) (*Server, error) {
 	server.actionDeliveries = newActionDeliveryQueue(server.deliverAction)
 	server.sharedObservationEnabled = opts.SharedObservationEnabled
 	if opts.SharedObservationEnabled {
-		if enabled, ok := reader.(interface{ EnableSharedObservation() }); ok {
+		if enabled, ok := reader.(store.SharedObservationEnabler); ok {
 			enabled.EnableSharedObservation()
 		}
 	}
@@ -527,9 +527,7 @@ func NewServerWithError(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load shared access config: %w", err)
 	}
-	if setter, ok := reader.(interface {
-		SetSharedBehaviorOptions(bool, int)
-	}); ok {
+	if setter, ok := reader.(store.SharedBehaviorOptionsSetter); ok {
 		setter.SetSharedBehaviorOptions(server.sharedConfig.SkipCaptureVerification, server.sharedConfig.MinDeviceBound)
 	}
 	server.proxyConfig, err = proxyprotocol.Load(opts.ProxyProtocolConfig)
@@ -557,10 +555,10 @@ func NewServerWithError(opts Options) (*Server, error) {
 		return nil, fmt.Errorf("persist device fingerprint version: %w", err)
 	}
 	if opts.FingerprintAutoUpdate {
-		fingerprints.Start(context.Background(), 7*24*time.Hour)
+		fingerprints.Start(server.bgCtx, 7*24*time.Hour)
 	}
 	if !opts.ReadOnly {
-		if worker, ok := server.reader.(interface{ StartDomainRecognition() }); ok {
+		if worker, ok := server.reader.(store.DomainRecognitionStarter); ok {
 			worker.StartDomainRecognition()
 		}
 	}
@@ -990,6 +988,8 @@ func (s *Server) dispatchAPI(w http.ResponseWriter, r *http.Request, path string
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/audit-logs/"):
 		s.handleAuditLog(w, r, strings.TrimPrefix(path, "/audit-logs/"))
 	case r.Method == http.MethodPost && path == "/rules/reload":
+		// Deprecated compatibility stub kept for legacy clients; runtime rule reload is disabled.
+		w.Header().Set("Deprecation", "true")
 		writeJSON(w, http.StatusAccepted, RuleReloadResult{
 			Status:      "disabled",
 			Mode:        "shadow",

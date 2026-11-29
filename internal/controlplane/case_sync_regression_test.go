@@ -221,7 +221,10 @@ func TestCaseSynchronizationHealthSurvivesUnrelatedTransaction(t *testing.T) {
 	want := errors.New("automatic synchronization failed")
 	s.setCaseSyncHealthError(want)
 	s.setHealthError(nil)
-	if err := s.health(context.Background()); !errors.Is(err, want) {
+	if err := s.health(context.Background()); err != nil {
+		t.Fatalf("background case sync error should not fail readiness health: %v", err)
+	}
+	if err := s.backgroundWorkerHealth(); !errors.Is(err, want) {
 		t.Fatalf("unrelated successful transaction hid sync failure: %v", err)
 	}
 }

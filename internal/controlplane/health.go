@@ -176,16 +176,16 @@ func (s *Server) healthSnapshot(ctx context.Context) (map[string]componentHealth
 		})
 	}
 	check("operations", true, func() error { return s.operations.health(ctx) })
-	if models, ok := s.reader.(interface{ StatisticsReadModelHealth(context.Context) error }); ok {
+	if models, ok := s.reader.(store.StatisticsReadModelHealthChecker); ok {
 		check("statistics_read_model", false, func() error { return models.StatisticsReadModelHealth(ctx) })
 	}
-	if checker, ok := s.reader.(interface{ Health(context.Context) error }); ok {
+	if checker, ok := s.reader.(store.StorageHealthChecker); ok {
 		check("storage", true, func() error { return checker.Health(ctx) })
 	} else {
 		components["storage"] = componentHealth{Status: "file_mode"}
 	}
 	if s.applications != nil && s.applications.Status().Enabled {
-		if models, ok := s.reader.(interface{ ApplicationReadModelHealth(context.Context) error }); ok {
+		if models, ok := s.reader.(store.ApplicationReadModelHealthChecker); ok {
 			check("application_read_model", false, func() error { return models.ApplicationReadModelHealth(ctx) })
 		}
 	}

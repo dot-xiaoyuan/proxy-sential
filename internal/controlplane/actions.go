@@ -184,9 +184,13 @@ func (s *Server) handleActions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet && len(parts) == 1 && parts[0] != "" {
-		s.operations.mu.Lock()
-		action, ok := s.operations.doc.Actions[parts[0]]
-		s.operations.mu.Unlock()
+		ctx, cancel := contextWithRequestTimeout(r.Context())
+		defer cancel()
+		action, ok, err := s.operations.getActionScoped(ctx, parts[0])
+		if err != nil {
+			writeError(w, 503, "action_read_unavailable", err.Error())
+			return
+		}
 		if !ok {
 			writeError(w, 404, "action_not_found", "action not found")
 			return

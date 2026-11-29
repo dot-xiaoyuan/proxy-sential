@@ -1289,9 +1289,14 @@ func (s *Server) refreshSRunConnector(ctx context.Context, id string) {
 			return legacy4k.ReadOnlineInventoryStabilized(readCtx, redisClient, "list:rad_online", s.srun4KDefaults.normalized().MaxSessions, s.srun4KDefaults.normalized().PageSize, 5)
 		}}
 	}
-	// Keep the established operations -> registry lock order used by native
-	// dispatch. A stale refresh cannot overwrite either the runtime or its
-	// in-memory connector metadata after a newer refresh has published.
+	// PostgreSQL-backed control planes read connectors via scoped SQL on demand;
+	// publishing the native runtime directly avoids acquiring operations.mu and
+	// triggering a full operations document reload on every background refresh.
+	if s.operations.db != nil {
+		s.setNativeRuntimeAtEpoch(id, epoch, runtime)
+		return
+	}
+	// File-backed mode keeps the established operations -> registry lock order.
 	s.operations.mu.Lock()
 	defer s.operations.mu.Unlock()
 	if !s.setNativeRuntimeAtEpoch(id, epoch, runtime) {
