@@ -302,4 +302,4 @@ display_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if
 [[ -n "$display_ip" ]] || display_ip="$(hostname -I | awk '{print $1}')"
 printf '\n=== 安装完成（耗时 %ss）===\n' "$elapsed"
 printf '访问地址：http://%s:%s\n' "$display_ip" "$control_port"
-printf '初始管理员：admin（随机初始口令已保存至 0600 文件 %s，请首次登录修改后立即删除；完整日志：%s）\n' "$initial_admin_file" "$log_file"
+printf '初始管理员：admin（已生成随机初始口令，请立即登录修改；凭据已保存至 0600 文件 %s，修改后请删除；完整日志：%s）\n' "$initial_admin_file" "$log_file"
