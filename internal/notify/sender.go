@@ -3,16 +3,16 @@ package notify
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"proxy-sentinel/internal/outbound"
 )
 
 type Request struct {
@@ -34,13 +34,12 @@ type Sender interface {
 	Send(ctx context.Context, request Request) (Result, error)
 }
 
+var smsTokenCache = outbound.NewTokenCache()
+
 // NewSender builds the provider for a channel. An unknown channel type is a
 // configuration error, never a silent no-op.
 func NewSender(channel Channel) (Sender, error) {
-	client := &http.Client{Timeout: time.Duration(channel.Config.timeout()) * time.Second}
-	if channel.Config.TLSSkipVerify {
-		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec // site-opt-in only
-	}
+	client := outbound.NewClient(time.Duration(channel.Config.timeout())*time.Second, channel.Config.TLSSkipVerify)
 	switch channel.ChannelType {
 	case ChannelTypeHTTP, "":
 		return &httpSender{client: client}, nil
@@ -154,8 +153,13 @@ func (s *srunSMSSender) token(ctx context.Context, request Request) (string, err
 	if clientID == "" || clientSecret == "" {
 		return "", fmt.Errorf("短信通道未配置客户端凭据")
 	}
+	scope := strings.TrimSpace(request.Channel.TokenScope)
+	cacheKey := outbound.CacheKey(request.Channel.TokenEndpoint, clientID, clientSecret, scope)
+	if cached, ok := smsTokenCache.Get(cacheKey); ok {
+		return cached, nil
+	}
 	form := url.Values{"grant_type": {"client_credentials"}}
-	if scope := strings.TrimSpace(request.Channel.TokenScope); scope != "" {
+	if scope != "" {
 		form.Set("scope", scope)
 	}
 	tokenRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, request.Channel.TokenEndpoint, strings.NewReader(form.Encode()))
@@ -176,19 +180,11 @@ func (s *srunSMSSender) token(ctx context.Context, request Request) (string, err
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return "", fmt.Errorf("获取消息通道令牌失败: HTTP %d", response.StatusCode)
 	}
-	var decoded map[string]any
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return "", fmt.Errorf("消息通道令牌响应无法解析")
-	}
-	token := firstString(decoded, "access_token", "accessToken", "token")
-	if token == "" {
-		if nested, ok := decoded["data"].(map[string]any); ok {
-			token = firstString(nested, "access_token", "accessToken", "token")
-		}
-	}
+	token, ttl := outbound.ExtractTokenAndTTL(raw)
 	if token == "" {
 		return "", fmt.Errorf("消息通道令牌响应缺少 access_token")
 	}
+	smsTokenCache.Set(cacheKey, token, ttl)
 	return token, nil
 }
 
@@ -235,34 +231,13 @@ func truncate(value string, limit int) string {
 
 // PermanentError marks a rejection that must not be retried (for example a 4xx
 // from the channel). Transient failures stay retryable.
-type PermanentError struct{ Err error }
-
-func (e PermanentError) Error() string { return e.Err.Error() }
-func (e PermanentError) Unwrap() error { return e.Err }
-func (e PermanentError) Permanent() bool {
-	return true
-}
+type PermanentError = outbound.PermanentError
 
 func IsPermanent(err error) bool {
-	var typed interface{ Permanent() bool }
-	return errors.As(err, &typed) && typed.Permanent()
+	return outbound.IsPermanent(err)
 }
 
-// Backoff is the retry delay for the given attempt (1-based). The exponent is
-// clamped before shifting so a large attempt cannot overflow the duration, and
-// the result is capped so a permanently broken channel cannot pin a worker slot.
+// Backoff is the retry delay for the given attempt (1-based).
 func Backoff(attempt int) time.Duration {
-	if attempt < 1 {
-		attempt = 1
-	}
-	const maxShift = 12
-	shift := attempt - 1
-	if shift > maxShift {
-		shift = maxShift
-	}
-	delay := time.Duration(1<<uint(shift)) * time.Second
-	if delay > time.Hour {
-		delay = time.Hour
-	}
-	return delay
+	return outbound.Backoff(attempt)
 }

@@ -298,6 +298,27 @@ func TestApplyNegativeEvidenceNeedsMoreDataCapsConfirmedAtHigh(t *testing.T) {
 	}
 }
 
+func TestApplyNegativeEvidenceNeverUpgradesLevelAboveRawLevel(t *testing.T) {
+	snapshot := Snapshot{
+		IP:                "10.0.0.9",
+		Score:             95,
+		Level:             "high",
+		Summary:           "high risk capped by single strong evidence",
+		RecommendedAction: "shadow_manual_review",
+	}
+
+	adjusted := ApplyNegativeEvidence(snapshot, []NegativeEvidence{
+		{Type: "known_game_accelerator", Source: "rule", Reason: "已知加速器降权", ScoreDelta: -15},
+	})
+
+	if adjusted.Score != 80 {
+		t.Fatalf("expected score 80, got %+v", adjusted)
+	}
+	if adjusted.Level != "high" {
+		t.Fatalf("negative evidence must never upgrade level above raw level high, got %+v", adjusted)
+	}
+}
+
 func evidenceInput(items ...evidence.Evidence) []byte {
 	result := evidence.Result{Evidence: items}
 	data, err := json.Marshal(result)

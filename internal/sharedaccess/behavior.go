@@ -3,7 +3,6 @@ package sharedaccess
 import (
 	"encoding/json"
 	"proxy-sentinel/internal/policy"
-	"slices"
 	"sort"
 	"time"
 )
@@ -177,7 +176,7 @@ func AssessBehavior(id, endpointID string, w Window, router BehaviorRouterContex
 	// it cannot establish physical device count or become likely/confirmed by
 	// itself. Ordinary packet-sidecar/application diversity keeps the stricter
 	// multi-family gate below.
-	dedicatedTCPClue := slices.Contains(w.Sources, "shared-syn-sidecar") &&
+	dedicatedTCPClue := HasCapability(w.Sources, CapabilityDedicatedSynStack) &&
 		diversity(w.TCPStacks) >= 3 && w.repeatedTogether("tcp_stack", w.TCPStacks)
 	if behaviorGroups == 1 && dedicatedTCPClue {
 		result.Status = "candidate"
@@ -220,10 +219,6 @@ func AssessBehavior(id, endpointID string, w Window, router BehaviorRouterContex
 		result.Conflicts = append(result.Conflicts, "capture_coverage_incomplete")
 		result.Reasons = append(result.Reasons, "采集链路尚未证明完整，仅保留候选观察")
 		return result, true
-	}
-	if result.Confidence >= 60 {
-		result.Status = "likely"
-		result.Reasons = append(result.Reasons, "至少两类独立共享行为信号反复共现")
 	}
 	// Router identity and protocol diversity never establish downstream clients.
 	// Keep weak observations below the discovery confirmation threshold.

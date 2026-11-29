@@ -7,15 +7,15 @@ package behaviorreport
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 	"time"
+
+	"proxy-sentinel/internal/outbound"
 )
 
 const (
@@ -247,15 +247,14 @@ type Sender struct {
 	client  *http.Client
 }
 
+var oauthTokenCache = outbound.NewTokenCache()
+
 func NewSender(channel Channel, secret string) (*Sender, error) {
 	NormalizeChannel(&channel)
 	if err := ValidateChannel(&channel); err != nil {
 		return nil, err
 	}
-	client := &http.Client{Timeout: time.Duration(channel.TimeoutSeconds) * time.Second}
-	if channel.TLSSkipVerify {
-		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec // explicit site opt-in
-	}
+	client := outbound.NewClient(time.Duration(channel.TimeoutSeconds)*time.Second, channel.TLSSkipVerify)
 	return &Sender{channel: channel, secret: secret, client: client}, nil
 }
 
@@ -332,6 +331,10 @@ func (s *Sender) token(ctx context.Context) (string, error) {
 	if s.channel.TokenEndpoint == "" || s.secret == "" {
 		return "", fmt.Errorf("上报通道未配置令牌地址或密钥")
 	}
+	cacheKey := outbound.CacheKey(s.channel.TokenMethod, s.channel.TokenEndpoint, s.channel.TokenScope, s.secret)
+	if cached, ok := oauthTokenCache.Get(cacheKey); ok {
+		return cached, nil
+	}
 	var request *http.Request
 	var err error
 	if s.channel.TokenMethod == http.MethodPost {
@@ -363,82 +366,35 @@ func (s *Sender) token(ctx context.Context) (string, error) {
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return "", fmt.Errorf("获取上报令牌失败: HTTP %d", response.StatusCode)
 	}
-	token := extractToken(raw)
+	token, ttl := outbound.ExtractTokenAndTTL(raw)
 	if token == "" {
 		return "", fmt.Errorf("上报令牌响应缺少令牌字段")
 	}
+	oauthTokenCache.Set(cacheKey, token, ttl)
 	return token, nil
 }
 
-func extractToken(raw []byte) string {
-	var decoded map[string]any
-	if json.Unmarshal(raw, &decoded) != nil {
-		return ""
-	}
-	for _, key := range []string{"access_token", "accessToken", "token", "data"} {
-		switch value := decoded[key].(type) {
-		case string:
-			if strings.TrimSpace(value) != "" {
-				return value
-			}
-		case map[string]any:
-			for _, nested := range []string{"access_token", "accessToken", "token"} {
-				if text, ok := value[nested].(string); ok && strings.TrimSpace(text) != "" {
-					return text
-				}
-			}
-		}
-	}
-	return ""
-}
-
 // PermanentError marks a rejection that must not be retried.
-type PermanentError struct{ Err error }
-
-func (e PermanentError) Error() string { return e.Err.Error() }
-func (e PermanentError) Unwrap() error { return e.Err }
-func (e PermanentError) Permanent() bool {
-	return true
-}
+type PermanentError = outbound.PermanentError
 
 func IsPermanent(err error) bool {
-	for err != nil {
-		if candidate, ok := err.(interface{ Permanent() bool }); ok {
-			return candidate.Permanent()
-		}
-		unwrapper, ok := err.(interface{ Unwrap() error })
-		if !ok {
-			return false
-		}
-		err = unwrapper.Unwrap()
-	}
-	return false
+	return outbound.IsPermanent(err)
 }
 
-// Backoff is the retry delay for an attempt; the exponent is clamped before the
-// shift so a large attempt cannot overflow.
+// Backoff is the retry delay for an attempt; bounded exponential delay.
 func Backoff(attempt int) time.Duration {
-	if attempt < 1 {
-		attempt = 1
-	}
-	const maxShift = 12
-	shift := attempt - 1
-	if shift > maxShift {
-		shift = maxShift
-	}
-	delay := time.Duration(1<<uint(shift)) * time.Second
-	if delay > time.Hour {
-		delay = time.Hour
-	}
-	return delay
+	return outbound.Backoff(attempt)
 }
 
-// IdempotencyKey is stable for an event type, subject and window so a replayed
-// scan never reports the same observation twice.
+// IdempotencyKey is stable and position-sensitive for an event type, subject,
+// target and window so a replayed scan never reports the same observation twice
+// while distinct parameter positions or delimiter characters never collide.
 func IdempotencyKey(eventType, subject, target, window string) string {
-	parts := []string{eventType, subject, target, window}
-	sort.Strings(parts[1:])
-	return strings.Join(parts, "|")
+	encoded, err := json.Marshal([]string{eventType, subject, target, window})
+	if err != nil {
+		return strings.Join([]string{eventType, subject, target, window}, "|")
+	}
+	return string(encoded)
 }
 
 func truncate(value string, limit int) string {

@@ -276,9 +276,6 @@ func snapshotFor(ip string, selected []evidence.Evidence) Snapshot {
 	if basis == "behavioral_only" {
 		confidence = minFloat(confidence, 0.79)
 	}
-	if basis == "shared_device_divergence" && len(signalGroups) >= 2 {
-		confidence = round2(minFloat(0.96, maxFloat(confidence, maxEvidenceConfidence(selected))+0.04*float64(len(signalGroups)-1)))
-	}
 	eligible, blockers := automationAssessment(basis, signalGroups, score, confidence)
 	snapshot := Snapshot{
 		IP:                      snapshotIP(ip, selected),
@@ -324,7 +321,7 @@ func automationAssessment(basis string, signalGroups []string, score int, confid
 	if confidence < 0.90 {
 		blockers = append(blockers, "risk_confidence_below_0_90")
 	}
-	if basis != "explicit_tunnel" && !(basis == "shared_device_divergence" && len(signalGroups) >= 2) {
+	if basis != "explicit_tunnel" {
 		blockers = append(blockers, "strong_detection_basis_required")
 	}
 	// Identity freshness, campus exceptions and connector state are evaluated by
@@ -432,9 +429,6 @@ func combinedScore(items []evidence.Evidence, basis string, signalGroupCount int
 			weakOnly = false
 		}
 	}
-	if basis == "shared_device_divergence" && signalGroupCount >= 2 {
-		total += 15 * (signalGroupCount - 1)
-	}
 	if total > 100 {
 		total = 100
 	}
@@ -464,9 +458,6 @@ func levelFor(score int, items []evidence.Evidence, basis string, signalGroups [
 	}
 	if score < 80 {
 		return "high"
-	}
-	if basis == "shared_device_divergence" && (len(signalGroups) >= 3 || containsAll(signalGroups, "identity_access", "identity_mac")) {
-		return "confirmed"
 	}
 	if basis == "explicit_tunnel" && strongEvidenceTypeCount(items) >= 2 {
 		return "confirmed"
@@ -523,6 +514,9 @@ func ApplyNegativeEvidence(snapshot Snapshot, negatives []NegativeEvidence) Snap
 		score = 100
 	}
 	level := levelForScore(score)
+	if snapshot.RawLevel != "" && levelExceeds(level, snapshot.RawLevel) {
+		level = snapshot.RawLevel
+	}
 	if levelCap != "" && levelExceeds(level, levelCap) {
 		level = levelCap
 		if cappedScore := maxScoreForLevel(levelCap); score > cappedScore {

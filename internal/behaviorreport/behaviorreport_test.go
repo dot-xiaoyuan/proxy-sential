@@ -184,4 +184,10 @@ func TestBackoffAndIdempotencyAreStable(t *testing.T) {
 	if first == IdempotencyKey(EventPoisonBehavior, "10.0.0.1", "10.0.0.2", "w2") {
 		t.Fatal("idempotency key must change with the window")
 	}
+	if first == IdempotencyKey(EventPoisonBehavior, "10.0.0.2", "10.0.0.1", "w1") {
+		t.Fatal("idempotency key must preserve field position semantics")
+	}
+	if IdempotencyKey(EventPoisonBehavior, "a|b", "c", "w1") == IdempotencyKey(EventPoisonBehavior, "a", "b|c", "w1") {
+		t.Fatal("idempotency key must not collide on delimiter characters")
+	}
 }
