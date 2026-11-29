@@ -1725,57 +1725,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/behavior-reports": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Read behavior-reporting configuration and summary; requires behavior-reports:read or behavior-reports:manage. */
-        get: operations["getBehaviorReportsOverview"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/destination-targets": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Read destination-target rules and findings overview; requires risks:read. */
-        get: operations["getDestinationTargetsOverview"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/notifications": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Read notification channels, templates, and observation-mode records; requires notifications:read. */
-        get: operations["getNotificationsOverview"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/integrations/identity/bridge/catalog-snapshots": {
         parameters: {
             query?: never;
@@ -2532,7 +2481,8 @@ export interface paths {
         /** @description Lists realtime event batches, complete snapshots and configuration switches; requires actions:read. */
         get: operations["listIdentityBridgeRuns"];
         put?: never;
-        post?: never;
+        /** @description Record a 4K identity bridge synchronization run receipt. */
+        post: operations["recordIdentityBridgeRun"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12543,60 +12493,6 @@ export interface operations {
             };
         };
     };
-    getBehaviorReportsOverview: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Behavior reporting overview */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    getDestinationTargetsOverview: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Destination target overview */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    getNotificationsOverview: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Notification overview */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     postIdentityBridgeCatalogSnapshot: {
         parameters: {
             query?: never;
@@ -14361,6 +14257,24 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["IdentityBridgeRunPage"] | components["schemas"]["IdentityBridgeRunSeekPage"];
                 };
+            };
+        };
+    };
+    recordIdentityBridgeRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bridge run receipt recorded */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

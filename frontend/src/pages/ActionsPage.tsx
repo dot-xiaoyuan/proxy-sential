@@ -102,7 +102,14 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
     })
   }
   const saveConnector = async () => {
-    const value = await form.validateFields()
+    let value: ConnectorForm
+    try {
+      value = await form.validateFields()
+    } catch (error) {
+      if (error && typeof error === 'object' && 'errorFields' in error) return
+      void message.error(error instanceof Error ? error.message : '表单校验失败')
+      return
+    }
     let mapping: Record<string, string>
     try {
       mapping = JSON.parse(value.action_mapping || '{}') as Record<string, string>
@@ -129,9 +136,13 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
     }
   }
   const toggleConnector = async (item: ActionConnector, enabled: boolean) => {
-    await api.saveActionConnector({ ...item, enabled })
-    void message.success(enabled ? '连接器已启用' : '连接器已停用')
-    void connectors.refetch()
+    try {
+      await api.saveActionConnector({ ...item, enabled })
+      void message.success(enabled ? '连接器已启用' : '连接器已停用')
+      void connectors.refetch()
+    } catch (error) {
+      void message.error(error instanceof Error ? error.message : '连接器状态更新失败')
+    }
   }
   const connectorColumns: ColumnsType<ActionConnector> = [
     {

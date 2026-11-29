@@ -81,7 +81,7 @@ export function FingerprintCatalog({ canViewRules = false }: { canViewRules?: bo
       }
     }, 300)
     return () => globalThis.clearTimeout(timer)
-  }, [searchInput])
+  }, [searchInput, search])
   const [selected, setSelected] = useState<Rule>()
   const [selectedSource, setSelectedSource] = useState<Source>()
   const sources = useQuery({

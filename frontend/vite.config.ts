@@ -30,11 +30,6 @@ export default defineConfig(({ mode }) => {
                 priority: 30,
               },
               {
-                name: 'antd-picker',
-                test: /node_modules[\\/](dayjs|rc-picker|@rc-component[\\/]picker)/,
-                priority: 28,
-              },
-              {
                 name: 'react-vendor',
                 test: /node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)/,
                 priority: 25,
@@ -48,6 +43,11 @@ export default defineConfig(({ mode }) => {
                 name: 'antd-icons',
                 test: /node_modules[\\/]@ant-design[\\/]icons/,
                 priority: 18,
+              },
+              {
+                name: 'antd-table',
+                test: /node_modules[\\/](antd[\\/]es[\\/](table|pagination)|@rc-component[\\/](table|pagination))/,
+                priority: 17,
               },
               {
                 name: 'antd-core',

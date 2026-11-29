@@ -86,24 +86,26 @@ export function SharedDeviceProfiles() {
   }, [pagination, profiles.data])
   const [searchInput, setSearchInput] = useState(keyword)
   useEffect(() => {
+    setSearchInput(keyword)
+  }, [keyword])
+  useEffect(() => {
     const timer = globalThis.setTimeout(() => {
-      if (searchInput.trim() !== keyword) search(searchInput)
+      const normalized = searchInput.trim()
+      if (normalized === keyword) return
+      setParams(
+        (current) => {
+          const next = new URLSearchParams(current)
+          if (normalized) next.set('device_keyword', normalized)
+          else next.delete('device_keyword')
+          next.set('shared_devices_page', '1')
+          next.set('shared_devices_limit', String(pagination.pageSize))
+          return next
+        },
+        { replace: true },
+      )
     }, 300)
     return () => globalThis.clearTimeout(timer)
-  }, [searchInput])
-  const search = (value: string) =>
-    setParams(
-      (current) => {
-        const next = new URLSearchParams(current)
-        const normalized = value.trim()
-        if (normalized) next.set('device_keyword', normalized)
-        else next.delete('device_keyword')
-        next.set('shared_devices_page', '1')
-        next.set('shared_devices_limit', String(pagination.pageSize))
-        return next
-      },
-      { replace: true },
-    )
+  }, [searchInput, keyword, pagination.pageSize, setParams])
   const filter = (name: string, value?: string) =>
     setParams(
       (current) => {

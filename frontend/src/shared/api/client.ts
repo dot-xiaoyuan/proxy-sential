@@ -514,8 +514,11 @@ export const api = {
       body: JSON.stringify({ case_ids, operation, assignee_id }),
     }),
   organization: () => request<Organization>('/organization'),
-  organizationList: <K extends OrganizationKind>(kind: K, query: ListQuery = {}) =>
-    request<OrganizationListResponse<K>>(`/organization${search({ ...query, kind })}`),
+  organizationList: <K extends OrganizationKind>(
+    kind: K,
+    query: ListQuery = {},
+    signal?: AbortSignal,
+  ) => request<OrganizationListResponse<K>>(`/organization${search({ ...query, kind })}`, { signal }),
   saveOrganization: <T>(kind: string, payload: T) =>
     request<T>(`/organization/${kind}`, { method: 'POST', body: JSON.stringify(payload) }),
   actionConnectors: () =>
@@ -594,8 +597,8 @@ export const api = {
       checked_at: string
       identity_verified?: boolean
     }>(`/actions/connectors/${encodeURIComponent(connectorId)}/test`, { method: 'POST' }),
-  actions: (query: ListQuery = {}) =>
-    request<{ items: EnforcementAction[]; page: Page }>(`/actions${search(query)}`),
+  actions: (query: ListQuery = {}, signal?: AbortSignal) =>
+    request<{ items: EnforcementAction[]; page: Page }>(`/actions${search(query)}`, { signal }),
   executeAction: (
     payload: {
       case_id?: string
@@ -625,8 +628,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ enabled }),
     }),
-  users: (query: ListQuery = {}) =>
-    request<{ items: LocalUser[]; page: Page }>(`/users${search(query)}`),
+  users: (query: ListQuery = {}, signal?: AbortSignal) =>
+    request<{ items: LocalUser[]; page: Page }>(`/users${search(query)}`, { signal }),
   createUser: (payload: UserMutation) =>
     request<LocalUser>('/users', { method: 'POST', body: JSON.stringify(payload) }),
   updateUser: (
@@ -638,8 +641,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  campusExceptions: (query: ListQuery = {}) =>
-    request<{ items: CampusException[]; page: Page }>(`/campus-exceptions${search(query)}`),
+  campusExceptions: (query: ListQuery = {}, signal?: AbortSignal) =>
+    request<{ items: CampusException[]; page: Page }>(`/campus-exceptions${search(query)}`, {
+      signal,
+    }),
   createCampusException: (payload: CampusException) =>
     request<CampusException>('/campus-exceptions', {
       method: 'POST',

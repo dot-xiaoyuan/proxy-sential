@@ -1,7 +1,7 @@
 import { observedTimeLabel, observedTimeTitle } from '../shared/ui/observedTime'
 import { DeviceAddress } from '../entities/device/DeviceAddress'
 import { detailPath } from '../shared/routing/returnTo'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Checkbox, Form, Input, InputNumber, Select, Switch, Tag, Tooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
@@ -99,22 +99,23 @@ function RouterRoleObservationsPanel() {
   const [form] = Form.useForm()
   const location = useLocation()
   const [params, setParams] = useSearchParams()
-  const query = routerObservationQueryFromParams(params)
+  const query = useMemo(() => routerObservationQueryFromParams(params), [params])
   const pagination = useRecordCursorPagination(JSON.stringify(query))
   const page = pagination.page
   const view = params.get('routers_view') === 'ap' ? 'ap' : 'router'
   const desktopAuth = useMediaQuery('(min-width: 1100px)')
   const mobileAuth = useMediaQuery('(max-width: 559px)')
   const showAuth = desktopAuth || mobileAuth
-  const [searchDraft, setSearchDraft] = useState(String(params.get('router_keyword') || ''))
+  const currentKeyword = String(params.get('router_keyword') || '')
+  const [searchDraft, setSearchDraft] = useState(currentKeyword)
   const [moreOpen, setMoreOpen] = useState(false)
   const [inspectAssessmentId, setInspectAssessmentId] = useState<string | null>(null)
   useEffect(() => {
-    setSearchDraft(String(params.get('router_keyword') || ''))
-  }, [params])
+    setSearchDraft(currentKeyword)
+  }, [currentKeyword])
   useEffect(() => {
     form.setFieldsValue(query)
-  }, [params, form])
+  }, [query, form])
   const requestQuery = {
     ...query,
     limit: pagination.pageSize,
@@ -129,10 +130,19 @@ function RouterRoleObservationsPanel() {
   useEffect(() => {
     const timer = globalThis.setTimeout(() => {
       const next = searchDraft.trim()
-      if (next !== String(params.get('router_keyword') || '')) search(next)
+      if (next === currentKeyword) return
+      setParams(
+        (current) => {
+          const updated = new URLSearchParams(current)
+          if (next) updated.set('router_keyword', next)
+          else updated.delete('router_keyword')
+          return updated
+        },
+        { replace: true },
+      )
     }, 300)
     return () => globalThis.clearTimeout(timer)
-  }, [searchDraft])
+  }, [searchDraft, currentKeyword, setParams])
   const submit = (values: Record<string, string | number | boolean | undefined>) => {
     const query = {
       ...values,

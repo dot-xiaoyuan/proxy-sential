@@ -433,6 +433,7 @@ export function EndpointDetailsPage() {
           {profile.discovery && <DiscoveryEvidence endpointId={endpointId} />}
           {!profile.device_names_disabled && (
             <DeviceNamePanel
+              key={endpointId}
               endpointId={endpointId}
               name={profile.device_name}
               canEdit={canUpdateRegistration}

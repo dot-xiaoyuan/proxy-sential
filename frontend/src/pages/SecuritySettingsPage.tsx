@@ -30,15 +30,24 @@ export function SecuritySettingsPage() {
     ...(canManageUsers ? [{ key: 'users', label: '用户权限' }] : []),
     ...(canReadOrganization ? [{ key: 'organization', label: '校区与网络区域' }] : []),
   ]
+  if (sectionItems.length === 0) {
+    return (
+      <main className="page">
+        <AppErrorAlert title="当前账号暂无访问该页面的权限" />
+      </main>
+    )
+  }
   const activeSection = sectionItems.some((item) => item.key === section)
     ? section
-    : (sectionItems[0]?.key ?? 'users')
+    : sectionItems[0].key
 
   return (
     <main className="page">
-      <section className="surface">
-        <Tabs activeKey={activeSection} onChange={setSection} items={sectionItems} />
-      </section>
+      {sectionItems.length > 1 && (
+        <section className="surface">
+          <Tabs activeKey={activeSection} onChange={setSection} items={sectionItems} />
+        </section>
+      )}
       {activeSection === 'organization' ? <OrganizationPage embedded /> : <UsersPanel />}
     </main>
   )

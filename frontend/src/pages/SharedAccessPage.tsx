@@ -185,7 +185,7 @@ function SharedAccessContent() {
     {
       title: '账号',
       key: 'account',
-      width: 180,
+      width: 150,
       render: (_, review) => (
         <Link
           className="mono wrap-text"
@@ -201,33 +201,34 @@ function SharedAccessContent() {
     {
       title: '判定状态',
       key: 'state',
-      width: 170,
+      width: 135,
       render: (_, review) =>
         states[review.latest_result.state] ? <Tag>{states[review.latest_result.state]}</Tag> : null,
     },
     {
       title: '校区 / 接入域',
       key: 'scope',
-      width: 180,
+      width: 155,
       render: (_, review) => `${review.campus_id} / ${review.access_domain}`,
     },
     {
       title: '独立轮次',
       dataIndex: 'episode',
-      width: 110,
+      width: 96,
       render: (value: number) => `第 ${value} 轮`,
     },
-    { title: '依据版本', dataIndex: 'latest_version', width: 110 },
+    { title: '依据版本', dataIndex: 'latest_version', width: 96 },
     {
       title: '覆盖状态',
       key: 'coverage',
-      width: 160,
+      width: 130,
       render: (_, review) => coverageLabels[review.coverage_state] ?? '',
     },
     {
       title: '操作',
       key: 'action',
-      width: 150,
+      width: 140,
+      fixed: 'right',
       render: (_, review) => (
         <div className="shared-behavior-row-actions">
           <Button type="link" onClick={() => setInspectReviewId(review.review_id)}>
@@ -249,7 +250,7 @@ function SharedAccessContent() {
     {
       title: '账号 / 出口 IP',
       key: 'identity',
-      width: 196,
+      width: 175,
       render: (_, item) => (
         <SubjectIdentityCell
           accountId={item.account_id}
@@ -261,7 +262,7 @@ function SharedAccessContent() {
     {
       title: '核验状态',
       key: 'status',
-      width: 105,
+      width: 112,
       render: (_, item) => (
         <div className="shared-behavior-verdict">
           <Tag
@@ -283,7 +284,7 @@ function SharedAccessContent() {
     {
       title: '观察依据',
       key: 'signals',
-      width: 190,
+      width: 185,
       render: (_, item) => (
         <div className="shared-behavior-signal-cell">
           <Space wrap size={[4, 4]}>
@@ -315,7 +316,7 @@ function SharedAccessContent() {
     {
       title: '覆盖状态',
       key: 'coverage',
-      width: 125,
+      width: 126,
       render: (_, item) => (
         <Tag
           color={isHistory ? undefined : item.coverage_state === 'verified' ? 'green' : 'orange'}
@@ -331,13 +332,14 @@ function SharedAccessContent() {
     {
       title: '最近证据',
       dataIndex: 'last_seen',
-      width: 125,
+      width: 148,
       render: (value: string) => time(value),
     },
     {
       title: '操作',
       key: 'actions',
-      width: 155,
+      width: 142,
+      fixed: 'right',
       render: (_, item) => (
         <div className="shared-behavior-row-actions">
           <Button
@@ -509,7 +511,8 @@ function SharedAccessContent() {
                 rowKey="observation_id"
                 columns={behaviorColumns}
                 dataSource={behaviorItems}
-                scroll={{ x: 960 }}
+                tableLayout="fixed"
+                scroll={{ x: 888 }}
               />
             </AppListSection>
             <RecordCursorPagination
@@ -545,7 +548,8 @@ function SharedAccessContent() {
               rowKey="review_id"
               columns={reviewColumns}
               dataSource={reviewItems}
-              scroll={{ x: 980 }}
+              tableLayout="fixed"
+              scroll={{ x: 902 }}
             />
           </AppListSection>
           <ReviewPagination value={cursor} loading={reviews.isFetching} />

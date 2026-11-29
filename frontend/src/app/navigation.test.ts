@@ -145,7 +145,7 @@ describe('五大域菜单与溯源导航', () => {
     )
     expect(routePermission('/policies/exceptions', '')).toBe('policies:read')
     expect(routePermission('/policies/destination-targets', '')).toBe('policies:read')
-    expect(routePermission('/settings/security', '?tab=exceptions')).toBe('policies:read')
+    expect(routePermission('/settings/security', '?tab=exceptions')).toBe('users:manage')
     expect(routePermission('/settings/security', '?tab=organization')).toBe('organization:read')
     expect(routePermission('/settings/security', '')).toBe('users:manage')
     expect(routePermission('/settings/sources', '?tab=actions')).toBe('actions:read')

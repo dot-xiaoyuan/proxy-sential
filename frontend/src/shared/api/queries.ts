@@ -1,4 +1,3 @@
-import { useRef } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { api } from './client'
@@ -27,15 +26,9 @@ function usePagedQuery<
   enabled = true,
   refetchInterval: number | false = false,
 ) {
-  const queryFingerprint = JSON.stringify(query)
-  const queryRef = useRef(query)
-  if (JSON.stringify(queryRef.current) !== queryFingerprint) queryRef.current = query
-  const stableQuery = queryRef.current
-  const loadRef = useRef(load)
-  loadRef.current = load
   return useQuery({
-    queryKey: keyFor(stableQuery),
-    queryFn: ({ signal }) => loadRef.current(stableQuery, signal),
+    queryKey: keyFor(query),
+    queryFn: ({ signal }) => load(query, signal),
     enabled,
     refetchInterval,
     refetchIntervalInBackground: false,
@@ -252,9 +245,13 @@ export function useDevices(query: DeviceQuery, enabled = true) {
   return {
     ...result,
     refresh: async () => {
-      const data = await api.deviceInventory({ ...query, include_metadata: false, refresh: true })
-      client.setQueryData(queryKey, data)
-      return data
+      await client.cancelQueries({ queryKey })
+      return client.fetchQuery({
+        queryKey,
+        queryFn: ({ signal }) =>
+          api.deviceInventory({ ...query, include_metadata: false, refresh: true }, signal),
+        staleTime: 0,
+      })
     },
   }
 }
@@ -282,9 +279,12 @@ export function useDeviceInventoryMetadata(query: DeviceQuery, enabled = true) {
   return {
     ...result,
     refresh: async () => {
-      const data = await api.deviceInventoryMetadata({ ...scope, refresh: true })
-      client.setQueryData(queryKey, data)
-      return data
+      await client.cancelQueries({ queryKey })
+      return client.fetchQuery({
+        queryKey,
+        queryFn: ({ signal }) => api.deviceInventoryMetadata({ ...scope, refresh: true }, signal),
+        staleTime: 0,
+      })
     },
   }
 }
@@ -653,7 +653,7 @@ export function useOrganizationList<K extends OrganizationKind>(kind: K, query: 
   return usePagedQuery(
     query,
     (value) => ['organization', kind, value] as const,
-    (value) => api.organizationList(kind, value),
+    (value, signal) => api.organizationList(kind, value, signal),
   )
 }
 export function useOrganizationMutation() {

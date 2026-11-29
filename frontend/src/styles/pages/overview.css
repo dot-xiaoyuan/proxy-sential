@@ -6,8 +6,8 @@
   gap: 12px;
 }
 
-.overview-page .metric-card {
-  padding: 13px 16px !important;
+.overview-page .metric-card > .ant-card-body {
+  padding: 14px 16px;
 }
 
 .overview-panel .defense-trend-chart {
@@ -495,7 +495,8 @@
 }
 
 .overview-metric-link {
-  display: block;
+  display: flex;
+  height: 100%;
   text-decoration: none;
   color: inherit;
   border-radius: var(--ps-radius-md);

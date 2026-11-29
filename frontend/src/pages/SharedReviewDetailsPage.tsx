@@ -103,10 +103,10 @@ export function SharedReviewDetailsPage() {
   if (detail.isError || !detail.data) return <AppErrorAlert title="共享复核详情读取失败" />
   const review = detail.data
   const save = async () => {
-    const values = await form.validateFields()
-    setBusy(true)
-    setError('')
     try {
+      const values = await form.validateFields()
+      setBusy(true)
+      setError('')
       await request(`${root}/conclusion`, {
         method: 'POST',
         body: JSON.stringify({ ...values, evidence_version: confirmVersion }),
@@ -115,6 +115,7 @@ export function SharedReviewDetailsPage() {
       form.resetFields()
       await cache.invalidateQueries({ queryKey: ['shared-review', id] })
     } catch (reason) {
+      if (reason && typeof reason === 'object' && 'errorFields' in reason) return
       setError(reason instanceof Error ? reason.message : '复核保存失败')
     } finally {
       setBusy(false)

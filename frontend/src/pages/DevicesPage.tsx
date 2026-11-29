@@ -475,7 +475,11 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
                 {metadata.isError && (
                   <Typography.Text className="device-read-model-state">
                     统计读取失败{' '}
-                    <Button type="link" size="small" onClick={() => void metadata.refresh()}>
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => void Promise.resolve(metadata.refresh()).catch(() => undefined)}
+                    >
                       重试统计
                     </Button>
                   </Typography.Text>
@@ -512,7 +516,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
                 loading={devices.isFetching}
                 onClick={() => {
                   void devices.refetch()
-                  void metadata.refresh()
+                  void Promise.resolve(metadata.refresh()).catch(() => undefined)
                 }}
               >
                 刷新

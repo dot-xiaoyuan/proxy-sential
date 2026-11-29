@@ -176,7 +176,8 @@ export function SharedPolicyRecords() {
     setPaging({ scope: '', page: 1, cursors: [''], snapshot: '' })
     setParams((current) => {
       const next = new URLSearchParams(current)
-      value ? next.set(key, value) : next.delete(key)
+      if (value) next.set(key, value)
+      else next.delete(key)
       return next
     })
   }

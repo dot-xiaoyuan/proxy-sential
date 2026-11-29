@@ -226,7 +226,8 @@ export function DiscoveryPage({
       })
       setPreview(result.total)
     } catch (e) {
-      void message.error(String(e))
+      if (e && typeof e === 'object' && 'errorFields' in e) return
+      void message.error(e instanceof Error ? e.message : '扫描预览失败')
     }
   }
   async function saveScan() {
@@ -246,7 +247,8 @@ export function DiscoveryPage({
       setScanOpen(false)
       void refresh()
     } catch (e) {
-      void message.error(String(e))
+      if (e && typeof e === 'object' && 'errorFields' in e) return
+      void message.error(e instanceof Error ? e.message : '扫描配置保存失败')
     }
   }
   const summary = useQuery({
@@ -282,9 +284,9 @@ export function DiscoveryPage({
     form.setFieldsValue(s ?? { snmp_version: '3', interval_seconds: 300, enabled: false })
   }
   async function save() {
-    const v = await form.validateFields()
-    setSaving(true)
     try {
+      const v = await form.validateFields()
+      setSaving(true)
       const { community, auth, privacy, ...source } = v
       await request('/discovery/sources', {
         method: 'POST',
@@ -297,7 +299,8 @@ export function DiscoveryPage({
       setEditing(undefined)
       void refresh()
     } catch (e) {
-      void message.error(String(e))
+      if (e && typeof e === 'object' && 'errorFields' in e) return
+      void message.error(e instanceof Error ? e.message : '保存发现数据源失败')
     } finally {
       setSaving(false)
     }

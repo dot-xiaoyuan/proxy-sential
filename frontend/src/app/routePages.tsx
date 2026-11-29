@@ -1,7 +1,7 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 
 import { ROUTE_PATHS } from '../shared/routing/paths'
-import { AppPageSkeleton } from '../shared/ui'
+import { AppPageSkeleton } from '../shared/ui/AppStateFeedback'
 
 const loaders = {
   overview: () => import('../pages/OverviewPage'),

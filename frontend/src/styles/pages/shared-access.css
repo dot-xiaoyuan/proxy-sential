@@ -1446,3 +1446,14 @@
   padding: 16px;
   box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.03);
 }
+
+.shared-access-page .compact-list-table .ant-table-thead > tr > th,
+.shared-access-page .compact-list-table .ant-table-tbody > tr > td {
+  padding: 10px 10px !important;
+}
+
+.shared-access-page .shared-behavior-signal-cell,
+.shared-access-page .shared-behavior-signal-cell .shared-access-muted {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

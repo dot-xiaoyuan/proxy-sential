@@ -377,14 +377,6 @@ export function PassiveDiscoveryPanel({ view }: { view: 'iot' | 'records' }) {
   const [selected, setSelected] = useState<Device>()
   const [historyPage, setHistoryPage] = useState(1),
     [historyPageSize, setHistoryPageSize] = useState(20)
-  useEffect(() => setDraft(search), [search])
-  useEffect(() => {
-    const timer = globalThis.setTimeout(() => {
-      const next = draft.trim()
-      if (next !== search) change('search', next)
-    }, 300)
-    return () => globalThis.clearTimeout(timer)
-  }, [draft])
   const change = (key: string, value: string) => {
     setParams(
       (current) => {
@@ -397,6 +389,23 @@ export function PassiveDiscoveryPanel({ view }: { view: 'iot' | 'records' }) {
       { replace: true },
     )
   }
+  useEffect(() => setDraft(search), [search])
+  useEffect(() => {
+    const timer = globalThis.setTimeout(() => {
+      const next = draft.trim()
+      if (next === search) return
+      setParams(
+        (current) => {
+          const updated = new URLSearchParams(current)
+          if (next) updated.set('discovery_search', next)
+          else updated.delete('discovery_search')
+          return updated
+        },
+        { replace: true },
+      )
+    }, 300)
+    return () => globalThis.clearTimeout(timer)
+  }, [draft, search, setParams])
   const shortcut = (type: string, capability = '') =>
     setParams(
       (current) => {
