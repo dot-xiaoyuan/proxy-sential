@@ -250,31 +250,75 @@ func normalizeLoginRateLimitKey(remoteAddr string) string {
 	return trimmed
 }
 
-func (a *authManager) login(remoteAddr, username, password string) (string, authSession, error) {
-	remoteAddr = normalizeLoginRateLimitKey(remoteAddr)
-	if a.db != nil {
-		return a.loginPostgres(remoteAddr, username, password)
+var (
+	dummyPasswordHashOnce sync.Once
+	dummyPasswordHashVal  string
+)
+
+func dummyPasswordHash() string {
+	dummyPasswordHashOnce.Do(func() {
+		if h, err := hashPassword("proxy-sentinel-dummy-constant-time-probe"); err == nil {
+			dummyPasswordHashVal = h
+		}
+	})
+	return dummyPasswordHashVal
+}
+
+func loginRateLimitKey(remoteAddr, username string) string {
+	host := normalizeLoginRateLimitKey(remoteAddr)
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		user := strings.ToLower(strings.TrimSpace(username))
+		if user != "" {
+			return host + "|" + user
+		}
 	}
+	return host
+}
+
+func (a *authManager) login(remoteAddr, username, password string) (string, authSession, error) {
+	rateKey := loginRateLimitKey(remoteAddr, username)
+	if a.db != nil {
+		return a.loginPostgres(rateKey, username, password)
+	}
+	now := a.now()
+	a.mu.Lock()
+	attempt := a.attempts[rateKey]
+	if now.Sub(attempt.WindowStart) > 15*time.Minute {
+		attempt = loginAttempt{WindowStart: now}
+	}
+	if attempt.Count >= 10 {
+		a.mu.Unlock()
+		return "", authSession{}, errors.New("too many login attempts")
+	}
+	user, ok := a.users[strings.ToLower(strings.TrimSpace(username))]
+	a.mu.Unlock()
+
+	// 在锁外执行 PBKDF2，用户不存在或禁用时对固定哑哈希做等时校验，防止阻塞会话校验与时间侧信道枚举。
+	hashToCheck := dummyPasswordHash()
+	if ok && !user.Disabled && user.PasswordHash != "" {
+		hashToCheck = user.PasswordHash
+	}
+	matched := verifyPassword(hashToCheck, password) && ok && !user.Disabled
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	now := a.now()
-	attempt := a.attempts[remoteAddr]
+	now = a.now()
+	attempt = a.attempts[rateKey]
 	if now.Sub(attempt.WindowStart) > 15*time.Minute {
 		attempt = loginAttempt{WindowStart: now}
 	}
 	if attempt.Count >= 10 {
 		return "", authSession{}, errors.New("too many login attempts")
 	}
-	user, ok := a.users[strings.ToLower(strings.TrimSpace(username))]
-	if !ok || user.Disabled || !verifyPassword(user.PasswordHash, password) {
+	if !matched {
 		attempt.Count++
 		if attempt.WindowStart.IsZero() {
 			attempt.WindowStart = now
 		}
-		a.attempts[remoteAddr] = attempt
+		a.attempts[rateKey] = attempt
 		return "", authSession{}, errors.New("invalid credentials")
 	}
-	delete(a.attempts, remoteAddr)
+	delete(a.attempts, rateKey)
 	token := shortToken(32)
 	session := authSession{User: user, CSRFToken: shortToken(24), ExpiresAt: now.Add(12 * time.Hour)}
 	a.sessions[token] = session
@@ -318,10 +362,31 @@ func (a *authManager) logout(r *http.Request) {
 	a.mu.Unlock()
 }
 
-func (a *authManager) loginPostgres(remoteAddr, username, password string) (string, authSession, error) {
+func (a *authManager) loginPostgres(rateKey, username, password string) (string, authSession, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	now := a.now().UTC()
+	// 先无锁只读预检限流与读取用户哈希，在事务外执行 PBKDF2，避免持 PG 行锁期间耗尽连接池。
+	var preAttempts int
+	var preWindow time.Time
+	err := a.db.QueryRowContext(ctx, `SELECT attempt_count, window_started_at FROM login_rate_limits WHERE remote_key=$1`, rateKey).Scan(&preAttempts, &preWindow)
+	if err != nil && err != sql.ErrNoRows {
+		return "", authSession{}, err
+	}
+	if err == nil && now.Sub(preWindow) <= 15*time.Minute && preAttempts >= 10 {
+		return "", authSession{}, errors.New("too many login attempts")
+	}
+	var user localUser
+	userErr := a.db.QueryRowContext(ctx, `SELECT user_id, username, display_name, role, password_hash, disabled FROM local_users WHERE lower(username)=lower($1)`, strings.TrimSpace(username)).Scan(&user.ID, &user.Username, &user.Name, &user.Role, &user.PasswordHash, &user.Disabled)
+	if userErr != nil && userErr != sql.ErrNoRows {
+		return "", authSession{}, userErr
+	}
+	hashToCheck := dummyPasswordHash()
+	if userErr == nil && !user.Disabled && user.PasswordHash != "" {
+		hashToCheck = user.PasswordHash
+	}
+	matched := verifyPassword(hashToCheck, password) && userErr == nil && !user.Disabled
+
 	tx, err := a.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", authSession{}, err
@@ -329,7 +394,7 @@ func (a *authManager) loginPostgres(remoteAddr, username, password string) (stri
 	defer tx.Rollback()
 	var attempts int
 	var windowStarted time.Time
-	err = tx.QueryRowContext(ctx, `SELECT attempt_count, window_started_at FROM login_rate_limits WHERE remote_key=$1 FOR UPDATE`, remoteAddr).Scan(&attempts, &windowStarted)
+	err = tx.QueryRowContext(ctx, `SELECT attempt_count, window_started_at FROM login_rate_limits WHERE remote_key=$1 FOR UPDATE`, rateKey).Scan(&attempts, &windowStarted)
 	if err != nil && err != sql.ErrNoRows {
 		return "", authSession{}, err
 	}
@@ -339,11 +404,9 @@ func (a *authManager) loginPostgres(remoteAddr, username, password string) (stri
 	if attempts >= 10 {
 		return "", authSession{}, errors.New("too many login attempts")
 	}
-	var user localUser
-	err = tx.QueryRowContext(ctx, `SELECT user_id, username, display_name, role, password_hash, disabled FROM local_users WHERE lower(username)=lower($1)`, strings.TrimSpace(username)).Scan(&user.ID, &user.Username, &user.Name, &user.Role, &user.PasswordHash, &user.Disabled)
-	if err != nil || user.Disabled || !verifyPassword(user.PasswordHash, password) {
+	if !matched {
 		attempts++
-		_, upsertErr := tx.ExecContext(ctx, `INSERT INTO login_rate_limits(remote_key,attempt_count,window_started_at,updated_at) VALUES($1,$2,$3,now()) ON CONFLICT(remote_key) DO UPDATE SET attempt_count=EXCLUDED.attempt_count,window_started_at=EXCLUDED.window_started_at,updated_at=now()`, remoteAddr, attempts, windowStarted)
+		_, upsertErr := tx.ExecContext(ctx, `INSERT INTO login_rate_limits(remote_key,attempt_count,window_started_at,updated_at) VALUES($1,$2,$3,now()) ON CONFLICT(remote_key) DO UPDATE SET attempt_count=EXCLUDED.attempt_count,window_started_at=EXCLUDED.window_started_at,updated_at=now()`, rateKey, attempts, windowStarted)
 		if upsertErr != nil {
 			return "", authSession{}, upsertErr
 		}
@@ -355,7 +418,7 @@ func (a *authManager) loginPostgres(remoteAddr, username, password string) (stri
 	token := shortToken(32)
 	csrf := csrfForToken(token)
 	expiresAt := now.Add(12 * time.Hour)
-	if _, err := tx.ExecContext(ctx, `DELETE FROM login_rate_limits WHERE remote_key=$1`, remoteAddr); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM login_rate_limits WHERE remote_key=$1`, rateKey); err != nil {
 		return "", authSession{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO local_auth_sessions(session_hash,user_id,csrf_hash,expires_at,last_seen_at) VALUES($1,$2,$3,$4,$5)`, tokenHash(token), user.ID, tokenHash(csrf), expiresAt, now); err != nil {

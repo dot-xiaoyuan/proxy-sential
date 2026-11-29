@@ -77,7 +77,7 @@ func TestApplicationEndpoints(t *testing.T) {
 	if w := get("POST", "/application-library/rollback", []byte(`{"version":"contract-fixture-v1"}`)); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
-	if requiredPermission(http.MethodPost, "/application-library/import") != "device-fingerprint-library:update" || requiredPermission(http.MethodGet, "/application-activity") != "dpi:read" || requiredPermission(http.MethodGet, "/application-activity/unknown-domains") != "exports:read" {
+	if requiredPermission(http.MethodPost, "/application-library/import") != "device-fingerprint-library:update" || requiredPermission(http.MethodGet, "/application-activity") != "dpi:read" || requiredPermission(http.MethodPost, "/application-activity/unknown-domains") != "exports:create" {
 		t.Fatal("permissions missing")
 	}
 }

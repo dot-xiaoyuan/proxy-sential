@@ -59,7 +59,13 @@ func (s *Server) handleManagedAccountObservation(w http.ResponseWriter, r *http.
 	sessions := []map[string]any{}
 	for _, row := range observed.Rows {
 		id := legacy4k.OnlineSessionID("4k:"+connector.ConnectorID, row["rad_online_id"], row["add_time"])
-		sessions = append(sessions, map[string]any{"target": map[string]any{"session_id": id, "source_session_id": row["rad_online_id"], "login_generation": row["add_time"], "session_id_source": "derived_connector_raw_id_login"}, "addresses": []string{row["ip"]}, "raw_fields": row})
+		safeFields := map[string]string{}
+		for _, key := range []string{"rad_online_id", "ip", "add_time", "mac", "vlan"} {
+			if val := strings.TrimSpace(row[key]); val != "" {
+				safeFields[key] = val
+			}
+		}
+		sessions = append(sessions, map[string]any{"target": map[string]any{"session_id": id, "source_session_id": row["rad_online_id"], "login_generation": row["add_time"], "session_id_source": "derived_connector_raw_id_login"}, "addresses": []string{row["ip"]}, "summary_fields": safeFields})
 	}
 	writeJSON(w, 200, map[string]any{"connector_id": connector.ConnectorID, "config_version": configVersion, "read_only": true, "coverage": "account_observation_only", "observed_at": observed.ObservedAt, "timestamp_source": "sentinel_query_completed", "complete": false, "absence_verified": false, "enforcement_ready": false, "blockers": []string{observed.Blocker}, "plan": map[string]any{"account": account, "campus_id": scopeCampus, "access_domain": scopeDomain, "fingerprint": "", "sessions": sessions}})
 }

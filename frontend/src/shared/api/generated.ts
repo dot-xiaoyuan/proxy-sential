@@ -3975,8 +3975,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        get?: never;
+        put?: never;
         /** 提交未知域名异步导出任务，完成后通过 exports 下载 JSONL */
-        get: {
+        post: {
             parameters: {
                 query?: {
                     window?: string;
@@ -4004,8 +4006,6 @@ export interface paths {
                 };
             };
         };
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;

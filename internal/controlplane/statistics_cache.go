@@ -57,7 +57,19 @@ func statisticsKey(r *http.Request, path string) string {
 	sort.Strings(permissions)
 	// Authentication and current permission checks run before this cache. These
 	// statistics are not actor-specific; network/account filters are in the URL.
-	return session.User.ID + ":" + session.Role + ":" + strings.Join(permissions, ",") + ":" + path + "?" + r.URL.Query().Encode()
+	return session.Role + ":" + strings.Join(permissions, ",") + ":" + path + "?" + r.URL.Query().Encode()
+}
+
+func cloneDetachedStatisticsRequest(r *http.Request, ctx context.Context) *http.Request {
+	urlCopy := *r.URL
+	req, err := http.NewRequestWithContext(ctx, r.Method, urlCopy.String(), nil)
+	if err != nil {
+		return r.Clone(ctx)
+	}
+	req.URL = &urlCopy
+	req.Host = r.Host
+	req.Header = r.Header.Clone()
+	return req
 }
 
 type statisticsWriter struct {
@@ -134,7 +146,7 @@ func statisticsFreshnessResponse(value statisticsResponse) statisticsResponse {
 func (c *statisticsCache) load(r *http.Request, path string, dispatch func(http.ResponseWriter, *http.Request, string)) (result statisticsResponse) {
 	defer func() {
 		if recover() != nil {
-			result = statisticsResponse{body: []byte(`{"error":{"code":"statistics_refresh_failed","message":"statistics refresh failed"}}`), contentType: "application/json", status: 503}
+			result = statisticsResponse{body: []byte(`{"code":"statistics_refresh_failed","message":"statistics refresh failed"}`), contentType: "application/json", status: 503}
 		}
 	}()
 	started := time.Now()
@@ -214,12 +226,14 @@ func (c *statisticsCache) serve(w http.ResponseWriter, r *http.Request, path str
 			value := entry.value
 			if age >= 2*time.Second && entry.loading == nil {
 				entry.loading = make(chan struct{})
+				baseCtx := context.WithoutCancel(r.Context())
+				detachedReq := cloneDetachedStatisticsRequest(r, baseCtx)
 				// Refresh with the same validated permission/filter scope, independent of
 				// a browser abort. Single-flight keeps 20 clients from repeating scans.
-				go func(e *statisticsEntry) {
-					ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), statisticsLoadLimit)
+				go func(e *statisticsEntry, bgReq *http.Request) {
+					ctx, cancel := context.WithTimeout(bgReq.Context(), statisticsLoadLimit)
 					defer cancel()
-					value := c.load(r.WithContext(ctx), path, dispatch)
+					value := c.load(bgReq.WithContext(ctx), path, dispatch)
 					c.mu.Lock()
 					if value.status == 200 {
 						e.value = value
@@ -227,7 +241,7 @@ func (c *statisticsCache) serve(w http.ResponseWriter, r *http.Request, path str
 					close(e.loading)
 					e.loading = nil
 					c.mu.Unlock()
-				}(entry)
+				}(entry, detachedReq)
 			}
 			c.mu.Unlock()
 			statisticsWriteRoute(w, path, value)
@@ -254,14 +268,13 @@ func (c *statisticsCache) serve(w http.ResponseWriter, r *http.Request, path str
 			if entry.value.status != 200 {
 				value.asOf = time.Now()
 				entry.value = value
+			} else {
+				value = entry.value
 			}
 		}
 		close(entry.loading)
 		entry.loading = nil
 		c.mu.Unlock()
-		if value.status >= 500 && entry.value.status == 200 {
-			value = entry.value
-		}
 		statisticsWriteRoute(w, path, value)
 		return
 	}
@@ -310,14 +323,15 @@ func (c *statisticsCache) serveRecognitionSummary(w http.ResponseWriter, r *http
 	if refreshDue && entry.loading == nil && (entry.lastLoad.IsZero() || now.Sub(entry.lastLoad) >= loadInterval) {
 		entry.loading = make(chan struct{})
 		entry.lastLoad = now
-		go func() {
-			result := c.load(r, path, dispatch)
+		detachedReq := cloneDetachedStatisticsRequest(r, context.WithoutCancel(r.Context()))
+		go func(bgReq *http.Request) {
+			result := c.load(bgReq, path, dispatch)
 			// A cold catalog starts its own bounded prewarm. Retry that explicit
 			// readiness state in the same background fill; ClickHouse errors do
 			// not trigger a succession of full scans.
 			for attempt := 1; attempt < recognitionCatalogRetryAttempts && recognitionCatalogPending(result); attempt++ {
 				time.Sleep(recognitionCatalogRetryDelay)
-				result = c.load(r, path, dispatch)
+				result = c.load(bgReq, path, dispatch)
 			}
 			c.mu.Lock()
 			if result.status == http.StatusOK && !result.asOf.IsZero() && time.Since(result.asOf) < recognitionStatisticsMaxAge {
@@ -326,7 +340,7 @@ func (c *statisticsCache) serveRecognitionSummary(w http.ResponseWriter, r *http
 			close(entry.loading)
 			entry.loading = nil
 			c.mu.Unlock()
-		}()
+		}(detachedReq)
 	}
 	c.mu.Unlock()
 	if fresh {

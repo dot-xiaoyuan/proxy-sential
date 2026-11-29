@@ -22,6 +22,7 @@ type metricsSnapshotCache struct {
 	ttl     time.Duration
 	expires time.Time
 	payload []byte
+	loading chan struct{}
 }
 
 type componentHealth struct {
@@ -38,15 +39,41 @@ type componentHealth struct {
 
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	var ownLoading chan struct{}
 	if s.metricsCache != nil && s.metricsCache.ttl > 0 {
-		s.metricsCache.mu.Lock()
-		if len(s.metricsCache.payload) > 0 && time.Now().Before(s.metricsCache.expires) {
-			cached := append([]byte(nil), s.metricsCache.payload...)
+		for {
+			s.metricsCache.mu.Lock()
+			if len(s.metricsCache.payload) > 0 && time.Now().Before(s.metricsCache.expires) {
+				cached := append([]byte(nil), s.metricsCache.payload...)
+				s.metricsCache.mu.Unlock()
+				_, _ = w.Write(cached)
+				return
+			}
+			if s.metricsCache.loading != nil {
+				waitCh := s.metricsCache.loading
+				s.metricsCache.mu.Unlock()
+				select {
+				case <-waitCh:
+					continue
+				case <-r.Context().Done():
+					return
+				}
+			}
+			ownLoading = make(chan struct{})
+			s.metricsCache.loading = ownLoading
 			s.metricsCache.mu.Unlock()
-			_, _ = w.Write(cached)
-			return
+			break
 		}
-		s.metricsCache.mu.Unlock()
+		defer func() {
+			if ownLoading != nil {
+				s.metricsCache.mu.Lock()
+				if s.metricsCache.loading == ownLoading {
+					s.metricsCache.loading = nil
+				}
+				close(ownLoading)
+				s.metricsCache.mu.Unlock()
+			}
+		}()
 	}
 	var buf bytes.Buffer
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)

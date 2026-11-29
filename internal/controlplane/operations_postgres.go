@@ -279,16 +279,11 @@ func (s *operationsState) reloadPostgres(ctx context.Context, q operationsQuerie
 		return err
 	}
 	// Action reads, callbacks, admission and due-work use scoped SQL in database
-	// mode. Retain only a bounded live working set for older in-memory business
-	// paths; recorded history must never be loaded at startup or on unrelated
-	// operations mutations. Exceeding the bound fails closed instead of silently
-	// omitting a live action from an in-memory decision.
+	// mode. Retain a bounded working set (512 newest live actions) without failing
+	// /readyz when high-volume backlog exceeds the in-memory working-set cap.
 	if s.db != nil {
-		if err := loadActionsScoped(ctx, q, &doc, ` WHERE status IN ('pending','running') ORDER BY updated_at DESC,action_id DESC LIMIT 513`, nil); err != nil {
+		if err := loadActionsScoped(ctx, q, &doc, ` WHERE status IN ('pending','running') ORDER BY updated_at DESC,action_id DESC LIMIT 512`, nil); err != nil {
 			return err
-		}
-		if len(doc.Actions) > 512 {
-			return fmt.Errorf("active operations action budget exceeded; use scoped repository")
 		}
 	} else if err := loadActions(ctx, q, &doc); err != nil {
 		return err

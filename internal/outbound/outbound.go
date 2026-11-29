@@ -4,12 +4,16 @@
 package outbound
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -17,9 +21,34 @@ import (
 
 const DefaultTokenTTL = 4 * time.Minute
 
+func safeDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	for _, ipAddr := range ips {
+		if parsed, ok := netip.AddrFromSlice(ipAddr.IP); ok {
+			p := parsed.Unmap()
+			// 始终拦截云元数据与链路本地地址，防止 SSRF 探测宿主机元数据服务。
+			if p.IsLinkLocalUnicast() || p.IsLinkLocalMulticast() || p.IsUnspecified() {
+				return nil, fmt.Errorf("outbound target address %s is blocked", p)
+			}
+		}
+	}
+	var dialer net.Dialer
+	dialer.Timeout = 10 * time.Second
+	dialer.KeepAlive = 30 * time.Second
+	return dialer.DialContext(ctx, network, net.JoinHostPort(host, port))
+}
+
 var (
 	defaultTransport = func() *http.Transport {
 		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.DialContext = safeDialContext
 		t.MaxIdleConns = 64
 		t.MaxIdleConnsPerHost = 16
 		t.IdleConnTimeout = 90 * time.Second
@@ -34,6 +63,7 @@ var (
 
 // NewClient returns an http.Client backed by a shared pooled http.Transport so
 // callers never leak idle connections when creating per-delivery senders.
+// Automatic redirects are disabled so Authorization/Signature headers are never leaked across redirects.
 func NewClient(timeout time.Duration, tlsSkipVerify bool) *http.Client {
 	transport := defaultTransport
 	if tlsSkipVerify {
@@ -42,6 +72,9 @@ func NewClient(timeout time.Duration, tlsSkipVerify bool) *http.Client {
 	return &http.Client{
 		Timeout:   timeout,
 		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 }
 

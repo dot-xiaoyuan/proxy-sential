@@ -155,7 +155,7 @@ export const applicationHandlers = [
       ],
     }),
   ),
-  http.get('/api/v1/application-activity/unknown-domains', () => {
+  http.post('/api/v1/application-activity/unknown-domains', () => {
     exportPolls = 0
     exportCancelled = false
     return HttpResponse.json(

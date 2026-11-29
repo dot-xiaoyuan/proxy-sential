@@ -26,6 +26,24 @@ func (s *Server) handleApplications(w http.ResponseWriter, r *http.Request, path
 		return
 	}
 	if r.Method == http.MethodPost {
+		if path == "/application-activity/unknown-domains" {
+			q, err := applicationQuery(r)
+			if err != nil {
+				writeError(w, 400, "invalid_application_query", err.Error())
+				return
+			}
+			session := sessionFromContext(r.Context())
+			job := ExportJob{ExportID: "export-" + shortToken(12), Kind: "unknown-domains", Status: "queued", CreatedBy: session.User.ID, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), ApplicationQuery: &q, IdempotencyKey: r.Header.Get("Idempotency-Key")}
+			job, err = s.exports.submit(job)
+			if err != nil {
+				writeError(w, 503, "export_storage_failed", err.Error())
+				return
+			}
+			s.exports.startWorkers(s)
+			s.appendAudit(r.Context(), "export.create", job.ExportID, "accepted")
+			writeJSON(w, http.StatusAccepted, job)
+			return
+		}
 		var err error
 		switch path {
 		case "/application-library/config":
@@ -127,16 +145,7 @@ func (s *Server) handleApplications(w http.ResponseWriter, r *http.Request, path
 		}
 		writeJSON(w, 200, page)
 	case "/application-activity/unknown-domains":
-		session := sessionFromContext(r.Context())
-		job := ExportJob{ExportID: "export-" + shortToken(12), Kind: "unknown-domains", Status: "queued", CreatedBy: session.User.ID, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), ApplicationQuery: &q, IdempotencyKey: r.Header.Get("Idempotency-Key")}
-		job, err = s.exports.submit(job)
-		if err != nil {
-			writeError(w, 503, "export_storage_failed", err.Error())
-			return
-		}
-		s.exports.startWorkers(s)
-		s.appendAudit(r.Context(), "export.create", job.ExportID, "accepted")
-		writeJSON(w, http.StatusAccepted, job)
+		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "use POST to create an unknown-domains export job")
 
 	default:
 		writeError(w, 404, "not_found", "unknown application resource")

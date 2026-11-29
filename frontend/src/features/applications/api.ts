@@ -124,7 +124,7 @@ export const applicationAPI = {
   control: (operation: 'pause' | 'resume' | 'cancel') =>
     request<LibraryStatus>(`/application-library/jobs/${operation}`, { method: 'POST' }),
   reclassify: () => request<LibraryStatus>('/application-library/reclassify', { method: 'POST' }),
-  export: (q: string) => request<ApplicationExport>(`/application-activity/unknown-domains?${q}`),
+  export: (q: string) => request<ApplicationExport>(`/application-activity/unknown-domains?${q}`, { method: 'POST' }),
   cancelExport: (id: string) =>
     request<ApplicationExport>(`/exports/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
   exportStatus: (id: string) => request<ApplicationExport>(`/exports/${encodeURIComponent(id)}`),

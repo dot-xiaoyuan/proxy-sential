@@ -62,7 +62,9 @@ func (c *deviceInventoryPageCache) getMode(ctx context.Context, key string, refr
 	c.flights[key] = flight
 	c.mu.Unlock()
 
-	page, err := load(ctx)
+	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	page, err := load(loadCtx)
 	c.mu.Lock()
 	flight.page, flight.err = page, err
 	if err == nil && c.ttl > 0 {

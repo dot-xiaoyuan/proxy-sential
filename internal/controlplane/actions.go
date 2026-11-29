@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"proxy-sentinel/internal/actionreceipt"
+	"proxy-sentinel/internal/outbound"
 	"reflect"
 	"sort"
 	"strings"
@@ -433,7 +434,7 @@ func (s *Server) handleConnectorTest(w http.ResponseWriter, r *http.Request, con
 	request.Header.Set("X-Proxy-Sentinel-Timestamp", timestamp)
 	request.Header.Set("X-Proxy-Sentinel-Signature", signActionPayload(secret, timestamp, payload))
 	request.Header.Set("Idempotency-Key", "connector-test-"+shortToken(8))
-	response, err := http.DefaultClient.Do(request)
+	response, err := outbound.NewClient(8*time.Second, false).Do(request)
 	if err != nil {
 		writeError(w, 502, "connector_unreachable", err.Error())
 		return
@@ -788,7 +789,7 @@ func (s *Server) deliverActionRequest(action EnforcementAction, connector Action
 	req.Header.Set("X-Proxy-Sentinel-Timestamp", timestamp)
 	req.Header.Set("X-Proxy-Sentinel-Signature", signActionPayload(secret, timestamp, data))
 	req.Header.Set("Idempotency-Key", action.IdempotencyKey)
-	resp, requestErr := http.DefaultClient.Do(req)
+	resp, requestErr := outbound.NewClient(8*time.Second, false).Do(req)
 	var responseBody []byte
 	statusCode := 0
 	lastError := ""

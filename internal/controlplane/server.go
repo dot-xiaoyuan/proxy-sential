@@ -1035,7 +1035,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	token, current, err := s.auth.login(r.RemoteAddr, request.Username, request.Password)
 	if err != nil {
 		s.appendAudit(r.Context(), "security.login", strings.TrimSpace(request.Username), "failed")
-		writeError(w, http.StatusUnauthorized, "login_failed", err.Error())
+		msg := "invalid credentials"
+		if err.Error() == "too many login attempts" {
+			msg = "too many login attempts"
+		}
+		writeError(w, http.StatusUnauthorized, "login_failed", msg)
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: token, Path: "/", HttpOnly: true, Secure: s.auth.secure, SameSite: http.SameSiteStrictMode, MaxAge: int((12 * time.Hour).Seconds())})
@@ -1161,11 +1165,11 @@ func requiredPermission(method, path string) string {
 		return "policies:read"
 	}
 	if strings.HasPrefix(path, "/application-library") || strings.HasPrefix(path, "/application-activity") {
+		if strings.HasSuffix(path, "/unknown-domains") {
+			return "exports:create"
+		}
 		if method != http.MethodGet && method != http.MethodHead {
 			return "device-fingerprint-library:update"
-		}
-		if strings.HasSuffix(path, "/unknown-domains") {
-			return "exports:read"
 		}
 		return "dpi:read"
 	}
@@ -1250,6 +1254,9 @@ func requiredPermission(method, path string) string {
 	case strings.HasPrefix(path, "/organization"):
 		return "organization:read"
 	case strings.HasPrefix(path, "/actions"):
+		if strings.HasSuffix(path, "/account-preview") {
+			return "integrations:write"
+		}
 		return "actions:read"
 	case strings.HasPrefix(path, "/integrations"):
 		return "integrations:write"
