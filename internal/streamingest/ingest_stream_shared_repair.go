@@ -1,4 +1,4 @@
-package main
+package streamingest
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	"proxy-sentinel/internal/store"
 )
 
-func runIngestStreamSharedRepair(args []string) error {
+func RunSharedRepair(args []string) error {
 	fs := flag.NewFlagSet("ingest stream-shared-repair", flag.ContinueOnError)
 	sensor := fs.String("sensor-id", os.Getenv("PROXY_SENTINEL_SENSOR_ID"), "registered capture sensor")
 	path := fs.String("packet-source", "", "the active packet source file")

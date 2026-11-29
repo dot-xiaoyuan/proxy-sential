@@ -1,4 +1,4 @@
-package main
+package streamingest
 
 import (
 	"bytes"
@@ -32,7 +32,7 @@ func TestStreamRunAllowsLargerBatchOnlyForDedicatedPacketSource(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := []string{"--sensor-id=sensor", "--journal-dir=journal", "--capture-scope-config=scope", "--postgres-dsn=unused", "--clickhouse-dsn=unused"}
-			if err := runIngestStream(append(args, tc.flags...)); err == nil || err.Error() != tc.want {
+			if err := Run(append(args, tc.flags...)); err == nil || err.Error() != tc.want {
 				t.Fatalf("runIngestStream error = %v, want %q", err, tc.want)
 			}
 		})

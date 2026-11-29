@@ -1,6 +1,7 @@
-package main
+package streamingest
 
 import (
+	"proxy-sentinel/internal/ingest"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -103,7 +104,7 @@ func proveReusedFileCursor(cursor streamlog.SourceCursor, cutoverAt time.Time) b
 	if err != nil || !info.Mode().IsRegular() || realtime.FileIdentity(cursor.Path, info) != cursor.FileID || info.Size() < cursor.Offset {
 		return false
 	}
-	birth, ok := fileBirthTime(f)
+	birth, ok := ingest.FileBirthTime(f)
 	if !ok || !birth.After(cutoverAt) {
 		return false
 	}
@@ -127,7 +128,7 @@ func sameSourceFilePath(a, b string) bool {
 	return errA == nil && errB == nil && resolvedA == resolvedB
 }
 
-func runIngestStream(args []string) error {
+func Run(args []string) error {
 	fs := flag.NewFlagSet("ingest stream-run", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	sensor := fs.String("sensor-id", os.Getenv("PROXY_SENTINEL_SENSOR_ID"), "registered capture sensor")

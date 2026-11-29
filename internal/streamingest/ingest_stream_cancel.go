@@ -1,4 +1,4 @@
-package main
+package streamingest
 
 import (
 	"context"
@@ -22,7 +22,7 @@ import (
 // stream-cancel closes a stopped epoch with pending sinks without draining,
 // releasing or rewriting its journal. Fresh preparation separately certifies
 // unread files/rotation; this command does not authorize moving a source cursor.
-func runIngestStreamCancel(args []string) error {
+func RunCancel(args []string) error {
 	fs := flag.NewFlagSet("ingest stream-cancel", flag.ContinueOnError)
 	sensor := fs.String("sensor-id", os.Getenv("PROXY_SENTINEL_SENSOR_ID"), "registered sensor")
 	kind := fs.String("source-kind", "", "device-signals, zeek-dhcp-binding or passive-discovery")

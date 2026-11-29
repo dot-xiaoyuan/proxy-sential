@@ -1,4 +1,4 @@
-package main
+package streamingest
 
 import (
 	"bufio"
@@ -538,7 +538,7 @@ func preparedStreamCursor(file *os.File, epoch, kind, path, fileID, parser strin
 	return cursor, nil
 }
 
-func runIngestStreamPrepare(args []string) error {
+func RunPrepare(args []string) error {
 	fs := flag.NewFlagSet("ingest stream-prepare", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	sensor := fs.String("sensor-id", os.Getenv("PROXY_SENTINEL_SENSOR_ID"), "registered capture sensor")

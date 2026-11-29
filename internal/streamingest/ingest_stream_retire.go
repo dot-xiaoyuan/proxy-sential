@@ -1,4 +1,4 @@
-package main
+package streamingest
 
 import (
 	"context"
@@ -19,7 +19,7 @@ import (
 
 // Retire a stopped file reader only after every accepted journal segment has
 // reached its sinks. Unread source bytes are audited by the following prepare.
-func runIngestStreamRetire(args []string) error {
+func RunRetire(args []string) error {
 	fs := flag.NewFlagSet("ingest stream-retire", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	sensor := fs.String("sensor-id", os.Getenv("PROXY_SENTINEL_SENSOR_ID"), "registered sensor")

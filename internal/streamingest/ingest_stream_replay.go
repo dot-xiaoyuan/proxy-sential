@@ -1,4 +1,4 @@
-package main
+package streamingest
 
 import (
 	"bytes"
@@ -199,7 +199,7 @@ func inspectFlowReplay(j *streamlog.Journal, sourcePath, recoveryFile, oldEpoch,
 	return plan, nil
 }
 
-func runIngestStreamReplayPrepare(args []string) error {
+func RunReplayPrepare(args []string) error {
 	fs := flag.NewFlagSet("ingest stream-replay-prepare", flag.ContinueOnError)
 	sensor := fs.String("sensor-id", os.Getenv("PROXY_SENTINEL_SENSOR_ID"), "registered capture sensor")
 	source := fs.String("flow-syn-signals", "", "controlled flow source path")

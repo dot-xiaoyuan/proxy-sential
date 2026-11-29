@@ -36,6 +36,7 @@ import (
 	"proxy-sentinel/internal/shadow"
 	"proxy-sentinel/internal/sharedaccess"
 	"proxy-sentinel/internal/store"
+	"proxy-sentinel/internal/streamingest"
 	"proxy-sentinel/internal/validation"
 )
 
@@ -434,25 +435,25 @@ func deriveCollectorKind(sources []realtime.Source) string {
 
 func runIngest(args []string) error {
 	if len(args) > 0 && args[0] == "stream-cancel" {
-		return runIngestStreamCancel(args[1:])
+		return streamingest.RunCancel(args[1:])
 	}
 	if len(args) > 0 && args[0] == "stream-retire" {
-		return runIngestStreamRetire(args[1:])
+		return streamingest.RunRetire(args[1:])
 	}
 	if len(args) > 0 && args[0] == "stream-shared-activate" {
-		return runIngestStreamSharedActivate(args[1:])
+		return streamingest.RunSharedActivate(args[1:])
 	}
 	if len(args) > 0 && args[0] == "stream-shared-repair" {
-		return runIngestStreamSharedRepair(args[1:])
+		return streamingest.RunSharedRepair(args[1:])
 	}
 	if len(args) > 0 && args[0] == "stream-prepare" {
-		return runIngestStreamPrepare(args[1:])
+		return streamingest.RunPrepare(args[1:])
 	}
 	if len(args) > 0 && args[0] == "stream-replay-prepare" {
-		return runIngestStreamReplayPrepare(args[1:])
+		return streamingest.RunReplayPrepare(args[1:])
 	}
 	if len(args) > 0 && args[0] == "stream-run" {
-		return runIngestStream(args[1:])
+		return streamingest.Run(args[1:])
 	}
 	if len(args) < 1 || args[0] != "run" {
 		return fmt.Errorf("usage: proxy-sentinel ingest run --eve <path> --postgres-dsn <dsn> --clickhouse-dsn <dsn>")

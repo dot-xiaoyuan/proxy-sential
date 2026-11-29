@@ -1,4 +1,4 @@
-package main
+package streamingest
 
 import (
 	"context"
@@ -26,7 +26,7 @@ type sharedSourceActivation struct{ Owner, Path, Epoch, FileCancelID string }
 
 // Both sidecar owners switch together: the old per-IP job can be woken by
 // either owner, so a partial generation would mix two evidence histories.
-func runIngestStreamSharedActivate(args []string) error {
+func RunSharedActivate(args []string) error {
 	fs := flag.NewFlagSet("ingest stream-shared-activate", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	sensor := fs.String("sensor-id", os.Getenv("PROXY_SENTINEL_SENSOR_ID"), "registered capture sensor")
