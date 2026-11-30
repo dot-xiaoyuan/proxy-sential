@@ -2,6 +2,17 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 184 商业化产品细节治理：共享设备列补齐、多页空列修复与裸露内部 ID 清理（11 月 30 日晚）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `4967263b`，构建单一标准包 `2026.11.30-4967263b`（SHA256 `2db40a25a811cdb074a9716e9e23468f3269f65b2d43ea909d3c782b5e40ac4d`）平滑升级 184（保留全部业务库，PG 265/265、CH 78/78 迁移一致，20/20 活动服务进程指向新版本，`18080/readyz` 与 `18082/readyz` 均返回健康就绪，近 2 分钟控制面 0 错误日志，无 `proxy-sentinel-*` 失败单元）。
+
+**核心改动。**
+- **共享列表设备台账补齐**：后端 `internal/store/shared_behavior.go` 新增 `enrichSharedBehaviorKnownDevices`，在列表与详情查询时按当前页出口 IP 单次走 `inventory_lookup_ip` 索引批量查询 `endpoint_inventory_lookup` 补齐 `known_devices` 与 `known_device_count`；前端 `SharedAccessPage` 对路由器 NAT 隐藏下游场景展示路由器名称与「NAT 下游设备被隐藏」或命中特征中文标签，消除空白列。
+- **全站清除裸露原始事件 ID 与内部主键**：清理 `RouterObservationDetailsPage`、`SharedBehaviorDetailsPage`、`EndpointDetailsPage`、`SharedReviewDetailsPage`、`DiscoveryEvidenceSummary`、`RouterAssetsPanel`、`PoliciesPage`、`ProxyProtocolView`、`EvidenceList`、`CaseDetailsPage`、`IpDetailsPage`、`BehaviorReportsPage`、`EndpointTracePanel`、`sharedAccessShared` 正文中的裸 `event_ids`、`evidence_id`、`endpoint_id`、`assessment_id`、`action_id`、`device_id`、`session_generation`、`rule_version`、`五秒桶`；排障信息统一收进默认折叠的「技术明细（供开发/排障展开）」，原始事件统一呈现为可点击的 `/events/:eventId` 链接；上报记录通道列优先展示通道名称。
+- **五处列表页空列与字段错配修复**：`RouterSharingCandidates` 按 `current_shared` 展示真实共享关系；`DevicesPage` 将 `current_access_id`/`current_access_conflict` 归位至「账号 / 接入」并将「IPv6 / 接入」正名为「IPv6 地址」；`ActionHistory` 移除大面积空白「证据核验」列并清理 `subject_id` 类型前缀；`SharedPolicyRecords` 将「持续 0 秒」优化为「单次命中」；`SharedDeviceProfiles` 移除违规占位词「无认证账号」并回退展示 `latest_account_id`。
+
+**验证与清理。** 代码测试：Go 全量单测（`go test -short ./internal/... ./cmd/...`）与 `go vet ./...` 全部通过；前端 `pnpm lint`（0 errors）、`pnpm typecheck`（OpenAPI 契约与 `tsc -b` 通过）、57/57 Vitest 测试文件（239/239 用例通过）、`pnpm build` 及 Playwright 三视口（1440×900 / 1280×800 / 390×844，Mock 模式下验证 `/shared-access`、`/devices?tab=network`、`/actions`、`/devices?tab=terminal`，12/12 组合 `overflowPx=0`、0 console error、0 禁忌词）全部通过。现场验收与清理：184 `18080/readyz`、`18082/readyz`、20/20 进程路径与新前端入口 `index-DETZwHFJ.js` 校验通过；已清理 184 旧目录 `2026.11.30-26af9b07`、`previous`、`frontend-previous` 及远端/本地临时包，`/opt/proxy-sentinel/releases` 仅保留唯一版本 `2026.11.30-4967263b`，根盘可用 684 GiB。（注：184 浏览器登录态已过期返回 401，未在 184 做登录态点击回放。）
+
 ## 184 全站业务化文案、防代理策略四级分级打击与消息对接重构（11 月 30 日晚）
 
 **现场版本与提交。** `codex/proxy-184` 提交 `26af9b07` 并推送至远端，构建单一标准包 `2026.11.30-26af9b07`（SHA256 `831d9949773c6ff1a6d08e82dac84becbb39cb0a37332a26ce3264aeaa579180`）平滑升级 184（保留全部业务库，PG 265/265、CH 78/78 校验一致，20/20 活动服务进程指向新版本，`18080/readyz` 与 `18082/readyz` 均 HTTP 200，0 failed，全服务日志 0 报错）。
