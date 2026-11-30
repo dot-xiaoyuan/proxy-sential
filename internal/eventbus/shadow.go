@@ -211,8 +211,13 @@ func (s *Shadow) publish(job eventJob) {
 		"event_type":           envelope.EventType,
 	}
 	// The producer returns before delivery completes. Keep the context alive
-	// until the delivery callback; canceling it immediately aborts the record.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// until the delivery callback, while binding it to stopCtx so Close timeout
+	// can abort blocked produce calls instead of stalling shutdown for 10s.
+	baseCtx := s.stopCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 10*time.Second)
 	err = s.producer.Produce(ctx, Record{
 		Topic:   s.cfg.DiscoveryTopic,
 		Key:     envelope.Key(),

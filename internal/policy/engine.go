@@ -426,6 +426,13 @@ func Advance(p Definition, e Execution, in Input, now time.Time) Decision {
 	e.Reasons = in.Reasons
 	e.EvidenceIDs = in.EvidenceIDs
 	if applySafetyTightening(p, &e.Definition) {
+		// 策略热禁用期间冻结违规计时器，防止重启用后将禁用时长计入持续违规时间而跳过等待期。
+		if !e.StartedAt.IsZero() && e.PausedSince.IsZero() {
+			e.PausedSince = now
+		}
+		if e.StartedAt.IsZero() {
+			e.PendingAt = time.Time{}
+		}
 		return Decision{Execution: e}
 	}
 	if now.Before(e.CooldownUntil) {

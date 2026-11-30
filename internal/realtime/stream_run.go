@@ -319,8 +319,11 @@ func runStreamSource(ctx context.Context, journal *streamlog.Journal, writer str
 				if streamPermanentError(err) {
 					failure := tracker.block(journal, source, id, "finalize", err)
 					if parkFailingSegments {
-						markParked(id)
+						parkedCount := markParked(id)
 						opts.OnSourceError(source, failure)
+						if parkedCount >= limit {
+							return fmt.Errorf("stream parked segments exhausted permits (%d/%d): %w", parkedCount, limit, failure)
+						}
 						return errStreamFinalizationParked
 					}
 					return failure

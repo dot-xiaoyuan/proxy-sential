@@ -89,6 +89,7 @@ type Server struct {
 	signalFreshness          *signalFreshnessMonitor
 	bgCtx                    context.Context
 	bgCancel                 context.CancelFunc
+	bgWG                     *sync.WaitGroup
 	metricsCache             *metricsSnapshotCache
 
 	actionDeliveries    *actionDeliveryQueue
@@ -376,6 +377,12 @@ func (s *Server) Close() {
 	if s.bgCancel != nil {
 		s.bgCancel()
 	}
+	if s.tasks != nil {
+		s.tasks.wg.Wait()
+	}
+	if s.bgWG != nil {
+		s.bgWG.Wait()
+	}
 	if s.productPolicies != nil {
 		s.productPolicies.close()
 	}
@@ -566,6 +573,7 @@ func NewServerWithError(opts Options) (*Server, error) {
 		metricsCache:            &metricsSnapshotCache{ttl: 5 * time.Second},
 	}
 	server.bgCtx, server.bgCancel = context.WithCancel(context.Background())
+	server.bgWG = &sync.WaitGroup{}
 	server.bind4KCredentialProviders()
 	server.actionDeliveries = newActionDeliveryQueue(server.deliverAction)
 	server.sharedObservationEnabled = opts.SharedObservationEnabled

@@ -463,11 +463,17 @@ func (s *Server) startBehaviorReportWorker() {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if s.bgWG != nil {
+		s.bgWG.Add(1)
+	}
 	go func() {
+		if s.bgWG != nil {
+			defer s.bgWG.Done()
+		}
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
 		for ctx.Err() == nil {
-			s.processBehaviorReports(time.Now().UTC())
+			s.processBehaviorReportsContext(ctx, time.Now().UTC())
 			select {
 			case <-ctx.Done():
 				return
@@ -478,6 +484,13 @@ func (s *Server) startBehaviorReportWorker() {
 }
 
 func (s *Server) processBehaviorReports(now time.Time) {
+	s.processBehaviorReportsContext(context.Background(), now)
+}
+
+func (s *Server) processBehaviorReportsContext(parentCtx context.Context, now time.Time) {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
 	if violationObservationOnly() {
 		s.observeQueuedBehaviorReports()
 		return
@@ -486,7 +499,7 @@ func (s *Server) processBehaviorReports(now time.Time) {
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, 60*time.Second)
 	defer cancel()
 	channels, err := storage.ListBehaviorReportChannels(ctx)
 	if err != nil {

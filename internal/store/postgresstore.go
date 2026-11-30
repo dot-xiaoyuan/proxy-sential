@@ -268,50 +268,77 @@ LIMIT $%d OFFSET $%d`, where, len(args)+1, len(args)+2), pageArgs...)
 	case "suspicious":
 		levelWhere = appendSQLWhere(levelWhere, `level IN ('suspicious', 'high', 'confirmed')`)
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	// 按有界批次从数据库分页扫描并应用最新复核标签过滤，避免无 LIMIT 全量加载与超大 ANY 数组。
+	cursor := query.Cursor
+	if cursor < 0 {
+		cursor = 0
+	}
+	batchSize := limit * 4
+	if batchSize < 200 {
+		batchSize = 200
+	}
+	if batchSize > 1000 {
+		batchSize = 1000
+	}
+	pageItems := make([]risk.Snapshot, 0, limit)
+	matchedTotal := 0
+	hasMore := false
+	for sqlOffset := 0; ; sqlOffset += batchSize {
+		if err := ctx.Err(); err != nil {
+			return RiskPage{}, err
+		}
+		batchArgs := append(append([]any{}, args...), batchSize, sqlOffset)
+		rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`
 SELECT host(ip), score, level, confidence, "window", evidence_ids, summary, recommended_action, updated_at,
        COALESCE(assessment_level, level), COALESCE(review_disposition, ''), automation_eligible, automation_blockers, detection_basis, independent_signal_groups
-FROM risk_snapshots`+levelWhere+`
+FROM risk_snapshots%s
 ORDER BY
   CASE level WHEN 'confirmed' THEN 3 WHEN 'high' THEN 2 WHEN 'suspicious' THEN 1 ELSE 0 END DESC,
   score DESC,
-  ip ASC`, args...)
-	if err != nil {
-		return RiskPage{}, err
-	}
-	defer rows.Close()
-	items, err := scanRiskRows(rows)
-	if err != nil {
-		return RiskPage{}, err
-	}
-	ips := make([]string, 0, len(items))
-	for _, item := range items {
-		ips = append(ips, item.IP)
-	}
-	labels, err := s.latestLabelsForIPs(ctx, ips)
-	if err != nil {
-		return RiskPage{}, err
-	}
-	items = applyLatestReviewLabels(items, labels)
-	items, err = filterRisks(items, query)
-	if err != nil {
-		return RiskPage{}, err
-	}
-	total := len(items)
-	cursor := query.Cursor
-	if cursor > total {
-		cursor = total
-	}
-	end := cursor + limit
-	if end > total {
-		end = total
+  ip ASC
+LIMIT $%d OFFSET $%d`, levelWhere, len(args)+1, len(args)+2), batchArgs...)
+		if err != nil {
+			return RiskPage{}, err
+		}
+		batch, scanErr := scanRiskRows(rows)
+		rows.Close()
+		if scanErr != nil {
+			return RiskPage{}, scanErr
+		}
+		if len(batch) == 0 {
+			break
+		}
+		ips := make([]string, 0, len(batch))
+		for _, item := range batch {
+			ips = append(ips, item.IP)
+		}
+		labels, err := s.latestLabelsForIPs(ctx, ips)
+		if err != nil {
+			return RiskPage{}, err
+		}
+		batch = applyLatestReviewLabels(batch, labels)
+		filtered, err := filterRisks(batch, query)
+		if err != nil {
+			return RiskPage{}, err
+		}
+		for _, item := range filtered {
+			if matchedTotal >= cursor && len(pageItems) < limit {
+				pageItems = append(pageItems, item)
+			} else if matchedTotal >= cursor+limit {
+				hasMore = true
+			}
+			matchedTotal++
+		}
+		if hasMore || len(batch) < batchSize {
+			break
+		}
 	}
 	var next *string
-	if end < total {
-		value := fmt.Sprintf("%d", end)
+	if hasMore {
+		value := fmt.Sprintf("%d", cursor+len(pageItems))
 		next = &value
 	}
-	return RiskPage{Items: items[cursor:end], Page: Page{Limit: limit, NextCursor: next, Total: total}}, nil
+	return RiskPage{Items: pageItems, Page: Page{Limit: limit, NextCursor: next, Total: matchedTotal}}, nil
 }
 
 func (s *PostgresStore) GetIPRisk(ctx context.Context, ip string) (risk.Snapshot, error) {

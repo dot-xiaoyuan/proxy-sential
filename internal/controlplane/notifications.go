@@ -877,11 +877,17 @@ func (s *Server) startNotificationWorker() {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if s.bgWG != nil {
+		s.bgWG.Add(1)
+	}
 	go func() {
+		if s.bgWG != nil {
+			defer s.bgWG.Done()
+		}
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
 		for ctx.Err() == nil {
-			s.processNotificationOutbox(time.Now().UTC())
+			s.processNotificationOutboxContext(ctx, time.Now().UTC())
 			select {
 			case <-ctx.Done():
 				return
@@ -892,6 +898,13 @@ func (s *Server) startNotificationWorker() {
 }
 
 func (s *Server) processNotificationOutbox(now time.Time) {
+	s.processNotificationOutboxContext(context.Background(), now)
+}
+
+func (s *Server) processNotificationOutboxContext(parentCtx context.Context, now time.Time) {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
 	if violationObservationOnly() {
 		s.observeQueuedNotifications()
 		return
@@ -900,7 +913,10 @@ func (s *Server) processNotificationOutbox(now time.Time) {
 		return
 	}
 	for i := 0; i < 20; i++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if parentCtx.Err() != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(parentCtx, 30*time.Second)
 		row, found, err := s.notifications.claimDue(ctx)
 		if err != nil || !found {
 			cancel()

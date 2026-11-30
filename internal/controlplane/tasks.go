@@ -25,6 +25,7 @@ import (
 
 type taskRuntime struct {
 	once sync.Once
+	wg   sync.WaitGroup
 	dir  string
 	wake chan struct{}
 }
@@ -392,10 +393,12 @@ func (s *Server) startOperationWorkers() {
 	}
 	s.tasks.once.Do(func() {
 		for i := 0; i < 2; i++ {
+			s.tasks.wg.Add(1)
 			go func() {
+				defer s.tasks.wg.Done()
 				worker := "worker-" + shortToken(16)
 				for parentCtx.Err() == nil {
-					worked := s.runNextOperationTask(worker)
+					worked := s.runNextOperationTaskContext(parentCtx, worker)
 					if worked {
 						continue
 					}
@@ -412,7 +415,14 @@ func (s *Server) startOperationWorkers() {
 }
 
 func (s *Server) runNextOperationTask(worker string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	return s.runNextOperationTaskContext(context.Background(), worker)
+}
+
+func (s *Server) runNextOperationTaskContext(parentCtx context.Context, worker string) bool {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parentCtx, 30*time.Minute)
 	defer cancel()
 	_, _ = s.operations.db.ExecContext(ctx, `UPDATE control_plane_tasks SET status='failed',error='restart recovery retry budget exhausted',completed_at=now() WHERE status='running' AND lease_until<now() AND attempts>=3`)
 	var id, method, requestPath, contentType, input string
@@ -446,7 +456,7 @@ func (s *Server) runNextOperationTask(worker string) bool {
 				if guard.atomicPhase.Load() {
 					continue
 				}
-				renewCtx, renewCancel := context.WithTimeout(context.Background(), 2*time.Second)
+				renewCtx, renewCancel := context.WithTimeout(parentCtx, 2*time.Second)
 				result, e := s.operations.db.ExecContext(renewCtx, `UPDATE control_plane_tasks SET lease_until=now()+interval '30 seconds' WHERE task_id=$1 AND worker_id=$2 AND status='running'`, id, worker)
 				renewCancel()
 				if e != nil {

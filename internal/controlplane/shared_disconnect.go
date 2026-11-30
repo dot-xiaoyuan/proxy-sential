@@ -154,6 +154,9 @@ func (s *Server) buildSharedDisconnectPreview(ctx context.Context, id string) (s
 		p.Blockers = append(p.Blockers, "authoritative_inventory_unavailable")
 		return p, nil
 	}
+	if closer, ok := runtime.Client.(interface{ CloseIdleConnections() }); ok {
+		defer closer.CloseIdleConnections()
+	}
 	inventory, err := runtime.Read(ctx)
 	if err != nil {
 		p.Blockers = append(p.Blockers, "authoritative_inventory_query_failed")
@@ -399,6 +402,9 @@ func (s *Server) validateSharedDisconnectDelivery(ctx context.Context, a Enforce
 	runtime, item, err := s.managedDisconnectRuntime(ctx, connector)
 	if err != nil || item.Version != version {
 		return fmt.Errorf("approved identity changed")
+	}
+	if closer, ok := runtime.Client.(interface{ CloseIdleConnections() }); ok {
+		defer closer.CloseIdleConnections()
 	}
 	inventory, err := runtime.Read(ctx)
 	if err != nil {

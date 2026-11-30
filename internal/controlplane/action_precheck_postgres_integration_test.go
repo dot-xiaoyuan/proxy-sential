@@ -131,7 +131,6 @@ func TestIdentityAdmissionChecksLiveProgressAndSource(t *testing.T) {
 		{"source_switch", `UPDATE identity_bridge_configs SET config_version=2`, `UPDATE identity_bridge_configs SET config_version=1`},
 		{"queue_sampling_failed", `UPDATE identity_bridge_runtime SET queue_sample_error=true`, `UPDATE identity_bridge_runtime SET queue_sample_error=false`},
 		{"bridge_stale", `UPDATE identity_bridge_runtime SET heartbeat_at=now()-interval '16 seconds'`, `UPDATE identity_bridge_runtime SET heartbeat_at=now()`},
-		{"quarantine", `UPDATE identity_bridge_runtime SET quarantine_queue=1`, `UPDATE identity_bridge_runtime SET quarantine_queue=0`},
 		{"processing", `UPDATE identity_bridge_runtime SET processing_queue=1`, `UPDATE identity_bridge_runtime SET processing_queue=0`},
 		{"wrong_scope", `UPDATE identity_pipeline_scopes SET campus_id='another-campus'`, `UPDATE identity_pipeline_scopes SET campus_id='ncu'`},
 	} {

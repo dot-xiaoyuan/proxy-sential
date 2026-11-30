@@ -295,11 +295,17 @@ func (s *Server) startDestinationTargetWorker() {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if s.bgWG != nil {
+		s.bgWG.Add(1)
+	}
 	go func() {
+		if s.bgWG != nil {
+			defer s.bgWG.Done()
+		}
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
 		for ctx.Err() == nil {
-			s.processDestinationTargets(time.Now().UTC())
+			s.processDestinationTargetsContext(ctx, time.Now().UTC())
 			select {
 			case <-ctx.Done():
 				return
@@ -310,11 +316,18 @@ func (s *Server) startDestinationTargetWorker() {
 }
 
 func (s *Server) processDestinationTargets(now time.Time) {
+	s.processDestinationTargetsContext(context.Background(), now)
+}
+
+func (s *Server) processDestinationTargetsContext(parentCtx context.Context, now time.Time) {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
 	storage, ok := s.destinationTargetStore()
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, 90*time.Second)
 	defer cancel()
 	rules, err := storage.ListDestinationTargetRules(ctx)
 	if err != nil {

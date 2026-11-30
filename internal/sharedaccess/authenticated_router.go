@@ -42,7 +42,7 @@ type RouterProof struct {
 // packets. Conflicting identity, duplicated content and mixed VLANs do not.
 func (w Window) HasRouterProof() bool {
 	p, a := w.RouterProof, w.Activity
-	if p == nil || a == nil || p.AssessmentID == "" || p.RoleEvidenceID == "" || p.RuleID == "" || p.Account == "" || p.Session == "" || p.MAC != a.MAC || w.MixedClientVLAN || a.At.Before(w.From) || a.At.After(w.To) || !slices.Contains(w.EventIDs, a.EventID) {
+	if p == nil || a == nil || p.AssessmentID == "" || p.RoleEvidenceID == "" || p.RuleID == "" || p.Account == "" || p.Session == "" || normalizeMACForCompare(p.MAC) != normalizeMACForCompare(a.MAC) || w.MixedClientVLAN || a.At.Before(w.From) || a.At.After(w.To) || !slices.Contains(w.EventIDs, a.EventID) {
 		return false
 	}
 	mac, err := net.ParseMAC(a.MAC)

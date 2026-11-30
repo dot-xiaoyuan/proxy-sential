@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -462,7 +463,12 @@ func (s *Server) clearIdentityBridgeQuarantine(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusServiceUnavailable, "identity_bridge_unavailable", "认证同步桥接请求构造失败")
 		return
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "identity_bridge_unavailable", "无法连接本机认证同步服务")
@@ -476,9 +482,15 @@ func (s *Server) clearIdentityBridgeQuarantine(w http.ResponseWriter, r *http.Re
 	var result struct {
 		Cleared int64 `json:"cleared"`
 	}
-	_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&result)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&result); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadGateway, "identity_bridge_invalid_response", "认证同步服务返回数据格式无效")
+		return
+	}
 	defaults := s.identityBridge.normalized()
-	_, _ = s.operations.db.ExecContext(r.Context(), `UPDATE identity_bridge_runtime SET quarantine_queue=0, updated_at=now() WHERE bridge_id=$1`, defaults.BridgeID)
+	if _, err := s.operations.db.ExecContext(r.Context(), `UPDATE identity_bridge_runtime SET quarantine_queue=0, updated_at=now() WHERE bridge_id=$1`, defaults.BridgeID); err != nil {
+		writeError(w, http.StatusInternalServerError, "identity_bridge_runtime_update_failed", "已清空远端隔离队列，但同步本地运行态失败")
+		return
+	}
 	s.appendAudit(r.Context(), "identity_bridge.quarantine.clear", defaults.BridgeID, fmt.Sprintf("cleared=%d", result.Cleared))
 	writeJSON(w, http.StatusOK, map[string]any{"cleared": result.Cleared, "quarantine_queue": 0})
 }

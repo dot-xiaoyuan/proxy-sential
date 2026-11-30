@@ -836,7 +836,14 @@ func lockIdentityWriteScoped(ctx context.Context, tx *sql.Tx, scope string) erro
 	if err := boundIdentityStatements(ctx, tx); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, $2))`, IdentityWriteLockName(scope), AdvisoryLockIdentityWriteSeed)
+	lockName := IdentityWriteLockName(scope)
+	// 当启用分区锁时，分区写者先持有全局共享意向锁，确保与全局/混合批次排他锁严格互斥。
+	if lockName != AdvisoryLockIdentityWriteName {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1, $2))`, AdvisoryLockIdentityWriteName, AdvisoryLockIdentityWriteSeed); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, $2))`, lockName, AdvisoryLockIdentityWriteSeed)
 	return err
 }
 
@@ -858,7 +865,14 @@ func awaitIdentityWriteLockScoped(ctx context.Context, tx *sql.Tx, scope string,
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT identity_write_lock`); err != nil {
 		return false, err
 	}
-	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, $2))`, IdentityWriteLockName(scope), AdvisoryLockIdentityWriteSeed)
+	lockName := IdentityWriteLockName(scope)
+	var err error
+	if lockName != AdvisoryLockIdentityWriteName {
+		_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1, $2))`, AdvisoryLockIdentityWriteName, AdvisoryLockIdentityWriteSeed)
+	}
+	if err == nil {
+		_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, $2))`, lockName, AdvisoryLockIdentityWriteSeed)
+	}
 	if err != nil {
 		var pgErr interface{ SQLState() string }
 		if errors.As(err, &pgErr) && pgErr.SQLState() == "55P03" {
