@@ -102,7 +102,10 @@ export function IdentityBridgePanel() {
       tone: 'error',
     },
     bridge.isError && { text: '刷新失败，显示上次数据', tone: 'error' },
-    runtime.queue_sample_stale && { text: '队列采样过期', tone: 'warning' },
+    runtime.queue_sample_stale && {
+      text: isRadiusAudit ? '状态心跳过期' : '队列采样过期',
+      tone: 'warning',
+    },
     runtime.pipeline?.last_error && { text: '身份处理异常', tone: 'error' },
     runtime.pipeline?.export_error && { text: '原始事件导出异常', tone: 'error' },
     runtime.pipeline?.derived_error && { text: '终端派生处理异常', tone: 'error' },
@@ -127,7 +130,7 @@ export function IdentityBridgePanel() {
           ))}
         </div>
       )}
-      {quarantineCount > 0 && (
+      {!isRadiusAudit && quarantineCount > 0 && (
         <div className="identity-bridge-quarantine-note" role="status">
           <Typography.Text type="secondary">
             近期跳过 {quarantineCount} 条残缺消息（不影响实时同步与定时校准）
@@ -168,8 +171,20 @@ export function IdentityBridgePanel() {
             )}
           </div>
           <div className="identity-bridge-queue-metrics">
-            <Statistic title="Redis 待接收" value={queueSampled ? runtime.source_queue : ''} />
-            <Statistic title="Redis 待确认" value={queueSampled ? runtime.processing_queue : ''} />
+            {isRadiusAudit ? (
+              <>
+                <Statistic title="累计接收事件" value={runtime.committed_messages ?? 0} />
+                <Statistic title="异常丢弃报文" value={runtime.bad_messages ?? 0} />
+              </>
+            ) : (
+              <>
+                <Statistic title="Redis 待接收" value={queueSampled ? runtime.source_queue : ''} />
+                <Statistic
+                  title="Redis 待确认"
+                  value={queueSampled ? runtime.processing_queue : ''}
+                />
+              </>
+            )}
             <Statistic title="服务端待处理" value={runtime.pipeline?.pending_records ?? ''} />
             <Statistic
               title="原始事件待导出"
@@ -255,7 +270,12 @@ export function IdentityBridgePanel() {
                 runtime.pipeline.calibration_state}
             </span>
           )}
-          {runtime.queue_sampled_at && <span>队列采样 {time(runtime.queue_sampled_at)}</span>}
+          {!isRadiusAudit && runtime.queue_sampled_at && (
+            <span>队列采样 {time(runtime.queue_sampled_at)}</span>
+          )}
+          {isRadiusAudit && runtime.heartbeat_at && (
+            <span>状态心跳 {time(runtime.heartbeat_at)}</span>
+          )}
           {runtime.pipeline?.derived_cursor_at && (
             <span>设备派生已推进至 {time(runtime.pipeline.derived_cursor_at)}</span>
           )}

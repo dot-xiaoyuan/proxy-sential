@@ -1,5 +1,6 @@
 import { formatDateTime } from '../../shared/ui'
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
+import { QueryClientContext } from '@tanstack/react-query'
 import { Button, Descriptions, Form, Input, InputNumber, Modal, Space, Spin } from 'antd'
 
 import { api, ApiError } from '../../shared/api/client'
@@ -48,6 +49,11 @@ export function FourKDatabaseModal({
   onSaved?: () => void
 }) {
   const [form] = Form.useForm<ConnectionForm>()
+  const queryClient = useContext(QueryClientContext)
+  const bridgeSnapshot = queryClient?.getQueryData<{
+    config?: { event_source_mode?: string }
+  }>(['identity-bridge'])
+  const isRadiusAudit = bridgeSnapshot?.config?.event_source_mode === 'radius_audit'
   const canEnterCredentials =
     window.location.protocol === 'https:' ||
     ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
@@ -265,13 +271,15 @@ export function FourKDatabaseModal({
           >
             <Input placeholder="产品与控制目录所在主机" />
           </Form.Item>
-          <Form.Item
-            name="event_redis_host"
-            label="上下线事件 Redis 地址（可选，已切 RADIUS 审计时留空）"
-            rules={[{ pattern: /^[a-zA-Z0-9.:[\]-]+$/, message: '请输入有效的IP或主机名' }]}
-          >
-            <Input placeholder="未启用 RADIUS 流控审计时填写" />
-          </Form.Item>
+          {!isRadiusAudit && (
+            <Form.Item
+              name="event_redis_host"
+              label="上下线事件 Redis 地址（可选，已切 RADIUS 审计时留空）"
+              rules={[{ pattern: /^[a-zA-Z0-9.:[\]-]+$/, message: '请输入有效的IP或主机名' }]}
+            >
+              <Input placeholder="未启用 RADIUS 流控审计时填写" />
+            </Form.Item>
+          )}
           <Form.Item
             name="northbound_api_host"
             label="北向 API 地址"

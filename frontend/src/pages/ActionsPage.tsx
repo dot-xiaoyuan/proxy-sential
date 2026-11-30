@@ -299,8 +299,7 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
       <IdentityBridgePanel />
       <Card className="four-k-authority-card margin-top-md" title="4K 接入配置" extra={fourKAction}>
         <Typography.Paragraph type="secondary" className="actions-config-note">
-          独立保存授权库、目录、上下线事件和北向
-          API；未保存时不影响上方认证同步，认证同步继续使用部署配置。
+          独立保存授权库、在线与产品目录及北向 API；未保存时继续使用部署配置。
         </Typography.Paragraph>
         {fourKIntegrations.isError ? (
           <p className="actions-inline-error" role="alert">
