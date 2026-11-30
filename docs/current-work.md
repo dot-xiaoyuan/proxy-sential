@@ -2,6 +2,18 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 184 共享上网仅记录多级阶梯策略落地与现场真实流量验收（11 月 30 日晚）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `6fd6ada2`，构建单一标准包 `2026.11.30-6fd6ada2`（SHA256 `37eff2a043566a8dd6d30d6cd549eba7fda145a14b07aca89820f5503fe9ac35`）平滑升级 184（PG 265/265、CH 78/78 一致，20/20 活动服务进程指向新版本，`18080/readyz` 就绪）。
+
+**核心改动与现场配置。**
+- 后端 `internal/policy/engine.go` 放开 `shared_access` + `record_only` 仅记录策略的四级动作校验（允许 `notify`/`rate_limit`/`disconnect`/`disable_account`，仅记录模式不强制绑定连接器）；非仅记录自动下发门禁保持不变。
+- 后端 `internal/controlplane/shared_observation_worker.go` 新增 `persistRecordOnlySharedStageDecisions`，按共享观测持续时长对照已启用的 `shared_access` + `record_only` 策略阶梯延时，幂等写入 `policy_decision_records`（`delivery_status='record_only'`）与终态 `enforcement_actions`（`status='recorded'`, `mode='record_only'`），绝不真实外发任何通知、限速、下线或封禁。
+- 前端优化 `PoliciesPage`（仅记录策略同时展示阶梯流程条）、`SharedTraceDrawer`（支持动态解析策略中文名、`block` 中文翻译、限速/封禁参数展示、设备类型中文化、消除 Timeline 弃用警告）与 `SharedAccessPage`（仅查到出口路由器自身时展示路由器名称与「NAT 下游设备被隐藏」）。
+- 在 184 启用仅记录四级策略 `shared-4stage-record-only`（名称「共享上网四级分级策略（仅记录）」，1m 提醒 → 3m 限速 2 Mbps/30m → 5m 下线 → 8m 封禁 24h）。
+
+**验证与清理。** Go 全量单测（含新增 `TestSharedRecordOnlyPolicyAllowsMultiStageActions`、`TestPersistRecordOnlySharedStageDecisionsProgressiveTimeline`）与 `go vet` 通过；前端 `pnpm lint`、`pnpm typecheck`、57/57 Vitest（239/239 用例）、`pnpm build` 通过。184 现场真实流量立即跑出 3 个确认路由器共享账号（`402800240049` / `222.204.11.91`、`066701` / `10.155.8.177`、`092082` / `222.204.11.48`）的全部 4 级仅记录策略决策与 12/12 条终态 `recorded / record_only` 处置动作（0 条真实外发）。已清理 184 旧目录 `2026.11.30-4967263b`、`previous`、`frontend-previous` 及临时包，`/opt/proxy-sentinel/releases` 仅保留唯一版本 `2026.11.30-6fd6ada2`。
+
 ## 184 商业化产品细节治理：共享设备列补齐、多页空列修复与裸露内部 ID 清理（11 月 30 日晚）
 
 **现场版本与提交。** `codex/proxy-184` 提交 `4967263b`，构建单一标准包 `2026.11.30-4967263b`（SHA256 `2db40a25a811cdb074a9716e9e23468f3269f65b2d43ea909d3c782b5e40ac4d`）平滑升级 184（保留全部业务库，PG 265/265、CH 78/78 迁移一致，20/20 活动服务进程指向新版本，`18080/readyz` 与 `18082/readyz` 均返回健康就绪，近 2 分钟控制面 0 错误日志，无 `proxy-sentinel-*` 失败单元）。
