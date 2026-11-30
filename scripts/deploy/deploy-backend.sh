@@ -77,7 +77,7 @@ COPYFILE_DISABLE=1 tar --no-xattrs -czf - -C "$work_dir" bin migrations systemd 
   done
   body=""
   for _ in $(seq 1 20); do
-    body=$(curl -fsS --max-time 5 http://127.0.0.1:18080/readyz 2>/dev/null || true)
+    body=$(curl -fsS --max-time 5 "${PROXY_SENTINEL_HEALTH_URL:-http://127.0.0.1:18080/readyz}" 2>/dev/null || true)
     if printf "%s" "$body" | grep -q '\''"statistics_read_model":{"status":"ready"}'\''; then
       printf "%s\n" "$body"
       exit 0

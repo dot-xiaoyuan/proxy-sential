@@ -279,10 +279,13 @@ PROXY_SENTINEL_OFFLINE=true PROXY_SENTINEL_INITIAL_ADMIN_FILE="$initial_admin_fi
   --size "$resource_size" \
   --skip-backup
 
-if [[ -x /opt/proxy-sentinel/current/scripts/converge-clickhouse-system-logs.py ]]; then
+if [[ -r /opt/proxy-sentinel/current/scripts/converge-clickhouse-system-logs.py ]]; then
   stage "收敛 ClickHouse 系统日志 7 天托管 TTL（query_log）"
-  python3 /opt/proxy-sentinel/current/scripts/converge-clickhouse-system-logs.py \
-    --stage-query-log-policy --recovery-independent --apply >/dev/null 2>&1 || true
+  if ! python3 /opt/proxy-sentinel/current/scripts/converge-clickhouse-system-logs.py \
+    --readyz "http://127.0.0.1:${control_port}/readyz" \
+    --stage-query-log-policy --recovery-independent --apply; then
+    echo "警告：ClickHouse 系统日志 7 天 TTL 收敛未完成，请在服务就绪后手动复核。" >&2
+  fi
 fi
 
 stage "配置防火墙与本机访问边界"

@@ -52,7 +52,7 @@ ps_validate_storage_image() {
     echo "latest image references are forbidden: $image" >&2
     return 1
   }
-  [[ "$image" =~ ^[A-Za-z0-9._/-]+(:[0-9]+)?(/[A-Za-z0-9._/-]+)?@sha256:[a-f0-9]{64}$ ]] || {
+  [[ "$image" =~ ^[A-Za-z0-9._/-]+(:[0-9]+)?(/[A-Za-z0-9._/-]+)*(:[A-Za-z0-9._-]+)?@sha256:[a-f0-9]{64}$ ]] || {
     echo "storage image must be pinned by @sha256 digest: $image" >&2
     return 1
   }

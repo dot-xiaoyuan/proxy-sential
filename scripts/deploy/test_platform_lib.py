@@ -71,6 +71,8 @@ class PlatformLibTests(unittest.TestCase):
             f"srun-docker.pkg.coding.net/dpi/image/postgres@sha256:{HASH64}",
             f"docker.io/library/postgres@sha256:{HASH64}",
             f"harbor.campus.local:5000/infra/clickhouse-server@sha256:{HASH64}",
+            f"harbor.campus.local:5000/infra/clickhouse-server:24.8@sha256:{HASH64}",
+            f"postgres:18.4@sha256:{HASH64}",
             f"postgres@sha256:{HASH64}",
         ]
         for image in valid_online:

@@ -285,7 +285,8 @@ start_storage_direct() {
     -p "127.0.0.1:${POSTGRES_HOST_PORT:-25432}:5432" \
     -v "${PROXY_SENTINEL_DATA_DIR:-$root/data/db}/postgres:/var/lib/postgresql" \
     --health-cmd='pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"' --health-interval=10s --health-timeout=5s --health-retries=12 \
-    "$POSTGRES_IMAGE" >/dev/null
+    "$POSTGRES_IMAGE" \
+    postgres -c "shared_buffers=${POSTGRES_SHARED_BUFFERS:-3GB}" -c "effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-12GB}" >/dev/null
   fi
   if [[ "$clickhouse_keep" != true ]]; then
   docker run -d --name proxy-sentinel-clickhouse --restart unless-stopped \
@@ -415,9 +416,10 @@ elif [[ "$had_storage" == true ]]; then
   PROXY_SENTINEL_ROOT="$root" PROXY_SENTINEL_ENV_FILE="$env_file" PROXY_SENTINEL_COMPOSE_FILE="$stage_dir/deploy/compose/storage.yml" "$stage_dir/scripts/proxy-sentinelctl" backup >/dev/null
 fi
 
-grep -Ev '^(CODING_REGISTRY_(USERNAME|PASSWORD)|POSTGRES_IMAGE|CLICKHOUSE_IMAGE|PROXY_SENTINEL_(IDENTITY_INGEST_KEY|ACTION_MASTER_KEY|SENSOR_ID|MIRROR_INTERFACE|CONTROL_ADDR|READ_ONLY|MANAGE_SURICATA|MANAGE_ZEEK|MANAGE_DEVICE_SIGNALS|INGEST_ENABLED|EVE_PATH|ZEEK_LOG_DIR|DEVICE_SIGNAL_PATH|OFFLINE))=' "$env_file" > "$root/config/runtime.env.next"
-printf "POSTGRES_IMAGE='%s'\nCLICKHOUSE_IMAGE='%s'\nPROXY_SENTINEL_IDENTITY_INGEST_KEY='%s'\nPROXY_SENTINEL_ACTION_MASTER_KEY='%s'\nPROXY_SENTINEL_SENSOR_ID='%s'\nPROXY_SENTINEL_MIRROR_INTERFACE='%s'\nPROXY_SENTINEL_CONTROL_ADDR='%s'\nPROXY_SENTINEL_READ_ONLY='%s'\nPROXY_SENTINEL_MANAGE_SURICATA='%s'\nPROXY_SENTINEL_MANAGE_ZEEK='%s'\nPROXY_SENTINEL_MANAGE_DEVICE_SIGNALS='%s'\nPROXY_SENTINEL_INGEST_ENABLED='%s'\nPROXY_SENTINEL_EVE_PATH='%s'\nPROXY_SENTINEL_ZEEK_LOG_DIR='%s'\nPROXY_SENTINEL_DEVICE_SIGNAL_PATH='%s'\nPROXY_SENTINEL_OFFLINE='%s'\n" \
-  "$POSTGRES_IMAGE" "$CLICKHOUSE_IMAGE" "$PROXY_SENTINEL_IDENTITY_INGEST_KEY" "$PROXY_SENTINEL_ACTION_MASTER_KEY" \
+grep -Ev '^(CODING_REGISTRY_(USERNAME|PASSWORD)|POSTGRES_(IMAGE|CPUS|MEMORY|SHARED_BUFFERS|EFFECTIVE_CACHE_SIZE)|CLICKHOUSE_(IMAGE|CPUS|MEMORY)|PROXY_SENTINEL_(IDENTITY_INGEST_KEY|ACTION_MASTER_KEY|SENSOR_ID|MIRROR_INTERFACE|CONTROL_ADDR|READ_ONLY|MANAGE_SURICATA|MANAGE_ZEEK|MANAGE_DEVICE_SIGNALS|INGEST_ENABLED|EVE_PATH|ZEEK_LOG_DIR|DEVICE_SIGNAL_PATH|OFFLINE|RESOURCE_PROFILE))=' "$env_file" > "$root/config/runtime.env.next"
+printf "POSTGRES_IMAGE='%s'\nCLICKHOUSE_IMAGE='%s'\nPOSTGRES_CPUS='%s'\nPOSTGRES_MEMORY='%s'\nPOSTGRES_SHARED_BUFFERS='%s'\nPOSTGRES_EFFECTIVE_CACHE_SIZE='%s'\nCLICKHOUSE_CPUS='%s'\nCLICKHOUSE_MEMORY='%s'\nPROXY_SENTINEL_RESOURCE_PROFILE='%s'\nPROXY_SENTINEL_IDENTITY_INGEST_KEY='%s'\nPROXY_SENTINEL_ACTION_MASTER_KEY='%s'\nPROXY_SENTINEL_SENSOR_ID='%s'\nPROXY_SENTINEL_MIRROR_INTERFACE='%s'\nPROXY_SENTINEL_CONTROL_ADDR='%s'\nPROXY_SENTINEL_READ_ONLY='%s'\nPROXY_SENTINEL_MANAGE_SURICATA='%s'\nPROXY_SENTINEL_MANAGE_ZEEK='%s'\nPROXY_SENTINEL_MANAGE_DEVICE_SIGNALS='%s'\nPROXY_SENTINEL_INGEST_ENABLED='%s'\nPROXY_SENTINEL_EVE_PATH='%s'\nPROXY_SENTINEL_ZEEK_LOG_DIR='%s'\nPROXY_SENTINEL_DEVICE_SIGNAL_PATH='%s'\nPROXY_SENTINEL_OFFLINE='%s'\n" \
+  "$POSTGRES_IMAGE" "$CLICKHOUSE_IMAGE" "${POSTGRES_CPUS:-2.0}" "${POSTGRES_MEMORY:-6g}" "${POSTGRES_SHARED_BUFFERS:-3GB}" "${POSTGRES_EFFECTIVE_CACHE_SIZE:-12GB}" "${CLICKHOUSE_CPUS:-8.0}" "${CLICKHOUSE_MEMORY:-12g}" "${PROXY_SENTINEL_EFFECTIVE_RESOURCE_PROFILE:-${resource_size:-auto}}" \
+  "$PROXY_SENTINEL_IDENTITY_INGEST_KEY" "$PROXY_SENTINEL_ACTION_MASTER_KEY" \
   "$sensor_id" "$interface" "$control_addr" "$read_only" "$manage_suricata" "$manage_zeek" "$manage_device_signals" "$ingest_enabled" "$eve_path" "$zeek_log_dir" "$device_signal_path" "$offline_install" >> "$root/config/runtime.env.next"
 chmod 0600 "$root/config/runtime.env.next"
 mv -f "$root/config/runtime.env.next" "$runtime_env"
@@ -539,6 +541,7 @@ Type=simple
 WorkingDirectory=$root/current
 EnvironmentFile=$runtime_env
 EnvironmentFile=-$root/config/proxy-source.env
+Environment=PROXY_SENTINEL_ACTIVITY_READ_MODEL_V3=true
 ExecStart=$root/current/bin/proxy-sentinel control-plane serve --addr $control_addr --shadow-dir $root/data/shadow --sensor-id $sensor_id --frontend-dir $root/current/frontend/dist --storage-mode db --read-only=$read_only --applications-dir $root/data/applications --device-fingerprint-dir $root/data/device-fingerprints --device-fingerprint-auto-update=false --postgres-migrations-dir $root/current/migrations/postgres
 Restart=always
 RestartSec=5
@@ -743,6 +746,7 @@ if [[ "$manage_device_signals" == true ]]; then
   mkdir -p "$(dirname "$device_signal_path")"
   touch "$device_signal_path"
   chmod 0640 "$device_signal_path"
+  local_systemctl_bin="$(command -v systemctl 2>/dev/null || echo /usr/bin/systemctl)"
   cat > /etc/logrotate.d/proxy-sentinel-device-signals <<EOF
 $device_signal_path {
   hourly
@@ -755,7 +759,7 @@ $device_signal_path {
   create 0640 root root
   sharedscripts
   postrotate
-    /usr/bin/systemctl restart proxy-sentinel-device-signal.service >/dev/null 2>&1 || true
+    $local_systemctl_bin restart proxy-sentinel-device-signal.service >/dev/null 2>&1 || true
   endscript
 }
 EOF
@@ -789,7 +793,8 @@ else
 fi
 
 if [[ "$manage_zeek" == true ]]; then
-  command -v zeek >/dev/null || die "Zeek is required when PROXY_SENTINEL_MANAGE_ZEEK=true"
+  zeek_bin="$(command -v zeek 2>/dev/null || true)"
+  [[ -n "$zeek_bin" ]] || die "Zeek is required when PROXY_SENTINEL_MANAGE_ZEEK=true"
   mkdir -p "$zeek_log_dir"
   cat > /etc/systemd/system/proxy-sentinel-zeek.service <<EOF
 # Managed by proxy-sentinel install-openeuler.sh
@@ -801,7 +806,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=$zeek_log_dir
 ExecStartPre=/usr/bin/test -w $zeek_log_dir
-ExecStart=/usr/local/bin/zeek -i $interface $root/current/assets/zeek/local-device-signals.zeek policy/protocols/dhcp/software.zeek policy/protocols/conn/mac-logging.zeek $root/current/assets/zeek/proxy-transactions.zeek
+ExecStart=$zeek_bin -i $interface $root/current/assets/zeek/local-device-signals.zeek policy/protocols/dhcp/software.zeek policy/protocols/conn/mac-logging.zeek $root/current/assets/zeek/proxy-transactions.zeek
 Restart=always
 RestartSec=5
 TimeoutStopSec=30
@@ -813,6 +818,16 @@ fi
 install -m 0755 "$release_dir/scripts/proxy-sentinelctl" /usr/local/bin/proxy-sentinelctl
 mkdir -p /usr/local/lib/proxy-sentinel
 install -m 0700 "$0" /usr/local/lib/proxy-sentinel/install-openeuler.sh
+if [[ -f "$release_dir/scripts/platform-lib.sh" ]]; then
+  install -m 0644 "$release_dir/scripts/platform-lib.sh" /usr/local/lib/proxy-sentinel/platform-lib.sh
+elif [[ -f "$script_dir/platform-lib.sh" ]]; then
+  install -m 0644 "$script_dir/platform-lib.sh" /usr/local/lib/proxy-sentinel/platform-lib.sh
+fi
+if [[ -f "$release_dir/scripts/install-linux.sh" ]]; then
+  install -m 0700 "$release_dir/scripts/install-linux.sh" /usr/local/lib/proxy-sentinel/install-linux.sh
+elif [[ -f "$script_dir/install-linux.sh" ]]; then
+  install -m 0700 "$script_dir/install-linux.sh" /usr/local/lib/proxy-sentinel/install-linux.sh
+fi
 systemctl daemon-reload
 if [[ -f "$root/config/proxy-source-scope.json" ]]; then
   command -v python3 >/dev/null || die "managed proxy sources require Python3"

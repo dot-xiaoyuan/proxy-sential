@@ -85,6 +85,7 @@ JS
   cp scripts/deploy/proxy-sentinelctl "$release_dir/scripts/proxy-sentinelctl"
   cp scripts/deploy/platform-lib.sh "$release_dir/scripts/platform-lib.sh"
   cp scripts/deploy/install-linux.sh "$release_dir/scripts/install-linux.sh"
+  cp scripts/deploy/install-openeuler.sh "$release_dir/scripts/install-openeuler.sh"
   cp scripts/eventbus-184-health.sh "$release_dir/scripts/eventbus-184-health.sh"
   cp scripts/storage-window-baseline.py "$release_dir/scripts/storage-window-baseline.py"
   cp scripts/deploy/refresh-proxy-sources.py "$release_dir/scripts/refresh-proxy-sources.py"
