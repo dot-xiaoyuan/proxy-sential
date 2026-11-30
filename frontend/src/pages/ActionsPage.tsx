@@ -1,6 +1,6 @@
 import '../styles/pages/system.css'
-import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import {
   App as AntApp,
   Button,
@@ -8,6 +8,7 @@ import {
   Form,
   Input,
   Modal,
+  Popconfirm,
   Select,
   Space,
   Switch,
@@ -88,19 +89,33 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
       {fourKIntegration ? '配置接入' : '新增接入'}
     </Button>
   ) : undefined
+  const emergencyStopMutation = useMutation({
+    mutationFn: (value: boolean) => api.emergencyStop(value),
+    onSuccess: () => {
+      void message.success('紧急停止状态已更新')
+      void connectors.refetch()
+    },
+    onError: (error: Error) => {
+      void message.error(error.message || '更新紧急停止状态失败')
+    },
+  })
   const openEditor = (item?: ActionConnector) => {
     setEditing(item ?? null)
+  }
+  useEffect(() => {
+    if (editing === undefined) return
+    form.resetFields()
     form.setFieldsValue({
       connector_type: 'hmac',
-      connector_id: item?.connector_id ?? '',
-      name: item?.name ?? '',
-      endpoint_url: item?.endpoint_url ?? '',
+      connector_id: editing?.connector_id ?? '',
+      name: editing?.name ?? '',
+      endpoint_url: editing?.endpoint_url ?? '',
       secret: '',
-      mode: item?.mode ?? 'shadow',
-      enabled: item?.enabled ?? false,
-      action_mapping: JSON.stringify(item?.action_mapping ?? {}, null, 2),
+      mode: editing?.mode ?? 'shadow',
+      enabled: editing?.enabled ?? false,
+      action_mapping: JSON.stringify(editing?.action_mapping ?? {}, null, 2),
     })
-  }
+  }, [editing, form])
   const saveConnector = async () => {
     let value: ConnectorForm
     try {
@@ -257,14 +272,24 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
               {canWrite && (
                 <Space>
                   <Typography.Text>紧急停止</Typography.Text>
-                  <Switch
-                    checked={connectorData.global_stop}
-                    onChange={async (value) => {
-                      await api.emergencyStop(value)
-                      void message.success('紧急停止状态已更新')
-                      void connectors.refetch()
+                  <Popconfirm
+                    title={
+                      connectorData.global_stop
+                        ? '确认解除全局紧急停止？'
+                        : '确认开启全局紧急停止？开启后将暂停所有自动处置动作。'
+                    }
+                    okText="确认"
+                    cancelText="取消"
+                    disabled={emergencyStopMutation.isPending}
+                    onConfirm={() => {
+                      emergencyStopMutation.mutate(!connectorData.global_stop)
                     }}
-                  />
+                  >
+                    <Switch
+                      checked={connectorData.global_stop}
+                      loading={emergencyStopMutation.isPending}
+                    />
+                  </Popconfirm>
                 </Space>
               )}
             </Space>

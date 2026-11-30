@@ -1,9 +1,19 @@
 import { useMemo } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Descriptions, Space, Tag, Timeline, Typography } from 'antd'
 import { request } from '../../shared/api/client'
+import { useSession } from '../../shared/api/queries'
+import { can } from '../../shared/auth/permissions'
 import { evidenceReviewReason } from '../../shared/evidenceReview'
-import { AppDetailDrawer, AppLoadingState, formatDateTime } from '../../shared/ui'
+import { detailPath } from '../../shared/routing/returnTo'
+import {
+  AppDetailDrawer,
+  AppErrorAlert,
+  AppLoadingState,
+  formatDateTime,
+} from '../../shared/ui'
+import { statusText } from '../../shared/ui/status'
 import type { EnforcementAction, SharedPolicyDecision } from '../../shared/api/types'
 import {
   behaviorSignals,
@@ -11,7 +21,7 @@ import {
   type SharedBehavior,
   type SharedBehaviorDetail,
 } from '../../pages/sharedAccessShared'
-import { sharedPolicyLabel, sharedReason } from '../../pages/SharedPolicyRecords'
+import { sharedPolicyLabel, sharedReason } from './sharedPolicyLabels'
 
 const actionTypeLabels: Record<string, string> = {
   notify: '消息提醒',
@@ -97,6 +107,11 @@ export function SharedTraceDrawer({
   onPrev,
   onNext,
 }: SharedTraceDrawerProps) {
+  const session = useSession()
+  const location = useLocation()
+  const canReadCases = can(session.data, 'cases:read')
+  const canReadPolicies = can(session.data, 'policies:read')
+  const canReadActions = can(session.data, 'actions:read')
   const observationId = observation?.observation_id || decision?.observation_id || ''
 
   const detailQuery = useQuery({
@@ -105,7 +120,7 @@ export function SharedTraceDrawer({
       request<SharedBehaviorDetail>(
         `/shared-access/observations/${encodeURIComponent(observationId)}`,
       ),
-    enabled: open && Boolean(observationId),
+    enabled: open && Boolean(observationId) && canReadCases,
     staleTime: 15_000,
   })
 
@@ -115,7 +130,7 @@ export function SharedTraceDrawer({
       request<{ items: SharedPolicyDecision[] }>(
         `/policy-decisions?trigger=shared_access&observation_id=${encodeURIComponent(observationId)}&limit=10`,
       ),
-    enabled: open && Boolean(observationId) && !decision,
+    enabled: open && Boolean(observationId) && !decision && canReadPolicies,
     staleTime: 15_000,
   })
 
@@ -143,7 +158,7 @@ export function SharedTraceDrawer({
       else if (subjectIp) qs.set('subject_id', subjectIp)
       return request<{ items: EnforcementAction[] }>(`/actions?${qs.toString()}`)
     },
-    enabled: open && Boolean(subjectAccount || subjectIp),
+    enabled: open && Boolean(subjectAccount || subjectIp) && canReadActions,
     staleTime: 15_000,
   })
 
@@ -284,20 +299,21 @@ export function SharedTraceDrawer({
     }
 
     for (const act of matchedActions) {
-      const isRecordOnly = act.mode === 'shadow' || act.status === 'recorded'
+      const isRecordOnly =
+        act.mode === 'shadow' || act.mode === 'record_only' || act.status === 'recorded'
       events.push({
         key: `act-${act.action_id}`,
         time: act.created_at,
         color:
           act.status === 'failed'
             ? 'red'
-            : act.status === 'executed' || act.status === 'completed'
+            : act.status === 'executed' || act.status === 'completed' || act.status === 'succeeded'
               ? 'green'
               : 'blue',
         title: `触发打击动作：${formatActionTypeLabel(act.action_type)}`,
         description: isRecordOnly
           ? '当前处于观察模式：已生成仅记录处置单，未向网络设备真实下发'
-          : `执行状态：${act.status}${act.cooldown_until ? ` · 冷却至 ${formatDateTime(act.cooldown_until)}` : ''}`,
+          : `执行状态：${statusText(act.status)}${act.cooldown_until ? ` · 冷却至 ${formatDateTime(act.cooldown_until)}` : ''}`,
       })
     }
 
@@ -316,9 +332,21 @@ export function SharedTraceDrawer({
     matchedActions,
   ])
 
-  const detailHref = observationId
-    ? `/shared-access/observations/${encodeURIComponent(observationId)}`
-    : undefined
+  const detailHref =
+    observationId && canReadCases
+      ? detailPath(
+          `/shared-access/observations/${encodeURIComponent(observationId)}`,
+          `${location.pathname}${location.search}`,
+        )
+      : undefined
+  const latestAction = matchedActions[matchedActions.length - 1]
+  const latestActionSummary = latestAction
+    ? latestAction.mode === 'shadow' ||
+      latestAction.mode === 'record_only' ||
+      latestAction.status === 'recorded'
+      ? `${formatActionTypeLabel(latestAction.action_type)}（仅记录、未执行）`
+      : `${formatActionTypeLabel(latestAction.action_type)}（${statusText(latestAction.status)}）`
+    : ''
 
   return (
     <AppDetailDrawer
@@ -349,15 +377,28 @@ export function SharedTraceDrawer({
         <AppLoadingState rows={5} />
       ) : (
         <div className="shared-trace-body">
+          {(detailQuery.isError || decisionsQuery.isError || actionsQuery.isError) && (
+            <AppErrorAlert
+              title={
+                detailQuery.isError
+                  ? '共享证据详情读取失败，以下仅展示已加载信息'
+                  : decisionsQuery.isError
+                    ? '策略命中记录读取失败，策略与打击结论可能不完整'
+                    : '处置动作明细读取失败，动作时间线可能不完整'
+              }
+            />
+          )}
           <section className="shared-trace-summary-grid">
             <div className="shared-trace-summary-card">
               <span className="shared-trace-summary-label">是否接路由器</span>
               <strong className="shared-trace-summary-value">
-                {hasRouterAuth
-                  ? `确认接入路由器${routerInfo.detail ? `（${routerInfo.detail}）` : ''}`
-                  : routerInfo.label
-                    ? `${routerInfo.label}${routerInfo.detail ? `（${routerInfo.detail}）` : ''}`
-                    : '暂未发现路由器特征'}
+                {detailQuery.isError && !activeObservation
+                  ? '证据读取失败'
+                  : hasRouterAuth
+                    ? `确认接入路由器${routerInfo.detail ? `（${routerInfo.detail}）` : ''}`
+                    : routerInfo.label
+                      ? `${routerInfo.label}${routerInfo.detail ? `（${routerInfo.detail}）` : ''}`
+                      : '暂未发现路由器特征'}
               </strong>
             </div>
             <div className="shared-trace-summary-card">
@@ -369,13 +410,13 @@ export function SharedTraceDrawer({
             <div className="shared-trace-summary-card">
               <span className="shared-trace-summary-label">策略与打击结果</span>
               <strong className="shared-trace-summary-value">
-                {primaryDecision?.result === 'whitelist_suppressed'
-                  ? '白名单豁免（未打击）'
-                  : primaryDecision?.result === 'matched'
-                    ? `${formatActionTypeLabel(primaryDecision.planned_action)}（仅记录、未执行）`
-                    : matchedActions.length > 0
-                      ? `${formatActionTypeLabel(matchedActions[matchedActions.length - 1].action_type)}（仅记录）`
-                      : '仅观察记录，未触发打击'}
+                {decisionsQuery.isError && !primaryDecision
+                  ? '策略记录读取失败'
+                  : primaryDecision?.result === 'whitelist_suppressed'
+                    ? '白名单豁免（未打击）'
+                    : primaryDecision?.result === 'matched'
+                      ? `${formatActionTypeLabel(primaryDecision.planned_action)}（仅记录、未执行）`
+                      : latestActionSummary || '仅观察记录，未触发打击'}
               </strong>
             </div>
           </section>

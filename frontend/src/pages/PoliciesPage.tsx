@@ -11,6 +11,7 @@ import { App as AntApp, Button, Card, Input, Switch, Tag, Typography } from 'ant
 import type { ColumnsType } from 'antd/es/table'
 import { policiesAPI, type Policy, type Simulation } from '../features/policies/api'
 import { useActionConnectors, useSession } from '../shared/api/queries'
+import type { ActionConnector } from '../shared/api/types'
 import { can } from '../shared/auth/permissions'
 import {
   AppEmptyState,
@@ -49,6 +50,8 @@ const emptyPolicy = (): Policy => ({
   cooldown_seconds: 0,
   stages: [],
 })
+const EMPTY_CONNECTORS: ActionConnector[] = []
+
 export function PoliciesPage() {
   const { message } = AntApp.useApp()
   const query = useQuery({ queryKey: ['policies'], queryFn: policiesAPI.list })
@@ -418,7 +421,7 @@ export function PoliciesPage() {
           directoryError={directory.isError ? String(directory.error) : undefined}
           directoryLoading={directory.isFetching}
           onRetryDirectory={() => void directory.refetch()}
-          connectors={connectors.data?.items ?? []}
+          connectors={connectors.data?.items ?? EMPTY_CONNECTORS}
           saving={save.isPending}
           onCancel={() => setEditing(null)}
           onSave={(policy) => save.mutate(policy)}

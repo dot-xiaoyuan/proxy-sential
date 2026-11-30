@@ -1409,11 +1409,11 @@
 }
 
 @media (max-width: 560px) {
-  .shared-access-page > .page-section-tabs .ant-tabs-nav-list {
+  .shared-access-page .page-section-tabs .ant-tabs-nav-list {
     gap: 6px;
   }
 
-  .shared-access-page > .page-section-tabs .ant-tabs-tab {
+  .shared-access-page .page-section-tabs .ant-tabs-tab {
     margin: 0;
     padding: 8px 10px;
     border: 1px solid transparent;
@@ -1422,16 +1422,16 @@
     flex-shrink: 0;
   }
 
-  .shared-access-page > .page-section-tabs .ant-tabs-tab-active {
+  .shared-access-page .page-section-tabs .ant-tabs-tab-active {
     background: #eff6ff;
     border-color: #bfdbfe;
   }
 
-  .shared-access-page > .page-section-tabs .ant-tabs-tab-active .ant-tabs-tab-btn {
+  .shared-access-page .page-section-tabs .ant-tabs-tab-active .ant-tabs-tab-btn {
     color: #1e40af;
   }
 
-  .shared-access-page > .page-section-tabs .ant-tabs-ink-bar {
+  .shared-access-page .page-section-tabs .ant-tabs-ink-bar {
     display: none;
   }
 }
@@ -1447,9 +1447,11 @@
   box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.03);
 }
 
-.shared-access-page .compact-list-table .ant-table-thead > tr > th,
-.shared-access-page .compact-list-table .ant-table-tbody > tr > td {
-  padding: 10px 10px !important;
+@media (min-width: 561px) {
+  .shared-access-page .compact-list-table .ant-table-thead > tr > th,
+  .shared-access-page .compact-list-table .ant-table-tbody > tr > td {
+    padding: 10px 10px;
+  }
 }
 
 .shared-access-page .shared-behavior-signal-cell,

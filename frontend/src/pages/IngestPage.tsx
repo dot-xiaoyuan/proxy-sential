@@ -17,10 +17,13 @@ import {
   useIngestEventTypes,
   useIngestErrors,
   useIngestStatus,
+  useSession,
 } from '../shared/api/queries'
+import { can } from '../shared/auth/permissions'
 import type { IngestDiagnostic, NormalizedEventSummary } from '../shared/api/types'
 import {
   AppErrorAlert,
+  AppListSection,
   AppLoadingState,
   AppMetricCard,
   AppPageHeader,
@@ -33,15 +36,14 @@ import {
 } from '../shared/ui/RecordCursorPagination'
 
 export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
+  const session = useSession()
+  const canReadEvents = can(session.data, 'events:read')
   const isCompact = useMediaQuery('(max-width: 768px)')
   const tableScroll = isCompact ? { x: 'max-content' as const } : { x: 'max-content' as const, y: 420 }
-  const [activeTab, setActiveTab] = useUrlState('diagnostic_tab', 'nodes', [
-    'nodes',
-    'types',
-    'diagnostics',
-    'errors',
-    'events',
-  ])
+  const allowedTabs = canReadEvents
+    ? ['nodes', 'types', 'diagnostics', 'errors', 'events']
+    : ['nodes', 'types', 'diagnostics', 'errors']
+  const [activeTab, setActiveTab] = useUrlState('diagnostic_tab', 'nodes', allowedTabs)
   const [inspectJson, setInspectJson] = useState<{
     title: string
     data: unknown
@@ -63,9 +65,9 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
   )
   const events = useEvents(
     { limit: eventPage.pageSize, cursor: eventPage.cursor || undefined },
-    activeTab === 'events',
+    canReadEvents && activeTab === 'events',
   )
-  const eventCount = useEventsCount({}, activeTab === 'events' && eventCountRequested)
+  const eventCount = useEventsCount({}, canReadEvents && activeTab === 'events' && eventCountRequested)
 
   if (status.isLoading) {
     return <AppLoadingState rows={6} />
@@ -290,17 +292,27 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
               key: 'types',
               label: '事件类型报表',
               children: (
-                <Space className="ingest-event-type-tags" size="middle" wrap>
-                  {(eventTypes.data?.event_types ?? []).map((item) => (
-                    <div className="ingest-event-type-bar" key={item.type}>
-                      <span className="ingest-event-type-name">{item.type.toUpperCase()}</span>
-                      <Tag className="dpi-badge-tag" color="blue">
-                        标准事件
-                      </Tag>
-                      <span className="ingest-event-type-count">{formatCount(item.count)} msg</span>
-                    </div>
-                  ))}
-                </Space>
+                <AppListSection
+                  isLoading={eventTypes.isLoading}
+                  isError={eventTypes.isError}
+                  errorTitle="事件类型统计读取失败"
+                  isEmpty={(eventTypes.data?.event_types?.length ?? 0) === 0}
+                  emptyText="暂无事件类型统计数据"
+                >
+                  <Space className="ingest-event-type-tags" size="middle" wrap>
+                    {(eventTypes.data?.event_types ?? []).map((item) => (
+                      <div className="ingest-event-type-bar" key={item.type}>
+                        <span className="ingest-event-type-name">{item.type.toUpperCase()}</span>
+                        <Tag className="dpi-badge-tag" color="blue">
+                          标准事件
+                        </Tag>
+                        <span className="ingest-event-type-count">
+                          {formatCount(item.count)} msg
+                        </span>
+                      </div>
+                    ))}
+                  </Space>
+                </AppListSection>
               ),
             },
             {
@@ -310,16 +322,24 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
                 <div className="ingest-table-container">
                   <AppListHeader
                     title="采集诊断"
-                    count={`${diagnostics.data?.page.total ?? 0} 条`}
+                    count={diagnostics.data ? `${diagnostics.data.page.total} 条` : undefined}
                   />
-                  <AppTable<IngestDiagnostic>
-                    columns={diagnosticColumns}
-                    dataSource={diagnostics.data?.diagnostics ?? []}
-                    pagination={false}
-                    rowKey="diagnostic_id"
-                    scroll={tableScroll}
-                    size="small"
-                  />
+                  <AppListSection
+                    isLoading={diagnostics.isLoading}
+                    isError={diagnostics.isError}
+                    errorTitle="采集诊断记录读取失败"
+                    isEmpty={(diagnostics.data?.diagnostics?.length ?? 0) === 0}
+                    emptyText="暂无采集诊断记录"
+                  >
+                    <AppTable<IngestDiagnostic>
+                      columns={diagnosticColumns}
+                      dataSource={diagnostics.data?.diagnostics ?? []}
+                      pagination={false}
+                      rowKey="diagnostic_id"
+                      scroll={tableScroll}
+                      size="small"
+                    />
+                  </AppListSection>
                   <AppServerPagination
                     page={diagnosticPage.page}
                     pageSize={diagnosticPage.pageSize}
@@ -334,15 +354,26 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
               label: '错误记录',
               children: (
                 <div className="ingest-table-container">
-                  <AppListHeader title="采集错误" count={`${errors.data?.page.total ?? 0} 条`} />
-                  <AppTable<IngestDiagnostic>
-                    columns={diagnosticColumns}
-                    dataSource={errors.data?.diagnostics ?? []}
-                    pagination={false}
-                    rowKey="diagnostic_id"
-                    scroll={tableScroll}
-                    size="small"
+                  <AppListHeader
+                    title="采集错误"
+                    count={errors.data ? `${errors.data.page.total} 条` : undefined}
                   />
+                  <AppListSection
+                    isLoading={errors.isLoading}
+                    isError={errors.isError}
+                    errorTitle="采集错误记录读取失败"
+                    isEmpty={(errors.data?.diagnostics?.length ?? 0) === 0}
+                    emptyText="暂无采集错误记录"
+                  >
+                    <AppTable<IngestDiagnostic>
+                      columns={diagnosticColumns}
+                      dataSource={errors.data?.diagnostics ?? []}
+                      pagination={false}
+                      rowKey="diagnostic_id"
+                      scroll={tableScroll}
+                      size="small"
+                    />
+                  </AppListSection>
                   <AppServerPagination
                     page={errorPage.page}
                     pageSize={errorPage.pageSize}
@@ -352,51 +383,67 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
                 </div>
               ),
             },
-            {
-              key: 'events',
-              label: '最近事件',
-              children: (
-                <div className="ingest-table-container">
-                  <AppListHeader
-                    title="最近事件"
-                    count={
-                      eventCountRequested
-                        ? eventCount.isPending
-                          ? '统计中'
-                          : eventCount.isError
-                            ? '统计失败'
-                            : `共 ${eventCount.data?.total ?? 0} 条`
-                        : `本页 ${events.data?.events.length ?? 0} 条`
-                    }
-                    actions={
-                      <Button size="small" onClick={() => setEventCountRequested(true)}>
-                        统计总数
-                      </Button>
-                    }
-                  />
-                  <AppTable<NormalizedEventSummary>
-                    columns={eventColumns}
-                    dataSource={events.data?.events ?? []}
-                    pagination={false}
-                    rowKey="event_id"
-                    scroll={tableScroll}
-                    size="small"
-                  />
-                  {((events.data?.events.length ?? 0) > 0 || eventPage.page > 1) && (
-                    <RecordCursorPagination
-                      page={eventPage.page}
-                      pageSize={eventPage.pageSize}
-                      count={events.data?.events.length ?? 0}
-                      nextCursor={events.data?.page.next_cursor ?? ''}
-                      fetching={events.isFetching}
-                      onNext={() => eventPage.next(events.data?.page.next_cursor ?? '')}
-                      onPrevious={eventPage.previous}
-                      onPageSizeChange={eventPage.changePageSize}
-                    />
-                  )}
-                </div>
-              ),
-            },
+            ...(canReadEvents
+              ? [
+                  {
+                    key: 'events',
+                    label: '最近事件',
+                    children: (
+                      <div className="ingest-table-container">
+                        <AppListHeader
+                          title="最近事件"
+                          count={
+                            events.isError
+                              ? undefined
+                              : eventCountRequested
+                                ? eventCount.isPending
+                                  ? '统计中'
+                                  : eventCount.isError
+                                    ? '统计失败'
+                                    : `共 ${eventCount.data?.total ?? 0} 条`
+                                : events.data
+                                  ? `本页 ${events.data.events.length} 条`
+                                  : undefined
+                          }
+                          actions={
+                            <Button size="small" onClick={() => setEventCountRequested(true)}>
+                              统计总数
+                            </Button>
+                          }
+                        />
+                        <AppListSection
+                          isLoading={events.isLoading}
+                          isError={events.isError}
+                          errorTitle="最近事件读取失败"
+                          isEmpty={(events.data?.events?.length ?? 0) === 0}
+                          emptyText="暂无最近事件"
+                        >
+                          <AppTable<NormalizedEventSummary>
+                            columns={eventColumns}
+                            dataSource={events.data?.events ?? []}
+                            pagination={false}
+                            rowKey="event_id"
+                            scroll={tableScroll}
+                            size="small"
+                          />
+                        </AppListSection>
+                        {((events.data?.events.length ?? 0) > 0 || eventPage.page > 1) && (
+                          <RecordCursorPagination
+                            page={eventPage.page}
+                            pageSize={eventPage.pageSize}
+                            count={events.data?.events.length ?? 0}
+                            nextCursor={events.data?.page.next_cursor ?? ''}
+                            fetching={events.isFetching}
+                            onNext={() => eventPage.next(events.data?.page.next_cursor ?? '')}
+                            onPrevious={eventPage.previous}
+                            onPageSizeChange={eventPage.changePageSize}
+                          />
+                        )}
+                      </div>
+                    ),
+                  },
+                ]
+              : []),
           ]}
         />
       </section>

@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { DeviceCenterPage } from './DeviceCenterPage'
 
+vi.mock('../shared/api/queries', () => ({
+  useSession: () => ({ data: { permissions: ['identity:read', 'cases:read'] } }),
+}))
 vi.mock('./DevicesPage', () => ({
   DevicesPage: () => <div data-testid="terminal-panel">终端列表</div>,
 }))

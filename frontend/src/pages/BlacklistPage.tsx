@@ -88,14 +88,21 @@ export function BlacklistPage() {
   })
   const edit = (e?: Entry) => {
     setEditing(e)
-    form.resetFields()
-    form.setFieldsValue(
-      e
-        ? { ...e, valid_from: local(e.valid_from), expires_at: local(e.expires_at) }
-        : { type: 'account', enabled: true },
-    )
     setOpen(true)
   }
+  useEffect(() => {
+    if (!open) return
+    form.resetFields()
+    form.setFieldsValue(
+      editing
+        ? {
+            ...editing,
+            valid_from: local(editing.valid_from),
+            expires_at: local(editing.expires_at),
+          }
+        : { type: 'account', enabled: true },
+    )
+  }, [editing, form, open])
   const save = async () => {
     try {
       const value = await form.validateFields()

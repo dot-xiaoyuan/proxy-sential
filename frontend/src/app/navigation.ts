@@ -81,6 +81,7 @@ export const navigation: NavigationGroup[] = [
         readAlternatives: [
           { permission: 'actions:read', to: '/actions?tab=actions' },
           { permission: 'behavior-reports:read', to: '/actions?tab=reports' },
+          { permission: 'behavior-reports:manage', to: '/actions?tab=reports' },
         ],
       },
       item('ai-relay-usages', 'AI 中转站', '/ai-relay', 'events:read'),
@@ -128,10 +129,7 @@ export const navigation: NavigationGroup[] = [
     items: [
       {
         ...item('sources', '采集与接入', '/settings/sources', 'ingest:read'),
-        readAlternatives: [
-          { permission: 'identity:read', to: '/settings/sources?tab=sources&source_tab=sources' },
-          { permission: 'actions:read', to: '/settings/sources?tab=actions' },
-        ],
+        readAlternatives: [{ permission: 'actions:read', to: '/settings/sources?tab=actions' }],
         owns: (p) =>
           p === '/settings/sources' ||
           p.startsWith('/settings/sources/') ||
@@ -186,7 +184,6 @@ export function routeOwner(path: string, search: string) {
 export function routePermission(path: string, search: string): Permission | undefined {
   const params = new URLSearchParams(search)
   const tab = params.get('tab')
-  const sourceTab = params.get('source_tab')
   if (path === '/settings/rules' && tab === 'application-domains') return 'dpi:read'
   if (path === '/settings/rules' && tab === 'fingerprints') return 'identity:read'
   if (path === '/settings/security' && tab === 'organization') return 'organization:read'
@@ -197,13 +194,6 @@ export function routePermission(path: string, search: string): Permission | unde
   if (path === '/settings/actions' && tab === 'executions') return 'policies:read'
   if (path === '/settings/actions') return 'actions:read'
   if (path === '/settings/sources' && tab === 'actions') return 'actions:read'
-  if (
-    path === '/settings/sources' &&
-    (['sources', 'scan', 'tasks'].includes(sourceTab || '') ||
-      ['scan', 'tasks'].includes(tab || ''))
-  ) {
-    return 'identity:read'
-  }
   if (path === '/policies/exceptions' || path === '/policies/destination-targets') {
     return 'policies:read'
   }

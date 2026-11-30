@@ -17,6 +17,8 @@ import {
 } from 'antd'
 
 import { request } from '../../shared/api/client'
+import { useSession } from '../../shared/api/queries'
+import { can } from '../../shared/auth/permissions'
 import type { components } from '../../shared/api/generated'
 import type { ActionConnector } from '../../shared/api/types'
 import type { FourKDirectory, Policy, Stage } from './api'
@@ -360,6 +362,7 @@ export function PolicyStrategyEditor({
   onCancel: () => void
   onSave: (policy: Policy) => void
 }) {
+  const session = useSession()
   const [form] = Form.useForm<StrategyForm>()
   const [step, setStep] = useState(0)
   const stepRef = useRef<HTMLDivElement>(null)
@@ -368,6 +371,7 @@ export function PolicyStrategyEditor({
     queryKey: ['notifications', 'channels'],
     queryFn: () =>
       request<components['schemas']['NotificationChannelPage']>('/notifications/channels'),
+    enabled: can(session.data, 'notifications:read'),
   })
   const products = useMemo(
     () =>
@@ -410,24 +414,39 @@ export function PolicyStrategyEditor({
   const watched = Form.useWatch([], form) as StrategyForm | undefined
   const summary = policySummary(watched, products, groups)
 
+  // 仅在切换编辑策略对象时重置表单与步骤，避免异步目录或连接器刷新清空用户正在填写的内容。
   useEffect(() => {
     const nextActions = actionValues(policy)
+    form.setFieldsValue({ ...policy, actions: nextActions })
+    setStep(0)
+  }, [form, policy])
+
+  // 异步到达的 4K 目录来源仅在当前未设置 sources 时增量补填。
+  useEffect(() => {
+    if (!directory?.source) return
+    const currentSources = form.getFieldValue(['scope', 'sources']) as string[] | undefined
+    if (!currentSources || currentSources.length === 0) {
+      form.setFieldValue(['scope', 'sources'], [directory.source])
+    }
+  }, [directory?.source, form, policy])
+
+  // 异步到达的 4K 连接器仅在各动作连接器为空时增量补填默认连接器。
+  useEffect(() => {
     const srun =
       connectors.find(
         (connector) => connector.connector_id === managedConnectorId && connector.enabled,
       ) ||
       connectors.find((connector) => connector.connector_type === 'srun4k' && connector.enabled)
-    if (srun) {
-      nextActions.notify_connector_id ||= srun.connector_id
-      nextActions.disconnect_connector_id ||= srun.connector_id
-      nextActions.disable_connector_id ||= srun.connector_id
+    if (!srun) return
+    const currentActions = (form.getFieldValue('actions') ?? {}) as ActionEditor
+    const patch: Partial<ActionEditor> = {}
+    if (!currentActions.notify_connector_id) patch.notify_connector_id = srun.connector_id
+    if (!currentActions.disconnect_connector_id) patch.disconnect_connector_id = srun.connector_id
+    if (!currentActions.disable_connector_id) patch.disable_connector_id = srun.connector_id
+    if (Object.keys(patch).length > 0) {
+      form.setFieldValue('actions', { ...currentActions, ...patch })
     }
-    const scopedPolicy = directory?.source
-      ? { ...policy, scope: { ...policy.scope, sources: [directory.source] } }
-      : policy
-    form.setFieldsValue({ ...scopedPolicy, actions: nextActions })
-    setStep(0)
-  }, [connectors, directory?.source, form, managedConnectorId, policy])
+  }, [connectors, form, managedConnectorId, policy])
 
   // Each step is a fresh screen on a phone; keeping the previous scroll offset
   // hides the fields the operator just navigated to.
@@ -593,7 +612,7 @@ export function PolicyStrategyEditor({
             ) : directoryEmpty ? (
               <div className="policy-directory-empty" role="status">
                 <AppFactBar items={directoryWarnings} />
-                <Link to="/settings/actions">去同步 4K 目录</Link>
+                <Link to="/settings/sources?tab=actions">去同步 4K 目录</Link>
               </div>
             ) : null}
             <details className="policy-advanced-scope">

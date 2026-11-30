@@ -405,7 +405,7 @@ function SharedAccessContent() {
                 )}
                 <Space size={6}>
                   <Switch size="small" checked={routerOnly} onChange={setRouterOnly} />
-                  <Typography.Text type="secondary">仅看路由器</Typography.Text>
+                  <Typography.Text type="secondary">仅看本页路由器</Typography.Text>
                 </Space>
               </Space>
             }
@@ -413,7 +413,13 @@ function SharedAccessContent() {
           <section className="surface">
             <AppListHeader
               title={isHistory ? '历史共享记录' : '当前共享发现'}
-              count={behavior.data ? `本页 ${behaviorItems.length} 条` : undefined}
+              count={
+                behavior.data
+                  ? routerOnly
+                    ? `本页命中 ${behaviorItems.length} / ${rawBehaviorItems.length} 条`
+                    : `本页 ${behaviorItems.length} 条`
+                  : undefined
+              }
               actions={<Tag color="blue">观察期：仅记录，未执行</Tag>}
             />
             {periodQuery && (

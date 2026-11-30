@@ -1,10 +1,10 @@
 import { statusText } from '../shared/ui/status'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { App as AntApp, Button, Modal, Space, Tag } from 'antd'
+import { App as AntApp, Button, Modal, Popconfirm, Space, Tag } from 'antd'
 import { api } from '../shared/api/client'
 import { request } from '../shared/api/client'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useSession } from '../shared/api/queries'
 import type { EnforcementAction } from '../shared/api/types'
 import { can } from '../shared/auth/permissions'
@@ -39,6 +39,16 @@ export function ActionHistory() {
   const session = useSession()
   const { message } = AntApp.useApp()
   const [selectedAction, setSelectedAction] = useState<string>()
+  const revokeMutation = useMutation({
+    mutationFn: (actionId: string) => api.revokeAction(actionId),
+    onSuccess: () => {
+      void message.success('撤销请求已提交')
+      void actions.refetch()
+    },
+    onError: (error: Error) => {
+      void message.error(error.message || '撤销请求提交失败')
+    },
+  })
   if (actions.isLoading) return <AppLoadingState rows={6} />
   if (actions.isError || !actions.data) return <AppErrorAlert title="处置动作读取失败" />
   return (
@@ -118,16 +128,28 @@ export function ActionHistory() {
                   <Button onClick={() => setSelectedAction(item.action_id)}>执行记录</Button>
                 )}
                 {item.mode !== 'record_only' && (
-                  <Button
-                    disabled={!can(session.data, 'actions:revoke') || item.status !== 'succeeded'}
-                    onClick={async () => {
-                      await api.revokeAction(item.action_id)
-                      void message.success('撤销请求已提交')
-                      void actions.refetch()
+                  <Popconfirm
+                    title="确认提交撤销该处置动作的请求？"
+                    okText="确认撤销"
+                    cancelText="取消"
+                    disabled={
+                      !can(session.data, 'actions:revoke') ||
+                      item.status !== 'succeeded' ||
+                      revokeMutation.isPending
+                    }
+                    onConfirm={() => {
+                      revokeMutation.mutate(item.action_id)
                     }}
                   >
-                    撤销
-                  </Button>
+                    <Button
+                      disabled={!can(session.data, 'actions:revoke') || item.status !== 'succeeded'}
+                      loading={
+                        revokeMutation.isPending && revokeMutation.variables === item.action_id
+                      }
+                    >
+                      撤销
+                    </Button>
+                  </Popconfirm>
                 )}
               </Space>
             ),

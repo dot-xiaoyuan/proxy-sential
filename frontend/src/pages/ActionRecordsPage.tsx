@@ -24,7 +24,9 @@ export function ActionRecordsPage() {
             {
               key: 'reports',
               label: '上报明细',
-              disabled: !can(session.data, 'behavior-reports:read'),
+              disabled:
+                !can(session.data, 'behavior-reports:read') &&
+                !can(session.data, 'behavior-reports:manage'),
             },
           ]}
         />

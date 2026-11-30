@@ -44,6 +44,9 @@ export function RouterSharingCandidates() {
     ['router_sharing_page', 'router_sharing_cursors'],
   )
   const [searchInput, setSearchInput] = useState(keyword)
+  useEffect(() => {
+    setSearchInput((cur) => (cur.trim() === keyword ? cur : keyword))
+  }, [keyword])
   const applySearch = useEffectEvent((value: string) => {
     const next = value.trim()
     if (next !== keyword) setKeyword(next)

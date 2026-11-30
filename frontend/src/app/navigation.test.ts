@@ -140,18 +140,14 @@ describe('五大域菜单与溯源导航', () => {
       '/actions?tab=decisions',
     )
     const identityOnly = { ...session, permissions: ['identity:read'] } as Session
-    expect(visibleNavigation(identityOnly).find((g) => g.key === 'system')?.items[0].to).toBe(
-      '/settings/sources?tab=sources&source_tab=sources',
-    )
+    expect(visibleNavigation(identityOnly).find((g) => g.key === 'system')).toBeUndefined()
     expect(routePermission('/policies/exceptions', '')).toBe('policies:read')
     expect(routePermission('/policies/destination-targets', '')).toBe('policies:read')
     expect(routePermission('/settings/security', '?tab=exceptions')).toBe('policies:read')
     expect(routePermission('/settings/security', '?tab=organization')).toBe('organization:read')
     expect(routePermission('/settings/security', '')).toBe('users:manage')
     expect(routePermission('/settings/sources', '?tab=actions')).toBe('actions:read')
-    expect(routePermission('/settings/sources', '?tab=sources&source_tab=sources')).toBe(
-      'identity:read',
-    )
+    expect(routePermission('/settings/sources', '')).toBe('ingest:read')
     expect(routePermission('/settings/notifications', '?tab=reports')).toBe('behavior-reports:read')
     expect(routePermission('/actions', '?tab=actions')).toBe('actions:read')
   })

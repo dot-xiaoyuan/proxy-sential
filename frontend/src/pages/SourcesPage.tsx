@@ -1,6 +1,6 @@
 import '../styles/pages/system.css'
 import { lazy, Suspense } from 'react'
-import { Tabs } from 'antd'
+import { Result, Tabs } from 'antd'
 import { useSearchParams } from 'react-router-dom'
 import { useSession } from '../shared/api/queries'
 import { can } from '../shared/auth/permissions'
@@ -26,11 +26,11 @@ export function SourcesPage() {
   const resolvedCandidate =
     rawTab === 'diagnostics' || rawSourceTab === 'diagnostics'
       ? 'diagnostics'
-      : (flatItems[0]?.key ?? 'actions')
+      : (flatItems[0]?.key ?? '')
 
   const activeTab = flatItems.some((item) => item.key === resolvedCandidate)
     ? resolvedCandidate
-    : (flatItems[0]?.key ?? 'actions')
+    : (flatItems[0]?.key ?? '')
 
   const handleTabChange = (nextKey: string) => {
     setParams(
@@ -41,6 +41,14 @@ export function SourcesPage() {
         return next
       },
       { replace: true },
+    )
+  }
+
+  if (flatItems.length === 0) {
+    return (
+      <main className="page sources-page">
+        <Result status="403" title="暂无采集与接入访问权限" />
+      </main>
     )
   }
 

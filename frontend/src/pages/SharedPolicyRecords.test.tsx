@@ -7,7 +7,9 @@ import { sharedDecisionFixture } from '../mocks/sharedPolicyRecords'
 import { request } from '../shared/api/client'
 
 vi.mock('../shared/api/client', () => ({ request: vi.fn() }))
-vi.mock('../shared/api/queries', () => ({ useSession: () => ({ data: { permissions: [] } }) }))
+vi.mock('../shared/api/queries', () => ({
+  useSession: () => ({ data: { permissions: ['cases:read', 'policies:read', 'actions:read'] } }),
+}))
 
 afterEach(() => {
   cleanup()
