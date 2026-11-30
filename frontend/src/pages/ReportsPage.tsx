@@ -6,7 +6,6 @@ import { Button } from 'antd'
 import {
   RouterReport,
   SharedBehaviorReport,
-  SharingCoverageReport,
   SharingTrendReport,
 } from '../features/reports/DefenseReports'
 import { useSession } from '../shared/api/queries'
@@ -46,10 +45,11 @@ export function ReportsPage() {
         {policies && <SharingTrendReport />}
         {identity && <RouterReport />}
       </div>
-      <div className="report-panels report-diagnostics">
-        {cases && <SharedBehaviorReport />}
-        {identity && <SharingCoverageReport />}
-      </div>
+      {cases && (
+        <div className="report-panels">
+          <SharedBehaviorReport />
+        </div>
+      )}
     </main>
   )
 }

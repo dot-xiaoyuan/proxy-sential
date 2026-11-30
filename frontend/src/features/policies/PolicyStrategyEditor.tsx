@@ -139,6 +139,84 @@ function toStage(
   ]
 }
 
+type TimeUnit = 'seconds' | 'minutes' | 'hours'
+
+const unitMultiplier: Record<TimeUnit, number> = {
+  seconds: 1,
+  minutes: 60,
+  hours: 3600,
+}
+
+function inferTimeUnit(seconds?: number): TimeUnit {
+  if (!seconds || seconds <= 0) return 'minutes'
+  if (seconds >= 3600 && seconds % 3600 === 0) return 'hours'
+  if (seconds >= 60 && seconds % 60 === 0) return 'minutes'
+  return 'seconds'
+}
+
+function DurationInput({
+  value,
+  onChange,
+  min = 0,
+}: {
+  value?: number
+  onChange?: (seconds: number) => void
+  min?: number
+}) {
+  const [unit, setUnit] = useState<TimeUnit>(() => inferTimeUnit(value))
+  const displayValue =
+    value !== undefined && value !== null ? Math.round(value / unitMultiplier[unit]) : undefined
+
+  const handleNumberChange = (next: number | null) => {
+    if (next === null || next === undefined) return
+    onChange?.(Math.max(min, Math.round(next * unitMultiplier[unit])))
+  }
+
+  const handleUnitChange = (nextUnit: TimeUnit) => {
+    setUnit(nextUnit)
+    if (displayValue !== undefined) {
+      onChange?.(Math.max(min, Math.round(displayValue * unitMultiplier[nextUnit])))
+    }
+  }
+
+  return (
+    <Space.Compact className="policy-duration-input">
+      <InputNumber min={min > 0 ? 1 : 0} precision={0} value={displayValue} onChange={handleNumberChange} />
+      <Select
+        aria-label="时间单位"
+        className="policy-duration-unit"
+        value={unit}
+        onChange={handleUnitChange}
+        options={[
+          { value: 'seconds', label: '秒' },
+          { value: 'minutes', label: '分钟' },
+          { value: 'hours', label: '小时' },
+        ]}
+      />
+    </Space.Compact>
+  )
+}
+
+const weekdayOptions = [
+  { value: 1, label: '周一' },
+  { value: 2, label: '周二' },
+  { value: 3, label: '周三' },
+  { value: 4, label: '周四' },
+  { value: 5, label: '周五' },
+  { value: 6, label: '周六' },
+  { value: 0, label: '周日' },
+]
+
+const timeSlotOptions = [
+  ...Array.from({ length: 48 }, (_, index) => {
+    const minutes = index * 30
+    const hh = String(Math.floor(minutes / 60)).padStart(2, '0')
+    const mm = String(minutes % 60).padStart(2, '0')
+    return { value: minutes, label: `${hh}:${mm}` }
+  }),
+  { value: 1439, label: '23:59' },
+]
+
 function buildPolicy(original: Policy, values: StrategyForm): Policy {
   const action = values.actions || {}
   const stages: Stage[] = [
@@ -152,6 +230,18 @@ function buildPolicy(original: Policy, values: StrategyForm): Policy {
         template: action.notify_template || '',
         channel_id: action.notify_channel_id || '',
         interval_seconds: action.notify_interval_seconds || 0,
+      },
+    ),
+    ...toStage(
+      'rate_limit',
+      action.rate_limit_enabled,
+      action.rate_limit_basis,
+      action.rate_limit_value,
+      action.rate_limit_connector_id,
+      {
+        rate_kbps: action.rate_kbps || 1024,
+        duration_seconds: action.rate_duration_seconds || 0,
+        sync_notify: action.rate_sync_notify || false,
       },
     ),
     ...toStage(
@@ -176,17 +266,29 @@ function buildPolicy(original: Policy, values: StrategyForm): Policy {
       },
     ),
   ]
+  const startMinute =
+    values.scope?.start_minute !== undefined && values.scope?.start_minute !== null
+      ? values.scope.start_minute
+      : null
+  const endMinute =
+    values.scope?.end_minute !== undefined && values.scope?.end_minute !== null
+      ? values.scope.end_minute
+      : null
   return {
     ...original,
     ...values,
     trigger: 'quota_exceeded',
     action_model: 'dpi-strategy/v1',
+    cooldown_seconds: Math.max(values.cooldown_seconds ?? original.cooldown_seconds ?? 0, 0),
     scope: {
       accounts: values.scope?.accounts || [],
       sources: directorySource(values, original),
       products: values.scope?.products || [],
       groups: values.scope?.groups || [],
       vlans: values.scope?.vlans || [],
+      weekdays: values.scope?.weekdays?.length ? values.scope.weekdays : undefined,
+      start_minute: startMinute,
+      end_minute: endMinute,
     },
     exempt: original.exempt || {},
     limits: {
@@ -278,24 +380,28 @@ function BasisFields({
   const basis = Form.useWatch(['actions', `${prefix}_basis`]) as TriggerBasis | undefined
   const notifyEnabled = Form.useWatch(['actions', 'notify_enabled']) as boolean | undefined
   const rateEnabled = Form.useWatch(['actions', 'rate_limit_enabled']) as boolean | undefined
-  const options = [{ value: 'duration', label: '配额超限持续时间' }]
-  if (notifyEnabled) options.push({ value: 'notify', label: '消息提醒次数' })
-  if (allowRate && rateEnabled) options.push({ value: 'rate_limit', label: '带宽降速次数' })
+  const options = [{ value: 'duration', label: '共享行为持续满指定时间后' }]
+  if (notifyEnabled) options.push({ value: 'notify', label: '消息提醒达到指定次数后' })
+  if (allowRate && rateEnabled) options.push({ value: 'rate_limit', label: '带宽降速达到指定次数后' })
   return (
     <div className="policy-action-fields">
       <Form.Item
         name={['actions', `${prefix}_basis`]}
-        label="触发依据"
+        label="什么时候触发"
         rules={[{ required: true }]}
       >
         <Select options={options} />
       </Form.Item>
       <Form.Item
         name={['actions', `${prefix}_value`]}
-        label={basis === 'duration' ? '持续秒数' : '达到次数'}
+        label={basis === 'duration' || !basis ? '持续满多久触发' : '前序动作达到几次后升级'}
         rules={[{ required: true }]}
       >
-        <InputNumber min={1} precision={0} />
+        {basis === 'duration' || !basis ? (
+          <DurationInput min={1} />
+        ) : (
+          <InputNumber min={1} precision={0} addonAfter="次" />
+        )}
       </Form.Item>
     </div>
   )
@@ -535,9 +641,9 @@ export function PolicyStrategyEditor({
           current={step}
           responsive
           items={[
-            { title: '策略信息' },
-            { title: '配额超限认定条件' },
-            { title: '配额超限处理动作' },
+            { title: '基本信息与目标' },
+            { title: '共享超限条件' },
+            { title: '分级打击与延时处置' },
           ]}
         />
         <Form form={form} layout="vertical" className="policy-editor-form">
@@ -545,47 +651,46 @@ export function PolicyStrategyEditor({
             className={step === 0 ? 'policy-editor-step is-active' : 'policy-editor-step'}
             aria-hidden={step !== 0}
           >
-            <Typography.Title level={5}>策略信息</Typography.Title>
+            <Typography.Title level={5}>基本信息</Typography.Title>
             <Form.Item
               name="name"
               label="策略名称"
               rules={[{ required: true, message: '请输入策略名称' }]}
             >
-              <Input placeholder="请输入名称" />
+              <Input placeholder="例如：学生宿舍私接路由器分级治理" />
             </Form.Item>
             <AppFactBar
               items={[
-                creating ? '新策略保存后默认为停用' : '策略开关在列表中管理',
-                '4K 只同步身份与匹配目录',
-                '认定条件与处理动作由当前策略配置',
+                creating ? '新建策略默认停用，保存后可在列表中开启' : '策略启停开关在列表页管理',
+                '命中条件和分级打击步骤均由本策略控制',
               ]}
             />
-            <Form.Item name="mode" label="运行模式" rules={[{ required: true }]}>
+            <Form.Item name="mode" label="执行模式" rules={[{ required: true }]}>
               <Select
                 options={[
-                  { value: 'automatic', label: '真实执行' },
-                  { value: 'observe', label: '仅记录' },
-                  { value: 'manual', label: '人工确认' },
+                  { value: 'observe', label: '观察模式（只记录、不实际执行）' },
+                  { value: 'manual', label: '人工确认后执行' },
+                  { value: 'automatic', label: '自动执行' },
                 ]}
               />
             </Form.Item>
-            <Typography.Title level={5}>管控目标</Typography.Title>
+            <Typography.Title level={5}>适用人群与范围</Typography.Title>
             <div className="policy-form-grid">
-              <Form.Item name={['scope', 'products']} label="选择产品">
+              <Form.Item name={['scope', 'products']} label="适用上网产品">
                 <Select
                   mode="multiple"
                   loading={directoryLoading}
                   options={products}
-                  placeholder="请选择产品"
+                  placeholder="留空表示全部产品"
                 />
               </Form.Item>
               <Form.Item
                 name={['scope', 'groups']}
-                label="选择用户组"
+                label="适用用户组"
                 extra={
                   groupDirectoryHasNames
                     ? undefined
-                    : '当前只有身份观测到的用户组编号；在「认证与处置接入」配置 4K 北向接入并同步目录后可显示名称与层级'
+                    : '如需显示用户组中文名称，请先在「认证与系统接入」同步校园网认证目录'
                 }
               >
                 <TreeSelect
@@ -596,13 +701,13 @@ export function PolicyStrategyEditor({
                   showSearch
                   allowClear
                   treeNodeFilterProp="title"
-                  placeholder="请选择用户组"
+                  placeholder="留空表示全部用户组"
                 />
               </Form.Item>
             </div>
             {directoryError ? (
               <p className="policy-directory-status" role="alert">
-                <span>4K 目录读取失败：{directoryError}</span>
+                <span>校园网认证目录读取失败：{directoryError}</span>
                 {onRetryDirectory && (
                   <Button size="small" onClick={onRetryDirectory}>
                     重试
@@ -612,21 +717,21 @@ export function PolicyStrategyEditor({
             ) : directoryEmpty ? (
               <div className="policy-directory-empty" role="status">
                 <AppFactBar items={directoryWarnings} />
-                <Link to="/settings/sources?tab=actions">去同步 4K 目录</Link>
+                <Link to="/settings/sources?tab=actions">去同步校园网认证目录</Link>
               </div>
             ) : null}
             <details className="policy-advanced-scope">
-              <summary>高级匹配（可选）</summary>
+              <summary>按 VLAN 或指定账号限定（可选）</summary>
               <div className="policy-form-grid">
-                <Form.Item name={['scope', 'vlans']} label="VLAN">
+                <Form.Item name={['scope', 'vlans']} label="指定 VLAN">
                   <Select
                     mode="tags"
                     options={vlans}
                     tokenSeparators={[',']}
-                    placeholder="选择或输入VLAN"
+                    placeholder="选择或输入 VLAN"
                   />
                 </Form.Item>
-                <Form.Item name={['scope', 'accounts']} label="限定账号">
+                <Form.Item name={['scope', 'accounts']} label="指定账号">
                   <Select
                     mode="tags"
                     options={accounts}
@@ -641,49 +746,49 @@ export function PolicyStrategyEditor({
             className={step === 1 ? 'policy-editor-step is-active' : 'policy-editor-step'}
             aria-hidden={step !== 1}
           >
-            <Typography.Title level={5}>配额超限认定条件</Typography.Title>
+            <Typography.Title level={5}>共享超限认定条件</Typography.Title>
             <Typography.Paragraph type="secondary">
-              设备数量或已绑定的路由器证据满足任意一项就会触发
+              同一账号下同时在线的设备数量或识别到的路由器数量，满足任意一项即判定为共享上网
             </Typography.Paragraph>
             <div className="policy-condition-grid">
-              <Form.Item name={['limits', 'total']} label="全部设备数大于">
+              <Form.Item name={['limits', 'total']} label="总设备数超过（台）">
                 <InputNumber min={0} precision={0} />
               </Form.Item>
               <span className="policy-condition-or">或者</span>
-              <Form.Item name={['limits', 'pc']} label="电脑数量大于">
+              <Form.Item name={['limits', 'pc']} label="电脑数超过（台）">
                 <InputNumber min={0} precision={0} />
               </Form.Item>
               <span className="policy-condition-or">或者</span>
-              <Form.Item name={['limits', 'mobile']} label="移动设备数量大于">
+              <Form.Item name={['limits', 'mobile']} label="手机/平板超过（台）">
                 <InputNumber min={0} precision={0} />
               </Form.Item>
               <span className="policy-condition-or">或者</span>
-              <Form.Item name={['limits', 'router']} label="发现路由器数量大于">
+              <Form.Item name={['limits', 'router']} label="发现路由器超过（台）">
                 <InputNumber min={0} precision={0} />
               </Form.Item>
             </div>
             <Alert
-              type="warning"
+              type="info"
               showIcon
-              title="至少填写一项认定条件"
-              description="设备阈值只统计身份覆盖完整且具有独立设备证据的在线终端；路由器阈值只统计当前路由观察中与该账号有明确 MAC 或端点绑定的路由器，双栈地址不会重复计数。"
+              title="至少填写一项条件"
+              description="系统会自动去重同一设备的 IPv4/IPv6 地址，只统计有明确证据的在线终端和路由器。"
             />
           </section>
           <section
             className={step === 2 ? 'policy-editor-step is-active' : 'policy-editor-step'}
             aria-hidden={step !== 2}
           >
-            <Typography.Title level={5}>配额超限处理动作</Typography.Title>
+            <Typography.Title level={5}>分级打击与延时处置</Typography.Title>
             <AppFactBar
               items={[
-                '同步 4K 信息不会生成动作',
-                '策略满足认定条件后，启用的动作才进入影子判定或执行流程',
+                '按需开启下方动作，可组成“先消息提醒 → 再带宽降速 → 再强制下线 → 最后封禁账号”的阶梯打击',
+                '开启「消息提醒」或「带宽降速」后，后续更重动作可选择“提醒/降速满几次后升级”',
               ]}
             />
             <article className="policy-action-card">
               <Form.Item
                 name={['actions', 'notify_enabled']}
-                label="消息提醒"
+                label="① 消息提醒"
                 valuePropName="checked"
               >
                 <Switch aria-label="消息提醒" />
@@ -692,12 +797,17 @@ export function PolicyStrategyEditor({
                 <div className="policy-action-fields">
                   <Form.Item
                     name={['actions', 'notify_channel_id']}
-                    label="发送通道"
-                    extra="留空时使用默认通道；未配置通道时消息会明确记为失败"
+                    label="提醒消息通道"
+                    extra={
+                      <Space wrap size={8}>
+                        <span>留空使用默认通道</span>
+                        <Link to="/settings/notifications?tab=channels">去配置消息通道</Link>
+                      </Space>
+                    }
                   >
                     <Select
                       allowClear
-                      placeholder="默认通知通道"
+                      placeholder="使用默认提醒通道"
                       options={(channels.data?.items || []).map((item) => ({
                         value: item.channel_id,
                         label: item.name,
@@ -706,10 +816,13 @@ export function PolicyStrategyEditor({
                   </Form.Item>
                   <Form.Item
                     name={['actions', 'notify_template']}
-                    label="消息内容或模板标识"
-                    rules={[{ required: true }]}
+                    label="提醒话术（可直接写正文或填模板名）"
+                    rules={[{ required: true, message: '请填写提醒内容或模板名' }]}
                   >
-                    <Input.TextArea rows={3} placeholder="填写通知模板标识，或直接填写消息正文" />
+                    <Input.TextArea
+                      rows={3}
+                      placeholder="例如：检测到您的校园网账号存在共享上网或私接路由器行为，请及时断开多余设备。"
+                    />
                   </Form.Item>
                   <ActionDevice
                     name={['actions', 'notify_connector_id']}
@@ -719,32 +832,71 @@ export function PolicyStrategyEditor({
                   />
                   <Form.Item
                     name={['actions', 'notify_after_seconds']}
-                    label="配额超限持续秒数"
+                    label="首次提醒前等待"
                     rules={[{ required: true }]}
                   >
-                    <InputNumber min={1} precision={0} />
+                    <DurationInput min={1} />
                   </Form.Item>
                   <Form.Item
                     name={['actions', 'notify_interval_seconds']}
-                    label="执行间隔秒数"
+                    label="重复提醒间隔"
                     rules={[{ required: true }]}
                   >
-                    <InputNumber min={1} precision={0} />
+                    <DurationInput min={1} />
                   </Form.Item>
                 </div>
               )}
             </article>
             <article className="policy-action-card">
               <Form.Item
+                name={['actions', 'rate_limit_enabled']}
+                label="② 带宽降速"
+                valuePropName="checked"
+              >
+                <Switch aria-label="带宽降速" />
+              </Form.Item>
+              {actions?.rate_limit_enabled && (
+                <>
+                  <BasisFields prefix="rate_limit" />
+                  <div className="policy-action-fields">
+                    <Form.Item
+                      name={['actions', 'rate_kbps']}
+                      label="限速带宽（Kbps，1024 约 1Mbps）"
+                      rules={[{ required: true }]}
+                    >
+                      <InputNumber min={64} precision={0} addonAfter="Kbps" />
+                    </Form.Item>
+                    <Form.Item
+                      name={['actions', 'rate_duration_seconds']}
+                      label="降速持续时长"
+                      rules={[{ required: true }]}
+                    >
+                      <DurationInput min={1} />
+                    </Form.Item>
+                  </div>
+                  <ActionDevice
+                    name={['actions', 'rate_limit_connector_id']}
+                    action="rate_limit"
+                    connectors={connectors}
+                    managedConnectorId={managedConnectorId}
+                  />
+                  <Form.Item name={['actions', 'rate_sync_notify']} valuePropName="checked">
+                    <Checkbox>降速时同时发送消息提醒用户</Checkbox>
+                  </Form.Item>
+                </>
+              )}
+            </article>
+            <article className="policy-action-card">
+              <Form.Item
                 name={['actions', 'disconnect_enabled']}
-                label="强制下线"
+                label="③ 强制下线"
                 valuePropName="checked"
               >
                 <Switch aria-label="强制下线" />
               </Form.Item>
               {actions?.disconnect_enabled && (
                 <>
-                  <BasisFields prefix="disconnect" />
+                  <BasisFields prefix="disconnect" allowRate />
                   <ActionDevice
                     name={['actions', 'disconnect_connector_id']}
                     action="disconnect"
@@ -752,7 +904,7 @@ export function PolicyStrategyEditor({
                     managedConnectorId={managedConnectorId}
                   />
                   <Form.Item name={['actions', 'disconnect_sync_notify']} valuePropName="checked">
-                    <Checkbox>同时消息提醒用户</Checkbox>
+                    <Checkbox>下线时同时发送消息提醒用户</Checkbox>
                   </Form.Item>
                 </>
               )}
@@ -760,20 +912,20 @@ export function PolicyStrategyEditor({
             <article className="policy-action-card">
               <Form.Item
                 name={['actions', 'disable_enabled']}
-                label="用户禁用"
+                label="④ 封禁账号"
                 valuePropName="checked"
               >
-                <Switch aria-label="用户禁用" />
+                <Switch aria-label="封禁账号" />
               </Form.Item>
               {actions?.disable_enabled && (
                 <>
-                  <BasisFields prefix="disable" />
+                  <BasisFields prefix="disable" allowRate />
                   <Form.Item
                     name={['actions', 'disable_duration_seconds']}
-                    label="禁用秒数"
+                    label="封禁时长"
                     rules={[{ required: true }]}
                   >
-                    <InputNumber min={1} precision={0} />
+                    <DurationInput min={1} />
                   </Form.Item>
                   <ActionDevice
                     name={['actions', 'disable_connector_id']}
@@ -782,10 +934,39 @@ export function PolicyStrategyEditor({
                     managedConnectorId={managedConnectorId}
                   />
                   <Form.Item name={['actions', 'disable_sync_notify']} valuePropName="checked">
-                    <Checkbox>同时消息提醒用户</Checkbox>
+                    <Checkbox>封禁时同时发送消息提醒用户</Checkbox>
                   </Form.Item>
                 </>
               )}
+            </article>
+            <article className="policy-action-card">
+              <Typography.Title level={5}>允许执行时段与恢复冷却</Typography.Title>
+              <Typography.Paragraph type="secondary">
+                留空表示全天可执行。设置时段后，非执行时段内仍正常检测并累计共享时长，但不会触发提醒、降速、下线或封禁。
+              </Typography.Paragraph>
+              <div className="policy-action-fields">
+                <Form.Item name={['scope', 'weekdays']} label="允许执行星期">
+                  <Select
+                    mode="multiple"
+                    allowClear
+                    placeholder="留空表示每天"
+                    options={weekdayOptions}
+                  />
+                </Form.Item>
+                <Form.Item name={['scope', 'start_minute']} label="开始时间">
+                  <Select allowClear placeholder="全天（不限）" options={timeSlotOptions} />
+                </Form.Item>
+                <Form.Item name={['scope', 'end_minute']} label="结束时间">
+                  <Select allowClear placeholder="全天（不限）" options={timeSlotOptions} />
+                </Form.Item>
+                <Form.Item
+                  name="cooldown_seconds"
+                  label="处置后冷却时间"
+                  extra="处置或恢复后，冷却期内不重复触发"
+                >
+                  <DurationInput min={0} />
+                </Form.Item>
+              </div>
             </article>
           </section>
         </Form>

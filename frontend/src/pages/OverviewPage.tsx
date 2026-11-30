@@ -1,25 +1,19 @@
 import '../styles/pages/overview.css'
 import '../styles/pages/reports.css'
-import { lazy, Suspense, useState, type ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   AlertOutlined,
   CheckCircleOutlined,
-  CloudServerOutlined,
-  CodeOutlined,
   DatabaseOutlined,
   DeploymentUnitOutlined,
   RightOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons'
-import { Card, Progress, Select, Tag, Typography } from 'antd'
+import { Card, Select, Tag, Typography } from 'antd'
 
 import { routerStatusLabels } from './routerLabels'
-import {
-  RootFilesystemCapacity,
-  RootFilesystemWarning,
-} from '../entities/system/RootFilesystemCapacity'
 import { request } from '../shared/api/client'
 import type { components } from '../shared/api/generated'
 import { useOrganization, useOverview, useSession, useSystemStatus } from '../shared/api/queries'
@@ -33,7 +27,6 @@ import {
   StatisticsTime,
   type ReportWindow,
 } from '../shared/ui'
-import { formatBytes } from '../shared/ui/formatBytes'
 import { Notice as Alert } from '../shared/ui/Notice'
 import { useUrlState } from '../shared/ui/useUrlState'
 
@@ -49,57 +42,18 @@ type SharedDecisionTrend = components['schemas']['SharedDecisionTrend']
 const levelOrder: RiskLevel[] = ['confirmed', 'high', 'suspicious', 'normal']
 
 const levelNames: Record<RiskLevel, string> = {
-  confirmed: '极高风险',
+  confirmed: '确认违规',
   high: '高风险',
-  suspicious: '复核线索',
+  suspicious: '疑似线索',
   normal: '正常终端',
 }
 
-const componentNames: Record<string, string> = {
-  operations: '运营数据',
-  storage: '存储连接',
-  collector: '采集链路',
-  authentication: '身份认证',
-  authentication_oidc: '统一认证',
-  identity_ingest: '身份同步',
-  statistics_read_model: '统计模型',
-  application_read_model: '应用模型',
-  discovery_pipeline: '被动发现链路',
-  identity_pipeline: '身份派生链路',
-  inventory_projection: '终端台账投影',
-  passive_stream_capture: '镜像流采集',
-}
-
-const statusNames: Record<string, string> = {
-  ready: '正常',
-  file_mode: '文件模式',
-  memory_mode: '内存模式',
-  disabled: '停用',
-  delayed: '延迟',
-  stale: '数据滞后',
-  idle: '空闲',
-  no_data: '无数据',
-  unavailable: '异常',
-  initializing: '初始化中',
-}
-
-function formatDuration(seconds: number) {
-  const days = Math.floor(seconds / 86400)
-  const hours = Math.floor((seconds % 86400) / 3600)
-  const minutes = Math.floor((seconds % 3600) / 60)
-  if (days > 0) return `${days} 天 ${hours} 小时`
-  if (hours > 0) return `${hours} 小时 ${minutes} 分钟`
-  return `${minutes} 分钟`
-}
-
-function clampPercent(value: number) {
-  return Math.max(0, Math.min(100, value))
-}
-
-function progressColor(percent: number) {
-  if (percent >= 85) return '#dc2626'
-  if (percent >= 70) return '#d97706'
-  return '#2257a7'
+const windowLabels: Record<string, string> = {
+  '10m': '近 10 分钟',
+  '1h': '近 1 小时',
+  '24h': '近 24 小时',
+  '7d': '近 7 天',
+  '30d': '近 30 天',
 }
 
 function PanelHeader({ icon, title, meta }: { icon: ReactNode; title: string; meta?: ReactNode }) {
@@ -110,19 +64,6 @@ function PanelHeader({ icon, title, meta }: { icon: ReactNode; title: string; me
         <Typography.Title level={4}>{title}</Typography.Title>
       </div>
       {meta && <div className="overview-panel-meta">{meta}</div>}
-    </div>
-  )
-}
-
-function LoadRow({ label, percent, detail }: { label: string; percent: number; detail: string }) {
-  const safePercent = clampPercent(percent)
-  return (
-    <div className="overview-load-row">
-      <div className="overview-load-label">
-        <span>{label}</span>
-        <strong>{detail}</strong>
-      </div>
-      <Progress percent={safePercent} showInfo={false} strokeColor={progressColor(safePercent)} />
     </div>
   )
 }
@@ -139,7 +80,6 @@ export function OverviewPage() {
   const [campusId, setCampusId] = useUrlState('campus_id', '')
   const [sensorId] = useUrlState('sensor_id', '')
   const session = useSession()
-  const [healthOpen, setHealthOpen] = useState(true)
 
   const context = new URLSearchParams({
     window: quickWindow,
@@ -151,6 +91,7 @@ export function OverviewPage() {
   const canReadPolicies = can(session.data, 'policies:read')
   const canReadCases = can(session.data, 'cases:read')
   const canReadActions = can(session.data, 'actions:read')
+  const canReadIngest = can(session.data, 'ingest:read')
 
   const organization = useOrganization(can(session.data, 'organization:read'))
   const overview = useOverview({
@@ -183,7 +124,7 @@ export function OverviewPage() {
   }
 
   if (overview.isError || !overview.data) {
-    return <AppErrorAlert title="运营工作台读取失败" message={overview.error?.message} />
+    return <AppErrorAlert title="防代理总览读取失败" message={overview.error?.message} />
   }
 
   const levelCounts = overview.data.level_counts
@@ -206,11 +147,6 @@ export function OverviewPage() {
     { matched: 0, insufficient: 0, expired: 0 },
   )
 
-  const runtime = system.data?.runtime
-  const host = runtime?.host
-  const process = runtime?.process
-  const hostLoadPercent =
-    host?.load_1 === undefined ? undefined : (host.load_1 / Math.max(host.logical_cpus, 1)) * 100
   const healthComponents = Object.entries(system.data?.components ?? {}).filter(([, item]) =>
     Boolean(item.status),
   )
@@ -226,7 +162,18 @@ export function OverviewPage() {
         quickWindows={['10m', '1h', '24h', '7d', '30d']}
         extra={
           <>
-            <Tag color="blue">观察期 · 仅记录未执行</Tag>
+            <Tag color="blue">观察模式（只记录、不实际下线）</Tag>
+            {degradedComponents.length > 0 ? (
+              canReadIngest ? (
+                <Link to="/settings/sources?tab=diagnostics">
+                  <Tag color="orange">系统提示：{degradedComponents.length} 项需排查</Tag>
+                </Link>
+              ) : (
+                <Tag color="orange">系统提示：{degradedComponents.length} 项需排查</Tag>
+              )
+            ) : system.data ? (
+              <Tag color="green">系统检测正常</Tag>
+            ) : null}
             <Select
               aria-label="校区筛选"
               className="campus-filter"
@@ -254,8 +201,8 @@ export function OverviewPage() {
           <AppMetricCard
             icon={<AlertOutlined className="text-danger-color" />}
             statusColor={overdueCases > 0 ? 'red' : 'blue'}
-            statusText={overdueCases > 0 ? `超时 ${overdueCases}` : '进入核验'}
-            title="待处理案件"
+            statusText={overdueCases > 0 ? `超时 ${overdueCases} 条` : '进入排查'}
+            title="待复核共享事件"
             value={openCases}
           />
         </Link>
@@ -273,8 +220,8 @@ export function OverviewPage() {
           <AppMetricCard
             icon={<SafetyCertificateOutlined className="text-primary-color" />}
             statusColor="blue"
-            statusText="证据聚合"
-            title="风险证据"
+            statusText="共享线索"
+            title="风险线索"
             value={overview.data.throughput.evidence}
           />
         )}
@@ -284,9 +231,9 @@ export function OverviewPage() {
               icon={<DeploymentUnitOutlined className="text-primary-color" />}
               statusColor="green"
               statusText={
-                routerSummary.data ? `已确认 ${routerSummary.data.confirmed} 台` : '路由器台账'
+                routerSummary.data ? `已确认 ${routerSummary.data.confirmed} 台` : '路由器列表'
               }
-              title="观测路由器"
+              title="已发现路由器"
               value={routerTotal ?? 0}
             />
           </Link>
@@ -294,8 +241,8 @@ export function OverviewPage() {
           <AppMetricCard
             icon={<CheckCircleOutlined className="text-success-color" />}
             statusColor="green"
-            statusText="活跃对象"
-            title="风险对象"
+            statusText="当前在线"
+            title="异常账号"
             value={overview.data.throughput.risks}
           />
         )}
@@ -303,8 +250,8 @@ export function OverviewPage() {
           <AppMetricCard
             icon={<DatabaseOutlined className="text-primary-color" />}
             statusColor="blue"
-            statusText={`窗口 ${overview.data.window ?? quickWindow}`}
-            title="标准事件"
+            statusText={windowLabels[overview.data.window ?? quickWindow] ?? quickWindow}
+            title="累计检测记录"
             value={overview.data.throughput.events}
           />
         </Link>
@@ -335,11 +282,11 @@ export function OverviewPage() {
                       <dd>{(trendTotals?.matched ?? 0).toLocaleString('zh-CN')}</dd>
                     </div>
                     <div>
-                      <dt>证据不足</dt>
+                      <dt>待确认</dt>
                       <dd>{(trendTotals?.insufficient ?? 0).toLocaleString('zh-CN')}</dd>
                     </div>
                     <div>
-                      <dt>证据过期</dt>
+                      <dt>已结束</dt>
                       <dd>{(trendTotals?.expired ?? 0).toLocaleString('zh-CN')}</dd>
                     </div>
                   </dl>
@@ -354,10 +301,10 @@ export function OverviewPage() {
           <Card className="surface-card overview-panel" size="small">
             <PanelHeader
               icon={<AlertOutlined />}
-              title="共享研判与路由器态势"
+              title="路由器识别与快捷入口"
               meta={
                 <Link className="overview-panel-link" to="/shared-access">
-                  共享发现 <RightOutlined />
+                  共享上网排查 <RightOutlined />
                 </Link>
               }
             />
@@ -395,28 +342,25 @@ export function OverviewPage() {
               <div className="overview-quick-links">
                 {canReadCases && (
                   <Link className="overview-quick-link" to={`/shared-access?${context}`}>
-                    <span>共享行为观察</span>
+                    <span>共享上网排查</span>
                     <RightOutlined />
                   </Link>
                 )}
                 {canReadActions && (
-                  <Link className="overview-quick-link" to="/actions?tab=actions">
-                    <span>仅记录处置动作</span>
+                  <Link className="overview-quick-link" to="/actions?tab=decisions">
+                    <span>策略打击记录</span>
                     <RightOutlined />
                   </Link>
                 )}
-                {canReadCases && openCases > 0 && (
-                  <Link className="overview-quick-link" to={`/cases?${context}`}>
-                    <span>
-                      待处理案件（{openCases}
-                      {overdueCases > 0 ? ` · 超时 ${overdueCases}` : ''}）
-                    </span>
+                {canReadPolicies && (
+                  <Link className="overview-quick-link" to="/policies">
+                    <span>防代理策略配置</span>
                     <RightOutlined />
                   </Link>
                 )}
                 {canReadIdentity && (
                   <Link className="overview-quick-link" to="/devices?tab=network">
-                    <span>路由器台账核验</span>
+                    <span>已发现路由器列表</span>
                     <RightOutlined />
                   </Link>
                 )}
@@ -432,7 +376,7 @@ export function OverviewPage() {
             <PanelHeader
               icon={<SafetyCertificateOutlined />}
               title="风险等级分布"
-              meta={`${totalRiskObjects.toLocaleString()} 个对象`}
+              meta={`${totalRiskObjects.toLocaleString()} 个终端`}
             />
             <div className="overview-risk-list">
               {levelOrder.map((level) => {
@@ -454,134 +398,6 @@ export function OverviewPage() {
           </Card>
         </section>
       )}
-
-      <details
-        className="surface platform-health"
-        open={healthOpen}
-        onToggle={(event) => setHealthOpen(event.currentTarget.open)}
-      >
-        <summary className="overview-health-summary-bar">
-          <span className="overview-health-summary-title">
-            <CloudServerOutlined /> 平台健康与运行负载
-          </span>
-          <span className="overview-health-summary-chips">
-            {degradedComponents.length > 0 ? (
-              <Tag color="orange">{degradedComponents.length} 项组件需关注</Tag>
-            ) : healthComponents.length > 0 ? (
-              <Tag color="green">全部组件正常</Tag>
-            ) : null}
-            {host?.memory_used_percent !== undefined && (
-              <Tag>内存 {host.memory_used_percent.toFixed(0)}%</Tag>
-            )}
-            <RootFilesystemWarning
-              status={host?.root_filesystem}
-              error={host?.root_filesystem_error}
-            />
-          </span>
-        </summary>
-        <div className="overview-runtime-grid">
-          {host && (
-            <Card className="surface-card overview-panel" size="small">
-              <PanelHeader
-                icon={<CloudServerOutlined />}
-                title="服务器资源"
-                meta={`${host.logical_cpus} 核`}
-              />
-              <div className="overview-load-list">
-                {hostLoadPercent !== undefined && (
-                  <LoadRow
-                    label="1 分钟平均负载"
-                    percent={hostLoadPercent}
-                    detail={[host.load_1, host.load_5, host.load_15]
-                      .filter((v): v is number => v !== undefined)
-                      .map((v) => v.toFixed(2))
-                      .join(' / ')}
-                  />
-                )}
-                {host.memory_used_percent !== undefined && (
-                  <LoadRow
-                    label="内存使用率"
-                    percent={host.memory_used_percent}
-                    detail={`${formatBytes(host.memory_used_bytes)} / ${formatBytes(host.memory_total_bytes)}`}
-                  />
-                )}
-              </div>
-              <RootFilesystemCapacity
-                status={host.root_filesystem}
-                error={host.root_filesystem_error}
-              />
-            </Card>
-          )}
-
-          {process && (
-            <Card className="surface-card overview-panel" size="small">
-              <PanelHeader
-                icon={<CodeOutlined />}
-                title="服务运行态"
-                meta={`已运行 ${formatDuration(process.uptime_seconds)}`}
-              />
-              <div className="overview-runtime-metrics">
-                <div className="overview-runtime-stat">
-                  <span>进程 CPU</span>
-                  <strong>{process.cpu_percent.toFixed(1)}%</strong>
-                </div>
-                <div className="overview-runtime-stat">
-                  <span>堆内存</span>
-                  <strong>{formatBytes(process.heap_alloc_bytes)}</strong>
-                </div>
-                <div className="overview-runtime-stat">
-                  <span>常驻内存</span>
-                  <strong>
-                    {formatBytes(process.resident_memory_bytes ?? process.heap_in_use_bytes)}
-                  </strong>
-                </div>
-                <div className="overview-runtime-stat">
-                  <span>活跃协程 / GC</span>
-                  <strong>
-                    {process.goroutines} / {process.gc_cycles}
-                  </strong>
-                </div>
-              </div>
-            </Card>
-          )}
-
-          {(healthComponents.length > 0 || system.isError) && (
-            <Card className="surface-card overview-panel" size="small">
-              <PanelHeader
-                icon={<DatabaseOutlined />}
-                title="核心组件健康"
-                meta={
-                  system.data?.status === 'ready'
-                    ? '就绪'
-                    : system.data?.status === 'degraded'
-                      ? '降级'
-                      : ''
-                }
-              />
-              <div className="overview-health-list">
-                {healthComponents.map(([key, item]) => (
-                  <div className="overview-health-row" key={key}>
-                    <span className="overview-health-name">{componentNames[key] ?? key}</span>
-                    <span
-                      className={`overview-health-state overview-health-state-${item.status ?? 'neutral'}`}
-                    >
-                      {item.status ? (statusNames[item.status] ?? item.status) : ''}
-                    </span>
-                  </div>
-                ))}
-              </div>
-              {system.isError && (
-                <Alert
-                  className="overview-inline-alert"
-                  type="warning"
-                  showIcon
-                  title="平台健康状态读取失败"
-                />
-              )}
-            </Card>
-          )}
-        </div>
-      </details>
     </main>
   )
 }

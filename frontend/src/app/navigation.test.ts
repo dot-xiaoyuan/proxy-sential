@@ -18,12 +18,12 @@ describe('五大域菜单与溯源导航', () => {
       '系统运维',
     ])
     expect(navigation.find((g) => g.key === 'situation')?.items.map((item) => item.title)).toEqual([
-      '运营工作台',
+      '防代理总览',
       '防代理报表',
     ])
     expect(navigation.find((g) => g.key === 'risk')?.items.map((item) => item.title)).toEqual([
-      '共享发现与核验',
-      '策略与处置记录',
+      '共享上网排查',
+      '策略打击记录',
       'AI 中转站',
     ])
     expect(
@@ -42,8 +42,8 @@ describe('五大域菜单与溯源导航', () => {
       '规则与特征库',
     ])
     expect(navigation.find((g) => g.key === 'system')?.items.map((item) => item.title)).toEqual([
-      '采集与接入',
-      '通知与上报',
+      '认证与系统接入',
+      '消息与上报对接',
       '组织与权限',
       '审计日志',
     ])

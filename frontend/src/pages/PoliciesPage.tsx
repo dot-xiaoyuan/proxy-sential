@@ -96,11 +96,53 @@ export function PoliciesPage() {
   })
   if (query.isLoading) return <AppLoadingState rows={5} />
   if (query.isError) return <AppErrorAlert title="策略读取失败" />
+  const formatSecondsShort = (sec?: number) => {
+    if (!sec || sec <= 0) return '立即'
+    if (sec >= 3600 && sec % 3600 === 0) return `${sec / 3600} 小时`
+    if (sec >= 60 && sec % 60 === 0) return `${sec / 60} 分钟`
+    return `${sec} 秒`
+  }
+  const formatTimeWindow = (p: Policy) => {
+    const start = p.scope?.start_minute
+    const end = p.scope?.end_minute
+    if (start == null || end == null) return '全天'
+    const fmt = (m: number) =>
+      `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
+    return `${fmt(start)}–${fmt(end)}`
+  }
+  const stageActionNames: Record<string, string> = {
+    notify: '消息提醒',
+    rate_limit: '带宽降速',
+    disconnect: '强制下线',
+    disable_account: '封禁账号',
+    record: '仅记录',
+  }
+  const formatStageBadge = (stage: Policy['stages'][number]) => {
+    const name = stageActionNames[stage.action] ?? stage.action
+    const triggerText = stage.depends_on?.length
+      ? `${stageActionNames[stage.depends_on[0]] ?? stage.depends_on[0]} ${stage.min_episodes || 1} 次后`
+      : stage.after_seconds > 0
+        ? `持续 ${formatSecondsShort(stage.after_seconds)}`
+        : ''
+    const extra =
+      stage.action === 'rate_limit' && stage.rate_kbps > 0
+        ? `（${stage.rate_kbps >= 1024 ? `${Math.round((stage.rate_kbps / 1024) * 10) / 10}Mbps` : `${stage.rate_kbps}Kbps`}）`
+        : ''
+    return triggerText ? `${triggerText} → ${name}${extra}` : `${name}${extra}`
+  }
   const conditionSummary = (p: Policy) => {
-    if (p.trigger === 'session_quota_exceeded') return `认证会话上限 ${p.limits.sessions}`
-    if (p.trigger === 'quota_exceeded')
-      return `设备上限：总数 ${p.limits.total ?? '不限'} / 手机 ${p.limits.mobile ?? '不限'} / 电脑 ${p.limits.pc ?? '不限'} / 路由器 ${p.limits.router ?? '不限'}`
-    return p.record_only ? '仅记录，不执行动作' : '尚未开放编辑，现有评估继续生效'
+    if (p.trigger === 'session_quota_exceeded') return `同时在线会话超过 ${p.limits.sessions} 个`
+    if (p.trigger === 'quota_exceeded') {
+      const parts = [
+        p.limits.total != null ? `总数 > ${p.limits.total} 台` : '',
+        p.limits.mobile != null ? `手机 > ${p.limits.mobile} 台` : '',
+        p.limits.pc != null ? `电脑 > ${p.limits.pc} 台` : '',
+        p.limits.router != null ? `路由器 > ${p.limits.router} 台` : '',
+      ].filter(Boolean)
+      return parts.length ? parts.join(' 或 ') : '未设置超限条件'
+    }
+    if (p.trigger === 'shared_access') return '确认共享上网或私接路由器'
+    return p.record_only ? '观察模式（只记录、不实际执行）' : '按系统规则自动评估'
   }
   const policyColumns: ColumnsType<Policy> = [
     {
@@ -145,22 +187,43 @@ export function PoliciesPage() {
       ),
     },
     {
-      title: '条件摘要',
+      title: '触发条件',
       key: 'condition',
+      width: 210,
       render: (_, p) => (
         <span className="policy-condition-inline" title={conditionSummary(p)}>
           {conditionSummary(p)}
         </span>
       ),
     },
-    { title: '来源', key: 'origin', width: 120, render: (_, p) => p.origin?.source ?? '本地' },
+    {
+      title: '分级打击与延时',
+      key: 'stages',
+      width: 280,
+      render: (_, p) => (
+        <div className="policy-stage-flow">
+          {p.record_only ? (
+            <Tag color="blue">仅记录，不执行</Tag>
+          ) : p.stages.length > 0 ? (
+            p.stages.map((stage, idx) => (
+              <Tag key={`${stage.action}-${idx}`} color={idx === 0 ? 'blue' : idx === 1 ? 'orange' : 'red'}>
+                {formatStageBadge(stage)}
+              </Tag>
+            ))
+          ) : (
+            <Tag>仅记录</Tag>
+          )}
+          <span className="shared-access-muted">时段：{formatTimeWindow(p)}</span>
+        </div>
+      ),
+    },
     {
       title: '操作',
       key: 'actions',
       width: 180,
       render: (_, p) =>
         p.record_only ? (
-          <Link to="/actions?tab=decisions">查看策略触发记录</Link>
+          <Link to="/actions?tab=decisions">查看打击记录</Link>
         ) : (
           <div className="policy-toolbar">
             <Button
@@ -176,7 +239,7 @@ export function PoliciesPage() {
               loading={simulate.isPending}
               onClick={() => simulate.mutate(p.policy_id)}
             >
-              策略试算
+              试算账号
             </Button>
           </div>
         ),
@@ -191,20 +254,19 @@ export function PoliciesPage() {
       <div className="policy-toolbar">
         <Input
           aria-label="试算账号"
-          placeholder="输入认证账号进行试算"
+          placeholder="输入认证账号测试是否会命中策略"
           value={account}
           onChange={(e) => setAccount(e.target.value)}
         />
         <Button type="primary" disabled={!writable} onClick={() => edit(emptyPolicy(), true)}>
-          新建终端配额策略
+          新建防代理策略
         </Button>
       </div>
       <AppFactBar
-        label="策略规则"
+        label="策略使用说明"
         items={[
-          '新建策略默认停用，打开开关后才生效',
-          '保存时选择真实执行或仅记录',
-          '身份或事件通道不完整时，服务端阻断真实动作并记录原因',
+          '新建策略默认停用，配置好分级打击步骤并在列表中打开开关后才生效',
+          '支持“先消息提醒 → 再带宽降速 → 再强制下线 → 最后封禁账号”的阶梯处置与执行时段控制',
         ]}
       />
       <section className="surface">
@@ -259,12 +321,12 @@ export function PoliciesPage() {
                   )}
                   <p className="shared-access-muted">
                     {p.record_only
-                      ? '此策略仅记录，不执行动作。'
+                      ? '当前处于观察模式：只记录策略命中，不实际下发处置动作。'
                       : p.origin
-                        ? '此策略由来源系统同步，当前页面仅供查看。'
+                        ? '此策略由校园网认证系统同步，当前页面仅供查看。'
                         : p.trigger !== 'quota_exceeded'
-                          ? '此类策略编辑尚未开放，现有评估和复核流程继续生效。'
-                          : '可编辑终端配额条件与处理动作。'}
+                          ? '系统内置共享检测策略，自动持续生效。'
+                          : '点击「编辑策略」可调整超限设备数、分级打击阶梯、延时与允许执行时段。'}
                   </p>
                 </div>
               ),
@@ -275,14 +337,13 @@ export function PoliciesPage() {
         )}
       </section>
       {simulation && (
-        <Card title={`账号 ${simulation.account_id} 的试算结果`}>
+        <Card title={`账号 ${simulation.account_id} 的策略试算结果`}>
           <Typography.Paragraph>
-            已确认终端 {simulation.inventory.total} 台 · 手机 {simulation.inventory.mobile} · 电脑{' '}
-            {simulation.inventory.pc} · 路由器 {simulation.inventory.router} · 其他{' '}
-            {simulation.inventory.other} · 不确定会话 {simulation.inventory.uncertain_sessions}
+            当前识别在线终端 {simulation.inventory.total} 台（手机 {simulation.inventory.mobile}{' '}
+            台、电脑 {simulation.inventory.pc} 台、路由器 {simulation.inventory.router} 台）
           </Typography.Paragraph>
           {!simulation.inventory.coverage_complete && (
-            <Alert type="warning" title="覆盖不足，无法完整判断在线设备数" />
+            <Alert type="warning" title="该账号近期流量数据尚不完整，设备数仅供参考" />
           )}
           {simulation.explanations.map((e) => (
             <p key={e.policy_id} className="policy-identifier">

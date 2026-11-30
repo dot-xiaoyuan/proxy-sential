@@ -60,7 +60,7 @@ const coverageLabels: Record<string, string> = {
   disabled: '已停用',
 }
 
-const decisionLabels = { matched: '策略命中', insufficient: '证据不足', expired: '证据过期' }
+const decisionLabels = { matched: '策略命中', insufficient: '待确认', expired: '已结束' }
 
 const windowOptions = [
   { value: '15m', label: '近 15 分钟' },
@@ -142,14 +142,14 @@ export function RouterReport() {
               ]}
             />
             <p className="report-meta">
-              有地址及有效路由角色证据，按设备去重。身份确认与共享判定分别统计。
+              按设备去重统计校园网内识别到的路由器，与共享上网判定分别汇总。
             </p>
             <footer className="report-panel-footer">
               <time className="report-meta" dateTime={as_of}>
                 {formatDateTime(as_of)}
               </time>
               <Link className="report-link" to="/devices?tab=network&routers_view=router">
-                查看路由器观察
+                查看路由器列表
               </Link>
             </footer>
           </>
@@ -166,7 +166,7 @@ export function SharingTrendReport() {
   )
   return (
     <ReportPanel
-      title="镜像共享判定趋势"
+      title="共享上网判定趋势"
       query={query}
       extra={
         <Select
@@ -221,7 +221,7 @@ export function SharingTrendReport() {
                   decision_to: to,
                 })}`}
               >
-                查看策略判定明细
+                查看策略打击记录
               </Link>
             </footer>
           </>
@@ -253,7 +253,7 @@ export function SharedBehaviorReport() {
   )
   return (
     <ReportPanel
-      title="当前镜像共享行为"
+      title="共享上网账号统计"
       query={query}
       extra={
         <Select
@@ -266,21 +266,16 @@ export function SharedBehaviorReport() {
     >
       {(report) => {
         const rows = [
-          ['outlets', '候选出口', report.outlets],
-          ['accounts', '已归属账号', report.accounts],
-          ['unattributed', '曾缺少归属的出口', report.unattributed],
-          ['router_pending', '路由器待核验账号', report.router_pending],
+          ['outlets', '疑似共享出口', report.outlets],
+          ['accounts', '已关联认证账号', report.accounts],
+          ['unattributed', '暂未关联账号', report.unattributed],
+          ['router_pending', '待复核路由器账号', report.router_pending],
           ['exempt', '白名单豁免账号', report.exempt],
           ['confirmed', '确认共享账号', report.confirmed],
           ['router', '路由器共享账号', report.router],
           ['multiple', '多终端共享账号', report.multiple],
-          ['cases', '共享案件', report.cases],
-          ['actions', '仅记录处置', report.actions],
-        ] as const
-        const unattributedReasons = [
-          ['认证覆盖缺口', report.coverage_gap_outlets],
-          ['缺少同窗绑定', report.missing_binding_outlets],
-          ['镜像 MAC 或 VLAN 不符', report.mirror_mismatch_outlets],
+          ['cases', '生成案件数', report.cases],
+          ['actions', '仅记录打击数', report.actions],
         ] as const
         const link = (outcome: string) =>
           '/shared-access?' +
@@ -294,7 +289,7 @@ export function SharedBehaviorReport() {
           <>
             <div className="report-total">
               <strong>{report.confirmed}</strong>
-              <span>个账号确认共享</span>
+              <span>个账号确认共享上网</span>
             </div>
             <dl className="sharing-report-counts">
               {rows.map(([key, label, count]) => (
@@ -306,21 +301,11 @@ export function SharedBehaviorReport() {
                 </div>
               ))}
             </dl>
-            <h3>时段内始终未归属的出口</h3>
-            <p className="report-meta">每项按出口去重，同一出口可有多种原因。</p>
-            <dl className="sharing-report-counts sharing-report-reasons">
-              {unattributedReasons.map(([label, count]) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>{count?.toLocaleString('zh-CN')}</dd>
-                </div>
-              ))}
-            </dl>
             <footer className="report-panel-footer">
               <span className="report-meta">
                 {formatDateTime(report.from)} 至 {formatDateTime(report.as_of)}
               </span>
-              <Link to={link('outlets')}>查看共享行为明细</Link>
+              <Link to={link('outlets')}>查看共享上网排查</Link>
             </footer>
           </>
         )

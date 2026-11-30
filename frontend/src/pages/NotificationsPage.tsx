@@ -28,13 +28,13 @@ export function NotificationsPage() {
   const flatItems = [
     ...(canReadNotifications
       ? [
-          { key: 'templates', label: '通知模板' },
-          { key: 'channels', label: '发送通道' },
-          { key: 'outbox', label: '投递记录' },
-          { key: 'test', label: '测试发送' },
+          { key: 'channels', label: '提醒消息通道' },
+          { key: 'templates', label: '提醒消息模板' },
+          { key: 'outbox', label: '消息发送记录' },
+          { key: 'test', label: '发送测试' },
         ]
       : []),
-    ...(canReadReports ? [{ key: 'reports', label: '上报通道配置' }] : []),
+    ...(canReadReports ? [{ key: 'reports', label: '违规上报平台' }] : []),
   ]
 
   const rawTab = params.get('tab') || ''
@@ -42,15 +42,15 @@ export function NotificationsPage() {
   const candidate =
     rawTab === 'reports'
       ? 'reports'
-      : ['templates', 'channels', 'outbox', 'test'].includes(rawTab)
+      : ['channels', 'templates', 'outbox', 'test'].includes(rawTab)
         ? rawTab
-        : ['templates', 'channels', 'outbox', 'test'].includes(rawSubTab)
+        : ['channels', 'templates', 'outbox', 'test'].includes(rawSubTab)
           ? rawSubTab
-          : (flatItems[0]?.key ?? 'templates')
+          : (flatItems[0]?.key ?? 'channels')
 
   const activeTab = flatItems.some((item) => item.key === candidate)
     ? candidate
-    : (flatItems[0]?.key ?? 'templates')
+    : (flatItems[0]?.key ?? 'channels')
 
   const handleTabChange = (nextKey: string) => {
     setParams(
@@ -110,10 +110,10 @@ function NotificationsSection({ activeTab }: { activeTab: string }) {
   return (
     <>
       <AppFactBar
-        label="通知投递规则"
+        label="对接说明"
         items={[
-          '入队只表示通知已受理，送达状态以投递记录为准',
-          '未配置通道时明确记为失败，不停留在等待状态',
+          '提醒消息通道：用于向共享上网用户发送短信、微信或企微/钉钉提醒（在防代理策略中选择）',
+          '违规上报平台：用于将确认的违规行为报送给校方第三方安全或学工平台，与用户提醒分开配置',
         ]}
       />
       <Card>

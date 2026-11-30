@@ -40,7 +40,10 @@ type OutboxPage = components['schemas']['NotificationOutboxPage']
 type OutboxDetail = components['schemas']['NotificationOutboxDetail']
 type TestResult = components['schemas']['NotificationTestResult']
 
-const channelTypes = { http: '通用 HTTP', srun_sms: '短信消息中心' }
+const channelTypes = {
+  http: '自定义 Webhook / 企微 / 钉钉（HTTP）',
+  srun_sms: '短信 / 微信消息平台（深澜）',
+}
 const authTypes = {
   none: '无鉴权',
   bearer: 'Bearer 令牌',

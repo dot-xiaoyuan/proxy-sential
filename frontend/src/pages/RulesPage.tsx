@@ -162,7 +162,7 @@ export function RulesPage() {
     },
     {
       key: 'backfill',
-      label: '画像回填',
+      label: '设备特征更新',
       children: fingerprintLibrary.data?.backfill_status
         ? `${statusText(fingerprintLibrary.data.backfill_status)} · ${fingerprintLibrary.data?.backfill_processed ?? ''} 条`
         : '',
@@ -190,7 +190,7 @@ export function RulesPage() {
         </div>
       </div>
       <AppFactBar
-        items={['风险规则暂不支持在线热重载；应用域名库与设备特征库分别按实际生效版本运行']}
+        items={['设备特征库与应用域名库支持离线包导入更新与版本回滚，导入后自动按新版本生效']}
       />
       <section className="surface operations-tabs-surface">
         <Tabs
@@ -335,7 +335,7 @@ export function RulesPage() {
                               />
                             )}
                             <Typography.Text type="secondary">
-                              离线包在可联网开发机生成；现场机器只执行校验、原子切换和画像回填，不上传现场设备数据。
+                              支持纯离线导入特征库更新包：系统仅在本地校验并切换版本，不上传任何现场数据。
                             </Typography.Text>
                           </div>
                         </details>

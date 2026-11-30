@@ -54,7 +54,7 @@ export const navigation: NavigationGroup[] = [
     key: 'situation',
     title: '态势总览',
     items: [
-      item('overview', '运营工作台', ROUTE_PATHS.overview, 'risks:read'),
+      item('overview', '防代理总览', ROUTE_PATHS.overview, 'risks:read'),
       {
         ...item('reports', '防代理报表', ROUTE_PATHS.reports, 'identity:read'),
         readAlternatives: [
@@ -69,7 +69,7 @@ export const navigation: NavigationGroup[] = [
     title: '共享研判',
     items: [
       {
-        ...item('observations', '共享发现与核验', '/shared-access', 'cases:read'),
+        ...item('observations', '共享上网排查', '/shared-access', 'cases:read'),
         owns: (p) =>
           p === '/shared-access' ||
           p.startsWith('/shared-access/') ||
@@ -77,7 +77,7 @@ export const navigation: NavigationGroup[] = [
           p.startsWith('/cases/'),
       },
       {
-        ...item('actions', '策略与处置记录', '/actions?tab=decisions', 'policies:read'),
+        ...item('actions', '策略打击记录', '/actions?tab=decisions', 'policies:read'),
         readAlternatives: [
           { permission: 'actions:read', to: '/actions?tab=actions' },
           { permission: 'behavior-reports:read', to: '/actions?tab=reports' },
@@ -128,7 +128,7 @@ export const navigation: NavigationGroup[] = [
     title: '系统运维',
     items: [
       {
-        ...item('sources', '采集与接入', '/settings/sources', 'ingest:read'),
+        ...item('sources', '认证与系统接入', '/settings/sources', 'ingest:read'),
         readAlternatives: [{ permission: 'actions:read', to: '/settings/sources?tab=actions' }],
         owns: (p) =>
           p === '/settings/sources' ||
@@ -136,7 +136,7 @@ export const navigation: NavigationGroup[] = [
           p === '/settings/actions',
       },
       {
-        ...item('notifications', '通知与上报', '/settings/notifications', 'notifications:read'),
+        ...item('notifications', '消息与上报对接', '/settings/notifications', 'notifications:read'),
         readAlternatives: [
           { permission: 'behavior-reports:read', to: '/settings/notifications?tab=reports' },
           { permission: 'behavior-reports:manage', to: '/settings/notifications?tab=reports' },

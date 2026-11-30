@@ -193,12 +193,12 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
           <div className="connector-mode">
             <span>{item.mode === 'active' ? '真实模式' : '影子模式'}</span>
             <span>
-              {item.shadow_ready ? '影子验收通过' : '等待影子验收'} · 已复核{' '}
+              {item.shadow_ready ? '已通过观察验证' : '观察验证中'} · 已复核{' '}
               {item.shadow_reviewed_count ?? 0}/{item.shadow_candidate_count ?? 0} · 准确率{' '}
               {Math.round((item.shadow_accuracy ?? 0) * 100)}%
             </span>
             {item.circuit_open_until && (
-              <Tag color="red">熔断至 {formatDateTime(item.circuit_open_until)}</Tag>
+              <Tag color="red">异常暂停至 {formatDateTime(item.circuit_open_until)}</Tag>
             )}
           </div>
         ),
@@ -283,13 +283,13 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
         </Typography.Text>
       </span>
       <span>
-        北向 API{' '}
+        管理接口{' '}
         <Typography.Text className="four-k-endpoint-value">
           {fourKIntegration.northbound_api_host}
         </Typography.Text>
       </span>
       <span>
-        北向授权 {fourKIntegration.authorization_ready ? '已验证' : '待验证'} · 校准周期{' '}
+        接口授权 {fourKIntegration.authorization_ready ? '已验证' : '待验证'} · 校准周期{' '}
         {fourKIntegration.reconcile_interval_hours} 小时
       </span>
     </div>
@@ -331,7 +331,7 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
         </summary>
         <div className="actions-advanced-body">
           <AppListHeader
-            title="外部处置连接器（HMAC）"
+            title="外部处置接口（下线/限速/封禁）"
             count={`${genericConnectors.length} 个`}
             actions={
               <Space className="actions-mode-controls" wrap>
@@ -414,7 +414,7 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
       >
         <Form form={form} layout="vertical">
           <Form.Item name="connector_type" label="连接器类型" rules={[{ required: true }]}>
-            <Select options={[{ value: 'hmac', label: '通用 HMAC 连接器' }]} />
+            <Select options={[{ value: 'hmac', label: '标准 HTTP 签名接口（HMAC）' }]} />
           </Form.Item>
           <Form.Item name="connector_id" label="连接器 ID" rules={[{ required: true }]}>
             <Input disabled={Boolean(editing)} />
@@ -424,7 +424,7 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
           </Form.Item>
           <Form.Item
             name="endpoint_url"
-            label="北向 HTTP 地址"
+            label="接口请求地址（HTTP/HTTPS）"
             rules={[{ required: true }, { type: 'url' }]}
           >
             <Input />

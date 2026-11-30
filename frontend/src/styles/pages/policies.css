@@ -690,3 +690,19 @@
     padding: var(--ps-pad-mobile);
   }
 }
+
+.policy-duration-input {
+  width: 100%;
+  max-width: 240px;
+}
+
+.policy-duration-unit {
+  width: 84px;
+}
+
+.policy-stage-flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}

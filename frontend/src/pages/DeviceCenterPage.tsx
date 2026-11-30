@@ -44,11 +44,11 @@ export function DeviceCenterPage() {
   const tab = deviceCenterTab(params)
   const effectiveNetworkView = canReadCases ? networkView : 'observations'
   const networkTabItems = [
-    { key: 'observations', label: '路由器台账' },
+    { key: 'observations', label: '已发现路由器' },
     ...(canReadCases
       ? [
-          { key: 'candidates', label: '路由器核验' },
-          { key: 'profiles', label: '涉共享设备档案' },
+          { key: 'candidates', label: '疑似路由复核' },
+          { key: 'profiles', label: '多设备关联档案' },
         ]
       : []),
   ]
