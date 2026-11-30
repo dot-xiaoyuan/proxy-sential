@@ -4,7 +4,6 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import {
   App as AntApp,
   Button,
-  Card,
   Form,
   Input,
   Modal,
@@ -86,7 +85,7 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
         )
       }}
     >
-      {fourKIntegration ? '配置接入' : '新增接入'}
+      {fourKIntegration ? '编辑 4K 配置' : '配置 4K 接入'}
     </Button>
   ) : undefined
   const emergencyStopMutation = useMutation({
@@ -259,129 +258,127 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
     },
   ]
 
+  const fourKFooter = fourKIntegrations.isError ? (
+    <p className="actions-inline-error" role="alert">
+      4K 接入配置读取失败
+    </p>
+  ) : fourKIntegration ? (
+    <div className="four-k-endpoint-summary margin-top-md">
+      <span>
+        授权数据库{' '}
+        <Typography.Text className="four-k-endpoint-value">
+          {fourKIntegration.authorization_database_host}
+        </Typography.Text>
+      </span>
+      <span>
+        在线清单 Redis{' '}
+        <Typography.Text className="four-k-endpoint-value">
+          {fourKIntegration.online_redis_host}
+        </Typography.Text>
+      </span>
+      <span>
+        产品/控制目录 Redis{' '}
+        <Typography.Text className="four-k-endpoint-value">
+          {fourKIntegration.catalog_redis_host}
+        </Typography.Text>
+      </span>
+      <span>
+        北向 API{' '}
+        <Typography.Text className="four-k-endpoint-value">
+          {fourKIntegration.northbound_api_host}
+        </Typography.Text>
+      </span>
+      <span>
+        北向授权 {fourKIntegration.authorization_ready ? '已验证' : '待验证'} · 校准周期{' '}
+        {fourKIntegration.reconcile_interval_hours} 小时
+      </span>
+    </div>
+  ) : null
+
+  const showAdvancedEnforcement =
+    genericConnectors.length > 0 || Boolean(connectorData?.global_stop)
+
   const content = (
     <>
-      <AppPageHeader
-        title="认证与处置接入"
-        subtitle="认证同步（4K）和处置连接器（HMAC）分开维护；4K 接入配置用于授权库与目录，处置连接器用于发送处置动作。"
-        extra={
-          connectorData && (
-            <Space className="actions-mode-controls" wrap>
-              {readOnly && <Tag>只读</Tag>}
-              {connectorData.global_stop && !canWrite && <Tag color="red">紧急停止</Tag>}
-              {canWrite && (
-                <Space>
-                  <Typography.Text>紧急停止</Typography.Text>
-                  <Popconfirm
-                    title={
-                      connectorData.global_stop
-                        ? '确认解除全局紧急停止？'
-                        : '确认开启全局紧急停止？开启后将暂停所有自动处置动作。'
-                    }
-                    okText="确认"
-                    cancelText="取消"
-                    disabled={emergencyStopMutation.isPending}
-                    onConfirm={() => {
-                      emergencyStopMutation.mutate(!connectorData.global_stop)
-                    }}
-                  >
-                    <Switch
-                      checked={connectorData.global_stop}
-                      loading={emergencyStopMutation.isPending}
-                    />
-                  </Popconfirm>
-                </Space>
-              )}
-            </Space>
+      {!embedded && (
+        <AppPageHeader
+          title="认证接入"
+          extra={readOnly ? <Tag>只读</Tag> : undefined}
+        />
+      )}
+      <IdentityBridgePanel
+        configSourceTag={
+          fourKIntegration ? (
+            <Tag color="blue">独立 4K 配置</Tag>
+          ) : (
+            <Tag>部署配置</Tag>
           )
         }
+        extraActions={fourKAction}
+        footer={fourKFooter}
       />
-      <IdentityBridgePanel />
-      <Card className="four-k-authority-card margin-top-md" title="4K 接入配置" extra={fourKAction}>
-        <Typography.Paragraph type="secondary" className="actions-config-note">
-          独立保存授权库、在线与产品目录及北向 API；未保存时继续使用部署配置。
-        </Typography.Paragraph>
-        {fourKIntegrations.isError ? (
-          <p className="actions-inline-error" role="alert">
-            4K接入配置读取失败
-          </p>
-        ) : fourKIntegration ? (
-          <div className="four-k-endpoint-summary">
-            <span>
-              授权数据库{' '}
-              <Typography.Text className="four-k-endpoint-value">
-                {fourKIntegration.authorization_database_host}
-              </Typography.Text>
-            </span>
-            <span>
-              在线清单 Redis{' '}
-              <Typography.Text className="four-k-endpoint-value">
-                {fourKIntegration.online_redis_host}
-              </Typography.Text>
-            </span>
-            <span>
-              产品/控制目录 Redis{' '}
-              <Typography.Text className="four-k-endpoint-value">
-                {fourKIntegration.catalog_redis_host}
-              </Typography.Text>
-            </span>
-            {fourKIntegration.event_redis_host && (
-              <span>
-                上下线事件 Redis{' '}
-                <Typography.Text className="four-k-endpoint-value">
-                  {fourKIntegration.event_redis_host}
-                </Typography.Text>
-              </span>
-            )}
-            <span>
-              北向 API{' '}
-              <Typography.Text className="four-k-endpoint-value">
-                {fourKIntegration.northbound_api_host}
-              </Typography.Text>
-            </span>
-            <span>
-              北向授权 {fourKIntegration.authorization_ready ? '已验证' : '待验证'} · 校准周期{' '}
-              {fourKIntegration.reconcile_interval_hours} 小时
-            </span>
-          </div>
-        ) : fourKIntegrations.isLoading ? (
-          <span className="actions-empty-state">正在读取独立 4K 接入配置</span>
-        ) : (
-          <div className="actions-empty-state actions-empty-state-stack">
-            <strong>未保存独立 4K 接入配置</strong>
-            <span>
-              当前认证同步使用部署配置；如需维护授权库、目录或北向 API，请点击“新增接入”。
-            </span>
-          </div>
-        )}
-      </Card>
-      <section className="actions-connector-section margin-top-md surface">
-        <AppListHeader
-          title="处置连接器"
-          count={`${genericConnectors.length} 个`}
-          actions={
-            canWrite ? <Button onClick={() => openEditor()}>新增处置连接器</Button> : undefined
-          }
-        />
-        <Typography.Paragraph type="secondary" className="actions-connector-intro">
-          处置连接器用于向外部系统发送处置动作（HMAC 北向 HTTP），不参与 4K 认证同步。
-        </Typography.Paragraph>
-        <AppListSection
-          isError={connectors.isError}
-          errorTitle="连接器状态读取失败"
-          isLoading={connectors.isLoading}
-          loadingRows={4}
-          isEmpty={!genericConnectors.length}
-          emptyText="尚未配置处置连接器；不影响上方 4K 认证同步"
-        >
-          <AppTable
-            rowKey="connector_id"
-            columns={connectorColumns}
-            dataSource={genericConnectors}
-            scroll={{ x: 960 }}
+      <details
+        className="actions-connector-section margin-top-md surface"
+        open={showAdvancedEnforcement}
+      >
+        <summary className="actions-advanced-summary">
+          <span>外部处置联动与紧急停止（高级）</span>
+          <Space size={8} wrap>
+            {readOnly && <Tag>观察期只读</Tag>}
+            {connectorData?.global_stop && <Tag color="red">已紧急停止</Tag>}
+            {genericConnectors.length > 0 && <Tag>{genericConnectors.length} 个连接器</Tag>}
+          </Space>
+        </summary>
+        <div className="actions-advanced-body">
+          <AppListHeader
+            title="外部处置连接器（HMAC）"
+            count={`${genericConnectors.length} 个`}
+            actions={
+              <Space className="actions-mode-controls" wrap>
+                {connectorData && canWrite && (
+                  <Space>
+                    <Typography.Text>全局紧急停止</Typography.Text>
+                    <Popconfirm
+                      title={
+                        connectorData.global_stop
+                          ? '确认解除全局紧急停止？'
+                          : '确认开启全局紧急停止？开启后将暂停所有自动处置动作。'
+                      }
+                      okText="确认"
+                      cancelText="取消"
+                      disabled={emergencyStopMutation.isPending}
+                      onConfirm={() => {
+                        emergencyStopMutation.mutate(!connectorData.global_stop)
+                      }}
+                    >
+                      <Switch
+                        checked={connectorData.global_stop}
+                        loading={emergencyStopMutation.isPending}
+                      />
+                    </Popconfirm>
+                  </Space>
+                )}
+                {canWrite && <Button onClick={() => openEditor()}>新增处置连接器</Button>}
+              </Space>
+            }
           />
-        </AppListSection>
-      </section>
+          <AppListSection
+            isError={connectors.isError}
+            errorTitle="连接器状态读取失败"
+            isLoading={connectors.isLoading}
+            loadingRows={3}
+            isEmpty={!genericConnectors.length}
+            emptyText="暂未配置外部处置连接器"
+          >
+            <AppTable
+              rowKey="connector_id"
+              columns={connectorColumns}
+              dataSource={genericConnectors}
+              scroll={{ x: 960 }}
+            />
+          </AppListSection>
+        </div>
+      </details>
       {fourKConnector && (
         <FourKDatabaseModal
           key={fourKConnector.id || 'new'}

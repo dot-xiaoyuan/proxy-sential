@@ -17,7 +17,7 @@ export function SourcesPage() {
   const canReadActions = can(session.data, 'actions:read')
 
   const flatItems = [
-    ...(canReadActions ? [{ key: 'actions', label: '认证与处置接入' }] : []),
+    ...(canReadActions ? [{ key: 'actions', label: '认证接入' }] : []),
     ...(canReadIngest ? [{ key: 'diagnostics', label: '运行诊断（排障）' }] : []),
   ]
 

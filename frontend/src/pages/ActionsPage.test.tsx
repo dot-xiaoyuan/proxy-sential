@@ -40,15 +40,18 @@ vi.mock('../shared/api/queries', () => ({
 }))
 vi.mock('../features/integrations/IdentityBridgePanel', () => ({
   IdentityBridgePanel: ({
-    integration,
-    integrationAction,
+    configSourceTag,
+    extraActions,
+    footer,
   }: {
-    integration?: ReactNode
-    integrationAction?: ReactNode
+    configSourceTag?: ReactNode
+    extraActions?: ReactNode
+    footer?: ReactNode
   }) => (
     <section>
-      认证同步{integration}
-      {integrationAction}
+      认证同步{configSourceTag}
+      {extraActions}
+      {footer}
     </section>
   ),
 }))
@@ -88,7 +91,7 @@ describe('4K分通道配置与全局只读保护', () => {
     expect(screen.getByText('222.204.3.225')).toBeInTheDocument()
     expect(screen.getByText('只读')).toBeInTheDocument()
     expect(screen.queryByText('安全门槛')).not.toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: '配置接入' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '编辑 4K 配置' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '新增处置连接器' })).not.toBeInTheDocument()
     expect(screen.queryByRole('switch')).not.toBeInTheDocument()
   })
@@ -110,7 +113,7 @@ describe('4K分通道配置与全局只读保护', () => {
     ]
     renderPage()
     await screen.findByText('认证同步')
-    expect(await screen.findByRole('button', { name: '配置接入' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '编辑 4K 配置' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '新增处置连接器' })).toBeInTheDocument()
   })
 
@@ -118,6 +121,6 @@ describe('4K分通道配置与全局只读保护', () => {
     fixture.readOnly = false
     fixture.integrations = []
     renderPage()
-    expect(await screen.findByRole('button', { name: '新增接入' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: '配置 4K 接入' })).toBeInTheDocument()
   })
 })

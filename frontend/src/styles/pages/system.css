@@ -241,6 +241,28 @@
   text-overflow: ellipsis;
 }
 
+.actions-advanced-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ps-text-secondary);
+  list-style: none;
+}
+
+.actions-advanced-summary::-webkit-details-marker {
+  display: none;
+}
+
+.actions-advanced-body {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ps-border);
+}
+
 .sources-page .page {
   gap: 12px;
 }

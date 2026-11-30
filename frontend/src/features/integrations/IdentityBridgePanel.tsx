@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ReloadOutlined } from '@ant-design/icons'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { App as AntApp, Button, Card, Popconfirm, Space, Statistic, Tag, Typography } from 'antd'
@@ -40,7 +41,15 @@ function stateColor(value: string) {
         : 'blue'
 }
 
-export function IdentityBridgePanel() {
+export function IdentityBridgePanel({
+  configSourceTag,
+  extraActions,
+  footer,
+}: {
+  configSourceTag?: ReactNode
+  extraActions?: ReactNode
+  footer?: ReactNode
+} = {}) {
   const { message } = AntApp.useApp()
   const session = useSession()
   const canManage = can(session.data, 'integrations:write')
@@ -65,13 +74,16 @@ export function IdentityBridgePanel() {
     },
   })
   const refresh = (
-    <Button
-      icon={<ReloadOutlined />}
-      aria-label="刷新认证状态"
-      title="刷新认证状态"
-      loading={bridge.isFetching}
-      onClick={() => void bridge.refetch()}
-    />
+    <Space wrap>
+      {extraActions}
+      <Button
+        icon={<ReloadOutlined />}
+        aria-label="刷新认证状态"
+        title="刷新认证状态"
+        loading={bridge.isFetching}
+        onClick={() => void bridge.refetch()}
+      />
+    </Space>
   )
   if (bridge.isLoading)
     return (
@@ -117,6 +129,7 @@ export function IdentityBridgePanel() {
         <Space wrap>
           <span>深澜 4K 认证同步</span>
           <Tag color={stateColor(runtime.state)}>{stateLabels[runtime.state] ?? runtime.state}</Tag>
+          {configSourceTag}
         </Space>
       }
       extra={refresh}
@@ -284,6 +297,7 @@ export function IdentityBridgePanel() {
           {runtime.last_snapshot_at && <span>最近全量 {time(runtime.last_snapshot_at)}</span>}
         </div>
       </details>
+      {footer}
     </Card>
   )
 }

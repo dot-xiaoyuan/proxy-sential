@@ -197,6 +197,24 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
     },
   ]
 
+  const summaryText = (() => {
+    const raw = status.data.summary || ''
+    if (raw === 'collector and normalization pipeline are producing standard events') {
+      return '采集与标准化管道运行正常（下方计数为各采集源最新单个微批）'
+    }
+    if (raw === 'no collector runs found') {
+      return '尚未检测到采集批次记录'
+    }
+    if (raw === 'input log was truncated or rotated during the latest run') {
+      return '最新批次检测到输入日志截断或轮转'
+    }
+    if (raw === 'latest run contains malformed input records') {
+      return '最新批次包含格式异常的原始记录'
+    }
+    return raw
+  })()
+  const showZeekDetails = zeekStatus !== 'disabled' || zeekDeviceCount > 0
+
   const Shell = embedded ? 'section' : 'main'
   return (
     <Shell className={embedded ? 'page-content' : 'page'}>
@@ -205,43 +223,45 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
       <Alert
         className="ingest-status-alert"
         showIcon
-        title={status.data.summary}
+        title={summaryText}
         type={severityType}
       />
 
       <section className="ingest-metric-grid ingest-summary-grid">
         <AppMetricCard
           statusColor="blue"
-          statusText="原始接入"
-          title="读取数据包"
+          statusText="最新微批"
+          title="最近单批读取"
           value={status.data.last_counters?.read ?? 0}
         />
         <AppMetricCard
           statusColor="green"
           statusText="已标准化"
-          title="有效事件"
+          title="最近单批有效"
           value={status.data.last_counters?.emitted ?? 0}
         />
         <AppMetricCard
           statusColor="orange"
           statusText="已过滤"
-          title="跳过事件"
+          title="最近单批跳过"
           value={status.data.last_counters?.skipped ?? 0}
         />
         <AppMetricCard
           statusColor="red"
           statusText="异常解析"
-          title="格式异常"
+          title="最近单批异常"
           value={status.data.last_counters?.malformed ?? 0}
         />
-        <AppMetricCard
-          statusColor={
-            zeekStatus === 'ok' ? 'green' : zeekStatus === 'no_dhcp_events' ? 'blue' : 'orange'
-          }
-          statusText={zeekStatusText(zeekStatus)}
-          title="终端解析事件"
-          value={zeekDeviceCount}
-        />
+        {showZeekDetails && (
+          <AppMetricCard
+            statusColor={
+              zeekStatus === 'ok' ? 'green' : zeekStatus === 'no_dhcp_events' ? 'blue' : 'orange'
+            }
+            statusText={zeekStatusText(zeekStatus)}
+            title="终端解析事件"
+            value={zeekDeviceCount}
+          />
+        )}
       </section>
 
       <section className="surface operations-tabs-surface">
@@ -267,23 +287,32 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
                     <Descriptions.Item label="接口">
                       {status.data.collector.interface}
                     </Descriptions.Item>
-                    <Descriptions.Item label="Zeek 状态">
-                      {zeekStatusText(zeekStatus)}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="DHCP Log">
-                      <span className="mono-path">
-                        {stringDetail(latestDiagnostic, 'zeek_dhcp_path') || ''}
-                      </span>
-                    </Descriptions.Item>
-                    <Descriptions.Item label="DHCP Offset">{`${numberDetail(latestDiagnostic, 'zeek_previous_offset')} → ${numberDetail(latestDiagnostic, 'zeek_new_offset')}`}</Descriptions.Item>
-                    <Descriptions.Item label="终端事件">{zeekDeviceCount}</Descriptions.Item>
-                    <Descriptions.Item label="日志轮转">
-                      {boolDetail(latestDiagnostic, 'zeek_truncated') ? '是' : '否'}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="采集说明">
-                      {stringDetail(latestDiagnostic, 'zeek_reason') ||
-                        zeekStatusDescription(zeekStatus)}
-                    </Descriptions.Item>
+                    {status.data.latest_run_at && (
+                      <Descriptions.Item label="最新批次时间">
+                        {formatDateTime(status.data.latest_run_at)}
+                      </Descriptions.Item>
+                    )}
+                    {showZeekDetails && (
+                      <>
+                        <Descriptions.Item label="Zeek 状态">
+                          {zeekStatusText(zeekStatus)}
+                        </Descriptions.Item>
+                        <Descriptions.Item label="DHCP Log">
+                          <span className="mono-path">
+                            {stringDetail(latestDiagnostic, 'zeek_dhcp_path') || ''}
+                          </span>
+                        </Descriptions.Item>
+                        <Descriptions.Item label="DHCP Offset">{`${numberDetail(latestDiagnostic, 'zeek_previous_offset')} → ${numberDetail(latestDiagnostic, 'zeek_new_offset')}`}</Descriptions.Item>
+                        <Descriptions.Item label="终端事件">{zeekDeviceCount}</Descriptions.Item>
+                        <Descriptions.Item label="日志轮转">
+                          {boolDetail(latestDiagnostic, 'zeek_truncated') ? '是' : '否'}
+                        </Descriptions.Item>
+                        <Descriptions.Item label="采集说明">
+                          {stringDetail(latestDiagnostic, 'zeek_reason') ||
+                            zeekStatusDescription(zeekStatus)}
+                        </Descriptions.Item>
+                      </>
+                    )}
                   </Descriptions>
                 </div>
               ),
