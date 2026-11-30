@@ -141,10 +141,10 @@ func (p *Definition) Validate() error {
 		if seenActions[st.Action] {
 			return fmt.Errorf("duplicate policy action")
 		}
-		if p.Trigger == "shared_access" && st.Action != "disconnect" {
+		if p.Trigger == "shared_access" && st.Action != "disconnect" && !p.RecordOnly {
 			return fmt.Errorf("shared access currently supports disconnect only; other actions require verified control and recovery capabilities")
 		}
-		if p.Mode != "observe" && st.ConnectorID == "" {
+		if p.Mode != "observe" && !p.RecordOnly && st.ConnectorID == "" {
 			return fmt.Errorf("connector required")
 		}
 		switch st.Action {

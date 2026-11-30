@@ -13,3 +13,23 @@ func TestSharedPolicyRejectsUnverifiedModesAndActions(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedRecordOnlyPolicyAllowsMultiStageActions(t *testing.T) {
+	p := Definition{
+		ID:         "shared-4stage-record-only",
+		Name:       "共享上网四级分级策略（仅记录）",
+		Enabled:    true,
+		Mode:       "observe",
+		RecordOnly: true,
+		Trigger:    "shared_access",
+		Stages: []Stage{
+			{Action: "notify", AfterSeconds: 60, Template: "检测到共享上网行为"},
+			{Action: "rate_limit", AfterSeconds: 180, RateKbps: 2048, DurationSeconds: 1800},
+			{Action: "disconnect", AfterSeconds: 300},
+			{Action: "disable_account", AfterSeconds: 480, DurationSeconds: 86400},
+		},
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatalf("record_only multi-stage shared_access policy should be valid, got: %v", err)
+	}
+}

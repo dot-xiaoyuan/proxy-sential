@@ -5,6 +5,7 @@ import { Descriptions, Space, Tag, Timeline, Typography } from 'antd'
 import { request } from '../../shared/api/client'
 import { useSession } from '../../shared/api/queries'
 import { can } from '../../shared/auth/permissions'
+import { policiesAPI } from '../policies/api'
 import { evidenceReviewReason } from '../../shared/evidenceReview'
 import { detailPath } from '../../shared/routing/returnTo'
 import {
@@ -30,6 +31,8 @@ const actionTypeLabels: Record<string, string> = {
   'session.disconnect': '强制下线',
   rate_limit: '带宽限速',
   throttle: '带宽限速',
+  block: '封禁账号',
+  ban: '封禁账号',
   disable_account: '封禁账号',
   quarantine: '隔离管控',
   behavior_report: '行为上报',
@@ -59,6 +62,21 @@ export function formatDurationText(from?: string, to?: string): string {
   return remainMinutes > 0 ? `${hours} 小时 ${remainMinutes} 分` : `${hours} 小时`
 }
 
+const deviceTypeLabels: Record<string, string> = {
+  router: '路由器',
+  mobile: '手机',
+  phone: '手机',
+  pc: '电脑',
+  desktop: '台式机',
+  laptop: '笔记本',
+  tablet: '平板',
+  printer: '打印机',
+  ap: '无线 AP',
+  camera: '摄像头',
+  iot: '物联网设备',
+  server: '服务器',
+}
+
 export function formatDeviceDisplayName(device: {
   brand?: string
   model?: string
@@ -67,7 +85,10 @@ export function formatDeviceDisplayName(device: {
 }): string {
   const parts = [device.brand, device.model].filter(Boolean)
   if (parts.length > 0) return parts.join(' ')
-  return [device.os_family, device.device_type].filter(Boolean).join(' ')
+  const typeLabel = device.device_type
+    ? (deviceTypeLabels[device.device_type.toLowerCase()] ?? device.device_type)
+    : ''
+  return [device.os_family, typeLabel].filter(Boolean).join(' ')
 }
 
 export function routerSummaryInfo(router?: SharedBehavior['router']): {
@@ -113,6 +134,20 @@ export function SharedTraceDrawer({
   const canReadPolicies = can(session.data, 'policies:read')
   const canReadActions = can(session.data, 'actions:read')
   const observationId = observation?.observation_id || decision?.observation_id || ''
+
+  const policiesQuery = useQuery({
+    queryKey: ['policies'],
+    queryFn: () => policiesAPI.list(),
+    enabled: open && can(session.data, 'policies:read'),
+    staleTime: 60_000,
+  })
+  const policyNameMap = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const item of policiesQuery.data?.items ?? []) {
+      if (item.policy_id && item.name) map.set(item.policy_id, item.name)
+    }
+    return map
+  }, [policiesQuery.data])
 
   const detailQuery = useQuery({
     queryKey: ['shared-trace-observation', observationId],
@@ -261,7 +296,9 @@ export function SharedTraceDrawer({
 
     for (const dec of decisions) {
       const elapsedAfterStart = formatDurationText(startAt || dec.evidence?.from, dec.evaluated_at)
-      const policyName = sharedPolicyLabel(dec.policy_id)
+      const policyName =
+        (dec.policy_id ? policyNameMap.get(dec.policy_id) : undefined) ||
+        sharedPolicyLabel(dec.policy_id)
       if (dec.result === 'whitelist_suppressed') {
         events.push({
           key: `dec-${dec.decision_id}`,
@@ -301,6 +338,23 @@ export function SharedTraceDrawer({
     for (const act of matchedActions) {
       const isRecordOnly =
         act.mode === 'shadow' || act.mode === 'record_only' || act.status === 'recorded'
+      const params = act.policy_parameters as Record<string, unknown> | undefined
+      const rateKbps = typeof params?.rate_kbps === 'number' ? params.rate_kbps : 0
+      const durSec = typeof params?.duration_seconds === 'number' ? params.duration_seconds : 0
+      const detailExtras: string[] = []
+      if (rateKbps > 0) {
+        detailExtras.push(rateKbps >= 1024 ? `限速 ${(rateKbps / 1024).toFixed(rateKbps % 1024 === 0 ? 0 : 1)} Mbps` : `限速 ${rateKbps} Kbps`)
+      }
+      if (durSec > 0) {
+        detailExtras.push(
+          durSec >= 3600
+            ? `时长 ${Math.round(durSec / 3600)} 小时`
+            : durSec >= 60
+              ? `时长 ${Math.round(durSec / 60)} 分钟`
+              : `时长 ${durSec} 秒`,
+        )
+      }
+      const extraText = detailExtras.length ? `（${detailExtras.join('，')}）` : ''
       events.push({
         key: `act-${act.action_id}`,
         time: act.created_at,
@@ -310,7 +364,7 @@ export function SharedTraceDrawer({
             : act.status === 'executed' || act.status === 'completed' || act.status === 'succeeded'
               ? 'green'
               : 'blue',
-        title: `触发打击动作：${formatActionTypeLabel(act.action_type)}`,
+        title: `触发打击动作：${formatActionTypeLabel(act.action_type)}${extraText}`,
         description: isRecordOnly
           ? '当前处于观察模式：已生成仅记录处置单，未向网络设备真实下发'
           : `执行状态：${statusText(act.status)}${act.cooldown_until ? ` · 冷却至 ${formatDateTime(act.cooldown_until)}` : ''}`,
@@ -330,6 +384,7 @@ export function SharedTraceDrawer({
     activeObservation?.window_start,
     decisions,
     matchedActions,
+    policyNameMap,
   ])
 
   const detailHref =
@@ -429,7 +484,7 @@ export function SharedTraceDrawer({
                 items={timelineItems.map((item) => ({
                   key: item.key,
                   color: item.color,
-                  children: (
+                  content: (
                     <div className="shared-trace-timeline-node">
                       <div className="shared-trace-timeline-head">
                         <strong>{item.title}</strong>
@@ -461,7 +516,12 @@ export function SharedTraceDrawer({
                       <strong>{formatDeviceDisplayName(device) || '网络终端'}</strong>
                       <Space wrap size={[4, 4]}>
                         {device.os_family && <Tag>{device.os_family}</Tag>}
-                        {device.device_type && <Tag color="blue">{device.device_type}</Tag>}
+                        {device.device_type && (
+                          <Tag color="blue">
+                            {deviceTypeLabels[device.device_type.toLowerCase()] ??
+                              device.device_type}
+                          </Tag>
+                        )}
                       </Space>
                     </div>
                     <div className="shared-trace-device-meta">

@@ -575,6 +575,10 @@ func (s *Server) processSharedObservationWithLimit(ctx context.Context, now time
 		_ = tx.Rollback()
 		return failure(err)
 	}
+	if err = s.persistRecordOnlySharedStageDecisions(ctx, tx, item, decision, identityEvidence); err != nil {
+		_ = tx.Rollback()
+		return failure(err)
+	}
 	if err = recordSharedFinding(ctx, tx, item, decision); err != nil {
 		_ = tx.Rollback()
 		return failure(err)
@@ -969,6 +973,129 @@ func persistSharedObservationDecisionWithBuffer(ctx context.Context, tx *sql.Tx,
 		'recorded' FROM behavior_report_channels WHERE enabled=true
 		ON CONFLICT(idempotency_key) DO NOTHING`, d.DecisionID, d.AccountID, d.IP, d.EvaluatedAt, d.PolicyID, d.PolicyRevision, d.ObservationID, d.EvidenceVersion, d.CampusID, d.AccessDomain, d.ExecutionID)
 	return err
+}
+
+func (s *Server) persistRecordOnlySharedStageDecisions(ctx context.Context, tx *sql.Tx, item sharedaccess.BehaviorAssessment, d sharedaccess.ObservationDecision, sessions []policy.Session) error {
+	if s == nil || s.operations == nil || d.Result != "matched" || !violationObservationOnly() || d.AccountID == "" {
+		return nil
+	}
+	s.operations.mu.Lock()
+	defs := make([]policy.Definition, 0)
+	for _, p := range s.operations.doc.Policies {
+		if p.ID == sharedaccess.ObservationPolicyID || !p.Enabled || p.Trigger != "shared_access" || !p.RecordOnly || len(p.Stages) == 0 {
+			continue
+		}
+		defs = append(defs, p)
+	}
+	s.operations.mu.Unlock()
+	if len(defs) == 0 {
+		return nil
+	}
+	evalSessions := sessions
+	if len(evalSessions) == 0 {
+		started := item.FirstSeen
+		if started.IsZero() {
+			started = d.EvaluatedAt
+		}
+		evalSessions = []policy.Session{{
+			AccountID:        d.AccountID,
+			IP:               d.IP,
+			CampusID:         d.CampusID,
+			Source:           "shared_observation",
+			StartedAt:        started,
+			ConfirmedAt:      d.EvaluatedAt,
+			HeartbeatSeconds: 300,
+		}}
+	}
+	selected, _ := policy.Select(defs, d.AccountID, evalSessions, d.EvaluatedAt)
+	if len(selected) == 0 {
+		return nil
+	}
+	startAt := item.FirstSeen
+	if startAt.IsZero() {
+		startAt = item.WindowStart
+	}
+	if startAt.IsZero() {
+		startAt = d.Evidence.From
+	}
+	endAt := item.LastSeen
+	if endAt.IsZero() {
+		endAt = d.EvaluatedAt
+	}
+	if startAt.IsZero() {
+		startAt = endAt
+	}
+	sustained := endAt.Sub(startAt)
+	if sustained < 0 {
+		sustained = 0
+	}
+	for _, p := range selected {
+		for idx, st := range p.Stages {
+			after := time.Duration(max(0, st.AfterSeconds)) * time.Second
+			if sustained < after {
+				continue
+			}
+			stageAt := startAt.Add(after)
+			if stageAt.After(d.EvaluatedAt) {
+				stageAt = d.EvaluatedAt
+			}
+			stageDecisionID := policy.StableID("shared-stage", p.ID, strconv.Itoa(p.Revision), d.ExecutionID, strconv.Itoa(idx), st.Action)
+			stageDecision := d
+			stageDecision.DecisionID = stageDecisionID
+			stageDecision.PolicyID = p.ID
+			stageDecision.PolicyRevision = p.Revision
+			stageDecision.Mode = p.Mode
+			stageDecision.PlannedAction = st.Action
+			stageDecision.DeliveryStatus = "record_only"
+			stageDecision.EvaluatedAt = stageAt
+			raw, err := json.Marshal(stageDecision)
+			if err != nil {
+				return err
+			}
+			inserted, err := tx.ExecContext(ctx, `INSERT INTO policy_decision_records(decision_id,execution_id,policy_id,policy_revision,account_id,known,violated,evaluated_at,document,trigger_type,subject_ip,result,observation_id,evidence_version)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'shared_access',$10::inet,$11,$12,$13) ON CONFLICT(decision_id) DO NOTHING`,
+				stageDecision.DecisionID, stageDecision.ExecutionID, stageDecision.PolicyID, stageDecision.PolicyRevision,
+				stageDecision.AccountID, stageDecision.Known, stageDecision.Violated, stageDecision.EvaluatedAt,
+				raw, stageDecision.IP, stageDecision.Result, stageDecision.ObservationID, stageDecision.EvidenceVersion)
+			if err != nil {
+				return err
+			}
+			n, err := inserted.RowsAffected()
+			if err != nil || n == 0 {
+				continue
+			}
+			// Always persist as terminal recorded/record_only so delivery workers never claim or send it.
+			actionID := "shared-stage-record:" + stageDecisionID
+			actionAt := stageAt.Add(2 * time.Second)
+			if actionAt.After(d.EvaluatedAt) {
+				actionAt = d.EvaluatedAt
+			}
+			paramsJSON, err := json.Marshal(map[string]any{
+				"execution_id":     stageDecision.ExecutionID,
+				"episode_id":       stageDecision.ExecutionID,
+				"policy_id":        stageDecision.PolicyID,
+				"decision_id":      stageDecision.DecisionID,
+				"policy_revision":  stageDecision.PolicyRevision,
+				"evidence_version": stageDecision.EvidenceVersion,
+				"observation_id":   stageDecision.ObservationID,
+				"stage_index":      idx,
+				"after_seconds":    st.AfterSeconds,
+				"rate_kbps":        st.RateKbps,
+				"duration_seconds": st.DurationSeconds,
+				"template":         st.Template,
+			})
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO enforcement_actions(action_id,idempotency_key,action_type,subject_type,subject_id,account_id,ip,campus_id,status,mode,evidence_ids,ruleset_version,policy_parameters,created_by,created_at)
+ VALUES($1,$1,$2,'account',$3,$3,$4::inet,NULLIF($5,''),'recorded','record_only',jsonb_build_array($6::text),$7,$8::jsonb,'shared_observation_policy',$9) ON CONFLICT(idempotency_key) DO NOTHING`,
+				actionID, st.Action, stageDecision.AccountID, stageDecision.IP, stageDecision.CampusID,
+				stageDecision.ObservationID, stageDecision.EvidenceVersion, string(paramsJSON), actionAt); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func applySharedOutcome(decision *sharedaccess.ObservationDecision, item *sharedaccess.BehaviorAssessment, entries []policy.WhitelistEntry, sessions []policy.Session) {

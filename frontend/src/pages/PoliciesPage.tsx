@@ -202,14 +202,20 @@ export function PoliciesPage() {
       width: 280,
       render: (_, p) => (
         <div className="policy-stage-flow">
-          {p.record_only ? (
+          {p.stages.length > 0 ? (
+            <>
+              {p.stages.map((stage, idx) => (
+                <Tag
+                  key={`${stage.action}-${idx}`}
+                  color={idx === 0 ? 'blue' : idx === 1 ? 'orange' : 'red'}
+                >
+                  {formatStageBadge(stage)}
+                </Tag>
+              ))}
+              {p.record_only && <Tag color="blue">仅记录，不执行</Tag>}
+            </>
+          ) : p.record_only ? (
             <Tag color="blue">仅记录，不执行</Tag>
-          ) : p.stages.length > 0 ? (
-            p.stages.map((stage, idx) => (
-              <Tag key={`${stage.action}-${idx}`} color={idx === 0 ? 'blue' : idx === 1 ? 'orange' : 'red'}>
-                {formatStageBadge(stage)}
-              </Tag>
-            ))
           ) : (
             <Tag>仅记录</Tag>
           )}

@@ -46,6 +46,7 @@ export function sharedReason(value: string) {
 const sharedPolicyNames: Record<string, string> = {
   'builtin:shared-access-observe': '共享上网检测策略',
   'builtin:shared-access': '共享上网防代理策略',
+  'mock:dorm-4stage-record-only': '宿舍区防代理四级分级策略',
 }
 
 export function sharedPolicyLabel(policyId?: string, _revision?: number) {
