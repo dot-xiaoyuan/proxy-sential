@@ -288,12 +288,98 @@ func (s *PostgresStore) ListSharedBehavior(ctx context.Context, query SharedBeha
 	if err = rows.Err(); err != nil {
 		return page, err
 	}
+	s.enrichSharedBehaviorKnownDevices(ctx, page.Items)
 	if page.Page.HasMore {
 		raw, _ := json.Marshal(sharedBehaviorCursor{At: lastAt, ID: lastID, Scope: sharedBehaviorCursorScope(query)})
 		next := base64.RawURLEncoding.EncodeToString(raw)
 		page.Page.NextCursor = &next
 	}
 	return page, nil
+}
+
+// enrichSharedBehaviorKnownDevices 仅针对本页尚未填充 known_devices 的共享记录，
+// 按出口 IP 单次走索引批量查询 endpoint_inventory_lookup，补齐当前已识别设备摘要。
+func (s *PostgresStore) enrichSharedBehaviorKnownDevices(ctx context.Context, items []sharedaccess.BehaviorAssessment) {
+	if s == nil || s.db == nil || len(items) == 0 {
+		return
+	}
+	ipSet := make(map[string]struct{}, len(items))
+	ips := make([]string, 0, len(items))
+	for i := range items {
+		if len(items[i].KnownDevices) > 0 {
+			continue
+		}
+		ip := strings.TrimSpace(items[i].IP)
+		if ip == "" {
+			continue
+		}
+		if _, ok := ipSet[ip]; !ok {
+			ipSet[ip] = struct{}{}
+			ips = append(ips, ip)
+		}
+	}
+	if len(ips) == 0 {
+		return
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT host(current_ip),
+		       endpoint_id,
+		       COALESCE(list_item->>'brand', ''),
+		       COALESCE(NULLIF(list_item->>'model', ''), NULLIF(device_name, ''), ''),
+		       COALESCE(list_item->>'os_family', ''),
+		       COALESCE(list_item->>'device_type', ''),
+		       COALESCE(last_seen, updated_at)
+		FROM endpoint_inventory_lookup
+		WHERE current_ip = ANY($1::inet[])
+		ORDER BY last_seen DESC NULLS LAST, endpoint_id
+	`, ips)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	byIP := make(map[string][]sharedaccess.KnownDevice, len(ips))
+	for rows.Next() {
+		var ip, endpointID, brand, model, osFamily, deviceType string
+		var seen time.Time
+		if scanErr := rows.Scan(&ip, &endpointID, &brand, &model, &osFamily, &deviceType, &seen); scanErr != nil {
+			continue
+		}
+		if len(byIP[ip]) >= 8 {
+			continue
+		}
+		if brand == "" && model == "" && osFamily == "" && deviceType == "" {
+			continue
+		}
+		if strings.EqualFold(osFamily, "unknown") {
+			osFamily = ""
+		}
+		if strings.EqualFold(deviceType, "unknown") {
+			deviceType = ""
+		}
+		byIP[ip] = append(byIP[ip], sharedaccess.KnownDevice{
+			IdentityID:   endpointID,
+			Brand:        brand,
+			Model:        model,
+			OSFamily:     osFamily,
+			DeviceType:   deviceType,
+			Observations: 1,
+			FirstSeen:    seen.UTC(),
+			LastSeen:     seen.UTC(),
+		})
+	}
+	for i := range items {
+		if len(items[i].KnownDevices) > 0 {
+			continue
+		}
+		matched := byIP[strings.TrimSpace(items[i].IP)]
+		if len(matched) == 0 {
+			continue
+		}
+		items[i].KnownDevices = matched
+		if items[i].KnownDeviceCount < len(matched) {
+			items[i].KnownDeviceCount = len(matched)
+		}
+	}
 }
 
 func (s *PostgresStore) GetSharedBehavior(ctx context.Context, id string) (SharedBehaviorDetail, bool, error) {
@@ -313,6 +399,9 @@ func (s *PostgresStore) GetSharedBehavior(ctx context.Context, id string) (Share
 	if err := json.Unmarshal(raw, &result.BehaviorAssessment); err != nil {
 		return SharedBehaviorDetail{}, false, err
 	}
+	one := []sharedaccess.BehaviorAssessment{result.BehaviorAssessment}
+	s.enrichSharedBehaviorKnownDevices(ctx, one)
+	result.BehaviorAssessment = one[0]
 	result.WindowStart, result.WindowEnd, result.ExpiresAt = windowStart.UTC(), windowEnd.UTC(), expires.UTC()
 	now := time.Now().UTC()
 	trafficEvidence := slices.Contains(result.SignalGroups, "router_identity") && (len(result.OutletEvidence) > 0 || result.Router.AssessmentID != "") || slices.Contains(result.SignalGroups, "ttl_path") && slices.Contains(result.SignalGroups, "tls_stack")

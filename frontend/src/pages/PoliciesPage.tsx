@@ -434,29 +434,25 @@ export function PoliciesPage() {
                         .join('、')}
                     </p>
                   ) : null}
-                  {(proof.rule_version || proof.config_version) && (
-                    <p>
-                      {[
-                        proof.rule_version && `规则：${proof.rule_version}`,
-                        proof.config_version && `来源配置：${proof.config_version}`,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </p>
-                  )}
                   <p>{proof.reasons.map((reason) => reasonNames[reason] ?? reason).join('、')}</p>
-                  {proof.records?.length ? (
-                    <details>
-                      <summary>原始记录依据</summary>
-                      {proof.records.map((record) => (
-                        <p
-                          key={`${record.source}-${record.collector_instance_id}-${record.event_id}`}
-                        >
-                          {[record.source, record.collector_instance_id, record.event_id]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </p>
-                      ))}
+                  {(proof.rule_version || proof.config_version || proof.records?.length) ? (
+                    <details className="shared-trace-tech-details">
+                      <summary>技术明细与原始事件（{proof.records?.length ?? 0} 条）</summary>
+                      <div className="shared-trace-tech-body">
+                        {proof.rule_version && <span>规则版本：{proof.rule_version}</span>}
+                        {proof.config_version && <span>来源配置：{proof.config_version}</span>}
+                        {(proof.records ?? []).slice(0, 10).map((record, index) =>
+                          record.event_id ? (
+                            <Link
+                              key={`${record.source}-${record.event_id}`}
+                              className="shared-trace-tech-link"
+                              to={`/events/${encodeURIComponent(record.event_id)}`}
+                            >
+                              原始事件 #{index + 1}
+                            </Link>
+                          ) : null,
+                        )}
+                      </div>
                     </details>
                   ) : null}
                 </div>

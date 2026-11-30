@@ -35,9 +35,6 @@ export function EvidenceList({ evidence }: { evidence: Evidence[] }) {
               <Typography.Text className="evidence-reason-text wrap-text">
                 {item.reason}
               </Typography.Text>
-              <Typography.Text className="mono wrap-text evidence-meta-text">
-                {item.evidence_id}
-              </Typography.Text>
             </div>
           )}
           <div className="sample-list evidence-sample-preview">
@@ -54,7 +51,7 @@ export function EvidenceList({ evidence }: { evidence: Evidence[] }) {
       ))}
       {hiddenCount > 0 && (
         <Typography.Text className="compact-muted-row" type="secondary">
-          已收起 {hiddenCount} 条较新的证据，完整审计请使用事件检索或 evidence_id 下钻。
+          已收起 {hiddenCount} 条较早的证据，完整审计可在事件检索中按 IP 或账号下钻。
         </Typography.Text>
       )}
     </div>

@@ -402,7 +402,6 @@ export function RouterAssetsPanel() {
                 ['型号', selected.model_name],
                 ['网络域', selected.domain],
                 ['VLAN', selected.vlan],
-                ['采集传感器', selected.sensor_id],
                 ['线索首次观测', observedTimeTitle(selected.network_type_first_seen)],
                 ['线索最近观测', observedTimeTitle(selected.network_type_last_seen)],
               ]
@@ -417,17 +416,23 @@ export function RouterAssetsPanel() {
             {selected.network_type_reason && (
               <Typography.Paragraph>{selected.network_type_reason}</Typography.Paragraph>
             )}
-            {(selected.network_type_evidence_ids?.length ?? 0) > 0 && (
-              <Typography.Paragraph className="router-network-evidence-refs" type="secondary">
-                证据引用：{selected.network_type_evidence_ids?.join('、')}
-              </Typography.Paragraph>
-            )}
             <Space wrap>
               {(selected.protocols ?? []).map((protocol) => (
                 <Tag key={protocol}>{routerSourceLabels[protocol] || protocol.toUpperCase()}</Tag>
               ))}
             </Space>
             <DiscoveryEvidenceSummary observations={selected.observations ?? []} />
+            {(selected.sensor_id || (selected.network_type_evidence_ids?.length ?? 0) > 0) && (
+              <details className="shared-trace-tech-details">
+                <summary>技术明细（供开发/排障展开）</summary>
+                <div className="shared-trace-tech-body">
+                  {selected.sensor_id && <span>采集节点：{selected.sensor_id}</span>}
+                  {(selected.network_type_evidence_ids?.length ?? 0) > 0 && (
+                    <span>证据条目数：{selected.network_type_evidence_ids?.length} 条</span>
+                  )}
+                </div>
+              </details>
+            )}
           </>
         )}
       </Modal>

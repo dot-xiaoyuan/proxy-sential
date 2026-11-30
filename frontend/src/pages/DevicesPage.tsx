@@ -310,7 +310,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
       ),
     },
     {
-      title: 'IPv6 / 接入',
+      title: 'IPv6 地址',
       key: 'address',
       width: 195,
       render: (_, row) => (
@@ -335,12 +335,6 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
             >
               {row.ip_match.is_recent_ip ? '最近 IP 命中' : '历史 IP 命中'}
             </span>
-          )}
-          {showContext && row.current_access_conflict && <Tag color="orange">接入位置冲突</Tag>}
-          {showContext && row.current_access_id && (
-            <Typography.Text type="secondary" title={row.current_access_id}>
-              {accessLocationLabel(row.current_access_id)}
-            </Typography.Text>
           )}
         </div>
       ),
@@ -367,8 +361,18 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
           {
             title: '账号 / 接入',
             key: 'access',
-            width: 165,
-            render: (_: unknown, row: DeviceInventoryListItem) => <OwnershipAccess device={row} />,
+            width: 175,
+            render: (_: unknown, row: DeviceInventoryListItem) => (
+              <div className="terminal-inventory-network">
+                <OwnershipAccess device={row} />
+                {row.current_access_conflict && <Tag color="orange">接入位置冲突</Tag>}
+                {row.current_access_id && (
+                  <Typography.Text type="secondary" title={row.current_access_id}>
+                    {accessLocationLabel(row.current_access_id)}
+                  </Typography.Text>
+                )}
+              </div>
+            ),
           },
         ]
       : []),

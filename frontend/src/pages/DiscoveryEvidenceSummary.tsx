@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { Tag, Typography } from 'antd'
 import { observedTimeTitle } from '../shared/ui/observedTime'
 import {
@@ -125,13 +126,22 @@ export function DiscoveryEvidenceSummary({
                         : `首次 ${observedTimeTitle(group.firstSeen)} · 最近 ${observedTimeTitle(group.lastSeen)}`}
                     </Typography.Text>
                     <details className="discovery-evidence-references">
-                      <summary>原始引用（{group.count}）</summary>
-                      {group.records.map((record) => (
-                        <div className="discovery-evidence-reference" key={record.id}>
-                          <span>{record.event_id || record.evidence?.event_id || record.id}</span>
-                          <span>{observedTimeTitle(record.observed_at)}</span>
-                        </div>
-                      ))}
+                      <summary>原始事件索引（{group.count} 条）</summary>
+                      {group.records.map((record, index) => {
+                        const eventId = record.event_id || record.evidence?.event_id
+                        return (
+                          <div className="discovery-evidence-reference" key={record.id}>
+                            {eventId ? (
+                              <Link to={`/events/${encodeURIComponent(eventId)}`}>
+                                查看原始事件 #{index + 1}
+                              </Link>
+                            ) : (
+                              <span>观测记录 #{index + 1}</span>
+                            )}
+                            <span>{observedTimeTitle(record.observed_at)}</span>
+                          </div>
+                        )
+                      })}
                     </details>
                   </article>
                 )

@@ -328,10 +328,10 @@ function ObservationEvidence({ row }: { row: EndpointObservation }) {
         <>
           {row.event_id && (
             <Link
-              className="endpoint-trace-event-id mono"
+              className="endpoint-trace-event-id"
               to={`/events/${encodeURIComponent(row.event_id)}`}
             >
-              {row.event_id}
+              查看原始事件
             </Link>
           )}
           {(row.event_id || row.evidence_url) && (

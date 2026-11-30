@@ -175,13 +175,6 @@ export function IpDetailsPage() {
                     ? formatDateTime(risk.data.updated_at)
                     : ''}
                 </Descriptions.Item>
-                {risk.data.evidence_ids.length > 0 && (
-                  <Descriptions.Item label="证据 ID">
-                    <Typography.Text className="mono wrap-text">
-                      {risk.data.evidence_ids.join(' / ')}
-                    </Typography.Text>
-                  </Descriptions.Item>
-                )}
               </>
             )}
             <Descriptions.Item label="证据解释">
@@ -564,9 +557,6 @@ function renderObservedDevice(device: ObservedDevice) {
           <Typography.Text className="wrap-text" strong>
             {displayField(device.label)}
           </Typography.Text>
-          <Typography.Text className="mono device-card-id" type="secondary">
-            {device.device_id}
-          </Typography.Text>
         </div>
         <Progress
           className="device-confidence"
@@ -694,9 +684,9 @@ function renderEventSamples(events: NormalizedEventSummary[]) {
             <EventField label="目的" value={eventDestination(event)} />
             <EventField label="来源" value={eventSource(event)} />
           </div>
-          <Typography.Text className="mono wrap-text evidence-meta-text">
-            {event.event_id}
-          </Typography.Text>
+          <Link className="evidence-meta-text" to={`/events/${encodeURIComponent(event.event_id)}`}>
+            查看原始事件
+          </Link>
         </article>
       ))}
       {hiddenCount > 0 && (

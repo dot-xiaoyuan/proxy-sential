@@ -224,10 +224,10 @@ it('leads the identity column with IPv4 and keeps IPv6 in the address column', (
   expect(rows[2].querySelector('td[data-label="IPv4 / 终端"]')).toHaveTextContent(
     '00:11:22:33:44:12',
   )
-  expect(rows[2].querySelector('td[data-label="IPv6 / 接入"]')).toHaveTextContent('2001:db8::12')
+  expect(rows[2].querySelector('td[data-label="IPv6 地址"]')).toHaveTextContent('2001:db8::12')
   expect(rows[3].querySelector('td[data-label="IPv4 / 终端"]')).toHaveTextContent('192.0.2.99')
   expect(rows[3].querySelector('td[data-label="IPv4 / 终端"]')).toHaveTextContent('DUAL-01')
-  expect(rows[3].querySelector('td[data-label="IPv6 / 接入"]')).toHaveTextContent('2001:db8::99')
+  expect(rows[3].querySelector('td[data-label="IPv6 地址"]')).toHaveTextContent('2001:db8::99')
 })
 
 it('retains independent identity counts and access conflicts with the unified visual layout', () => {

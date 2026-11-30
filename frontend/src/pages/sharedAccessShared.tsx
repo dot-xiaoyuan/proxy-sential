@@ -215,8 +215,14 @@ export function EventReferences({ ids }: { ids: string[] }) {
   if (!ids.length) return null
   return (
     <details className="router-evidence-events">
-      <summary>关联 {ids.length} 个原始事件</summary>
-      <div>{ids.join('、')}</div>
+      <summary>原始事件索引（{ids.length} 条）</summary>
+      <div className="proxy-protocol-links">
+        {ids.slice(0, 20).map((id, index) => (
+          <Link key={id} to={`/events/${encodeURIComponent(id)}`}>
+            查看原始事件 #{index + 1}
+          </Link>
+        ))}
+      </div>
     </details>
   )
 }

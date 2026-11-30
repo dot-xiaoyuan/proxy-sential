@@ -20,10 +20,10 @@ const evidence: Evidence[] = [
 ]
 
 describe('EvidenceList', () => {
-  it('renders evidence reason, id and samples', () => {
+  it('renders evidence reason and samples without exposing raw evidence_id', () => {
     render(<EvidenceList evidence={evidence} />)
     expect(screen.getByText('出现多个 User-Agent')).toBeInTheDocument()
-    expect(screen.getByText('evidence-test')).toBeInTheDocument()
+    expect(screen.queryByText('evidence-test')).toBeNull()
     expect(screen.getByText('okhttp/4.12.0')).toBeInTheDocument()
   })
 

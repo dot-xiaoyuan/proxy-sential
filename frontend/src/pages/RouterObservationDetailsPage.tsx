@@ -97,10 +97,9 @@ export function RouterObservationDetailsPage() {
             {item.current
               ? [item.brand, item.model || item.series, routerRoleLabels[item.role]]
                   .filter(Boolean)
-                  .join(' · ') || '路由观察详情'
-              : '历史路由观察'}
+                  .join(' · ') || '路由器识别详情'
+              : '历史路由器记录'}
           </Typography.Title>
-          <Typography.Text className="router-detail-id">{item.assessment_id}</Typography.Text>
         </div>
         {item.current ? (
           <Space wrap>
@@ -276,9 +275,7 @@ export function RouterObservationDetailsPage() {
                 <strong>
                   {routerStatusLabels[entry.status]} · {entry.confidence} 分
                 </strong>
-                <span>
-                  {formatTime(entry.changed_at)} · 规则 {entry.rule_version}
-                </span>
+                <span>{formatTime(entry.changed_at)}</span>
                 {entry.conflicts.length > 0 && (
                   <span>
                     {entry.conflicts.map((value) => conflictLabels[value] || value).join('；')}
@@ -289,6 +286,29 @@ export function RouterObservationDetailsPage() {
           }))}
         />
       </section>
+      <details className="shared-trace-tech-details">
+        <summary>技术明细（供开发/排障展开）</summary>
+        <div className="shared-trace-tech-body">
+          <span>评估编号：{item.assessment_id}</span>
+          {item.rule_version && <span>规则版本：{item.rule_version}</span>}
+          {evidence.flatMap((entry) => entry.event_ids).length > 0 && (
+            <span>
+              原始事件：
+              {Array.from(new Set(evidence.flatMap((entry) => entry.event_ids)))
+                .slice(0, 12)
+                .map((eventId, index) => (
+                  <Link
+                    key={eventId}
+                    className="shared-trace-tech-link"
+                    to={`/events/${encodeURIComponent(eventId)}`}
+                  >
+                    事件 #{index + 1}
+                  </Link>
+                ))}
+            </span>
+          )}
+        </div>
+      </details>
     </main>
   )
 }
@@ -308,9 +328,6 @@ function ScoreComponents({
             {component.score}
           </strong>
           <span>{component.explanation}</span>
-          {component.evidence_id && (
-            <span className="router-score-evidence-id">证据 {component.evidence_id}</span>
-          )}
         </article>
       ))}
     </div>
@@ -328,7 +345,7 @@ function EvidenceItem({ item }: { item: RouterEvidence }) {
           {strength && <Tag>{strength}</Tag>}
           <Tag>
             {item.score > 0 ? '+' : ''}
-            {item.score}
+            {item.score} 分
           </Tag>
           {item.exclusion && <Tag color="error">排除规则</Tag>}
           {item.ambiguous && <Tag color="warning">关联不唯一</Tag>}
@@ -337,19 +354,13 @@ function EvidenceItem({ item }: { item: RouterEvidence }) {
       {item.raw_value && <div className="router-evidence-value">{item.raw_value}</div>}
       <Typography.Text>{item.explanation}</Typography.Text>
       <Typography.Text type="secondary">
-        来源 {item.source} · {formatTime(item.first_seen)} 至 {formatTime(item.last_seen)}
+        观测时间：{formatTime(item.first_seen)} 至 {formatTime(item.last_seen)}
       </Typography.Text>
       {association && (
         <Typography.Text type="secondary">
-          关联方式 {association}
+          关联方式：{association}
           {item.association_reason ? ` · ${item.association_reason}` : ''}
         </Typography.Text>
-      )}
-      {item.event_ids.length > 0 && (
-        <details className="router-evidence-events">
-          <summary>关联 {item.event_ids.length} 个原始事件</summary>
-          <div>{item.event_ids.join('、')}</div>
-        </details>
       )}
     </article>
   )

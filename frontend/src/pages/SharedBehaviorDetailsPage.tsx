@@ -67,7 +67,7 @@ export function SharedBehaviorDetailsPage() {
         </p>
       )}
       {item.case_id && <Link to={'/cases/' + encodeURIComponent(item.case_id)}>查看共享案件</Link>}
-      {item.action_id && <p className="shared-access-id">仅记录处置 {item.action_id}</p>}
+      {item.action_id && <Tag color="blue">已生成仅记录处置单</Tag>}
       <Link
         to={`/actions?tab=decisions&observation_id=${encodeURIComponent(item.observation_id)}&decision_result=all`}
       >
@@ -97,77 +97,53 @@ export function SharedBehaviorDetailsPage() {
                   : behaviorSignals[signal] || signal}
               </Tag>
             ))}
-          <Tag
-            color={
-              item.current === false
-                ? undefined
-                : item.coverage_state === 'verified'
-                  ? 'green'
-                  : 'orange'
-            }
-          >
-            {item.coverage_state === 'verified' ? '采集覆盖已验证' : '采集覆盖待完善'}
-          </Tag>
         </Space>
         {timeRange(item.window_start, item.window_end) && (
-          <p>观察窗口：{timeRange(item.window_start, item.window_end)}</p>
+          <p>观察时段：{timeRange(item.window_start, item.window_end)}</p>
         )}
-        <p>
-          最近证据：{time(item.last_seen)} · 规则：{item.rule_version}
-        </p>
-        {item.account_id && <p className="shared-access-id">观察时段认证账号：{item.account_id}</p>}
-        {item.endpoint_id && <p className="shared-access-id">终端：{item.endpoint_id}</p>}
+        <p>最近观测：{time(item.last_seen)}</p>
+        {item.account_id && <p className="shared-access-id">关联认证账号：{item.account_id}</p>}
         {item.router?.assessment_id && (
           <p className={item.current === false ? 'shared-access-muted' : ''}>
-            {item.current === false ? '当时关联画像：' : '关联路由画像：'}
+            {item.current === false ? '当时关联路由器：' : '关联路由器：'}
             <Link
               to={detailPath(
                 `/discovery/routers/${encodeURIComponent(item.router.assessment_id)}`,
                 location.pathname + location.search,
               )}
             >
-              {routerProfileLabel(item.router, item.current !== false) || '查看画像记录'}
+              {routerProfileLabel(item.router, item.current !== false) || '查看路由器详情'}
             </Link>
           </p>
         )}
       </Card>
       {item.strong_anchor === 'ieee1905_association' && item.device_lower_bound! > 1 && (
-        <Card title={`关联终端下界：${item.device_lower_bound} 台`}>
+        <Card title={`至少确认 ${item.device_lower_bound} 台设备同时共享`}>
           <p className="shared-access-muted">
-            {item.strong_anchor === 'ieee1905_association'
-              ? '多终端接入状态提供设备下界。'
-              : 'UA 型号仅作参考，不能计为物理设备。'}
-            历史型号、操作系统和应用指纹数量不直接计为当前设备数。
+            已通过多终端关联状态确认同一出口下存在多台设备同时使用。
           </p>
         </Card>
       )}
       {item.known_devices.length > 0 && (
-        <details className="surface filter-disclosure">
-          <summary>近 24 小时型号参考（不计入当前共享判定）</summary>
-          <div className="filter-disclosure-content shared-access-grid">
+        <Card title={`已识别设备清单（${item.known_devices.length} 台）`}>
+          <div className="shared-access-grid">
             {item.known_devices.map((device) => (
               <article className="shared-access-item" key={device.identity_id}>
-                <strong>{[device.brand, device.model].filter(Boolean).join(' ')}</strong>
+                <strong>
+                  {[device.brand, device.model].filter(Boolean).join(' ') ||
+                    [device.os_family, device.device_type].filter(Boolean).join(' ') ||
+                    '网络终端'}
+                </strong>
                 <p className="shared-access-muted">
-                  观测 {device.observations} 次 · 最近：{time(device.last_seen)}
+                  {[device.os_family, device.device_type].filter(Boolean).join(' · ')}
+                  {time(device.last_seen) ? ` · 最近活跃：${time(device.last_seen)}` : ''}
                 </p>
               </article>
             ))}
           </div>
-        </details>
+        </Card>
       )}
-      <Card title="辅助线索与核验限制">
-        <p className="shared-access-muted">
-          应用协议差异不证明物理设备数量；接入关系尚不能证明路由 / NAT 转发。
-        </p>
-        {item.current === false && (
-          <details>
-            <summary>查看当时规则评分</summary>
-            <p className="shared-access-muted">
-              当时评分：{item.confidence} 分，不作为当前风险分数。
-            </p>
-          </details>
-        )}
+      <Card title="识别依据与说明">
         <div className="shared-behavior-evidence">
           {item.score_components.map((component) => (
             <p key={component.signal}>
@@ -185,22 +161,23 @@ export function SharedBehaviorDetailsPage() {
           ))}
         </div>
       </Card>
-      <Card title="特征样本与证据引用">
-        <div className="shared-behavior-evidence">
-          {Object.entries(item.feature_samples).map(([family, values]) => (
-            <section key={family}>
-              <strong>{behaviorSignals[family] || family}</strong>
-              {Object.entries(values).map(([value, sample]) => (
-                <p className="shared-access-id" key={value}>
-                  {value} · {sample.count} 个去重观测 · {sample.buckets.length} 个共现桶
-                </p>
-              ))}
-            </section>
-          ))}
-          <EventReferences ids={item.event_ids} />
-        </div>
-      </Card>
-      <Card title={item.current === false ? '当时规则判定历史' : '判定历史'}>
+      {Object.keys(item.feature_samples).length > 0 && (
+        <Card title="观测特征摘要">
+          <div className="shared-behavior-evidence">
+            {Object.entries(item.feature_samples).map(([family, values]) => (
+              <section key={family}>
+                <strong>{behaviorSignals[family] || family}</strong>
+                {Object.entries(values).map(([value, sample]) => (
+                  <p className="shared-access-id" key={value}>
+                    {value}（观测 {sample.count} 次）
+                  </p>
+                ))}
+              </section>
+            ))}
+          </div>
+        </Card>
+      )}
+      <Card title={item.current === false ? '历史判定记录' : '判定历史'}>
         <div className="shared-behavior-list">
           {item.history.map((entry, index) => (
             <article
@@ -219,25 +196,28 @@ export function SharedBehaviorDetailsPage() {
                           : 'default'
                   }
                 >
-                  {item.current === false
-                    ? '当时规则状态：' + behaviorStates[entry.status]
-                    : behaviorStates[entry.status]}
+                  {behaviorStates[entry.status]}
                 </Tag>
                 <span className={item.current === false ? 'shared-access-muted' : ''}>
-                  {item.current === false ? '当时评分：' : ''}
                   {entry.confidence} 分
                 </span>
                 {entry.signal_groups.map((signal) => (
                   <Tag key={signal}>{behaviorSignals[signal] || signal}</Tag>
                 ))}
               </Space>
-              <p>
-                {time(entry.observed_at)} · {entry.rule_version}
-              </p>
+              <p>{time(entry.observed_at)}</p>
             </article>
           ))}
         </div>
       </Card>
+      <details className="shared-trace-tech-details">
+        <summary>技术明细（供开发/排障展开）</summary>
+        <p className="shared-access-muted">
+          观察 ID：{item.observation_id} · 规则版本：{item.rule_version}
+          {item.action_id ? ` · 处置 ID：${item.action_id}` : ''}
+        </p>
+        <EventReferences ids={item.event_ids} />
+      </details>
     </section>
   )
 }

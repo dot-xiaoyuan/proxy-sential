@@ -272,8 +272,8 @@ it('keeps every returned evidence reference in the grouped detail instead of tru
   )
   fireEvent.click(screen.getByRole('button', { name: '查看设备' }))
   expect(await screen.findByText(/本次摘要 12 条，按内容归并为 1 组/)).toBeInTheDocument()
-  expect(screen.getByText('原始引用（12）')).toBeInTheDocument()
-  expect(screen.getByText('arp-reference-11')).toBeInTheDocument()
+  expect(screen.getByText('原始事件索引（12 条）')).toBeInTheDocument()
+  expect(screen.getByText('观测记录 #12')).toBeInTheDocument()
 })
 
 it('keeps expired router classification explicitly historical and never displays its old address as current', async () => {

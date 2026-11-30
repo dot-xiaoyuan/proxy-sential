@@ -30,6 +30,7 @@ import {
 } from '../features/shared-access/SharedTraceDrawer'
 import {
   ReviewPagination,
+  behaviorSignals,
   behaviorStates,
   currentBehaviorLabel,
   historicalBehaviorLabel,
@@ -220,16 +221,41 @@ function SharedAccessContent() {
           .map((d) => formatDeviceDisplayName(d))
           .filter(Boolean)
         const extra = Math.max(0, total - names.length)
+        if (total > 0 || names.length > 0) {
+          return (
+            <div className="shared-device-summary-cell">
+              {total > 0 && <span className="shared-device-count-strong">{total} 台设备</span>}
+              {names.length > 0 && (
+                <Space wrap size={[4, 4]}>
+                  {names.map((name, idx) => (
+                    <Tag key={`${name}-${idx}`}>{name}</Tag>
+                  ))}
+                  {extra > 0 && <Tag color="blue">+{extra} 台</Tag>}
+                </Space>
+              )}
+            </div>
+          )
+        }
+        const hasAuthRouter = item.confirmation_basis === 'authenticated_router'
+        const routerInfo = routerSummaryInfo(item.router)
+        if (hasAuthRouter || routerInfo.label) {
+          return (
+            <div className="shared-device-summary-cell">
+              <span className="shared-device-count-strong">
+                {routerInfo.detail || '路由器接入'}
+              </span>
+              <span className="shared-access-muted">NAT 下游设备被隐藏</span>
+            </div>
+          )
+        }
+        const signalLabels = (item.signal_groups ?? [])
+          .slice(0, 2)
+          .map((sig) => behaviorSignals[sig] || sig)
         return (
           <div className="shared-device-summary-cell">
-            {total > 0 && <span className="shared-device-count-strong">{total} 台设备</span>}
-            {names.length > 0 && (
-              <Space wrap size={[4, 4]}>
-                {names.map((name, idx) => (
-                  <Tag key={`${name}-${idx}`}>{name}</Tag>
-                ))}
-                {extra > 0 && <Tag color="blue">+{extra} 台</Tag>}
-              </Space>
+            <span className="shared-device-count-strong">多终端特征</span>
+            {signalLabels.length > 0 && (
+              <span className="shared-access-muted">{signalLabels.join(' · ')}</span>
             )}
           </div>
         )

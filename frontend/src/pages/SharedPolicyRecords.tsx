@@ -217,7 +217,8 @@ export function SharedPolicyRecords() {
       width: 130,
       render: (_, item) => {
         const dur = formatDurationText(item.evidence?.from, item.evidence?.to || item.evaluated_at)
-        return dur ? <span className="shared-duration-strong">持续 {dur}</span> : null
+        if (!dur || dur === '0 秒') return <span className="shared-access-muted">单次命中</span>
+        return <span className="shared-duration-strong">持续 {dur}</span>
       },
     },
     {

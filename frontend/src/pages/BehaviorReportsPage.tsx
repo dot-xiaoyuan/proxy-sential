@@ -469,6 +469,12 @@ export function BehaviorReportRecords({
   if (pagination.cursor) query.set('cursor', pagination.cursor)
   if (recordOnly) query.set('status', 'recorded')
   else if (status) query.set('status', status)
+  const channelsQuery = useQuery({
+    queryKey: ['behavior-reports', 'channels'],
+    queryFn: () => request<{ items: Channel[] }>('/behavior-reports/channels'),
+  })
+  const channelName = (channelId: string) =>
+    channelsQuery.data?.items.find((c) => c.channel_id === channelId)?.name || channelId
   const outbox = useQuery({
     queryKey: ['behavior-reports', 'outbox', query.toString()],
     queryFn: () =>
@@ -506,7 +512,11 @@ export function BehaviorReportRecords({
         </div>
       ),
     },
-    { title: '通道', dataIndex: 'channel_id' },
+    {
+      title: '通道',
+      dataIndex: 'channel_id',
+      render: (value: string) => channelName(value),
+    },
     {
       title: '状态',
       dataIndex: 'status',
@@ -637,26 +647,12 @@ export function BehaviorReportRecords({
                 },
                 { key: 'ip', label: '终端', children: detailQuery.data.report.ip },
                 { key: 'account', label: '账号', children: detailQuery.data.report.account_id },
-                { key: 'channel', label: '通道', children: detailQuery.data.report.channel_id },
+                { key: 'channel', label: '通道', children: channelName(detailQuery.data.report.channel_id) },
                 {
                   key: 'status',
                   label: '状态',
                   children: statusText(detailQuery.data.report.status),
                 },
-                ...(recordOnly
-                  ? [
-                      {
-                        key: 'decision',
-                        label: '策略决定',
-                        children: detailQuery.data.report.policy_decision_id,
-                      },
-                      {
-                        key: 'evidence',
-                        label: '证据版本',
-                        children: detailQuery.data.report.evidence_version,
-                      },
-                    ]
-                  : []),
                 ...(!recordOnly
                   ? [
                       {

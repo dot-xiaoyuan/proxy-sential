@@ -59,7 +59,7 @@ export function CaseDetailsPage() {
   return (
     <main className="page">
       <AppPageHeader
-        title={`案件 ${data.case_id}`}
+        title={`案件详情${data.account_id || data.ip ? ` · ${data.account_id || data.ip}` : ''}`}
         subtitle="查看风险依据、关联身份、证据与处置记录"
         extra={<Link to={safeReturnTo(params.get('return_to'), '/cases')}>返回案件队列</Link>}
       />

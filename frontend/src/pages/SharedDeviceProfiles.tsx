@@ -411,7 +411,15 @@ function NetworkIdentity({ item }: { item: Profile }) {
 
 function AuthIdentity({ item }: { item: Profile }) {
   const bindings: AuthBinding[] = item.auth_bindings || []
-  if (!bindings.length) return <span className="account-placeholder">无认证账号</span>
+  if (!bindings.length) {
+    if (!item.latest_account_id) return null
+    return (
+      <div className="shared-profile-auth">
+        <strong>{item.latest_account_id}</strong>
+        {item.latest_account_active && <span>会话活跃</span>}
+      </div>
+    )
+  }
   const binding = bindings[0]
   return (
     <div

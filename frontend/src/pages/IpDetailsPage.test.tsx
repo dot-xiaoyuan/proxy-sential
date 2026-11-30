@@ -118,13 +118,13 @@ it('有效高风险保留等级分数、影子复核和原始证据追溯', () =
   expect(screen.getByText('85%')).toBeInTheDocument()
   expect(screen.getByText('人工复核（影子）')).toBeInTheDocument()
   expect(screen.getByTitle('protocol_rule')).toHaveTextContent('协议规则')
-  expect(screen.getByText('proof-fixture')).toBeInTheDocument()
+  expect(screen.queryByText('proof-fixture')).toBeNull()
   expect(screen.getByRole('textbox', { name: '复核原因' })).toBeInTheDocument()
 })
-it('缺省设备名称隐藏但候选 ID 与实际来源保留', () => {
+it('缺省设备名称与内部候选 ID 隐藏但实际来源保留', () => {
   setup(risk, { ...inventory, devices: [{ ...inventory.devices[0], label: '未知设备候选' }] })
   expect(screen.queryByText('未知设备候选')).toBeNull()
-  expect(screen.getByText('fixture-device')).toBeInTheDocument()
+  expect(screen.queryByText('fixture-device')).toBeNull()
   expect(screen.getByText('原始设备线索保留')).toBeInTheDocument()
 })
 it('协议线索不显示为设备候选零或成功识别', () => {

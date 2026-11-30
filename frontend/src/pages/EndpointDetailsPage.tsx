@@ -524,18 +524,8 @@ export function EndpointDetailsPage() {
                   {recognition.brand_reference.explanation}
                 </Descriptions.Item>
               )}
-              <Descriptions.Item label="终端 ID">
-                <Typography.Text className="detail-value-wrap" copyable>
-                  {profile.endpoint_id}
-                </Typography.Text>
-              </Descriptions.Item>
-              <Descriptions.Item label="规则版本">
-                <Typography.Text className="mono list-cell-nowrap">
-                  {recognition?.fingerprint_version || ''}
-                </Typography.Text>
-              </Descriptions.Item>
               <Descriptions.Item label="随机 MAC">
-                {recognition?.randomized_mac ? '是；不使用 OUI 判断厂商' : '否'}
+                {recognition?.randomized_mac ? '是（随机隐私地址）' : '否'}
               </Descriptions.Item>
               <Descriptions.Item label="识别冲突">
                 {recognition?.recognition_conflict ? '是；请核对冲突证据' : '否'}
@@ -607,7 +597,7 @@ export function EndpointDetailsPage() {
                 </Descriptions.Item>
               )}
               {!!recognition?.dimension_evidence?.length && (
-                <Descriptions.Item label="分维度依据">
+                <Descriptions.Item label="分维度识别依据">
                   <div className="recognition-evidence-grid">
                     {recognition.dimension_evidence.map((entry, index) => (
                       <div className="fingerprint-ident" key={index}>
@@ -615,29 +605,27 @@ export function EndpointDetailsPage() {
                           {recognitionStages[entry.dimension] ?? entry.dimension}：{entry.value}
                         </strong>
                         <div>
-                          {recognitionLayers[entry.layer] ?? entry.layer}
-                          {entry.field && ` · ${entry.field}`} · {confidenceText(entry.confidence)}
+                          {recognitionLayers[entry.layer] ?? entry.layer} ·{' '}
+                          {confidenceText(entry.confidence)}
                         </div>
-                        {entry.refs?.map((ref) => (
-                          <div key={`${ref.event_id}:${ref.field}`}>
-                            {ref.protocol} · {ref.event_id}
-                          </div>
-                        ))}
                       </div>
                     ))}
                   </div>
                 </Descriptions.Item>
               )}
-              {!!recognition?.evidence_refs?.length && (
-                <Descriptions.Item label="可用信号事件">
-                  {recognition.evidence_refs.map((ref) => (
-                    <div className="fingerprint-ident" key={`${ref.event_id}:${ref.field}`}>
-                      {ref.protocol} · {ref.field} · {ref.event_id}
-                    </div>
-                  ))}
-                </Descriptions.Item>
-              )}
             </Descriptions>
+            <details className="shared-trace-tech-details">
+              <summary>技术明细（供开发/排障展开）</summary>
+              <p className="shared-access-muted">
+                终端 ID：{profile.endpoint_id}
+                {recognition?.fingerprint_version
+                  ? ` · 特征库版本：${recognition.fingerprint_version}`
+                  : ''}
+                {recognition?.evidence_refs?.length
+                  ? ` · 关联信号事件 ${recognition.evidence_refs.length} 条`
+                  : ''}
+              </p>
+            </details>
           </section>
           <section className="surface">
             <div className="surface-title-row">

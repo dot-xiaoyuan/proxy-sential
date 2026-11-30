@@ -61,9 +61,9 @@ export function ProxyProtocolView({ evidence: e }: { evidence: ProxyProtocolEvid
         </div>
       </dl>
       <div className="proxy-protocol-links">
-        {e.event_ids.slice(0, 10).map((id) => (
+        {e.event_ids.slice(0, 10).map((id, index) => (
           <Link key={id} to={`/events/${encodeURIComponent(id)}`}>
-            查看原始事件 {id}
+            查看原始事件 #{index + 1}
           </Link>
         ))}
       </div>

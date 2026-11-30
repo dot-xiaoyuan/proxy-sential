@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it } from 'vitest'
 import { DiscoveryEvidenceSummary } from './DiscoveryEvidenceSummary'
 import type { EvidenceObservation } from './discoveryEvidenceGroups'
@@ -15,29 +16,37 @@ const record = {
 afterEach(cleanup)
 it('shows one protocol summary with distinct services, compact repeats, and expandable original references', () => {
   render(
-    <DiscoveryEvidenceSummary
-      observations={[
-        record,
-        { ...record, id: 'b', event_id: 'event-b', observed_at: '2026-11-06T00:01:00Z' },
-        {
-          ...record,
-          id: 'scan',
-          event_id: 'event-scan',
-          evidence: { payload: { service_type: '_uscan._tcp' } },
-        },
-      ]}
-    />,
+    <MemoryRouter>
+      <DiscoveryEvidenceSummary
+        observations={[
+          record,
+          { ...record, id: 'b', event_id: 'event-b', observed_at: '2026-11-06T00:01:00Z' },
+          {
+            ...record,
+            id: 'scan',
+            event_id: 'event-scan',
+            evidence: { payload: { service_type: '_uscan._tcp' } },
+          },
+        ]}
+      />
+    </MemoryRouter>,
   )
   expect(screen.getByText(/本次摘要 3 条，按内容归并为 2 组/)).toBeVisible()
   expect(screen.getByText('DNS-SD 服务公告')).toBeVisible()
   expect(screen.getAllByText('IPP 打印')[0]).toBeVisible()
   expect(screen.getAllByText('扫描')[0]).toBeVisible()
-  expect(screen.getByText('event-a')).not.toBeVisible()
+  expect(screen.queryByText('event-a')).toBeNull()
   fireEvent.click(screen.getByText('DNS-SD 服务公告'))
   expect(screen.getByText('相同内容 2 条')).toBeVisible()
-  fireEvent.click(screen.getByText('原始引用（2）'))
-  expect(screen.getByText('event-a')).toBeVisible()
-  expect(screen.getByText('event-b')).toBeVisible()
+  fireEvent.click(screen.getByText('原始事件索引（2 条）'))
+  expect(screen.getAllByRole('link', { name: '查看原始事件 #1' })[0]).toHaveAttribute(
+    'href',
+    '/events/event-a',
+  )
+  expect(screen.getByRole('link', { name: '查看原始事件 #2' })).toHaveAttribute(
+    'href',
+    '/events/event-b',
+  )
 })
 it('shows SIP and RTSP identity clues', () => {
   const now = new Date().toISOString()

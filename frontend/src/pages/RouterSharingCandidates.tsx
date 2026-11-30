@@ -131,8 +131,17 @@ export function RouterSharingCandidates() {
       width: 280,
       render: (_, item) => (
         <div className="router-sharing-relation">
-          <Tag>共享关系待核验</Tag>
-          <span className="shared-access-muted">尚缺路由转发及下游共享关系证明</span>
+          {item.current_shared ? (
+            <>
+              <Tag color="red">已确认当前共享</Tag>
+              <span className="shared-access-muted">已关联到当前共享上网行为</span>
+            </>
+          ) : (
+            <>
+              <Tag>共享关系待核验</Tag>
+              <span className="shared-access-muted">暂未观察到明确下游多终端共享</span>
+            </>
+          )}
           {item.identity_assessment_id && (
             <Link
               to={detailPath(

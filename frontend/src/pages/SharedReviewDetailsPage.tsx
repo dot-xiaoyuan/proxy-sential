@@ -25,6 +25,16 @@ import {
   type Status,
 } from './sharedAccessShared'
 
+const signalLabels: Record<string, string> = {
+  ua_os: 'UA 系统差异',
+  ttl_path: 'TTL 路径差异',
+  tls_stack: 'TLS 特征差异',
+  dhcp_stack: 'DHCP 特征差异',
+  ieee1905_association: 'EasyMesh 拓扑关联',
+  router_identity: '路由器特征识别',
+  confirmed_same_exit_endpoints: '同出口多终端',
+}
+
 export function SharedReviewDetailsPage() {
   const [params] = useSearchParams()
   const session = useSession()
@@ -190,9 +200,13 @@ export function SharedReviewDetailsPage() {
           <p>已确认设备下界：{review.latest_result.device_lower_bound}</p>
         )}
         {!!review.latest_result.signal_groups?.length && (
-          <p>独立信号：{review.latest_result.signal_groups.join('、')}</p>
+          <p>
+            独立信号：
+            {review.latest_result.signal_groups
+              .map((group) => signalLabels[group] ?? group)
+              .join('、')}
+          </p>
         )}
-        <p className="shared-access-id">会话代次：{review.session_generation}</p>
         {review.last_conclusion && (
           <article className="shared-access-item">
             <strong>
@@ -230,24 +244,33 @@ export function SharedReviewDetailsPage() {
               {Object.entries(item.evidence.window.feature_samples ?? {}).map(
                 ([family, features]) => (
                   <div key={family}>
-                    <strong>{family}</strong>
+                    <strong>{signalLabels[family] ?? family}</strong>
                     {Object.entries(features).map(([value, sample]) => (
-                      <p className="shared-access-id" key={value}>
-                        {value}：{sample.count} 个去重观测，{sample.buckets.length} 个五秒桶；桶：
-                        {sample.buckets.join('、')}
+                      <p key={value}>
+                        {value}：共命中 {sample.count} 次（跨 {sample.buckets.length} 个观测时段）
                       </p>
                     ))}
                   </div>
                 ),
               )}
-              <details>
-                <summary>原始证据引用（有界摘要）</summary>
-                {item.evidence.window.records?.map((record, index) => (
-                  <p className="shared-access-id" key={index}>
-                    {record.source} / {record.event_id}
-                  </p>
-                ))}
-              </details>
+              {!!item.evidence.window.records?.length && (
+                <details className="shared-trace-tech-details">
+                  <summary>原始事件索引（{item.evidence.window.records.length} 条）</summary>
+                  <div className="shared-trace-tech-body">
+                    {item.evidence.window.records.slice(0, 12).map((record, index) =>
+                      record.event_id ? (
+                        <Link
+                          key={`${record.source}-${record.event_id}-${index}`}
+                          className="shared-trace-tech-link"
+                          to={`/events/${encodeURIComponent(record.event_id)}`}
+                        >
+                          原始事件 #{index + 1}
+                        </Link>
+                      ) : null,
+                    )}
+                  </div>
+                </details>
+              )}
             </article>
           ))
         )}
@@ -274,9 +297,10 @@ export function SharedReviewDetailsPage() {
           >
             {(executions.data?.items ?? []).map((item) => (
               <article className="shared-access-item" key={item.action_id}>
-                <p className="shared-access-id">{item.action_id}</p>
-                <Tag>{statusText(item.mode)}</Tag>
-                <p>{statusText(item.status)}</p>
+                <Space wrap>
+                  <Tag>{statusText(item.mode)}</Tag>
+                  <Tag>{statusText(item.status)}</Tag>
+                </Space>
                 {can(session.data, 'actions:revoke') &&
                   ['pending', 'running', 'blocked'].includes(item.status) && (
                     <Button
