@@ -1,0 +1,131 @@
+{
+  "version": "airport-replay-example-v1",
+  "sample_kind": "synthetic",
+  "cases": [
+    {
+      "id": "airport-a-1",
+      "connection": {
+        "sensor_id": "demo",
+        "campus_id": "demo-campus",
+        "access_domain": "demo-access",
+        "source": "suricata",
+        "collector_instance_id": "demo-boot",
+        "connection_id": "airport-a-1"
+      },
+      "expected_provider_id": "airport-a"
+    },
+    {
+      "id": "airport-a-2",
+      "connection": {
+        "sensor_id": "demo",
+        "campus_id": "demo-campus",
+        "access_domain": "demo-access",
+        "source": "suricata",
+        "collector_instance_id": "demo-boot",
+        "connection_id": "airport-a-2"
+      },
+      "expected_provider_id": "airport-a"
+    },
+    {
+      "id": "airport-b-1",
+      "connection": {
+        "sensor_id": "demo",
+        "campus_id": "demo-campus",
+        "access_domain": "demo-access",
+        "source": "suricata",
+        "collector_instance_id": "demo-boot",
+        "connection_id": "airport-b-1"
+      },
+      "expected_provider_id": "airport-b"
+    },
+    {
+      "id": "airport-b-2",
+      "connection": {
+        "sensor_id": "demo",
+        "campus_id": "demo-campus",
+        "access_domain": "demo-access",
+        "source": "suricata",
+        "collector_instance_id": "demo-boot",
+        "connection_id": "airport-b-2"
+      },
+      "expected_provider_id": "airport-b"
+    },
+    {
+      "id": "normal-https",
+      "connection": {
+        "sensor_id": "demo",
+        "campus_id": "demo-campus",
+        "access_domain": "demo-access",
+        "source": "suricata",
+        "collector_instance_id": "demo-boot",
+        "connection_id": "normal-https"
+      }
+    },
+    {
+      "id": "normal-quic",
+      "connection": {
+        "sensor_id": "demo",
+        "campus_id": "demo-campus",
+        "access_domain": "demo-access",
+        "source": "suricata",
+        "collector_instance_id": "demo-boot",
+        "connection_id": "normal-quic"
+      }
+    },
+    {
+      "id": "website-only",
+      "connection": {
+        "sensor_id": "demo",
+        "campus_id": "demo-campus",
+        "access_domain": "demo-access",
+        "source": "suricata",
+        "collector_instance_id": "demo-boot",
+        "connection_id": "website-only"
+      }
+    },
+    {
+      "id": "subscription-only",
+      "connection": {
+        "sensor_id": "demo",
+        "campus_id": "demo-campus",
+        "access_domain": "demo-access",
+        "source": "suricata",
+        "collector_instance_id": "demo-boot",
+        "connection_id": "subscription-only"
+      }
+    },
+    {
+      "id": "shared-node",
+      "connection": {
+        "sensor_id": "demo",
+        "campus_id": "demo-campus",
+        "access_domain": "demo-access",
+        "source": "suricata",
+        "collector_instance_id": "demo-boot",
+        "connection_id": "shared-node"
+      }
+    },
+    {
+      "id": "expired-node",
+      "connection": {
+        "sensor_id": "demo",
+        "campus_id": "demo-campus",
+        "access_domain": "demo-access",
+        "source": "suricata",
+        "collector_instance_id": "demo-boot",
+        "connection_id": "expired-node"
+      }
+    },
+    {
+      "id": "one-way-node",
+      "connection": {
+        "sensor_id": "demo",
+        "campus_id": "demo-campus",
+        "access_domain": "demo-access",
+        "source": "suricata",
+        "collector_instance_id": "demo-boot",
+        "connection_id": "one-way-node"
+      }
+    }
+  ]
+}

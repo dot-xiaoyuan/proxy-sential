@@ -130,3 +130,25 @@ Zeek 8.0.9 会把版本号的前三个字符解析成版本，也会把状态码
 版本标记采用原生解析器的一位主版本、一位次版本格式；状态码之后只能结束或进入空格/制表符分隔。正常 HTTP/1.0、HTTP/1.1、空原因短语、制表符分隔、请求尾部空格、原因短语中的数字及原生解析器允许的大小写前缀仍保留原有结果。此项针对已证实的标记截断问题，不代替全部 HTTP 语法与代理转发行为验收。
 
 `make-http-start-line-replay.py` 包含 28 个整段/逐字节回放，修复前 20 个异常首行产生错误完整结果，修复后逐事务预期全部通过。另回归之前 136 个头部、控制字节、SOCKS 和四种队列配置回放。真实 loopback 扩展到 50 个场景、13 次实际隧道转发，包含异常版本/状态码负例及正常 HTTP/1.0、空原因短语和制表符分隔的真实转发。
+
+## 机场归属离线回放
+
+从仓库根目录运行合成用例。报告默认输出到标准输出，可用 `--output report.json` 写入新文件。真实回放输入、来源密钥和报告应保存在授权的本地目录。
+
+```bash
+go run ./cmd/proxy-sentinel airport-replay \
+  --input examples/airport-replay/events.ndjson \
+  --catalog examples/airport-replay/catalog.json \
+  --truth examples/airport-replay/truth.json
+```
+
+- `--input` 接收适配后的标准事件 JSONL。连接按 `observer.sensor_id`、`subject.campus_id`、`payload.access_domain`、`source`、`observer.collector_instance_id` 和 `flow.connection_id` 关联。使用与样本时间和采集口一致的受控采集范围。节点匹配需要源与目的地址、端口、TCP 或 UDP，以及同一连接的双向通信证据。
+- `--catalog` 接收带 `version`、`providers`、`indicators` 的 JSON。服务商用 `id`、`name`、`source`，每条指标用 `id`、`provider_id`、`role`、`source`。`website` 和 `subscription` 使用精确 `host` 记录访问或 DNS 查询线索。`node` 使用精确 `ip`、`port`、`transport` 和 `valid_from`、`valid_until`，有效期含起点、排除终点。填写 `host` 时还要求同一条连接出现对应服务器名。只有来源明确核验为专用节点时才填 `dedicated: true`。过期、归属冲突或证据不足的连接保留原因。
+- `--truth` 可选，接收 `version`、`sample_kind` 和 `cases`。每项记录 `id`、报告同形的 `connection`、`expected_provider_id` 和 `expected_proxy_use`。省略 `expected_provider_id` 表示预期不归属服务商。标签应独立记录，仅用于比较报告中的逐连接结果及按服务商统计。仓库示例使用 `sample_kind: synthetic`，实际获准采集并独立标注的样本使用 `sample_kind: authorized`。
+- `--proxy-protocol-config` 可选，填入采集实例对应的可信来源登记。经过验证的成功事务可将同一节点连接标为 `proxy_confirmed`。离线适配 Zeek 时，普通 `conn`、`ssl` 等日志带 `--capture-scope-config` 取得受控归属，`proxy` 日志单独使用 `--log-kind proxy --proxy-protocol-config` 签名导出，省略 `--capture-scope-config`，避免签名后的字段变化。两次适配使用同一传感器和采集实例，普通日志的园区、接入域须与签名来源登记一致，再合并标准事件文件回放。
+
+公开资料可单条采集。脚本读取对应详情页和本站购买入口首跳，仅保留名称、出处和可用的入口域名，输出 `website` 线索。华润赢目录不提供代理节点或订阅配置，公开结果的已核验节点数为零。批量采集须遵循站点授权条款。 [华润赢机场目录](https://huarun.win/jichang) · [使用条款](https://huarun.win/terms)
+
+```bash
+python3 scripts/airport-replay/crawl-huarun.py --slug naixi --output public-catalog.json
+```

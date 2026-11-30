@@ -1,0 +1,117 @@
+{
+  "version": "synthetic-airport-replay-v1",
+  "providers": [
+    {
+      "id": "airport-a",
+      "name": "虚构机场甲",
+      "source": "synthetic-demo"
+    },
+    {
+      "id": "airport-b",
+      "name": "虚构机场乙",
+      "source": "synthetic-demo"
+    }
+  ],
+  "indicators": [
+    {
+      "id": "a-website",
+      "provider_id": "airport-a",
+      "role": "website",
+      "host": "a.example",
+      "source": "synthetic-demo"
+    },
+    {
+      "id": "b-subscription",
+      "provider_id": "airport-b",
+      "role": "subscription",
+      "host": "sub.b.example",
+      "source": "synthetic-demo"
+    },
+    {
+      "id": "a-node-1",
+      "provider_id": "airport-a",
+      "role": "node",
+      "ip": "198.51.100.11",
+      "port": 443,
+      "transport": "tcp",
+      "source": "synthetic-demo",
+      "valid_from": "2026-11-01T00:00:00Z",
+      "valid_until": "2026-12-01T00:00:00Z",
+      "dedicated": true,
+      "host": "relay.a.example"
+    },
+    {
+      "id": "a-node-2",
+      "provider_id": "airport-a",
+      "role": "node",
+      "ip": "198.51.100.12",
+      "port": 8443,
+      "transport": "udp",
+      "source": "synthetic-demo",
+      "valid_from": "2026-11-01T00:00:00Z",
+      "valid_until": "2026-12-01T00:00:00Z",
+      "dedicated": true
+    },
+    {
+      "id": "b-node-1",
+      "provider_id": "airport-b",
+      "role": "node",
+      "ip": "203.0.113.21",
+      "port": 443,
+      "transport": "tcp",
+      "source": "synthetic-demo",
+      "valid_from": "2026-11-01T00:00:00Z",
+      "valid_until": "2026-12-01T00:00:00Z",
+      "dedicated": true,
+      "host": "relay.b.example"
+    },
+    {
+      "id": "b-node-2",
+      "provider_id": "airport-b",
+      "role": "node",
+      "ip": "203.0.113.22",
+      "port": 7443,
+      "transport": "tcp",
+      "source": "synthetic-demo",
+      "valid_from": "2026-11-01T00:00:00Z",
+      "valid_until": "2026-12-01T00:00:00Z",
+      "dedicated": true
+    },
+    {
+      "id": "shared-a",
+      "provider_id": "airport-a",
+      "role": "node",
+      "ip": "203.0.113.50",
+      "port": 443,
+      "transport": "tcp",
+      "source": "synthetic-demo",
+      "valid_from": "2026-11-01T00:00:00Z",
+      "valid_until": "2026-12-01T00:00:00Z",
+      "dedicated": false
+    },
+    {
+      "id": "shared-b",
+      "provider_id": "airport-b",
+      "role": "node",
+      "ip": "203.0.113.50",
+      "port": 443,
+      "transport": "tcp",
+      "source": "synthetic-demo",
+      "valid_from": "2026-11-01T00:00:00Z",
+      "valid_until": "2026-12-01T00:00:00Z",
+      "dedicated": false
+    },
+    {
+      "id": "expired-a",
+      "provider_id": "airport-a",
+      "role": "node",
+      "ip": "198.51.100.13",
+      "port": 443,
+      "transport": "tcp",
+      "source": "synthetic-demo",
+      "valid_from": "2026-11-01T00:00:00Z",
+      "valid_until": "2026-11-15T00:00:00Z",
+      "dedicated": true
+    }
+  ]
+}
