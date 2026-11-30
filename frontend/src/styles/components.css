@@ -2125,8 +2125,6 @@ pre.wrap-code {
 
 .actions-page {
   width: 100%;
-  max-width: 1920px;
-  margin-inline: auto;
 }
 
 .actions-mode-controls {
@@ -2268,8 +2266,6 @@ pre.wrap-code {
 
 .rules-page {
   width: 100%;
-  max-width: 1920px;
-  margin-inline: auto;
 }
 
 .rules-page .ant-descriptions-item-label {
