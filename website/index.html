@@ -1,0 +1,2635 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="day">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Proxy Sentinel 代理哨兵 — 旁路共享上网检测系统</title>
+    <style>
+      /* ============================================================
+         工程图纸骨架 × 冷静安全蓝 × 日/夜双主题令牌
+         ============================================================ */
+      :root,
+      [data-theme="day"] {
+        --bg: #f8fafc;
+        --surface: #ffffff;
+        --surface-2: #f1f5f9;
+        --ink: #0f172a;
+        --ink-2: #475569;
+        --ink-3: #64748b;
+        --line: #e2e8f0;
+        --line-strong: #cbd5e1;
+        --hatch: rgba(15, 23, 42, 0.085);
+
+        --brand: #2257a7;
+        --brand-hover: #1b4688;
+        --brand-soft: #eef4fb;
+        --brand-line: #bfd3ec;
+
+        --ok: #0f766e;
+        --ok-bg: #f0fdfa;
+        --ok-line: #99f6e4;
+
+        --btn-bg: #0f172a;
+        --btn-fg: #ffffff;
+        --btn-hover: #2257a7;
+
+        --shadow-frame: 0 22px 60px rgba(15, 23, 42, 0.09);
+
+        --font-sans:
+          -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+          "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+        --font-mono:
+          ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+
+      [data-theme="night"] {
+        --bg: #0b111c;
+        --surface: #111927;
+        --surface-2: #172133;
+        --ink: #f1f5f9;
+        --ink-2: #94a3b8;
+        --ink-3: #64748b;
+        --line: rgba(148, 163, 184, 0.16);
+        --line-strong: rgba(148, 163, 184, 0.28);
+        --hatch: rgba(148, 163, 184, 0.12);
+
+        --brand: #60a5fa;
+        --brand-hover: #93c5fd;
+        --brand-soft: rgba(96, 165, 250, 0.12);
+        --brand-line: rgba(96, 165, 250, 0.3);
+
+        --ok: #2dd4bf;
+        --ok-bg: rgba(45, 212, 191, 0.1);
+        --ok-line: rgba(45, 212, 191, 0.28);
+
+        --btn-bg: #f1f5f9;
+        --btn-fg: #0b111c;
+        --btn-hover: #ffffff;
+
+        --shadow-frame: 0 26px 70px rgba(0, 0, 0, 0.45);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--font-sans);
+        font-size: 16px;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        overflow-x: hidden;
+        transition: background-color 0.2s ease, color 0.2s ease;
+      }
+
+      h1,
+      h2,
+      h3,
+      p,
+      ul,
+      ol,
+      pre {
+        margin: 0;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      button {
+        font-family: inherit;
+        cursor: pointer;
+      }
+
+      img {
+        display: block;
+        max-width: 100%;
+        height: auto;
+      }
+
+      /* ============================================================
+         顶栏：极简克制 + 日/夜切换
+         ============================================================ */
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 60;
+        background: color-mix(in srgb, var(--bg) 88%, transparent);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .topbar-inner {
+        max-width: 1176px;
+        margin: 0 auto;
+        padding: 0 28px;
+        height: 60px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .brand-mark {
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        background: var(--brand);
+      }
+
+      .nav {
+        display: flex;
+        align-items: center;
+        gap: 24px;
+      }
+
+      .nav a {
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--ink-2);
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition: color 0.15s ease;
+      }
+
+      .nav a:hover {
+        color: var(--ink);
+      }
+
+      .top-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-shrink: 0;
+      }
+
+      .theme-btn {
+        width: 34px;
+        height: 34px;
+        border-radius: 999px;
+        border: 1px solid var(--line-strong);
+        background: var(--surface);
+        color: var(--ink);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+      }
+
+      .theme-btn:hover {
+        border-color: var(--brand);
+      }
+
+      .icon-sun {
+        display: none;
+      }
+
+      [data-theme="night"] .icon-sun {
+        display: block;
+      }
+
+      [data-theme="night"] .icon-moon {
+        display: none;
+      }
+
+      /* 胶囊按钮 */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 10px 20px;
+        border-radius: 999px;
+        font-size: 14px;
+        font-weight: 600;
+        line-height: 1.2;
+        border: 1px solid transparent;
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition: all 0.16s ease;
+      }
+
+      .btn:focus-visible,
+      .theme-btn:focus-visible {
+        outline: 2px solid var(--brand);
+        outline-offset: 2px;
+      }
+
+      .btn-solid {
+        background: var(--btn-bg);
+        color: var(--btn-fg);
+      }
+
+      .btn-solid:hover {
+        background: var(--btn-hover);
+        color: #ffffff;
+      }
+
+      [data-theme="night"] .btn-solid:hover {
+        color: #0b111c;
+      }
+
+      .btn-outline {
+        background: var(--surface);
+        color: var(--ink);
+        border-color: var(--line-strong);
+      }
+
+      .btn-outline:hover {
+        border-color: var(--ink);
+      }
+
+      .btn-sm {
+        padding: 7px 14px;
+        font-size: 13px;
+      }
+
+      /* 顶栏滚动进度细线 */
+      .scroll-progress {
+        position: absolute;
+        left: 0;
+        bottom: -1px;
+        height: 2px;
+        width: 0%;
+        background: var(--brand);
+        transition: width 0.08s linear;
+        pointer-events: none;
+      }
+
+      /* ============================================================
+         工程图纸外壳：左右 45° 斜线轨道 + 横向斜线分割带
+         ============================================================ */
+      .draft-shell {
+        max-width: 1176px;
+        margin: 0 auto;
+        display: grid;
+        grid-template-columns: 28px minmax(0, 1fr) 28px;
+      }
+
+      .rail {
+        border-left: 1px solid var(--line);
+        border-right: 1px solid var(--line);
+        background-image: repeating-linear-gradient(
+          -45deg,
+          var(--hatch) 0,
+          var(--hatch) 1px,
+          transparent 1px,
+          transparent 8px
+        );
+      }
+
+      .draft-main {
+        min-width: 0;
+        background: var(--surface);
+      }
+
+      .hatch-band {
+        height: 24px;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+        background-color: var(--bg);
+        background-image: repeating-linear-gradient(
+          -45deg,
+          var(--hatch) 0,
+          var(--hatch) 1px,
+          transparent 1px,
+          transparent 8px
+        );
+      }
+
+      .block {
+        padding: 84px 52px;
+      }
+
+      /* ============================================================
+         第 1 屏 Hero：居中纵轴构图 + 大尺寸真实运行窗口 + 边缘探针光标
+         ============================================================ */
+      .hero {
+        position: relative;
+        padding: 88px 52px 76px;
+        text-align: center;
+        background: var(--surface);
+        overflow: hidden;
+      }
+
+      /* 借鉴 winc.si 首屏边缘游走的精致探针光标（仅桌面端展示，不遮挡正文） */
+      .probe-cursor {
+        position: absolute;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        pointer-events: none;
+        z-index: 4;
+        opacity: 0;
+        animation:
+          probeIn 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards,
+          probeFloat 7s ease-in-out infinite;
+      }
+
+      .probe-cursor--1 {
+        top: 64px;
+        left: 28px;
+        animation-delay: 0.45s, 1.35s;
+      }
+
+      .probe-cursor--2 {
+        top: 118px;
+        right: 32px;
+        animation-delay: 0.65s, 1.55s;
+      }
+
+      .probe-cursor--3 {
+        top: 236px;
+        left: 42px;
+        animation-delay: 0.85s, 1.75s;
+      }
+
+      .probe-tag {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        font-weight: 600;
+        padding: 3px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--line-strong);
+        background: var(--bg);
+        color: var(--ink-2);
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+        white-space: nowrap;
+      }
+
+      .probe-arrow {
+        color: var(--brand);
+        flex-shrink: 0;
+      }
+
+      .probe-arrow--ok {
+        color: var(--ok);
+      }
+
+      /* 首屏分步编排入场动效 */
+      .hero-enter {
+        opacity: 0;
+        transform: translateY(18px);
+        animation: heroRise 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+
+      .hero-enter--1 {
+        animation-delay: 0.06s;
+      }
+
+      .hero-enter--2 {
+        animation-delay: 0.16s;
+      }
+
+      .hero-enter--3 {
+        animation-delay: 0.28s;
+      }
+
+      .hero-enter--4 {
+        animation-delay: 0.38s;
+      }
+
+      .hero-frame-enter {
+        position: relative;
+        opacity: 0;
+        transform: translateY(28px) scale(0.975);
+        animation: frameRise 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.44s forwards;
+      }
+
+      /* 窗口入场时的微弱流光扫线 */
+      .hero-frame-enter::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+          110deg,
+          transparent 35%,
+          rgba(255, 255, 255, 0.22) 50%,
+          transparent 65%
+        );
+        transform: translateX(-120%);
+        animation: sheenSweep 1.2s ease-out 1.1s 1 forwards;
+        pointer-events: none;
+      }
+
+      [data-theme="night"] .hero-frame-enter::after {
+        background: linear-gradient(
+          110deg,
+          transparent 35%,
+          rgba(96, 165, 250, 0.14) 50%,
+          transparent 65%
+        );
+      }
+
+      /* 滚动渐现揭示 */
+      [data-reveal] {
+        opacity: 0;
+        transform: translateY(22px);
+        transition:
+          opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+          transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      [data-reveal].is-visible {
+        opacity: 1;
+        transform: translateY(0);
+      }
+
+      [data-reveal-delay="1"] {
+        transition-delay: 0.08s;
+      }
+
+      [data-reveal-delay="2"] {
+        transition-delay: 0.16s;
+      }
+
+      [data-reveal-delay="3"] {
+        transition-delay: 0.24s;
+      }
+
+      /* Bento 内活态微动画：脉冲流、状态灯、光标 */
+      .mini-pulse-track {
+        position: relative;
+        flex: 1;
+        min-width: 40px;
+        height: 2px;
+        background: var(--line-strong);
+        overflow: hidden;
+        border-radius: 2px;
+      }
+
+      .mini-pulse-track::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: -35%;
+        width: 35%;
+        height: 100%;
+        background: linear-gradient(90deg, transparent, var(--brand), transparent);
+        animation: pulseFlow 2.2s linear infinite;
+      }
+
+      .live-dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--ok);
+        margin-right: 6px;
+        animation: dotBreath 2.4s ease-in-out infinite;
+      }
+
+      .cmd-caret {
+        display: inline-block;
+        width: 7px;
+        height: 13px;
+        background: var(--brand);
+        vertical-align: middle;
+        margin-left: 4px;
+        animation: caretBlink 1.05s steps(1) infinite;
+      }
+
+      .win-img {
+        width: 100%;
+        display: block;
+        transition: opacity 0.24s ease, transform 0.24s ease;
+      }
+
+      .win-img.is-switching {
+        opacity: 0.35;
+        transform: scale(0.992);
+      }
+
+      @keyframes heroRise {
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @keyframes frameRise {
+        to {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+      }
+
+      @keyframes sheenSweep {
+        to {
+          transform: translateX(130%);
+        }
+      }
+
+      @keyframes probeIn {
+        from {
+          opacity: 0;
+          transform: translate(-14px, -10px);
+        }
+        to {
+          opacity: 1;
+          transform: translate(0, 0);
+        }
+      }
+
+      @keyframes probeFloat {
+        0%,
+        100% {
+          transform: translate(0, 0);
+        }
+        50% {
+          transform: translate(6px, -8px);
+        }
+      }
+
+      @keyframes pulseFlow {
+        to {
+          left: 110%;
+        }
+      }
+
+      @keyframes dotBreath {
+        0%,
+        100% {
+          opacity: 1;
+          transform: scale(1);
+        }
+        50% {
+          opacity: 0.4;
+          transform: scale(0.85);
+        }
+      }
+
+      @keyframes caretBlink {
+        0%,
+        49% {
+          opacity: 1;
+        }
+        50%,
+        100% {
+          opacity: 0;
+        }
+      }
+
+      @media (max-width: 1024px) {
+        .probe-cursor {
+          display: none;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .hero-enter,
+        .hero-frame-enter,
+        .probe-cursor,
+        [data-reveal] {
+          animation: none !important;
+          transition: none !important;
+          opacity: 1 !important;
+          transform: none !important;
+        }
+        .hero-frame-enter::after,
+        .mini-pulse-track::after,
+        .live-dot,
+        .cmd-caret {
+          animation: none !important;
+        }
+      }
+
+      .hero-kicker {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        color: var(--brand);
+        margin-bottom: 18px;
+      }
+
+      .hero-title {
+        font-size: 48px;
+        font-weight: 800;
+        line-height: 1.15;
+        letter-spacing: -0.03em;
+        color: var(--ink);
+        margin-bottom: 18px;
+      }
+
+      .hero-lead {
+        font-size: 16.5px;
+        color: var(--ink-2);
+        max-width: 580px;
+        margin: 0 auto 30px;
+        line-height: 1.7;
+      }
+
+      .hero-actions {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-bottom: 52px;
+      }
+
+      /* 浏览器窗口框 */
+      .win-frame {
+        border: 1px solid var(--line-strong);
+        border-radius: 10px;
+        background: var(--surface);
+        box-shadow: var(--shadow-frame);
+        overflow: hidden;
+        text-align: left;
+      }
+
+      .win-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 16px;
+        background: var(--surface-2);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .win-dots {
+        display: inline-flex;
+        gap: 6px;
+      }
+
+      .win-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--line-strong);
+      }
+
+      .win-path {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--ink-3);
+      }
+
+      .win-hint {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--brand);
+        background: var(--brand-soft);
+        border: 1px solid var(--brand-line);
+        padding: 2px 8px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+
+      /* ============================================================
+         首屏高保真可交互 Proxy Sentinel 控制台组件
+         ============================================================ */
+      .live-app {
+        position: relative;
+        display: grid;
+        grid-template-columns: 184px minmax(0, 1fr);
+        min-height: 520px;
+        background: #f8fafc;
+        color: #0f172a;
+        text-align: left;
+        font-size: 13px;
+        overflow: hidden;
+      }
+
+      .live-sider {
+        background: #ffffff;
+        border-right: 1px solid #e2e8f0;
+        padding: 14px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .live-sider-brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 8px 10px;
+        border-bottom: 1px solid #f1f5f9;
+      }
+
+      .live-sider-logo {
+        width: 24px;
+        height: 24px;
+        border-radius: 6px;
+        background: #2257a7;
+        color: #ffffff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 700;
+        flex-shrink: 0;
+      }
+
+      .live-sider-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: #0f172a;
+        line-height: 1.2;
+      }
+
+      .live-sider-sub {
+        font-size: 10.5px;
+        color: #64748b;
+      }
+
+      .live-nav-group {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+
+      .live-nav-label {
+        font-size: 11px;
+        font-weight: 600;
+        color: #94a3b8;
+        padding: 4px 10px;
+      }
+
+      .live-nav-btn {
+        border: none;
+        background: transparent;
+        text-align: left;
+        padding: 8px 10px;
+        border-radius: 6px;
+        font-size: 12.5px;
+        font-weight: 500;
+        color: #475569;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        transition: background-color 0.14s ease, color 0.14s ease;
+      }
+
+      .live-nav-btn:hover {
+        background: #f1f5f9;
+        color: #0f172a;
+      }
+
+      .live-nav-btn[aria-selected="true"] {
+        background: #eef4fb;
+        color: #2257a7;
+        font-weight: 600;
+      }
+
+      .live-nav-count {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: #e2e8f0;
+        color: #334155;
+      }
+
+      .live-nav-btn[aria-selected="true"] .live-nav-count {
+        background: #2257a7;
+        color: #ffffff;
+      }
+
+      .live-main {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        position: relative;
+      }
+
+      .live-topbar {
+        background: #ffffff;
+        border-bottom: 1px solid #e2e8f0;
+        padding: 10px 18px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      .live-crumb {
+        font-size: 12.5px;
+        color: #64748b;
+      }
+
+      .live-crumb strong {
+        color: #0f172a;
+      }
+
+      .live-pill-ro {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: #2257a7;
+        background: #eef4fb;
+        border: 1px solid #bfd3ec;
+        padding: 2px 9px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+
+      .live-content {
+        padding: 16px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        flex: 1;
+      }
+
+      .live-view {
+        display: none;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .live-view.is-active {
+        display: flex;
+      }
+
+      .live-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .live-seg {
+        display: inline-flex;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 6px;
+        padding: 2px;
+        gap: 2px;
+      }
+
+      .live-seg-btn {
+        border: none;
+        background: transparent;
+        color: #475569;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 4px 10px;
+        border-radius: 4px;
+        white-space: nowrap;
+      }
+
+      .live-seg-btn[aria-selected="true"] {
+        background: #2257a7;
+        color: #ffffff;
+      }
+
+      .live-kpis {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .live-kpi {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 12px 14px;
+      }
+
+      .live-kpi-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 11.5px;
+        color: #64748b;
+        margin-bottom: 6px;
+      }
+
+      .live-kpi-num {
+        font-size: 22px;
+        font-weight: 700;
+        color: #0f172a;
+        line-height: 1.2;
+      }
+
+      .live-grid-2 {
+        display: grid;
+        grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
+        gap: 12px;
+      }
+
+      .live-panel {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .live-panel-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 13px;
+        font-weight: 700;
+        color: #0f172a;
+      }
+
+      .live-panel-link {
+        border: none;
+        background: transparent;
+        color: #2257a7;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 0;
+      }
+
+      .live-panel-link:hover {
+        text-decoration: underline;
+      }
+
+      /* 交互式柱状趋势图 */
+      .live-chart {
+        display: grid;
+        grid-template-columns: repeat(8, minmax(0, 1fr));
+        gap: 8px;
+        align-items: end;
+        height: 146px;
+        padding: 12px 4px 0;
+        border-bottom: 1px solid #e2e8f0;
+      }
+
+      .live-bar-col {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-end;
+        height: 100%;
+        gap: 4px;
+        cursor: pointer;
+      }
+
+      .live-bar-stack {
+        width: 100%;
+        max-width: 28px;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        border-radius: 3px 3px 0 0;
+        overflow: hidden;
+        transition: transform 0.2s ease, opacity 0.2s ease;
+      }
+
+      .live-bar-col:hover .live-bar-stack {
+        transform: translateY(-2px);
+      }
+
+      .bar-seg-exp {
+        background: #94a3b8;
+        transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .bar-seg-low {
+        background: #d97706;
+        transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .bar-seg-hit {
+        background: #2257a7;
+        transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .live-bar-time {
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        color: #64748b;
+      }
+
+      .live-chart-tip {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        font-size: 11.5px;
+        color: #475569;
+        background: #f8fafc;
+        border-radius: 5px;
+        padding: 6px 10px;
+      }
+
+      .live-meter-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .live-meter-row {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 12px;
+      }
+
+      .live-meter-top {
+        display: flex;
+        justify-content: space-between;
+        color: #334155;
+      }
+
+      .live-meter-track {
+        height: 6px;
+        background: #f1f5f9;
+        border-radius: 999px;
+        overflow: hidden;
+      }
+
+      .live-meter-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: #2257a7;
+        transition: width 0.35s ease;
+      }
+
+      .live-meter-fill--warn {
+        background: #d97706;
+      }
+
+      .live-meter-fill--muted {
+        background: #94a3b8;
+      }
+
+      /* 交互表格 */
+      .live-table-box {
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        overflow: hidden;
+      }
+
+      .live-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12.5px;
+      }
+
+      .live-table th,
+      .live-table td {
+        padding: 10px 12px;
+        text-align: left;
+        border-bottom: 1px solid #f1f5f9;
+      }
+
+      .live-table th {
+        background: #f8fafc;
+        color: #64748b;
+        font-weight: 600;
+        font-size: 11.5px;
+      }
+
+      .live-table tbody tr {
+        cursor: pointer;
+        transition: background-color 0.12s ease;
+      }
+
+      .live-table tbody tr:hover {
+        background: #f8fafc;
+      }
+
+      .live-table tbody tr.is-selected {
+        background: #eef4fb;
+      }
+
+      .live-tag {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
+        border-radius: 4px;
+        font-size: 11px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .live-tag--danger {
+        background: #fef2f2;
+        color: #dc2626;
+      }
+
+      .live-tag--warn {
+        background: #fffbeb;
+        color: #b45309;
+      }
+
+      .live-tag--blue {
+        background: #eef4fb;
+        color: #2257a7;
+      }
+
+      .live-tag--ok {
+        background: #f0fdf4;
+        color: #15803d;
+      }
+
+      .live-act-btn {
+        border: none;
+        background: transparent;
+        color: #2257a7;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 0;
+        white-space: nowrap;
+      }
+
+      /* 滑出式右侧统一研判抽屉 */
+      .live-drawer {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 340px;
+        max-width: 92%;
+        background: #ffffff;
+        border-left: 1px solid #cbd5e1;
+        box-shadow: -12px 0 32px rgba(15, 23, 42, 0.12);
+        transform: translateX(102%);
+        transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+        z-index: 10;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .live-drawer.is-open {
+        transform: translateX(0);
+      }
+
+      .live-drawer-head {
+        padding: 12px 16px;
+        border-bottom: 1px solid #e2e8f0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .live-drawer-title {
+        font-size: 13.5px;
+        font-weight: 700;
+        color: #0f172a;
+      }
+
+      .live-drawer-close {
+        border: 1px solid #e2e8f0;
+        background: #f8fafc;
+        color: #475569;
+        border-radius: 5px;
+        padding: 3px 8px;
+        font-size: 12px;
+      }
+
+      .live-drawer-body {
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        overflow-y: auto;
+        flex: 1;
+      }
+
+      .live-drawer-kv {
+        display: grid;
+        grid-template-columns: 74px minmax(0, 1fr);
+        gap: 6px 8px;
+        font-size: 12px;
+      }
+
+      .live-drawer-k {
+        color: #64748b;
+      }
+
+      .live-drawer-v {
+        color: #0f172a;
+        font-family: var(--font-mono);
+        overflow-wrap: anywhere;
+      }
+
+      .live-ev-card {
+        border: 1px solid #e2e8f0;
+        border-radius: 6px;
+        padding: 9px 11px;
+        background: #f8fafc;
+        font-size: 12px;
+      }
+
+      .live-ev-card strong {
+        display: block;
+        color: #0f172a;
+        margin-bottom: 3px;
+      }
+
+      .live-ev-card span {
+        color: #475569;
+      }
+
+      .live-drawer-foot {
+        padding: 10px 16px;
+        border-top: 1px solid #e2e8f0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: #f8fafc;
+      }
+
+      @media (max-width: 860px) {
+        .live-app {
+          grid-template-columns: 1fr;
+        }
+
+        .live-sider {
+          flex-direction: row;
+          align-items: center;
+          overflow-x: auto;
+          border-right: none;
+          border-bottom: 1px solid #e2e8f0;
+          padding: 10px 12px;
+        }
+
+        .live-sider-brand,
+        .live-nav-label {
+          display: none;
+        }
+
+        .live-nav-group {
+          flex-direction: row;
+        }
+
+        .live-kpis {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .live-grid-2 {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .win-img {
+        width: 100%;
+        display: block;
+      }
+
+      /* 区块标题 */
+      .sec-head {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 32px;
+        flex-wrap: wrap;
+        margin-bottom: 44px;
+      }
+
+      .sec-kicker {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--brand);
+        margin-bottom: 10px;
+      }
+
+      .sec-title {
+        font-size: 32px;
+        font-weight: 700;
+        line-height: 1.22;
+        letter-spacing: -0.025em;
+        color: var(--ink);
+      }
+
+      .sec-desc {
+        font-size: 15px;
+        color: var(--ink-2);
+        max-width: 440px;
+        line-height: 1.65;
+      }
+
+      /* ============================================================
+         第 2 屏：非对称 Bento 能力网格（带微缩示意 UI）
+         ============================================================ */
+      .bento {
+        display: grid;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        gap: 20px;
+      }
+
+      .bento-card {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--bg);
+        padding: 28px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 24px;
+        transition: border-color 0.16s ease;
+      }
+
+      .bento-card:hover {
+        border-color: var(--line-strong);
+      }
+
+      .span-7 {
+        grid-column: span 7;
+      }
+
+      .span-5 {
+        grid-column: span 5;
+      }
+
+      .bento-visual {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--surface);
+        padding: 18px;
+        min-height: 132px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 12px;
+      }
+
+      .bento-h3 {
+        font-size: 19px;
+        font-weight: 700;
+        color: var(--ink);
+        margin-bottom: 6px;
+      }
+
+      .bento-p {
+        font-size: 14.5px;
+        color: var(--ink-2);
+        line-height: 1.65;
+      }
+
+      /* 微缩示意图元素 */
+      .mini-topo {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .mini-node {
+        border: 1px solid var(--line-strong);
+        background: var(--bg);
+        border-radius: 6px;
+        padding: 8px 12px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--ink);
+        white-space: nowrap;
+      }
+
+      .mini-node--brand {
+        border-color: var(--brand-line);
+        background: var(--brand-soft);
+        color: var(--brand);
+      }
+
+      .mini-arrow {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--ink-3);
+      }
+
+      .mini-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .mini-chip {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        padding: 4px 10px;
+        border-radius: 4px;
+        border: 1px solid var(--line);
+        background: var(--bg);
+        color: var(--ink-2);
+        white-space: nowrap;
+      }
+
+      .mini-chip--ok {
+        border-color: var(--ok-line);
+        background: var(--ok-bg);
+        color: var(--ok);
+        font-weight: 600;
+      }
+
+      .mini-cmd {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        color: var(--ink);
+        background: var(--surface-2);
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        padding: 10px 12px;
+        overflow-wrap: anywhere;
+      }
+
+      .mini-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 10px;
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--brand);
+      }
+
+      .mini-link:hover {
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+
+      /* ============================================================
+         第 3 屏：真实运行界面切换展台
+         ============================================================ */
+      .screen-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        margin-bottom: 22px;
+      }
+
+      .screen-tabs {
+        display: inline-flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .screen-tab {
+        border: 1px solid var(--line-strong);
+        background: var(--bg);
+        color: var(--ink-2);
+        font-size: 13.5px;
+        font-weight: 600;
+        padding: 8px 16px;
+        border-radius: 999px;
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition: all 0.15s ease;
+      }
+
+      .screen-tab:hover {
+        border-color: var(--ink);
+        color: var(--ink);
+      }
+
+      .screen-tab[aria-selected="true"] {
+        background: var(--btn-bg);
+        border-color: var(--btn-bg);
+        color: var(--btn-fg);
+      }
+
+      .screen-note {
+        font-size: 14px;
+        color: var(--ink-2);
+        max-width: 480px;
+      }
+
+      /* ============================================================
+         第 4 屏：与上一代 DPI 能力演进对照
+         ============================================================ */
+      .compare-list {
+        border-top: 1px solid var(--line-strong);
+      }
+
+      .compare-row {
+        display: grid;
+        grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.1fr) minmax(0, 1.2fr);
+        gap: 28px;
+        padding: 20px 0;
+        border-bottom: 1px solid var(--line);
+        align-items: baseline;
+      }
+
+      .compare-row--head {
+        padding: 12px 0;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--ink-3);
+      }
+
+      .compare-dim {
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--ink);
+      }
+
+      .compare-old {
+        font-size: 14px;
+        color: var(--ink-3);
+      }
+
+      .compare-new {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--ink);
+        padding-left: 12px;
+        border-left: 2px solid var(--brand);
+      }
+
+      /* ============================================================
+         第 5 屏：独立入口区（安装部署文档 + 交互式架构图）
+         ============================================================ */
+      .portal-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+      }
+
+      .portal-card {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--bg);
+        padding: 28px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 20px;
+        transition: border-color 0.16s ease, transform 0.16s ease;
+      }
+
+      .portal-card:hover {
+        border-color: var(--brand);
+        transform: translateY(-2px);
+      }
+
+      .portal-kicker {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--brand);
+        margin-bottom: 8px;
+      }
+
+      .portal-title {
+        font-size: 20px;
+        font-weight: 700;
+        color: var(--ink);
+        margin-bottom: 8px;
+      }
+
+      .portal-desc {
+        font-size: 14px;
+        color: var(--ink-2);
+        line-height: 1.65;
+      }
+
+      .portal-action {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--brand);
+      }
+
+      /* 页脚 */
+      .footer {
+        padding: 28px 52px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        font-size: 13px;
+        color: var(--ink-3);
+      }
+
+      /* ============================================================
+         响应式适配（1024 / 768 / 390）
+         ============================================================ */
+      @media (max-width: 960px) {
+        .span-7,
+        .span-5 {
+          grid-column: span 12;
+        }
+
+        .portal-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-width: 768px) {
+        .topbar-inner {
+          padding: 0 16px;
+        }
+
+        .nav {
+          display: none;
+        }
+
+        .draft-shell {
+          grid-template-columns: 10px minmax(0, 1fr) 10px;
+        }
+
+        .hero {
+          padding: 52px 20px 48px;
+        }
+
+        .block {
+          padding: 52px 20px;
+        }
+
+        .hero-title {
+          font-size: 32px;
+        }
+
+        .sec-title {
+          font-size: 25px;
+        }
+
+        .compare-row--head {
+          display: none;
+        }
+
+        .compare-row {
+          grid-template-columns: 1fr;
+          gap: 8px;
+        }
+
+        .footer {
+          padding: 24px 20px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- 顶栏 -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="#top" class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span>Proxy Sentinel</span>
+        </a>
+
+        <nav class="nav" aria-label="主导航">
+          <a href="#capabilities">核心能力</a>
+          <a href="#screens">运行界面</a>
+          <a href="#evolution">能力演进</a>
+          <a href="architecture.html" target="_blank" rel="noopener">系统架构</a>
+          <a href="deploy.html">安装部署</a>
+        </nav>
+
+        <div class="top-actions">
+          <button
+            type="button"
+            class="theme-btn"
+            id="themeToggle"
+            aria-label="切换日间或夜间主题"
+            title="切换日间 / 夜间主题"
+          >
+            <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2" />
+              <path
+                d="M12 2V4M12 20V22M4.9 4.9L6.3 6.3M17.7 17.7L19.1 19.1M2 12H4M20 12H22M4.9 19.1L6.3 17.7M17.7 6.3L19.1 4.9"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+          <a href="deploy.html" class="btn btn-solid btn-sm">部署文档</a>
+        </div>
+      </div>
+      <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
+    </header>
+
+    <!-- 工程图纸外壳 -->
+    <div class="draft-shell" id="top">
+      <div class="rail" aria-hidden="true"></div>
+
+      <main class="draft-main">
+        <!-- 第 1 屏：居中纵轴 Hero + 大尺寸真实运行界面 -->
+        <section class="hero">
+          <!-- 边缘观测探针光标（仅桌面端展示） -->
+          <div class="probe-cursor probe-cursor--1" aria-hidden="true">
+            <svg class="probe-arrow" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M2 1.5L13.5 7.2L8.2 8.7L6.3 14L2 1.5Z" />
+            </svg>
+            <span class="probe-tag">镜像旁路 · tx=0</span>
+          </div>
+          <div class="probe-cursor probe-cursor--2" aria-hidden="true">
+            <svg class="probe-arrow probe-arrow--ok" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M2 1.5L13.5 7.2L8.2 8.7L6.3 14L2 1.5Z" />
+            </svg>
+            <span class="probe-tag">观察期 · 仅记录</span>
+          </div>
+          <div class="probe-cursor probe-cursor--3" aria-hidden="true">
+            <svg class="probe-arrow" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M2 1.5L13.5 7.2L8.2 8.7L6.3 14L2 1.5Z" />
+            </svg>
+            <span class="probe-tag">TLS / IGD 证据</span>
+          </div>
+
+          <div class="hero-kicker hero-enter hero-enter--1">Proxy Sentinel · 防代理与共享上网检测系统</div>
+          <h1 class="hero-title hero-enter hero-enter--2">旁路无侵入，证据可追溯</h1>
+          <p class="hero-lead hero-enter hero-enter--3">
+            面向高校校园网与大型园区网，通过镜像流量被动采集、多维协议交叉印证与同窗认证会话归属，实现对私接路由器等共享上网行为的可解释识别与审慎治理。
+          </p>
+          <div class="hero-actions hero-enter hero-enter--4">
+            <a href="deploy.html" class="btn btn-solid">查看安装部署文档</a>
+            <a href="architecture.html" class="btn btn-outline" target="_blank" rel="noopener">
+              查看交互式系统架构
+            </a>
+          </div>
+
+          <div class="win-frame hero-frame-enter">
+            <div class="win-bar">
+              <span class="win-dots" aria-hidden="true">
+                <span class="win-dot"></span>
+                <span class="win-dot"></span>
+                <span class="win-dot"></span>
+              </span>
+              <span class="win-path" id="liveWinPath">proxy-sentinel / overview</span>
+              <span class="win-hint">可点击交互体验</span>
+            </div>
+
+            <!-- 可真实点击操作的高保真 Proxy Sentinel 控制台 -->
+            <div class="live-app" id="liveApp">
+              <aside class="live-sider" aria-label="控制台演示导航">
+                <div class="live-sider-brand">
+                  <span class="live-sider-logo">PS</span>
+                  <div>
+                    <div class="live-sider-title">Proxy Sentinel</div>
+                    <div class="live-sider-sub">防代理风险运营平台</div>
+                  </div>
+                </div>
+
+                <div class="live-nav-group" role="tablist" aria-label="切换控制台视图">
+                  <div class="live-nav-label">核心工作台</div>
+                  <button type="button" class="live-nav-btn" role="tab" aria-selected="true" data-live-view="overview">
+                    <span>运营工作台</span>
+                  </button>
+                  <button type="button" class="live-nav-btn" role="tab" aria-selected="false" data-live-view="shared">
+                    <span>共享发现与核验</span>
+                    <span class="live-nav-count">3</span>
+                  </button>
+                  <button type="button" class="live-nav-btn" role="tab" aria-selected="false" data-live-view="actions">
+                    <span>策略与处置记录</span>
+                    <span class="live-nav-count">2</span>
+                  </button>
+                </div>
+              </aside>
+
+              <div class="live-main">
+                <div class="live-topbar">
+                  <div class="live-crumb" id="liveCrumb">态势总览 / <strong>运营工作台</strong></div>
+                  <span class="live-pill-ro">观察期 · 仅记录未执行</span>
+                </div>
+
+                <div class="live-content">
+                  <!-- 视图 1：运营工作台 -->
+                  <div class="live-view is-active" data-view-panel="overview">
+                    <div class="live-toolbar">
+                      <div class="live-seg" role="tablist" aria-label="切换统计窗口">
+                        <button type="button" class="live-seg-btn" role="tab" aria-selected="false" data-win="10m">10 分钟</button>
+                        <button type="button" class="live-seg-btn" role="tab" aria-selected="true" data-win="1h">1 小时</button>
+                        <button type="button" class="live-seg-btn" role="tab" aria-selected="false" data-win="24h">24 小时</button>
+                      </div>
+                      <span class="live-crumb">脱敏演示数据 · 点击窗口或柱条可交互</span>
+                    </div>
+
+                    <div class="live-kpis">
+                      <div class="live-kpi">
+                        <div class="live-kpi-head"><span>待处理案件</span></div>
+                        <div class="live-kpi-num" id="kpiCases">2</div>
+                      </div>
+                      <div class="live-kpi">
+                        <div class="live-kpi-head"><span>策略命中（仅记录）</span></div>
+                        <div class="live-kpi-num" id="kpiHits">5</div>
+                      </div>
+                      <div class="live-kpi">
+                        <div class="live-kpi-head"><span>观测路由器</span></div>
+                        <div class="live-kpi-num" id="kpiRouters">34</div>
+                      </div>
+                      <div class="live-kpi">
+                        <div class="live-kpi-head"><span>标准事件</span></div>
+                        <div class="live-kpi-num" id="kpiEvents">862</div>
+                      </div>
+                    </div>
+
+                    <div class="live-grid-2">
+                      <div class="live-panel">
+                        <div class="live-panel-head">
+                          <span>共享判定趋势</span>
+                          <button type="button" class="live-panel-link" data-jump-view="shared">进入核验 →</button>
+                        </div>
+                        <div class="live-chart" id="liveChart"></div>
+                        <div class="live-chart-tip" id="liveChartTip">
+                          <span>悬停或点击柱条查看时段明细</span>
+                          <span>蓝：策略命中 · 橙：证据不足 · 灰：已过期</span>
+                        </div>
+                      </div>
+
+                      <div class="live-panel">
+                        <div class="live-panel-head">
+                          <span>路由器识别态势</span>
+                          <button type="button" class="live-panel-link" data-jump-view="actions">处置记录 →</button>
+                        </div>
+                        <div class="live-meter-list">
+                          <div class="live-meter-row">
+                            <div class="live-meter-top"><span>已确认共享路由器</span><strong id="mConfirmed">3</strong></div>
+                            <div class="live-meter-track"><div class="live-meter-fill" id="mBarConfirmed"></div></div>
+                          </div>
+                          <div class="live-meter-row">
+                            <div class="live-meter-top"><span>待核观察线索</span><strong id="mPending">7</strong></div>
+                            <div class="live-meter-track"><div class="live-meter-fill live-meter-fill--warn" id="mBarPending"></div></div>
+                          </div>
+                          <div class="live-meter-row">
+                            <div class="live-meter-top"><span>白名单 / 公共设施豁免</span><strong id="mExempt">24</strong></div>
+                            <div class="live-meter-track"><div class="live-meter-fill live-meter-fill--muted" id="mBarExempt"></div></div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 视图 2：共享发现与核验 -->
+                  <div class="live-view" data-view-panel="shared">
+                    <div class="live-toolbar">
+                      <div class="live-seg" role="tablist" aria-label="按状态筛选共享记录">
+                        <button type="button" class="live-seg-btn" role="tab" aria-selected="true" data-shared-filter="all">全部 (3)</button>
+                        <button type="button" class="live-seg-btn" role="tab" aria-selected="false" data-shared-filter="confirmed">已确认共享</button>
+                        <button type="button" class="live-seg-btn" role="tab" aria-selected="false" data-shared-filter="pending">待核线索</button>
+                      </div>
+                      <span class="live-crumb">点击任意行滑出右侧研判抽屉</span>
+                    </div>
+
+                    <div class="live-table-box">
+                      <table class="live-table">
+                        <thead>
+                          <tr>
+                            <th>账号 / 出口 IP</th>
+                            <th>判定结论</th>
+                            <th>主要协议依据</th>
+                            <th>操作</th>
+                          </tr>
+                        </thead>
+                        <tbody id="liveSharedBody"></tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <!-- 视图 3：策略与处置记录 -->
+                  <div class="live-view" data-view-panel="actions">
+                    <div class="live-toolbar">
+                      <span class="live-crumb">观察运行阶段所有动作均标注「仅记录，未执行」</span>
+                    </div>
+                    <div class="live-table-box">
+                      <table class="live-table">
+                        <thead>
+                          <tr>
+                            <th>归属账号 / IP</th>
+                            <th>命中策略</th>
+                            <th>处置状态</th>
+                            <th>操作</th>
+                          </tr>
+                        </thead>
+                        <tbody id="liveActionsBody"></tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 滑出式右侧统一研判抽屉 -->
+                <div class="live-drawer" id="liveDrawer" aria-hidden="true">
+                  <div class="live-drawer-head">
+                    <span class="live-drawer-title" id="drawerTitle">共享研判详情</span>
+                    <button type="button" class="live-drawer-close" id="drawerClose">关闭</button>
+                  </div>
+                  <div class="live-drawer-body" id="drawerBody"></div>
+                  <div class="live-drawer-foot">
+                    <button type="button" class="live-drawer-close" id="drawerPrev">← 上一条</button>
+                    <button type="button" class="live-drawer-close" id="drawerNext">下一条 →</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="hatch-band" aria-hidden="true"></div>
+
+        <!-- 第 2 屏：非对称 Bento 核心能力 -->
+        <section class="block" id="capabilities">
+          <div class="sec-head" data-reveal>
+            <div>
+              <div class="sec-kicker">CAPABILITIES</div>
+              <h2 class="sec-title">核心能力与运行边界</h2>
+            </div>
+            <p class="sec-desc">
+              围绕「标准事件 → 证据聚合 → 风险评分 → 策略闭环」分层设计，不侵入现网转发路径，确保识别过程清晰可复核。
+            </p>
+          </div>
+
+          <div class="bento">
+            <!-- 卡片 1（宽） -->
+            <article class="bento-card span-7" data-reveal>
+              <div class="bento-visual" aria-hidden="true">
+                <div class="mini-topo">
+                  <span class="mini-node">交换机镜像口</span>
+                  <span class="mini-pulse-track"></span>
+                  <span class="mini-node mini-node--brand">旁路采集与标准事件</span>
+                  <span class="mini-pulse-track"></span>
+                  <span class="mini-node">独立研判</span>
+                </div>
+                <div class="mini-chips">
+                  <span class="mini-chip">tx = 0 零发包</span>
+                  <span class="mini-chip">不串接转发</span>
+                  <span class="mini-chip">多采集后端解耦</span>
+                </div>
+              </div>
+              <div>
+                <h3 class="bento-h3">纯旁路镜像采集，不改动现网拓扑</h3>
+                <p class="bento-p">
+                  仅从交换机镜像口被动接收流量，不发送探测报文、不介入核心转发链路。采集节点维护或升级对正常上网业务零影响。
+                </p>
+              </div>
+            </article>
+
+            <!-- 卡片 2（窄） -->
+            <article class="bento-card span-5" data-reveal data-reveal-delay="1">
+              <div class="bento-visual" aria-hidden="true">
+                <div class="mini-chips">
+                  <span class="mini-chip mini-chip--ok"><span class="live-dot"></span>观察期：仅记录，未执行</span>
+                  <span class="mini-chip">公共设施登记豁免</span>
+                  <span class="mini-chip">多维白名单抑制</span>
+                  <span class="mini-chip">冷却与人工撤销</span>
+                </div>
+              </div>
+              <div>
+                <h3 class="bento-h3">默认仅记录运行，防误伤</h3>
+                <p class="bento-p">
+                  观察期所有策略命中与处置动作均明确标注「仅记录、未执行」，不实际触发下线、封禁或外部通知。
+                </p>
+              </div>
+            </article>
+
+            <!-- 卡片 3（窄） -->
+            <article class="bento-card span-5" data-reveal data-reveal-delay="1">
+              <div class="bento-visual" aria-hidden="true">
+                <div class="mini-chips">
+                  <span class="mini-chip">跨段 TLS ClientHello</span>
+                  <span class="mini-chip">SSDP / IGD 公告</span>
+                  <span class="mini-chip">IEEE 1905 拓扑</span>
+                  <span class="mini-chip mini-chip--ok">MAC / 双层 VLAN 同窗校验</span>
+                </div>
+              </div>
+              <div>
+                <h3 class="bento-h3">多维协议交叉验证，依据可回放</h3>
+                <p class="bento-p">
+                  结合多维被动协议证据与只读认证桥接会话综合判定，严格区分已确认共享与待核观察，不把单一弱线索包装成确定结论。
+                </p>
+              </div>
+            </article>
+
+            <!-- 卡片 4（宽） -->
+            <article class="bento-card span-7" data-reveal data-reveal-delay="2">
+              <div class="bento-visual" aria-hidden="true">
+                <div class="mini-cmd">
+                  # 断网离线安装或通过 proxy-sentinel-install Skill 由 AI 辅助完成探针、安装与验收<br />
+                  ./install-airgap-openeuler.sh --size auto --control-port 80 --sensor-id &lt;id&gt;<span class="cmd-caret"></span>
+                </div>
+                <div class="mini-chips">
+                  <span class="mini-chip">openEuler / Ubuntu / Kylin / UOS</span>
+                  <span class="mini-chip">AI 五阶段受控交付</span>
+                </div>
+              </div>
+              <div>
+                <h3 class="bento-h3">支持全离线交付与 AI 辅助安装验收</h3>
+                <p class="bento-p">
+                  适配主流 Linux x86_64 发行版，提供离线集成包、在线脚本、平滑升级脚本及内置 AI 部署 Skill，先只读探针、再确认写入、后健康验收。
+                </p>
+                <a class="mini-link" href="deploy.html">查看完整安装与 AI 部署文档 →</a>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <div class="hatch-band" aria-hidden="true"></div>
+
+        <!-- 第 3 屏：真实运行界面切换展台 -->
+        <section class="block" id="screens">
+          <div class="sec-head" data-reveal>
+            <div>
+              <div class="sec-kicker">INTERFACE</div>
+              <h2 class="sec-title">系统运行界面预览</h2>
+            </div>
+            <p class="sec-desc">
+              按态势总览、共享研判、资产台账、策略治理与系统运维五大域重构控制台，以下均为脱敏后的实际系统运行画面。
+            </p>
+          </div>
+
+          <div class="screen-bar">
+            <div class="screen-tabs" role="tablist" aria-label="系统运行界面切换">
+              <button
+                type="button"
+                class="screen-tab"
+                role="tab"
+                aria-selected="true"
+                data-screen="overview"
+              >
+                运营工作台
+              </button>
+              <button
+                type="button"
+                class="screen-tab"
+                role="tab"
+                aria-selected="false"
+                data-screen="router"
+              >
+                路由器与证据核验
+              </button>
+              <button
+                type="button"
+                class="screen-tab"
+                role="tab"
+                aria-selected="false"
+                data-screen="actions"
+              >
+                仅记录处置闭环
+              </button>
+            </div>
+            <div class="screen-note" id="screenNote" aria-live="polite"></div>
+          </div>
+
+          <div class="win-frame">
+            <div class="win-bar">
+              <span class="win-dots" aria-hidden="true">
+                <span class="win-dot"></span>
+                <span class="win-dot"></span>
+                <span class="win-dot"></span>
+              </span>
+              <span class="win-path" id="screenPath">proxy-sentinel / overview</span>
+            </div>
+            <img
+              class="win-img"
+              id="screenImg"
+              src="assets/screenshots/overview.png"
+              alt="Proxy Sentinel 系统运行界面"
+            />
+          </div>
+        </section>
+
+        <div class="hatch-band" aria-hidden="true"></div>
+
+        <!-- 第 4 屏：相比上一代 DPI 系统的能力演进 -->
+        <section class="block" id="evolution">
+          <div class="sec-head" data-reveal>
+            <div>
+              <div class="sec-kicker">EVOLUTION</div>
+              <h2 class="sec-title">相比上一代 DPI 系统的能力演进</h2>
+            </div>
+            <p class="sec-desc">
+              针对上一代以单体抓包、静态设备数阈值和固定品牌打分为主的实现，Proxy Sentinel 在解耦架构、证据深度与存储可靠性方面完成了系统性重构。
+            </p>
+          </div>
+
+          <div class="compare-list">
+            <div class="compare-row compare-row--head">
+              <div>演进维度</div>
+              <div>上一代 DPI 实现</div>
+              <div>Proxy Sentinel（当前版本）</div>
+            </div>
+            <div class="compare-row">
+              <div class="compare-dim">采集与数据面</div>
+              <div class="compare-old">抓包、流重组与业务判定耦合在单一进程，高流量时易引发丢包</div>
+              <div class="compare-new">以标准事件模型解耦采集后端与业务研判，热路径有界异步批量提交</div>
+            </div>
+            <div class="compare-row">
+              <div class="compare-dim">共享识别依据</div>
+              <div class="compare-old">以逻辑设备数静态阈值与有限路由器品牌加权打分为主</div>
+              <div class="compare-new">跨 TCP 段 TLS 指纹、IGD/SSDP、IEEE 1905 多维交叉，区分确认与待核</div>
+            </div>
+            <div class="compare-row">
+              <div class="compare-dim">证据与溯源</div>
+              <div class="compare-old">主要留存聚合设备缓存与运行日志，复核原始报文链路较长</div>
+              <div class="compare-new">留存权威原始报文索引，完整关联 VLAN、出口与认证会话，便于快速复核</div>
+            </div>
+            <div class="compare-row">
+              <div class="compare-dim">身份归属</div>
+              <div class="compare-old">认证状态与设备缓存共用 Redis，异常时需依赖清理命令恢复</div>
+              <div class="compare-new">独立只读认证桥接服务，校验同窗 MAC/VLAN 一致性，异常消息进隔离队列</div>
+            </div>
+            <div class="compare-row">
+              <div class="compare-dim">存储与查询</div>
+              <div class="compare-old">MongoDB、Redis 与 Elasticsearch 混合写入，历史增长易影响查询</div>
+              <div class="compare-new">PostgreSQL 承载权威当前态与审计，ClickHouse 承载流式归档，读写分离</div>
+            </div>
+            <div class="compare-row">
+              <div class="compare-dim">治理与工作台</div>
+              <div class="compare-old">侧重规则触发后的自动执行，缺少案件级归并与统一研判视图</div>
+              <div class="compare-new">默认观察期仅记录、未执行，内置基础设施与白名单抑制，五大功能域重构</div>
+            </div>
+          </div>
+        </section>
+
+        <div class="hatch-band" aria-hidden="true"></div>
+
+        <!-- 第 5 屏：独立文档与架构图入口 -->
+        <section class="block" id="resources">
+          <div class="sec-head" data-reveal>
+            <div>
+              <div class="sec-kicker">DOCUMENTATION &amp; ARCHITECTURE</div>
+              <h2 class="sec-title">深入查阅部署文档与系统架构</h2>
+            </div>
+            <p class="sec-desc">
+              安装部署手册与交互式系统架构图均以独立页面提供，支持本地离线打开与查阅。
+            </p>
+          </div>
+
+          <div class="portal-grid">
+            <a class="portal-card" href="deploy.html">
+              <div>
+                <div class="portal-kicker">DEPLOY GUIDE</div>
+                <h3 class="portal-title">安装、升级与 AI 辅助部署文档</h3>
+                <p class="portal-desc">
+                  包含硬件资源档位、proxy-sentinel-install AI Skill 五阶段部署流程、断网离线安装、在线全新安装、平滑升级命令与现场排障清单。
+                </p>
+              </div>
+              <span class="portal-action">进入安装部署文档 →</span>
+            </a>
+
+            <a class="portal-card" href="architecture.html" target="_blank" rel="noopener">
+              <div>
+                <div class="portal-kicker">INTERACTIVE ARCHITECTURE</div>
+                <h3 class="portal-title">交互式分层系统架构图（Archify）</h3>
+                <p class="portal-desc">
+                  独立全屏矢量架构图，完整呈现旁路采集与接入层、冷热分层存储层与研判治理层的组件边界和数据流向，支持缩放与节点检索。
+                </p>
+              </div>
+              <span class="portal-action">打开交互式架构图 →</span>
+            </a>
+          </div>
+        </section>
+
+        <!-- 页脚 -->
+        <footer class="footer">
+          <span>Proxy Sentinel 代理哨兵 · 防代理共享上网检测系统</span>
+          <span>页面截图均为脱敏演示数据 · 观察期默认仅记录、未执行</span>
+        </footer>
+      </main>
+
+      <div class="rail" aria-hidden="true"></div>
+    </div>
+
+    <script>
+      (function () {
+        "use strict";
+
+        /* 1. 日 / 夜主题切换 */
+        var root = document.documentElement;
+        var themeBtn = document.getElementById("themeToggle");
+        try {
+          var saved = localStorage.getItem("ps-site-theme");
+          if (saved === "night" || saved === "day") {
+            root.setAttribute("data-theme", saved);
+          }
+        } catch (e) {}
+
+        if (themeBtn) {
+          themeBtn.addEventListener("click", function () {
+            var next = root.getAttribute("data-theme") === "night" ? "day" : "night";
+            root.setAttribute("data-theme", next);
+            try {
+              localStorage.setItem("ps-site-theme", next);
+            } catch (e) {}
+          });
+        }
+
+        /* 2. 真实运行界面展台切换 */
+        var screens = {
+          overview: {
+            src: "assets/screenshots/overview.png",
+            alt: "Proxy Sentinel 运营工作台运行界面（脱敏样例）",
+            path: "proxy-sentinel / overview",
+            note: "汇聚待处理案件、策略命中趋势、路由器态势与观察期状态，一眼掌握全网共享治理概貌。"
+          },
+          router: {
+            src: "assets/screenshots/shared-access.png",
+            alt: "Proxy Sentinel 路由器台账与发现证据核验界面（脱敏样例）",
+            path: "proxy-sentinel / devices?tab=network",
+            note: "区分路由器台账与待核线索，点击单条记录直接核验协议发现证据与归属来源，无需翻查原始日志。"
+          },
+          actions: {
+            src: "assets/screenshots/actions.png",
+            alt: "Proxy Sentinel 策略与仅记录处置记录界面（脱敏样例）",
+            path: "proxy-sentinel / actions?tab=decisions",
+            note: "完整沉淀策略命中、处置动作与上报留痕，观察期明确标示「仅记录，未执行」，便于审计复核。"
+          }
+        };
+
+        var screenTabs = document.querySelectorAll("[data-screen]");
+        var screenImg = document.getElementById("screenImg");
+        var screenPath = document.getElementById("screenPath");
+        var screenNote = document.getElementById("screenNote");
+
+        function renderScreen(key, animate) {
+          var s = screens[key];
+          if (!s) return;
+          screenTabs.forEach(function (btn) {
+            btn.setAttribute("aria-selected", String(btn.getAttribute("data-screen") === key));
+          });
+          screenPath.textContent = s.path;
+          screenNote.textContent = s.note;
+          if (animate) {
+            screenImg.classList.add("is-switching");
+            setTimeout(function () {
+              screenImg.src = s.src;
+              screenImg.alt = s.alt;
+              screenImg.classList.remove("is-switching");
+            }, 140);
+          } else {
+            screenImg.src = s.src;
+            screenImg.alt = s.alt;
+          }
+        }
+
+        screenTabs.forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            renderScreen(btn.getAttribute("data-screen"), true);
+          });
+        });
+        renderScreen("router", false);
+
+        /* 3. 滚动触发逐级浮现（IntersectionObserver） */
+        var revealNodes = document.querySelectorAll("[data-reveal]");
+        if ("IntersectionObserver" in window && revealNodes.length) {
+          var observer = new IntersectionObserver(
+            function (entries) {
+              entries.forEach(function (entry) {
+                if (entry.isIntersecting) {
+                  entry.target.classList.add("is-visible");
+                  observer.unobserve(entry.target);
+                }
+              });
+            },
+            { threshold: 0.12, rootMargin: "0px 0px -40px 0px" }
+          );
+          revealNodes.forEach(function (el) {
+            observer.observe(el);
+          });
+        } else {
+          revealNodes.forEach(function (el) {
+            el.classList.add("is-visible");
+          });
+        }
+
+        /* 4. 顶部阅读进度条 */
+        var progressBar = document.getElementById("scrollProgress");
+        if (progressBar) {
+          var updateProgress = function () {
+            var doc = document.documentElement;
+            var max = doc.scrollHeight - doc.clientHeight;
+            var pct = max > 0 ? Math.min(100, Math.max(0, (window.scrollY / max) * 100)) : 0;
+            progressBar.style.width = pct + "%";
+          };
+          window.addEventListener("scroll", updateProgress, { passive: true });
+          updateProgress();
+        }
+
+        /* 5. 首屏高保真可交互 Proxy Sentinel 控制台逻辑 */
+        var liveViewBtns = document.querySelectorAll("[data-live-view]");
+        var livePanels = document.querySelectorAll("[data-view-panel]");
+        var liveCrumb = document.getElementById("liveCrumb");
+        var liveWinPath = document.getElementById("liveWinPath");
+        var drawer = document.getElementById("liveDrawer");
+        var drawerTitle = document.getElementById("drawerTitle");
+        var drawerBody = document.getElementById("drawerBody");
+        var drawerClose = document.getElementById("drawerClose");
+        var drawerPrev = document.getElementById("drawerPrev");
+        var drawerNext = document.getElementById("drawerNext");
+
+        var crumbMap = {
+          overview: { html: "态势总览 / <strong>运营工作台</strong>", path: "proxy-sentinel / overview" },
+          shared: { html: "共享研判 / <strong>共享发现与核验</strong>", path: "proxy-sentinel / shared-access" },
+          actions: { html: "共享研判 / <strong>策略与处置记录</strong>", path: "proxy-sentinel / actions" }
+        };
+
+        function closeDrawer() {
+          if (!drawer) return;
+          drawer.classList.remove("is-open");
+          drawer.setAttribute("aria-hidden", "true");
+        }
+
+        function switchLiveView(key) {
+          closeDrawer();
+          liveViewBtns.forEach(function (b) {
+            b.setAttribute("aria-selected", String(b.getAttribute("data-live-view") === key));
+          });
+          livePanels.forEach(function (p) {
+            p.classList.toggle("is-active", p.getAttribute("data-view-panel") === key);
+          });
+          if (crumbMap[key]) {
+            liveCrumb.innerHTML = crumbMap[key].html;
+            liveWinPath.textContent = crumbMap[key].path;
+          }
+        }
+
+        liveViewBtns.forEach(function (b) {
+          b.addEventListener("click", function () {
+            switchLiveView(b.getAttribute("data-live-view"));
+          });
+        });
+
+        document.querySelectorAll("[data-jump-view]").forEach(function (b) {
+          b.addEventListener("click", function () {
+            switchLiveView(b.getAttribute("data-jump-view"));
+          });
+        });
+
+        /* 工作台时间窗口动态切换 */
+        var windowData = {
+          "10m": {
+            cases: "1", hits: "2", routers: "12", events: "184",
+            meters: [2, 3, 7],
+            bars: [
+              { t: "14:00", hit: 1, low: 14, exp: 6 },
+              { t: "14:02", hit: 0, low: 18, exp: 8 },
+              { t: "14:04", hit: 1, low: 16, exp: 7 },
+              { t: "14:06", hit: 0, low: 21, exp: 9 },
+              { t: "14:08", hit: 0, low: 19, exp: 8 },
+              { t: "14:10", hit: 1, low: 24, exp: 10 },
+              { t: "14:12", hit: 0, low: 22, exp: 9 },
+              { t: "14:14", hit: 1, low: 26, exp: 11 }
+            ]
+          },
+          "1h": {
+            cases: "2", hits: "5", routers: "34", events: "862",
+            meters: [3, 7, 24],
+            bars: [
+              { t: "13:10", hit: 1, low: 28, exp: 16 },
+              { t: "13:20", hit: 0, low: 34, exp: 18 },
+              { t: "13:30", hit: 1, low: 42, exp: 21 },
+              { t: "13:40", hit: 1, low: 48, exp: 20 },
+              { t: "13:50", hit: 0, low: 52, exp: 24 },
+              { t: "14:00", hit: 2, low: 56, exp: 22 },
+              { t: "14:05", hit: 0, low: 50, exp: 19 },
+              { t: "14:10", hit: 1, low: 58, exp: 26 }
+            ]
+          },
+          "24h": {
+            cases: "6", hits: "23", routers: "96", events: "14,280",
+            meters: [11, 22, 63],
+            bars: [
+              { t: "00:00", hit: 2, low: 32, exp: 14 },
+              { t: "04:00", hit: 1, low: 20, exp: 10 },
+              { t: "08:00", hit: 3, low: 46, exp: 18 },
+              { t: "12:00", hit: 5, low: 62, exp: 24 },
+              { t: "16:00", hit: 4, low: 58, exp: 22 },
+              { t: "20:00", hit: 6, low: 70, exp: 26 },
+              { t: "22:00", hit: 4, low: 64, exp: 24 },
+              { t: "23:30", hit: 2, low: 44, exp: 18 }
+            ]
+          }
+        };
+
+        var winBtns = document.querySelectorAll("[data-win]");
+        var chartEl = document.getElementById("liveChart");
+        var chartTip = document.getElementById("liveChartTip");
+
+        function renderWindow(winKey) {
+          var d = windowData[winKey];
+          if (!d) return;
+          winBtns.forEach(function (b) {
+            b.setAttribute("aria-selected", String(b.getAttribute("data-win") === winKey));
+          });
+          document.getElementById("kpiCases").textContent = d.cases;
+          document.getElementById("kpiHits").textContent = d.hits;
+          document.getElementById("kpiRouters").textContent = d.routers;
+          document.getElementById("kpiEvents").textContent = d.events;
+
+          var totalM = d.meters[0] + d.meters[1] + d.meters[2];
+          document.getElementById("mConfirmed").textContent = String(d.meters[0]);
+          document.getElementById("mPending").textContent = String(d.meters[1]);
+          document.getElementById("mExempt").textContent = String(d.meters[2]);
+          document.getElementById("mBarConfirmed").style.width = Math.max(8, Math.round((d.meters[0] / totalM) * 100)) + "%";
+          document.getElementById("mBarPending").style.width = Math.max(12, Math.round((d.meters[1] / totalM) * 100)) + "%";
+          document.getElementById("mBarExempt").style.width = Math.max(20, Math.round((d.meters[2] / totalM) * 100)) + "%";
+
+          var maxSum = Math.max.apply(
+            null,
+            d.bars.map(function (b) {
+              return b.hit * 6 + b.low + b.exp;
+            })
+          );
+
+          chartEl.innerHTML = d.bars
+            .map(function (b, idx) {
+              var hitH = Math.max(b.hit ? 6 : 0, Math.round((b.hit * 6 / maxSum) * 116));
+              var lowH = Math.round((b.low / maxSum) * 116);
+              var expH = Math.round((b.exp / maxSum) * 116);
+              return (
+                '<div class="live-bar-col" data-bar-idx="' + idx + '">' +
+                '<div class="live-bar-stack">' +
+                '<div class="bar-seg-exp" style="height:' + expH + 'px"></div>' +
+                '<div class="bar-seg-low" style="height:' + lowH + 'px"></div>' +
+                '<div class="bar-seg-hit" style="height:' + hitH + 'px"></div>' +
+                "</div>" +
+                '<span class="live-bar-time">' + b.t + "</span>" +
+                "</div>"
+              );
+            })
+            .join("");
+
+          chartEl.querySelectorAll("[data-bar-idx]").forEach(function (col) {
+            var show = function () {
+              var b = d.bars[Number(col.getAttribute("data-bar-idx"))];
+              chartTip.innerHTML =
+                "<span><strong>" + b.t + "</strong> 时段统计</span>" +
+                "<span>策略命中 " + b.hit + " · 证据不足 " + b.low + " · 证据过期 " + b.exp + "</span>";
+            };
+            col.addEventListener("mouseenter", show);
+            col.addEventListener("click", show);
+          });
+        }
+
+        winBtns.forEach(function (b) {
+          b.addEventListener("click", function () {
+            renderWindow(b.getAttribute("data-win"));
+          });
+        });
+        renderWindow("1h");
+
+        /* 共享发现表格 + 滑出式研判抽屉 */
+        var sharedItems = [
+          {
+            id: "s1",
+            status: "confirmed",
+            account: "campus-student-001",
+            ip: "192.0.2.44",
+            vlan: "1204 / 308",
+            verdict: "确认共享路由器",
+            tagClass: "live-tag--danger",
+            brief: "IGD 公告 + 跨段 TLS 多端指纹",
+            actionState: "仅记录，未执行",
+            evidences: [
+              { title: "SSDP / IGD 网关设备公告", desc: "同源 MAC 观测到 NAT 网关协议公告，与认证出口一致。" },
+              { title: "跨 TCP 段 TLS ClientHello 多端指纹", desc: "同窗 3 分钟内识别出桌面与移动多类终端并发握手。" },
+              { title: "认证会话同窗校验通过", desc: "活动时间完全落在有效在线会话覆盖区间内。" }
+            ]
+          },
+          {
+            id: "s2",
+            status: "confirmed",
+            account: "campus-student-019",
+            ip: "192.0.2.72",
+            vlan: "1204 / 412",
+            verdict: "确认共享路由器",
+            tagClass: "live-tag--danger",
+            brief: "IEEE 1905 拓扑 + 跨段 TLS 指纹",
+            actionState: "仅记录，未执行",
+            evidences: [
+              { title: "IEEE 1905 路由器拓扑帧", desc: "旁路镜像捕获家用路由器典型拓扑报文。" },
+              { title: "跨段 TLS 握手指纹交叉印证", desc: "2 组独立客户端指纹持续并发活跃。" }
+            ]
+          },
+          {
+            id: "s3",
+            status: "pending",
+            account: "campus-student-088",
+            ip: "192.0.2.95",
+            vlan: "1208 / 109",
+            verdict: "单一线索待核观察",
+            tagClass: "live-tag--warn",
+            brief: "主机名特征观察（零策略触发）",
+            actionState: "仅观察，不触发策略",
+            evidences: [
+              { title: "主机名特征弱线索", desc: "仅观测到单维度特征，缺少其他协议印证，系统不生成违规案件。" }
+            ]
+          }
+        ];
+
+        var currentFiltered = sharedItems.slice();
+        var activeDrawerIdx = 0;
+
+        function openDrawerByIdx(idx) {
+          if (!currentFiltered.length) return;
+          activeDrawerIdx = (idx + currentFiltered.length) % currentFiltered.length;
+          var item = currentFiltered[activeDrawerIdx];
+          drawerTitle.textContent = item.account + " · 研判详情";
+          drawerBody.innerHTML =
+            '<div class="live-drawer-kv">' +
+            '<span class="live-drawer-k">出口 IP</span><span class="live-drawer-v">' + item.ip + "</span>" +
+            '<span class="live-drawer-k">双层 VLAN</span><span class="live-drawer-v">' + item.vlan + "</span>" +
+            '<span class="live-drawer-k">判定结论</span><span class="live-drawer-v">' + item.verdict + "</span>" +
+            '<span class="live-drawer-k">处置状态</span><span class="live-drawer-v">' + item.actionState + "</span>" +
+            "</div>" +
+            item.evidences
+              .map(function (ev) {
+                return '<div class="live-ev-card"><strong>' + ev.title + "</strong><span>" + ev.desc + "</span></div>";
+              })
+              .join("");
+          drawer.classList.add("is-open");
+          drawer.setAttribute("aria-hidden", "false");
+          document.querySelectorAll("#liveSharedBody tr").forEach(function (tr, i) {
+            tr.classList.toggle("is-selected", i === activeDrawerIdx);
+          });
+        }
+
+        function renderSharedTable(filterKey) {
+          currentFiltered = sharedItems.filter(function (it) {
+            return filterKey === "all" || it.status === filterKey;
+          });
+          var tbody = document.getElementById("liveSharedBody");
+          tbody.innerHTML = currentFiltered
+            .map(function (it, idx) {
+              return (
+                '<tr data-row-idx="' + idx + '">' +
+                "<td><strong>" + it.account + '</strong><div class="live-sider-sub">' + it.ip + "</div></td>" +
+                '<td><span class="live-tag ' + it.tagClass + '">' + it.verdict + "</span></td>" +
+                "<td>" + it.brief + "</td>" +
+                '<td><button type="button" class="live-act-btn">查看研判</button></td>' +
+                "</tr>"
+              );
+            })
+            .join("");
+
+          tbody.querySelectorAll("[data-row-idx]").forEach(function (tr) {
+            tr.addEventListener("click", function () {
+              openDrawerByIdx(Number(tr.getAttribute("data-row-idx")));
+            });
+          });
+        }
+
+        document.querySelectorAll("[data-shared-filter]").forEach(function (b) {
+          b.addEventListener("click", function () {
+            document.querySelectorAll("[data-shared-filter]").forEach(function (x) {
+              x.setAttribute("aria-selected", String(x === b));
+            });
+            closeDrawer();
+            renderSharedTable(b.getAttribute("data-shared-filter"));
+          });
+        });
+        renderSharedTable("all");
+
+        /* 策略与处置记录表 */
+        var actionsBody = document.getElementById("liveActionsBody");
+        actionsBody.innerHTML = sharedItems
+          .filter(function (it) {
+            return it.status === "confirmed";
+          })
+          .map(function (it, idx) {
+            return (
+              '<tr data-act-idx="' + idx + '">' +
+              "<td><strong>" + it.account + '</strong><div class="live-sider-sub">' + it.ip + "</div></td>" +
+              "<td>共享上网检测观察策略</td>" +
+              '<td><span class="live-tag live-tag--blue">仅记录，未执行</span></td>' +
+              '<td><button type="button" class="live-act-btn">策略依据</button></td>' +
+              "</tr>"
+            );
+          })
+          .join("");
+
+        actionsBody.querySelectorAll("[data-act-idx]").forEach(function (tr) {
+          tr.addEventListener("click", function () {
+            currentFiltered = sharedItems.filter(function (it) {
+              return it.status === "confirmed";
+            });
+            openDrawerByIdx(Number(tr.getAttribute("data-act-idx")));
+          });
+        });
+
+        if (drawerClose) drawerClose.addEventListener("click", closeDrawer);
+        if (drawerPrev) drawerPrev.addEventListener("click", function () { openDrawerByIdx(activeDrawerIdx - 1); });
+        if (drawerNext) drawerNext.addEventListener("click", function () { openDrawerByIdx(activeDrawerIdx + 1); });
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,886 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="day">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>安装与部署文档 — Proxy Sentinel 代理哨兵</title>
+    <style>
+      /* ============================================================
+         与首页统一的工程图纸骨架 × 日/夜双主题令牌
+         ============================================================ */
+      :root,
+      [data-theme="day"] {
+        --bg: #f8fafc;
+        --surface: #ffffff;
+        --surface-2: #f1f5f9;
+        --ink: #0f172a;
+        --ink-2: #475569;
+        --ink-3: #64748b;
+        --line: #e2e8f0;
+        --line-strong: #cbd5e1;
+        --hatch: rgba(15, 23, 42, 0.085);
+
+        --brand: #2257a7;
+        --brand-soft: #eef4fb;
+
+        --ok-bg: #f0fdfa;
+        --ok-line: #99f6e4;
+
+        --warn-bg: #fffbeb;
+        --warn-line: #fde68a;
+
+        --code-bg: #0f172a;
+        --code-bar: #1e293b;
+        --code-text: #e2e8f0;
+        --code-muted: #94a3b8;
+        --code-line: rgba(255, 255, 255, 0.1);
+
+        --font-sans:
+          -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+          "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+        --font-mono:
+          ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+
+      [data-theme="night"] {
+        --bg: #0b111c;
+        --surface: #111927;
+        --surface-2: #172133;
+        --ink: #f1f5f9;
+        --ink-2: #94a3b8;
+        --ink-3: #64748b;
+        --line: rgba(148, 163, 184, 0.16);
+        --line-strong: rgba(148, 163, 184, 0.28);
+        --hatch: rgba(148, 163, 184, 0.12);
+
+        --brand: #60a5fa;
+        --brand-soft: rgba(96, 165, 250, 0.12);
+
+        --ok-bg: rgba(45, 212, 191, 0.1);
+        --ok-line: rgba(45, 212, 191, 0.28);
+
+        --warn-bg: rgba(245, 158, 11, 0.12);
+        --warn-line: rgba(245, 158, 11, 0.3);
+
+        --code-bg: #070c14;
+        --code-bar: #0f172a;
+        --code-text: #e2e8f0;
+        --code-muted: #94a3b8;
+        --code-line: rgba(255, 255, 255, 0.1);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--font-sans);
+        font-size: 16px;
+        line-height: 1.65;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        overflow-x: hidden;
+        transition: background-color 0.2s ease, color 0.2s ease;
+      }
+
+      h1,
+      h2,
+      h3,
+      p,
+      ul,
+      ol,
+      pre {
+        margin: 0;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      button {
+        font-family: inherit;
+        cursor: pointer;
+      }
+
+      code {
+        font-family: var(--font-mono);
+        font-size: 0.87em;
+        background: var(--surface-2);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 1px 6px;
+        color: var(--ink);
+        overflow-wrap: anywhere;
+      }
+
+      /* 顶栏 */
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 60;
+        background: color-mix(in srgb, var(--bg) 88%, transparent);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .topbar-inner {
+        max-width: 1176px;
+        margin: 0 auto;
+        padding: 0 28px;
+        height: 60px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 15px;
+        font-weight: 700;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .brand-mark {
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        background: var(--brand);
+      }
+
+      .nav {
+        display: flex;
+        align-items: center;
+        gap: 24px;
+      }
+
+      .nav a {
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--ink-2);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .nav a:hover,
+      .nav a.is-active {
+        color: var(--brand);
+        font-weight: 600;
+      }
+
+      .top-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-shrink: 0;
+      }
+
+      .theme-btn {
+        width: 34px;
+        height: 34px;
+        border-radius: 999px;
+        border: 1px solid var(--line-strong);
+        background: var(--surface);
+        color: var(--ink);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .icon-sun {
+        display: none;
+      }
+
+      [data-theme="night"] .icon-sun {
+        display: block;
+      }
+
+      [data-theme="night"] .icon-moon {
+        display: none;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 7px 14px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 600;
+        border: 1px solid var(--line-strong);
+        background: var(--surface);
+        color: var(--ink);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .btn:hover {
+        border-color: var(--ink);
+      }
+
+      /* 工程图纸外壳 */
+      .draft-shell {
+        max-width: 1176px;
+        margin: 0 auto;
+        display: grid;
+        grid-template-columns: 28px minmax(0, 1fr) 28px;
+      }
+
+      .rail {
+        border-left: 1px solid var(--line);
+        border-right: 1px solid var(--line);
+        background-image: repeating-linear-gradient(
+          -45deg,
+          var(--hatch) 0,
+          var(--hatch) 1px,
+          transparent 1px,
+          transparent 8px
+        );
+      }
+
+      .draft-main {
+        min-width: 0;
+        background: var(--surface);
+      }
+
+      .hatch-band {
+        height: 22px;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+        background-color: var(--bg);
+        background-image: repeating-linear-gradient(
+          -45deg,
+          var(--hatch) 0,
+          var(--hatch) 1px,
+          transparent 1px,
+          transparent 8px
+        );
+      }
+
+      /* 文档页头部 */
+      .doc-hero {
+        padding: 56px 52px 48px;
+      }
+
+      .doc-kicker {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        color: var(--brand);
+        margin-bottom: 12px;
+      }
+
+      .doc-h1 {
+        font-size: 36px;
+        font-weight: 800;
+        letter-spacing: -0.025em;
+        line-height: 1.2;
+        margin-bottom: 14px;
+      }
+
+      .doc-lead {
+        font-size: 15.5px;
+        color: var(--ink-2);
+        max-width: 720px;
+        line-height: 1.7;
+      }
+
+      /* 双栏文档主体 */
+      .doc-layout {
+        display: grid;
+        grid-template-columns: 220px minmax(0, 1fr);
+        gap: 48px;
+        padding: 48px 52px 84px;
+        align-items: start;
+      }
+
+      .doc-toc {
+        position: sticky;
+        top: 84px;
+        border-right: 1px solid var(--line);
+        padding-right: 18px;
+      }
+
+      .toc-title {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--ink-3);
+        margin-bottom: 12px;
+      }
+
+      .toc-list {
+        list-style: none;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .toc-list a {
+        display: block;
+        padding: 7px 10px;
+        border-radius: 5px;
+        font-size: 13.5px;
+        color: var(--ink-2);
+      }
+
+      .toc-list a:hover {
+        background: var(--surface-2);
+        color: var(--ink);
+      }
+
+      .doc-main {
+        display: flex;
+        flex-direction: column;
+        gap: 56px;
+        min-width: 0;
+      }
+
+      .doc-sec {
+        scroll-margin-top: 84px;
+      }
+
+      .doc-h2 {
+        font-size: 23px;
+        font-weight: 700;
+        letter-spacing: -0.015em;
+        padding-bottom: 12px;
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 18px;
+      }
+
+      .doc-h3 {
+        font-size: 16px;
+        font-weight: 700;
+        margin: 22px 0 10px;
+      }
+
+      .doc-p {
+        font-size: 15px;
+        color: var(--ink-2);
+        line-height: 1.75;
+        margin-bottom: 16px;
+      }
+
+      .callout {
+        padding: 15px 18px;
+        border-radius: 6px;
+        border: 1px solid var(--warn-line);
+        background: var(--warn-bg);
+        font-size: 14px;
+        color: var(--ink);
+        line-height: 1.65;
+        margin-bottom: 18px;
+      }
+
+      .callout--info {
+        border-color: var(--ok-line);
+        background: var(--ok-bg);
+      }
+
+      .code-block {
+        background: var(--code-bg);
+        border-radius: 8px;
+        overflow: hidden;
+        margin: 14px 0 18px;
+        border: 1px solid var(--line);
+      }
+
+      .code-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 16px;
+        background: var(--code-bar);
+        border-bottom: 1px solid var(--code-line);
+        font-size: 12.5px;
+        color: var(--code-muted);
+      }
+
+      .copy-btn {
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(255, 255, 255, 0.06);
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 4px 10px;
+        border-radius: 4px;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .copy-btn:hover {
+        background: rgba(255, 255, 255, 0.16);
+      }
+
+      .code-pre {
+        padding: 16px 18px;
+        font-family: var(--font-mono);
+        font-size: 13px;
+        line-height: 1.75;
+        color: var(--code-text);
+        overflow-x: auto;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+
+      .doc-table-wrap {
+        width: 100%;
+        overflow-x: auto;
+        margin: 14px 0 18px;
+      }
+
+      .doc-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+      }
+
+      .doc-table th,
+      .doc-table td {
+        text-align: left;
+        vertical-align: top;
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .doc-table th {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: var(--ink-3);
+        background: var(--surface-2);
+      }
+
+      .doc-list {
+        padding-left: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        font-size: 14.5px;
+        color: var(--ink-2);
+        margin-bottom: 16px;
+      }
+
+      .doc-list strong {
+        color: var(--ink);
+      }
+
+      .footer {
+        padding: 26px 52px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        font-size: 13px;
+        color: var(--ink-3);
+      }
+
+      @media (max-width: 900px) {
+        .doc-layout {
+          grid-template-columns: 1fr;
+          gap: 32px;
+        }
+
+        .doc-toc {
+          position: static;
+          border-right: none;
+          border-bottom: 1px solid var(--line);
+          padding: 0 0 16px;
+        }
+
+        .toc-list {
+          flex-direction: row;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+
+        .toc-list a {
+          background: var(--surface-2);
+          white-space: nowrap;
+        }
+      }
+
+      @media (max-width: 768px) {
+        .topbar-inner {
+          padding: 0 16px;
+        }
+
+        .nav {
+          display: none;
+        }
+
+        .draft-shell {
+          grid-template-columns: 10px minmax(0, 1fr) 10px;
+        }
+
+        .doc-hero,
+        .doc-layout,
+        .footer {
+          padding-left: 20px;
+          padding-right: 20px;
+        }
+
+        .doc-h1 {
+          font-size: 26px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="index.html" class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span>Proxy Sentinel</span>
+        </a>
+
+        <nav class="nav" aria-label="主导航">
+          <a href="index.html#capabilities">核心能力</a>
+          <a href="index.html#screens">运行界面</a>
+          <a href="index.html#evolution">能力演进</a>
+          <a href="architecture.html" target="_blank" rel="noopener">系统架构</a>
+          <a href="deploy.html" class="is-active">安装部署</a>
+        </nav>
+
+        <div class="top-actions">
+          <button
+            type="button"
+            class="theme-btn"
+            id="themeToggle"
+            aria-label="切换日间或夜间主题"
+            title="切换日间 / 夜间主题"
+          >
+            <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2" />
+              <path
+                d="M12 2V4M12 20V22M4.9 4.9L6.3 6.3M17.7 17.7L19.1 19.1M2 12H4M20 12H22M4.9 19.1L6.3 17.7M17.7 6.3L19.1 4.9"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+          <a href="index.html" class="btn">返回首页</a>
+        </div>
+      </div>
+    </header>
+
+    <div class="draft-shell">
+      <div class="rail" aria-hidden="true"></div>
+
+      <div class="draft-main">
+        <section class="doc-hero">
+          <div class="doc-kicker">DEPLOY GUIDE · PROXY SENTINEL</div>
+          <h1 class="doc-h1">安装、升级与 AI 辅助部署指南</h1>
+          <p class="doc-lead">
+            本文档整理了 Proxy Sentinel 在 Linux x86_64 服务器上的环境要求、AI 辅助部署（<code>proxy-sentinel-install</code> Skill）、离线安装、在线安装、应用平滑升级以及健康验收清单。
+          </p>
+        </section>
+
+        <div class="hatch-band" aria-hidden="true"></div>
+
+        <div class="doc-layout">
+          <aside class="doc-toc" aria-label="文档目录">
+            <div class="toc-title">CONTENTS</div>
+            <ul class="toc-list">
+              <li><a href="#prerequisites">1. 环境与资源规格</a></li>
+              <li><a href="#ai-skill">2. AI 辅助部署（Skill）</a></li>
+              <li><a href="#airgap">3. 断网离线安装</a></li>
+              <li><a href="#online">4. 在线跨发行版安装</a></li>
+              <li><a href="#upgrade">5. 已有节点平滑升级</a></li>
+              <li><a href="#verify">6. 交付验收清单</a></li>
+              <li><a href="#troubleshooting">7. 常见问题排查</a></li>
+            </ul>
+          </aside>
+
+          <main class="doc-main">
+            <section class="doc-sec" id="prerequisites">
+              <h2 class="doc-h2">1. 环境要求与资源档位</h2>
+              <p class="doc-p">
+                支持主流 Linux x86_64 发行版，包括 openEuler、Ubuntu、Debian、Rocky Linux、AlmaLinux、CentOS、Kylin、UOS 与 Anolis。数据库组件通过 Docker / Docker Compose 运行，控制面与采集组件由 systemd 托管。
+              </p>
+
+              <div class="doc-table-wrap">
+                <table class="doc-table">
+                  <thead>
+                    <tr>
+                      <th>参数项</th>
+                      <th>推荐规格与说明</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>资源档位（<code>--size auto</code>）</td>
+                      <td>按宿主机内存自动匹配：<code>&lt;16 GiB → small</code>、<code>16~31 GiB → medium</code>、<code>&gt;=32 GiB → large</code>，并写入 <code>runtime.env</code>。</td>
+                    </tr>
+                    <tr>
+                      <td>磁盘空间</td>
+                      <td>根盘与 <code>/opt</code> 建议保留 50 GiB 以上；使用离线集成包及本地镜像时建议额外预留 10 GiB。</td>
+                    </tr>
+                    <tr>
+                      <td>镜像流量网卡</td>
+                      <td>将核心/汇聚交换机镜像口接入专用采集网卡（纯收包，发送计数为 0）；仅需控制面与认证桥同步时可设为 <code>none</code>。</td>
+                    </tr>
+                    <tr>
+                      <td>时间同步</td>
+                      <td>建议在宿主机开启内网 NTP 时钟同步，保证事件时间戳与认证会话窗口准确对齐。</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="callout">
+                <strong>默认安全约束：</strong>新装节点一律默认保持 <code>--read-only=true</code>（观察期仅记录、未执行）。管理员初始口令、数据库密码与认证凭据均须现场配置或随机生成，严禁写入版本库或明文日志。
+              </div>
+            </section>
+
+            <section class="doc-sec" id="ai-skill">
+              <h2 class="doc-h2">2. AI 辅助部署（proxy-sentinel-install Skill）</h2>
+              <p class="doc-p">
+                代码仓库内置了 <code>.agents/skills/proxy-sentinel-install</code> 标准安装 Skill，可将跨发行版安装、离线包校验、HTTPS 入口配置与就绪验收收敛为可重复执行的五阶段流程。
+              </p>
+
+              <h3 class="doc-h3">2.1 触发方式</h3>
+              <div class="code-block">
+                <div class="code-head">
+                  <span>AI 助手对话提示词</span>
+                  <button type="button" class="copy-btn" data-copy="cmd-ai">复制</button>
+                </div>
+                <pre class="code-pre" id="cmd-ai">使用 proxy-sentinel-install skill 将 Proxy Sentinel 部署到 root@&lt;目标服务器IP&gt;，先运行只读环境探针确认系统与端口情况，保持观察期 --read-only=true，完成后按验收清单核对所有服务状态。</pre>
+              </div>
+
+              <h3 class="doc-h3">2.2 五阶段受控流程</h3>
+              <ol class="doc-list">
+                <li><strong>只读环境探针</strong>：AI 先对目标机执行只读探针脚本（零写入），收集 OS、内存、磁盘、Docker、端口占用、物理网卡与已有安装状态。</li>
+                <li><strong>一次性确认最小必填参数</strong>：根据探针结果，仅针对安装模式（在线/离线/升级）、控制面端口（80 或 18080）、是否开启 443 HTTPS、镜像网卡与认证桥拓扑向运维人员确认。</li>
+                <li><strong>执行安装或升级</strong>：按确认方案自动完成包校验、数据库容器启动、迁移执行、ClickHouse 7 天日志 TTL 收敛与 systemd 服务配置。</li>
+                <li><strong>全项健康验收</strong>：自动核对 <code>/readyz</code>、443 HTTPS、认证桥 <code>18082/readyz</code>、只读参数与 <code>proxy-sentinelctl doctor</code>。</li>
+                <li><strong>单版本清理</strong>：归位当前标准发布包 <code>proxy-sentinel-current.tar.gz</code>，清理暂存目录与无活动引用的旧发布目录。</li>
+              </ol>
+
+              <h3 class="doc-h3">2.3 单独运行只读探针</h3>
+              <div class="code-block">
+                <div class="code-head">
+                  <span>只读环境探针命令（无写入操作）</span>
+                  <button type="button" class="copy-btn" data-copy="cmd-probe">复制</button>
+                </div>
+                <pre class="code-pre" id="cmd-probe">ssh root@&lt;target-host&gt; 'bash -s' &lt; .agents/skills/proxy-sentinel-install/scripts/preflight-probe.sh</pre>
+              </div>
+            </section>
+
+            <section class="doc-sec" id="airgap">
+              <h2 class="doc-h2">3. 断网离线安装（Airgap Bundle）</h2>
+              <p class="doc-p">
+                适用于无外网访问权限的校园网或政企核心机房。离线集成包已内置经校验的 PostgreSQL 与 ClickHouse <code>linux/amd64</code> 容器镜像。
+              </p>
+
+              <div class="code-block">
+                <div class="code-head">
+                  <span>上传并解压离线包后执行</span>
+                  <button type="button" class="copy-btn" data-copy="cmd-airgap">复制</button>
+                </div>
+                <pre class="code-pre" id="cmd-airgap">./install-airgap-openeuler.sh \
+  --size auto \
+  --control-port 80 \
+  --sensor-id &lt;sensor-id&gt;</pre>
+              </div>
+
+              <ul class="doc-list">
+                <li>自动加载并校验离线数据库镜像，无需连接外部镜像仓库。</li>
+                <li>自动执行全部 PostgreSQL 与 ClickHouse 数据库迁移，并配置 7 天 ClickHouse 系统日志 TTL。</li>
+                <li>安装完成后自动调用 <code>proxy-sentinelctl doctor</code> 检查服务健康状态。</li>
+              </ul>
+            </section>
+
+            <section class="doc-sec" id="online">
+              <h2 class="doc-h2">4. 在线跨发行版全新安装</h2>
+              <p class="doc-p">
+                适用于可访问内网镜像源或标准软件源的 Linux x86_64 节点。若需从源码仓库打包，请在干净隔离的临时 <code>git worktree</code> 中构建。
+              </p>
+
+              <div class="code-block">
+                <div class="code-head">
+                  <span>步骤 1：构建不可变版本发布包（构建机执行）</span>
+                  <button type="button" class="copy-btn" data-copy="cmd-build">复制</button>
+                </div>
+                <pre class="code-pre" id="cmd-build">SHA=$(git rev-parse --short=8 HEAD)
+VER="$(date +%Y.%m.%d)-${SHA}"
+./scripts/deploy/build-release.sh --version "$VER" --output dist/proxy-sentinel-current.tar.gz</pre>
+              </div>
+
+              <div class="code-block">
+                <div class="code-head">
+                  <span>步骤 2：目标机校验并执行统一安装入口</span>
+                  <button type="button" class="copy-btn" data-copy="cmd-online">复制</button>
+                </div>
+                <pre class="code-pre" id="cmd-online">cd /tmp/ps-install
+sha256sum -c proxy-sentinel-current.tar.gz.sha256
+tar -xzf proxy-sentinel-current.tar.gz scripts/install-linux.sh scripts/install-openeuler.sh scripts/platform-lib.sh
+./scripts/install-linux.sh \
+  --version "$VER" \
+  --archive /tmp/ps-install/proxy-sentinel-current.tar.gz \
+  --checksum /tmp/ps-install/proxy-sentinel-current.tar.gz.sha256 \
+  --env-file /tmp/ps-install/runtime.env \
+  --size auto \
+  --skip-backup</pre>
+              </div>
+
+              <div class="callout callout--info">
+                <strong>镜像固定要求：</strong>在线镜像源须使用固定摘要版本（禁止使用 <code>:latest</code>），以确保不同节点的运行环境一致。
+              </div>
+            </section>
+
+            <section class="doc-sec" id="upgrade">
+              <h2 class="doc-h2">5. 已有节点平滑应用升级</h2>
+              <p class="doc-p">
+                当候选发布包的全部数据库迁移已应用且校验值一致时，使用不可变发布目录升级脚本进行平滑切换。切换与验收期间保留回退入口，验收完成后按单版本规范清理旧目录。
+              </p>
+
+              <div class="code-block">
+                <div class="code-head">
+                  <span>已有节点应用更新命令</span>
+                  <button type="button" class="copy-btn" data-copy="cmd-upgrade">复制</button>
+                </div>
+                <pre class="code-pre" id="cmd-upgrade">/opt/proxy-sentinel/current/scripts/upgrade-application.sh \
+  --version "$VER" \
+  --archive /tmp/ps-upgrade/proxy-sentinel-current.tar.gz \
+  --checksum /tmp/ps-upgrade/proxy-sentinel-current.tar.gz.sha256</pre>
+              </div>
+            </section>
+
+            <section class="doc-sec" id="verify">
+              <h2 class="doc-h2">6. 交付验收清单</h2>
+              <div class="code-block">
+                <div class="code-head">
+                  <span>基础健康与只读状态检查命令</span>
+                  <button type="button" class="copy-btn" data-copy="cmd-verify">复制</button>
+                </div>
+                <pre class="code-pre" id="cmd-verify"># 1. 核对控制面与认证桥就绪接口（预期 HTTP 200）
+curl -fsS http://127.0.0.1:&lt;port&gt;/readyz
+curl -fsS http://127.0.0.1:18082/readyz
+
+# 2. 若启用本机 443 HTTPS 入口
+curl -kfsS https://127.0.0.1:443/readyz
+
+# 3. 核对数据库迁移与整体运行健康
+proxy-sentinelctl doctor
+
+# 4. 确认控制面保留只读观察模式
+systemctl cat proxy-sentinel-control-plane.service | grep -- --read-only</pre>
+              </div>
+            </section>
+
+            <section class="doc-sec" id="troubleshooting">
+              <h2 class="doc-h2">7. 常见现场问题排查</h2>
+              <div class="doc-table-wrap">
+                <table class="doc-table">
+                  <thead>
+                    <tr>
+                      <th>现场现象</th>
+                      <th>原因与处理建议</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>认证凭据配置页输入框置灰无法编辑</td>
+                      <td>安全策略限制非加密 HTTP 传输凭据；为节点部署 443 HTTPS 入口后通过 <code>https://&lt;IP&gt;</code> 访问即可。</td>
+                    </tr>
+                    <tr>
+                      <td>北向 API 报自签证书或弱密钥校验失败</td>
+                      <td>未配置固定 PEM 时系统已默认兼容自签证书；如需严格证书固定，可在运行环境中配置 <code>PROXY_SENTINEL_SRUN4K_API_CERTIFICATE_FILE</code>。</td>
+                    </tr>
+                    <tr>
+                      <td>认证同步提示跨机时钟偏差</td>
+                      <td>受管快照拉取已内置时钟偏差归一化处理；仍建议在宿主机启用内网 NTP 保持时钟一致。</td>
+                    </tr>
+                    <tr>
+                      <td>离线节点 ClickHouse 磁盘增长较快</td>
+                      <td>核对 <code>/opt/proxy-sentinel/data/db/clickhouse/config.d/production-system-logs.xml</code> 已挂载且 7 天 <code>query_log</code> TTL 已生效。</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </main>
+        </div>
+
+        <footer class="footer">
+          <span>Proxy Sentinel 代理哨兵 · 安装与部署文档</span>
+          <a href="index.html">返回产品首页</a>
+        </footer>
+      </div>
+
+      <div class="rail" aria-hidden="true"></div>
+    </div>
+
+    <script>
+      (function () {
+        "use strict";
+
+        var root = document.documentElement;
+        var themeBtn = document.getElementById("themeToggle");
+        try {
+          var saved = localStorage.getItem("ps-site-theme");
+          if (saved === "night" || saved === "day") {
+            root.setAttribute("data-theme", saved);
+          }
+        } catch (e) {}
+
+        if (themeBtn) {
+          themeBtn.addEventListener("click", function () {
+            var next = root.getAttribute("data-theme") === "night" ? "day" : "night";
+            root.setAttribute("data-theme", next);
+            try {
+              localStorage.setItem("ps-site-theme", next);
+            } catch (e) {}
+          });
+        }
+
+        document.querySelectorAll("[data-copy]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var id = btn.getAttribute("data-copy");
+            var el = document.getElementById(id);
+            if (!el) return;
+            var text = el.textContent || "";
+            function done() {
+              btn.textContent = "已复制";
+              setTimeout(function () {
+                btn.textContent = "复制";
+              }, 1500);
+            }
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(text).then(done).catch(done);
+            } else {
+              done();
+            }
+          });
+        });
+      })();
+    </script>
+  </body>
+</html>
