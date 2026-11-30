@@ -42,6 +42,8 @@ type IdentityBridgeDefaults struct {
 	CatalogRedisPort         int
 	EventRedisPort           int
 	EventRedisAddr           string
+	EventSourceMode          string
+	RadiusListenAddr         string
 	OnlineList               string
 	EventList                string
 	Source                   string
@@ -67,6 +69,18 @@ func (c IdentityBridgeDefaults) normalized() IdentityBridgeDefaults {
 	}
 	if c.EventRedisAddr == "" {
 		c.EventRedisAddr = "222.204.3.227:16384"
+	}
+	if c.EventSourceMode == "" {
+		c.EventSourceMode = strings.TrimSpace(os.Getenv("PROXY_SENTINEL_IDENTITY_EVENT_MODE"))
+	}
+	if c.EventSourceMode != "radius_audit" {
+		c.EventSourceMode = "event_redis"
+	}
+	if c.RadiusListenAddr == "" {
+		c.RadiusListenAddr = strings.TrimSpace(os.Getenv("PROXY_SENTINEL_RADIUS_ACCT_LISTEN"))
+		if c.RadiusListenAddr == "" {
+			c.RadiusListenAddr = "0.0.0.0:1813"
+		}
 	}
 	if c.OnlineList == "" {
 		c.OnlineList = "list:rad_online"
@@ -168,7 +182,7 @@ func (s *Server) identityBridgeRuntimeConfig(ctx context.Context) (map[string]an
 		"bridge_id": defaults.BridgeID, "host": host, "config_version": version,
 		"online_redis_addr":  net.JoinHostPort(host, fmt.Sprintf("%d", defaults.OnlinePort)),
 		"catalog_redis_addr": net.JoinHostPort(catalogHost, fmt.Sprintf("%d", defaults.CatalogRedisPort)),
-		"event_redis_addr":   eventRedisAddr, "online_list": defaults.OnlineList,
+		"event_redis_addr":   eventRedisAddr, "event_source_mode": defaults.EventSourceMode, "radius_listen_addr": defaults.RadiusListenAddr, "online_list": defaults.OnlineList,
 		"event_list": defaults.EventList, "processing_list": defaults.EventList + ":proxy-sentinel-processing",
 		"source": defaults.Source, "sensor_id": defaults.SensorID, "campus_id": defaults.CampusID,
 		"access_domain": defaults.AccessDomain, "batch_size": defaults.BatchSize,

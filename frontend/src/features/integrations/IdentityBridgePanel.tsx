@@ -88,6 +88,11 @@ export function IdentityBridgePanel() {
       </Card>
     )
   const { config, runtime } = bridge.data
+  const bridgeConfig = config as typeof config & {
+    event_source_mode?: string
+    radius_listen_addr?: string
+  }
+  const isRadiusAudit = bridgeConfig.event_source_mode === 'radius_audit'
   const statisticsAt = runtime.pipeline?.statistics_at ?? runtime.projection_at
   const queueSampled = Boolean(runtime.queue_sampled_at)
   const quarantineCount = runtime.quarantine_queue ?? 0
@@ -196,32 +201,45 @@ export function IdentityBridgePanel() {
         </details>
         <details>
           <summary>
-            <span>上下线通知</span>
+            <span>{isRadiusAudit ? '上下线通知（RADIUS 流控审计）' : '上下线通知'}</span>
             <Tag color={stateColor(runtime.event_channel_state)}>
               {stateLabels[runtime.event_channel_state] ?? runtime.event_channel_state}
             </Tag>
           </summary>
           <div className="identity-bridge-channel-detail">
-            <Typography.Text className="identity-bridge-endpoint" copyable>
-              {config.event_redis_addr}
-            </Typography.Text>
-            <span>{config.event_list}</span>
+            {isRadiusAudit ? (
+              <>
+                <Typography.Text className="identity-bridge-endpoint" copyable>
+                  {`UDP ${bridgeConfig.radius_listen_addr || '0.0.0.0:1813'}`}
+                </Typography.Text>
+                <span>标准 RFC 2866 Accounting-Request（Start / Interim / Stop）</span>
+              </>
+            ) : (
+              <>
+                <Typography.Text className="identity-bridge-endpoint" copyable>
+                  {config.event_redis_addr}
+                </Typography.Text>
+                <span>{config.event_list}</span>
+              </>
+            )}
           </div>
         </details>
-        <details>
-          <summary>
-            <span>可靠处理队列</span>
-            <Tag color={runtime.processing_queue ? 'blue' : 'green'}>
-              {queueSampled ? `${runtime.processing_queue} 条` : ''}
-            </Tag>
-          </summary>
-          <div className="identity-bridge-channel-detail">
-            <Typography.Text className="identity-bridge-endpoint" copyable>
-              {config.event_redis_addr}
-            </Typography.Text>
-            <span>{config.processing_list}</span>
-          </div>
-        </details>
+        {!isRadiusAudit && (
+          <details>
+            <summary>
+              <span>可靠处理队列</span>
+              <Tag color={runtime.processing_queue ? 'blue' : 'green'}>
+                {queueSampled ? `${runtime.processing_queue} 条` : ''}
+              </Tag>
+            </summary>
+            <div className="identity-bridge-channel-detail">
+              <Typography.Text className="identity-bridge-endpoint" copyable>
+                {config.event_redis_addr}
+              </Typography.Text>
+              <span>{config.processing_list}</span>
+            </div>
+          </details>
+        )}
       </div>
 
       <details className="identity-bridge-diagnostics">

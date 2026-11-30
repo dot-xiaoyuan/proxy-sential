@@ -267,10 +267,10 @@ export function FourKDatabaseModal({
           </Form.Item>
           <Form.Item
             name="event_redis_host"
-            label="上下线事件 Redis 地址"
+            label="上下线事件 Redis 地址（可选，已切 RADIUS 审计时留空）"
             rules={[{ pattern: /^[a-zA-Z0-9.:[\]-]+$/, message: '请输入有效的IP或主机名' }]}
           >
-            <Input placeholder="事件通道所在主机" />
+            <Input placeholder="未启用 RADIUS 流控审计时填写" />
           </Form.Item>
           <Form.Item
             name="northbound_api_host"

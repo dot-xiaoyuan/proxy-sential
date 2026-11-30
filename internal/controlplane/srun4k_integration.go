@@ -867,10 +867,12 @@ func (s *Server) testSRun4KWithDatabaseCheck(ctx context.Context, id string, che
 	if err = catalogClient.Ping(ctx).Err(); err != nil {
 		return nil, s.recordSRunReadTestFailure(ctx, id, "4K产品目录 Redis 检查失败，请核对地址、密码和访问权限", "catalog_redis: connection failed", err)
 	}
-	eventClient := redis.NewClient(s.srunRedisOptions(item, item.EventRedisHost, s.srun4KDefaults.normalized().EventRedisPort))
-	defer eventClient.Close()
-	if err = eventClient.Ping(ctx).Err(); err != nil {
-		return nil, s.recordSRunReadTestFailure(ctx, id, "4K上下线事件 Redis 检查失败，请核对地址、密码和访问权限", "event_redis: connection failed", err)
+	if strings.TrimSpace(item.EventRedisHost) != "" && s.identityBridge.normalized().EventSourceMode != "radius_audit" {
+		eventClient := redis.NewClient(s.srunRedisOptions(item, item.EventRedisHost, s.srun4KDefaults.normalized().EventRedisPort))
+		defer eventClient.Close()
+		if err = eventClient.Ping(ctx).Err(); err != nil {
+			return nil, s.recordSRunReadTestFailure(ctx, id, "4K上下线事件 Redis 检查失败，请核对地址、密码和访问权限", "event_redis: connection failed", err)
+		}
 	}
 	online, err := client.OnlineTotal(ctx)
 	if err != nil {

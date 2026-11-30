@@ -22,10 +22,14 @@ import (
 	"github.com/redis/go-redis/v9"
 	"proxy-sentinel/internal/identityprotocol"
 	"proxy-sentinel/internal/legacy4k"
+	"proxy-sentinel/internal/radiusacct"
 )
 
 type config struct {
 	durableEvents                  bool
+	eventMode                      string
+	radiusListenAddr               string
+	radiusSecretFile               string
 	onlineAddr, onlinePasswordFile string
 	eventAddr, eventPasswordFile   string
 	catalogAddr                    string
@@ -112,11 +116,23 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	eventPassword, err := readSecret(cfg.eventPasswordFile, true)
-	if err != nil {
-		return fmt.Errorf("read notification Redis credential: %w", err)
+	var eventPassword string
+	var radiusSecret string
+	if cfg.eventMode == "radius" {
+		radiusSecret, err = readSecret(cfg.radiusSecretFile, false)
+		if err != nil {
+			return fmt.Errorf("read radius shared secret: %w", err)
+		}
+	} else {
+		eventPassword, err = readSecret(cfg.eventPasswordFile, true)
+		if err != nil {
+			return fmt.Errorf("read notification Redis credential: %w", err)
+		}
 	}
 	if cfg.restoreProcessing {
+		if cfg.eventMode == "radius" {
+			return fmt.Errorf("restore-processing is only supported in redis event mode")
+		}
 		eventClient := redis.NewClient(&redis.Options{Addr: cfg.eventAddr, Password: eventPassword, ReadTimeout: 35 * time.Second, WriteTimeout: 5 * time.Second})
 		defer eventClient.Close()
 		if err = eventClient.Ping(ctx).Err(); err != nil {
@@ -137,7 +153,7 @@ func run() error {
 		return fmt.Errorf("read identity token: %w", err)
 	}
 	if remote, fetchErr := fetchBridgeRuntimeConfig(ctx, cfg.endpoint, token); fetchErr == nil {
-		if (remote.EventRedisAddr != "" && remote.EventRedisAddr != cfg.eventAddr) || (remote.EventList != "" && remote.EventList != cfg.eventList) || (remote.ProcessingList != "" && remote.ProcessingList != cfg.processingList) {
+		if cfg.eventMode != "radius" && ((remote.EventRedisAddr != "" && remote.EventRedisAddr != cfg.eventAddr) || (remote.EventList != "" && remote.EventList != cfg.eventList) || (remote.ProcessingList != "" && remote.ProcessingList != cfg.processingList)) {
 			original := redis.NewClient(&redis.Options{Addr: cfg.eventAddr, Password: eventPassword, ReadTimeout: time.Second, WriteTimeout: time.Second})
 			drained, _ := eventSourceDrained(ctx, original, cfg)
 			original.Close()
@@ -151,22 +167,24 @@ func run() error {
 		if remote.CatalogRedisAddr != "" {
 			cfg.catalogAddr = remote.CatalogRedisAddr
 		}
-		if remote.EventRedisAddr != "" {
-			cfg.eventAddr = remote.EventRedisAddr
+		if cfg.eventMode != "radius" {
+			if remote.EventRedisAddr != "" {
+				cfg.eventAddr = remote.EventRedisAddr
+			}
+			if remote.EventList != "" {
+				cfg.eventList = remote.EventList
+			}
+			cfg.processingList = remote.ProcessingList
+			cfg.deadList = cfg.eventList + ":proxy-sentinel-dead-meta"
 		}
-		if remote.OnlineList != "" {
-			cfg.onlineList = remote.OnlineList
-		}
-		if remote.EventList != "" {
-			cfg.eventList = remote.EventList
-		}
-		cfg.processingList = remote.ProcessingList
-		cfg.deadList = cfg.eventList + ":proxy-sentinel-dead-meta"
 	}
-	eventClient := redis.NewClient(&redis.Options{Addr: cfg.eventAddr, Password: eventPassword, ReadTimeout: 35 * time.Second, WriteTimeout: 5 * time.Second})
-	defer eventClient.Close()
-	if err = eventClient.Ping(ctx).Err(); err != nil {
-		return fmt.Errorf("notification Redis unavailable: %w", err)
+	var eventClient *redis.Client
+	if cfg.eventMode != "radius" {
+		eventClient = redis.NewClient(&redis.Options{Addr: cfg.eventAddr, Password: eventPassword, ReadTimeout: 35 * time.Second, WriteTimeout: 5 * time.Second})
+		defer eventClient.Close()
+		if err = eventClient.Ping(ctx).Err(); err != nil {
+			return fmt.Errorf("notification Redis unavailable: %w", err)
+		}
 	}
 	onlineRaw := redis.NewClient(&redis.Options{Addr: cfg.onlineAddr, Password: onlinePassword, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second})
 	defer onlineRaw.Close()
@@ -184,7 +202,59 @@ func run() error {
 	sender := legacy4k.Sender{Endpoint: cfg.endpoint, Token: token, SensorID: cfg.sensor, Source: cfg.source, CampusID: cfg.campus, AccessDomain: cfg.domain, Durable: cfg.durableEvents}
 	activeHost, _, _ := net.SplitHostPort(cfg.onlineAddr)
 	state := &runtimeState{activeEventAddr: cfg.eventAddr, activeEventList: cfg.eventList, activeProcessingList: cfg.processingList, activeDeadList: cfg.deadList, startedAt: time.Now().UTC(), activeHost: activeHost, activeCatalogRedisAddr: cfg.catalogAddr, instanceID: instanceID, overallState: "starting", onlineChannelState: "healthy", eventChannelState: "healthy", snapshotState: "pending"}
+	if cfg.eventMode == "radius" {
+		state.activeEventAddr = cfg.radiusListenAddr
+		state.activeEventList = "radius-accounting"
+		state.queueSampledAt = time.Now().UTC()
+	}
+	var radiusReceiver *radiusacct.Receiver
+	if cfg.eventMode == "radius" {
+		radiusReceiver, err = radiusacct.NewReceiver(radiusacct.ReceiverConfig{
+			ListenAddr:    cfg.radiusListenAddr,
+			Secret:        radiusSecret,
+			InstanceID:    instanceID,
+			BatchSize:     cfg.batchSize,
+			FlushInterval: 500 * time.Millisecond,
+			OnBatch: func(batchCtx context.Context, records []map[string]string, idempotencyKey string) error {
+				for _, record := range records {
+					if sender.CampusID != "" {
+						record["campus_id"] = sender.CampusID
+					}
+					if sender.AccessDomain != "" {
+						record["access_domain"] = sender.AccessDomain
+					}
+				}
+				if sendErr := sender.Send(batchCtx, records, idempotencyKey); sendErr != nil {
+					markEventFailure(state, sendErr)
+					return sendErr
+				}
+				state.mu.Lock()
+				state.committedMessages += uint64(len(records))
+				state.lastEventAt = time.Now().UTC()
+				state.mu.Unlock()
+				markEventHealthy(state)
+				return nil
+			},
+			OnError: func(recvErr error) {
+				markEventFailure(state, recvErr)
+			},
+			OnBadPacket: func(_ error) {
+				state.mu.Lock()
+				state.badMessages++
+				state.mu.Unlock()
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("start radius accounting receiver: %w", err)
+		}
+	}
 	clearQuarantine := func(reqCtx context.Context) (int64, error) {
+		if cfg.eventMode == "radius" {
+			state.mu.Lock()
+			state.quarantineQueue = 0
+			state.mu.Unlock()
+			return 0, nil
+		}
 		state.mu.RLock()
 		addr := state.activeEventAddr
 		deadList := state.activeDeadList
@@ -211,19 +281,42 @@ func run() error {
 	}
 	server := startHealthServer(cfg.healthAddr, state, clearQuarantine)
 	defer server.Shutdown(context.Background())
-	logStatus("starting", map[string]any{"source": cfg.source, "sensor_id": cfg.sensor, "event_list": cfg.eventList})
+	logStatus("starting", map[string]any{"source": cfg.source, "sensor_id": cfg.sensor, "event_mode": cfg.eventMode, "event_list": state.activeEventList, "event_addr": state.activeEventAddr})
 
 	var workers sync.WaitGroup
 	workers.Add(5)
-	go func() { defer workers.Done(); runQueueSampler(ctx, cfg, eventPassword, token, state) }()
+	if cfg.eventMode == "radius" {
+		go func() {
+			defer workers.Done()
+			for ctx.Err() == nil {
+				state.mu.Lock()
+				state.sourceQueue, state.processingQueue, state.quarantineQueue = 0, 0, 0
+				state.queueSampledAt = time.Now().UTC()
+				state.queueSampleError = false
+				state.mu.Unlock()
+				if !waitContext(ctx, 5*time.Second) {
+					return
+				}
+			}
+		}()
+	} else {
+		go func() { defer workers.Done(); runQueueSampler(ctx, cfg, eventPassword, token, state) }()
+	}
 	go func() {
 		defer workers.Done()
 		runCatalogWorker(ctx, cfg, catalogPassword, token, state)
 	}()
-	go func() {
-		defer workers.Done()
-		runEventWorker(ctx, eventClient, eventPassword, sender, cfg, token, state)
-	}()
+	if cfg.eventMode == "radius" {
+		go func() {
+			defer workers.Done()
+			_ = radiusReceiver.Run(ctx)
+		}()
+	} else {
+		go func() {
+			defer workers.Done()
+			runEventWorker(ctx, eventClient, eventPassword, sender, cfg, token, state)
+		}()
+	}
 	go func() {
 		defer workers.Done()
 		runSnapshotWorker(ctx, sender, cfg, onlinePassword, token, state)
@@ -444,11 +537,25 @@ func parseConfig() (config, error) {
 	flag.DurationVar(&cfg.reconcile, "reconcile-interval", 30*time.Minute, "complete inventory calibration interval")
 	flag.BoolVar(&cfg.durableEvents, "durable-events", false, "require versioned durable inbox receipts")
 	flag.BoolVar(&cfg.restoreProcessing, "restore-processing", false, "move unacknowledged processing messages back before the source FIFO and exit")
+	flag.StringVar(&cfg.eventMode, "event-mode", firstEnv(os.Getenv("NCU_EVENT_MODE"), "redis"), "real-time event source mode: redis or radius")
+	flag.StringVar(&cfg.radiusListenAddr, "radius-listen", firstEnv(os.Getenv("NCU_RADIUS_LISTEN_ADDR"), "0.0.0.0:1813"), "UDP listen address for RADIUS accounting audit packets")
+	flag.StringVar(&cfg.radiusSecretFile, "radius-secret-file", os.Getenv("NCU_RADIUS_SECRET_FILE"), "optional 0600 file containing the RADIUS accounting shared secret")
 	flag.Parse()
+	cfg.eventMode = strings.ToLower(strings.TrimSpace(cfg.eventMode))
+	if cfg.eventMode != "redis" && cfg.eventMode != "radius" {
+		return cfg, fmt.Errorf("invalid event-mode %q (expected redis or radius)", cfg.eventMode)
+	}
 	if cfg.catalogPasswordFile == "" {
 		cfg.catalogPasswordFile = cfg.onlinePasswordFile
 	}
-	required := map[string]string{"event-redis-addr": cfg.eventAddr, "event-redis-password-file": cfg.eventPasswordFile, "event-list": cfg.eventList}
+	required := map[string]string{}
+	if cfg.eventMode == "radius" {
+		required["radius-listen"] = cfg.radiusListenAddr
+	} else {
+		required["event-redis-addr"] = cfg.eventAddr
+		required["event-redis-password-file"] = cfg.eventPasswordFile
+		required["event-list"] = cfg.eventList
+	}
 	if !cfg.restoreProcessing {
 		for name, value := range map[string]string{"online-redis-addr": cfg.onlineAddr, "online-redis-password-file": cfg.onlinePasswordFile, "endpoint": cfg.endpoint, "token-file": cfg.tokenFile, "source": cfg.source, "sensor-id": cfg.sensor, "campus-id": cfg.campus, "access-domain": cfg.domain} {
 			required[name] = value
