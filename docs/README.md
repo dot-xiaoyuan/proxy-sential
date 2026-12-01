@@ -3,6 +3,7 @@
 当前工作入口：
 
 - [当前版本、问题与下一步](current-work.md)
+- [防代理系统功能逻辑与术语说明](anti-proxy-user-guide.md)
 - [共享识别落地任务](shared-access-landing-tasks.md)
 - [发现数据重置与采集窗口](discovery-data-reset-20261031.md)
 - [事件总线 184 运行手册](event-bus-184-runbook.md)
