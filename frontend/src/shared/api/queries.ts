@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { api } from './client'
+import { ApiError, api } from './client'
 import type {
   CaseHistoryKind,
   ActivityOverviewQuery,
@@ -532,6 +532,9 @@ export function useDeviceRecognitionSummary(enabled = true) {
     enabled,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
+    retry: (failureCount, error) =>
+      error instanceof ApiError && error.status === 503 && failureCount < 4,
+    retryDelay: 1000,
   })
 }
 

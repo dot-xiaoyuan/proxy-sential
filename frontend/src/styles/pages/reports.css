@@ -281,10 +281,65 @@
   gap: 8px;
 }
 
-.system-load-subcard {
+.system-load-subpanel {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
   border-radius: 8px;
-  border-color: #e2e8f0;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  min-width: 0;
+}
+
+.system-load-subpanel .overview-inline-stats > div,
+.system-load-subpanel .overview-health-item {
   background: #ffffff;
+}
+
+.sharing-metric-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sharing-metric-tile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #f1f5f9;
+  background: #f8fafc;
+  text-decoration: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.sharing-metric-tile:hover {
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+}
+
+.sharing-metric-tile span {
+  color: #475569;
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sharing-metric-tile strong {
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+@media (max-width: 560px) {
+  .sharing-metric-tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .system-load-card-head {

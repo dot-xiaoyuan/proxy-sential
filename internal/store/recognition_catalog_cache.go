@@ -141,6 +141,143 @@ func (s *PostgresStore) fillRecognitionCatalog(ctx context.Context, snapshot dom
 	return items, started, err
 }
 
+func (s *PostgresStore) fillRecognitionSummary(ctx context.Context, snapshot domainReadSnapshot, e *recognitionCatalogEntry) (summary DeviceRecognitionSummary, asOf time.Time, err error) {
+	if !LoadRuntimeFlags().RecognitionSummaryV1 || s.db == nil {
+		_, asOf, err = s.fillRecognitionCatalog(ctx, snapshot, e)
+		return e.summary, asOf, err
+	}
+	cache := &s.recognitionCatalog
+	started := time.Now()
+	fingerprintVersion := fingerprint.Default().Version()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("recognition statistics refresh failed")
+		}
+		cache.mu.Lock()
+		if err == nil {
+			e.summary = summary
+			e.summaryReady = true
+			e.asOf = started
+			e.err = nil
+		} else {
+			e.err = err
+			e.failedAt = time.Now()
+		}
+		close(e.loading)
+		e.loading = nil
+		cache.mu.Unlock()
+	}()
+	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recognitionCatalogLoadLimit)
+	defer cancel()
+	summary, err = s.loadEndpointRecognitionSummarySQL(loadCtx)
+	if err == nil && time.Since(started) >= recognitionCatalogFreshness {
+		err = fmt.Errorf("recognition statistics exceeded the freshness budget")
+	}
+	if err == nil && fingerprint.Default().Version() != fingerprintVersion {
+		err = fmt.Errorf("fingerprint version changed during statistics refresh")
+	}
+	return summary, started, err
+}
+
+// loadEndpointRecognitionSummarySQL aggregates structured recognition columns
+// directly in PostgreSQL so 40k+ endpoint catalogs refresh in milliseconds
+// without loading or decoding full summary JSONB documents.
+func (s *PostgresStore) loadEndpointRecognitionSummarySQL(ctx context.Context) (DeviceRecognitionSummary, error) {
+	result := DeviceRecognitionSummary{Coverage: map[string]RecognitionCoverage{}}
+	var total, brandKnown, inferredBrandKnown, modelKnown, typeKnown, osKnown, ecoKnown int
+	err := s.db.QueryRowContext(ctx, `SELECT
+ count(*),
+ count(*) FILTER (WHERE NOT conflict AND coalesce(nullif(lower(brand),''),'unknown') <> 'unknown'),
+ count(*) FILTER (WHERE coalesce(nullif(lower(filter_brand),''),'unknown') <> 'unknown' AND (conflict OR coalesce(nullif(lower(brand),''),'unknown') = 'unknown')),
+ count(*) FILTER (WHERE NOT conflict AND coalesce(nullif(lower(model),''),'unknown') <> 'unknown'),
+ count(*) FILTER (WHERE coalesce(nullif(lower(role),''),'unknown') <> 'unknown'),
+ count(*) FILTER (WHERE coalesce(nullif(lower(os_family),''),'unknown') <> 'unknown'),
+ count(*) FILTER (WHERE coalesce(ecosystem_hint,'') <> '')
+FROM endpoint_recognition_summary`).Scan(&total, &brandKnown, &inferredBrandKnown, &modelKnown, &typeKnown, &osKnown, &ecoKnown)
+	if err != nil {
+		return result, err
+	}
+	result.TotalEndpoints = total
+	result.Coverage["vendor"] = coverage(brandKnown, total)
+	result.Coverage["brand"] = coverage(brandKnown, total)
+	result.Coverage["brand_inferred"] = coverage(inferredBrandKnown, total)
+	result.Coverage["model"] = coverage(modelKnown, total)
+	result.Coverage["device_type"] = coverage(typeKnown, total)
+	result.Coverage["os_family"] = coverage(osKnown, total)
+	result.Coverage["ecosystem"] = coverage(ecoKnown, total)
+
+	tbRows, err := s.db.QueryContext(ctx, `SELECT
+ coalesce(nullif(lower(role),''),'unknown') AS device_type,
+ coalesce(nullif(filter_brand,''),'unknown') AS brand,
+ count(*) AS cnt
+FROM endpoint_recognition_summary
+WHERE coalesce(nullif(lower(role),''),'unknown') <> 'unknown'
+GROUP BY 1, 2
+ORDER BY 3 DESC, 1, 2
+LIMIT 32`)
+	if err != nil {
+		return result, err
+	}
+	defer tbRows.Close()
+	for tbRows.Next() {
+		var row RecognitionTypeBrandCount
+		if err = tbRows.Scan(&row.DeviceType, &row.Brand, &row.Count); err != nil {
+			return result, err
+		}
+		result.TopTypeBrands = append(result.TopTypeBrands, row)
+	}
+	if err = tbRows.Err(); err != nil {
+		return result, err
+	}
+
+	bRows, err := s.db.QueryContext(ctx, `SELECT
+ coalesce(nullif(filter_brand,''),'unknown') AS brand,
+ count(*) AS cnt
+FROM endpoint_recognition_summary
+WHERE coalesce(nullif(filter_brand,''),'unknown') <> 'unknown'
+GROUP BY 1
+ORDER BY 2 DESC, 1
+LIMIT 24`)
+	if err != nil {
+		return result, err
+	}
+	defer bRows.Close()
+	for bRows.Next() {
+		var row RecognitionBrandCount
+		if err = bRows.Scan(&row.Brand, &row.Count); err != nil {
+			return result, err
+		}
+		result.TopBrands = append(result.TopBrands, row)
+	}
+	if err = bRows.Err(); err != nil {
+		return result, err
+	}
+
+	oRows, err := s.db.QueryContext(ctx, `SELECT
+ os_family,
+ count(*) AS cnt
+FROM endpoint_recognition_summary
+WHERE coalesce(nullif(lower(os_family),''),'unknown') <> 'unknown'
+GROUP BY 1
+ORDER BY 2 DESC, 1
+LIMIT 16`)
+	if err != nil {
+		return result, err
+	}
+	defer oRows.Close()
+	for oRows.Next() {
+		var row RecognitionOSCount
+		if err = oRows.Scan(&row.OS, &row.Count); err != nil {
+			return result, err
+		}
+		result.TopOS = append(result.TopOS, row)
+	}
+	if err = oRows.Err(); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
 // Endpoint statistics use the same verified catalog generation as facets and
 // device recognition, but HTTP reads receive only its compact prepared result.
 // Missing or over-stale preparation is reported instead of showing zeroes.
@@ -166,14 +303,14 @@ func (s *PostgresStore) endpointRecognitionSummarySnapshot(ctx context.Context) 
 		if len(cache.entries) < 4 {
 			e = &recognitionCatalogEntry{loading: make(chan struct{})}
 			cache.entries[key] = e
-			go s.fillRecognitionCatalog(ctx, snapshot, e)
+			go s.fillRecognitionSummary(ctx, snapshot, e)
 		}
 		return DeviceRecognitionSummary{}, time.Time{}, fmt.Errorf("recognition statistics not prepared")
 	}
 	if !e.summaryReady {
 		if e.loading == nil && (e.err == nil || time.Since(e.failedAt) >= recognitionCatalogRetryDelay) {
 			e.loading = make(chan struct{})
-			go s.fillRecognitionCatalog(ctx, snapshot, e)
+			go s.fillRecognitionSummary(ctx, snapshot, e)
 		}
 		return DeviceRecognitionSummary{}, time.Time{}, fmt.Errorf("recognition statistics not prepared")
 	}
@@ -181,7 +318,7 @@ func (s *PostgresStore) endpointRecognitionSummarySnapshot(ctx context.Context) 
 	if age >= recognitionCatalogStaleLimit {
 		if e.loading == nil && (e.err == nil || time.Since(e.failedAt) >= recognitionCatalogRetryDelay) {
 			e.loading = make(chan struct{})
-			go s.fillRecognitionCatalog(ctx, snapshot, e)
+			go s.fillRecognitionSummary(ctx, snapshot, e)
 		}
 		if e.err != nil {
 			return DeviceRecognitionSummary{}, time.Time{}, fmt.Errorf("recognition statistics expired: %w", e.err)
@@ -190,7 +327,7 @@ func (s *PostgresStore) endpointRecognitionSummarySnapshot(ctx context.Context) 
 	}
 	if age >= recognitionCatalogRefreshAfter && e.loading == nil && (e.err == nil || time.Since(e.failedAt) >= recognitionCatalogRetryDelay) {
 		e.loading = make(chan struct{})
-		go s.fillRecognitionCatalog(ctx, snapshot, e)
+		go s.fillRecognitionSummary(ctx, snapshot, e)
 	}
 	return e.summary, e.asOf, nil
 }
@@ -198,6 +335,38 @@ func (s *PostgresStore) endpointRecognitionSummarySnapshot(ctx context.Context) 
 func (s *PostgresStore) WarmEndpointRecognitionCatalog(ctx context.Context) error {
 	snapshotCtx, err := s.domainSnapshot(ctx)
 	if err != nil {
+		return err
+	}
+	if LoadRuntimeFlags().RecognitionSummaryV1 && s.db != nil {
+		snapshot := snapshotCtx.Value(domainReadKey{}).(domainReadSnapshot)
+		key := snapshot.version + ":" + strconv.FormatBool(snapshot.enabled) + ":" + fingerprint.Default().Version()
+		cache := &s.recognitionCatalog
+		cache.mu.Lock()
+		if cache.entries == nil {
+			cache.entries = map[string]*recognitionCatalogEntry{}
+		}
+		e := cache.entries[key]
+		if e == nil {
+			e = &recognitionCatalogEntry{}
+			cache.entries[key] = e
+		}
+		if e.summaryReady && time.Since(e.asOf) < recognitionCatalogRefreshAfter {
+			cache.mu.Unlock()
+			return nil
+		}
+		if e.loading != nil {
+			done := e.loading
+			cache.mu.Unlock()
+			select {
+			case <-done:
+				return e.err
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		e.loading = make(chan struct{})
+		cache.mu.Unlock()
+		_, _, err = s.fillRecognitionSummary(snapshotCtx, snapshot, e)
 		return err
 	}
 	_, _, err = s.endpointRecognitionCatalog(snapshotCtx)
@@ -215,7 +384,7 @@ func (s *PostgresStore) recognitionCatalogHealth(ctx context.Context) error {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	e := cache.entries[key]
-	if e == nil || e.items == nil || !e.summaryReady {
+	if e == nil || !e.summaryReady {
 		return fmt.Errorf("recognition statistics are not prepared")
 	}
 	if time.Since(e.asOf) >= recognitionCatalogStaleLimit {

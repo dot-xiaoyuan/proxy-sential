@@ -4380,17 +4380,22 @@
   flex-shrink: 0;
 }
 
+.asset-clean-toolbar > .asset-clean-search.ant-input-affix-wrapper,
 .asset-clean-search {
-  flex: 1 1 auto;
-  min-width: 140px;
+  flex: 1 1 210px;
+  min-width: 180px;
+  max-width: 280px;
+  width: auto;
 }
 
 .asset-clean-select {
-  width: 152px;
+  width: 142px;
+  flex-shrink: 0;
 }
 
 .asset-clean-select-brand {
-  width: 168px;
+  width: 152px;
+  flex-shrink: 0;
 }
 
 .asset-clean-actions {
@@ -4494,7 +4499,28 @@
   overflow-wrap: anywhere;
 }
 
+.asset-clean-surface {
+  padding: 16px 20px;
+}
+
+.asset-result-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 12px;
+}
+
+.asset-result-total {
+  font-size: 12.5px;
+}
+
 @media (max-width: 560px) {
+  .asset-clean-surface {
+    padding: 14px;
+  }
+
   .asset-clean-search-group {
     min-width: 100%;
     max-width: 100%;

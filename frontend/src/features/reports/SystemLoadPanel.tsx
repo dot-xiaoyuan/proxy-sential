@@ -1,4 +1,4 @@
-import { Card, Progress, Tag, Typography } from 'antd'
+import { Progress, Tag, Typography } from 'antd'
 import {
   CloudServerOutlined,
   DashboardOutlined,
@@ -132,7 +132,7 @@ export function SystemLoadPanel() {
       </header>
 
       <div className="overview-runtime-grid">
-        <Card className="system-load-subcard" size="small">
+        <div className="system-load-subpanel">
           <div className="system-load-card-head">
             <CloudServerOutlined />
             <strong>主机资源负载</strong>
@@ -204,9 +204,9 @@ export function SystemLoadPanel() {
               </div>
             </div>
           )}
-        </Card>
+        </div>
 
-        <Card className="system-load-subcard" size="small">
+        <div className="system-load-subpanel">
           <div className="system-load-card-head">
             <HddOutlined />
             <strong>控制面进程与采集吞吐</strong>
@@ -253,9 +253,9 @@ export function SystemLoadPanel() {
               </>
             )}
           </div>
-        </Card>
+        </div>
 
-        <Card className="system-load-subcard" size="small">
+        <div className="system-load-subpanel">
           <div className="system-load-card-head">
             <DashboardOutlined />
             <strong>后台核心管道状态</strong>
@@ -278,7 +278,7 @@ export function SystemLoadPanel() {
               最近采样：{formatDateTime(runtime.sampled_at)}
             </Typography.Text>
           )}
-        </Card>
+        </div>
       </div>
     </section>
   )

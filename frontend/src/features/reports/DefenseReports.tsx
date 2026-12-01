@@ -374,15 +374,12 @@ export function SharedBehaviorReport() {
       }
     >
       {(report) => {
-        const rows = [
+        const secondaryRows = [
           ['outlets', '疑似共享出口', report.outlets],
           ['accounts', '已关联认证账号', report.accounts],
           ['unattributed', '暂未关联账号', report.unattributed],
-          ['router_pending', '待复核路由器账号', report.router_pending],
-          ['exempt', '白名单豁免账号', report.exempt],
-          ['confirmed', '确认共享账号', report.confirmed],
-          ['router', '路由器共享账号', report.router],
-          ['multiple', '多终端共享账号', report.multiple],
+          ['router_pending', '待复核路由器', report.router_pending],
+          ['exempt', '白名单豁免', report.exempt],
           ['cases', '生成案件数', report.cases],
           ['actions', '仅记录打击数', report.actions],
         ] as const
@@ -395,25 +392,35 @@ export function SharedBehaviorReport() {
           })
         return (
           <>
-            <div className="report-total">
-              <strong>{report.confirmed}</strong>
-              <span>个账号确认共享上网</span>
-            </div>
-            <dl className="sharing-report-counts">
-              {rows.map(([key, label, count]) => (
-                <div key={key}>
-                  <dt>
-                    <Link to={link(key)}>{label}</Link>
-                  </dt>
-                  <dd>{count?.toLocaleString('zh-CN')}</dd>
-                </div>
-              ))}
+            <dl className="report-facts">
+              <div>
+                <dt>确认共享账号</dt>
+                <dd>{(report.confirmed ?? 0).toLocaleString('zh-CN')}</dd>
+              </div>
+              <div>
+                <dt>路由器共享</dt>
+                <dd>{(report.router ?? 0).toLocaleString('zh-CN')}</dd>
+              </div>
+              <div>
+                <dt>多终端共享</dt>
+                <dd>{(report.multiple ?? 0).toLocaleString('zh-CN')}</dd>
+              </div>
             </dl>
+            <div className="sharing-metric-tiles">
+              {secondaryRows.map(([key, label, count]) => (
+                <Link className="sharing-metric-tile" key={key} to={link(key)}>
+                  <span>{label}</span>
+                  <strong>{(count ?? 0).toLocaleString('zh-CN')}</strong>
+                </Link>
+              ))}
+            </div>
             <footer className="report-panel-footer">
               <span className="report-meta">
                 {formatDateTime(report.from)} 至 {formatDateTime(report.as_of)}
               </span>
-              <Link to={link('outlets')}>查看共享上网排查</Link>
+              <Link className="report-link" to={link('outlets')}>
+                进入共享监测与处置
+              </Link>
             </footer>
           </>
         )

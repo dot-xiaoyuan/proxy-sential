@@ -149,10 +149,9 @@ describe('终端列表分页与搜索', () => {
     setup('/devices?page=2&limit=50')
     await settle()
     expect(screen.getByTestId('location')).toHaveTextContent('page=2&limit=50')
-    fireEvent.change(screen.getByPlaceholderText('搜索 IP、MAC、品牌、型号或账号'), {
-      target: { value: 'Dell' },
-    })
-    fireEvent.click(screen.getByRole('button', { name: /查\s*询/ }))
+    const input = screen.getByPlaceholderText('搜索 IP、MAC、品牌、型号、主机名或账号')
+    fireEvent.change(input, { target: { value: 'Dell' } })
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', charCode: 13 })
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('page=1&limit=50'))
     fireEvent.click(screen.getByTitle('Next Page'))
     await settle()
@@ -173,7 +172,7 @@ it('keeps the requested page when positioning fails even if the independent coun
 
 it('restores search and scope from the URL', async () => {
   setup('/devices?view=history&q=office&page=1&limit=20')
-  expect(screen.getByPlaceholderText('搜索 IP、MAC、品牌、型号或账号')).toHaveValue('office')
+  expect(screen.getByPlaceholderText('搜索 IP、MAC、品牌、型号、主机名或账号')).toHaveValue('office')
   await settle()
   expect(screen.getByTestId('location')).toHaveTextContent('q=office')
 })
@@ -249,7 +248,7 @@ it('retains independent identity counts and access conflicts with the unified vi
     },
   ]
   setup('/devices?view=history&search_type=ip&q=192.0.2.9')
-  expect(screen.getByText('共 123 台终端')).toBeVisible()
+  expect(document.querySelector('.asset-result-total')).toHaveTextContent('共 123 台终端')
   expect(screen.getByRole('img', { name: '打印机' })).toBeVisible()
   expect(screen.getByText('Linux')).toBeVisible()
   expect(screen.getByText('95%')).toBeVisible()
@@ -309,7 +308,7 @@ it('uses numeric page positioning even when the prior response has no next curso
   fixture.nextCursor = null
   fixture.items = [{ endpoint_id: 'only-page', current_ip: '192.0.2.10' }]
   setup('/devices?view=recent&window=24h')
-  expect(screen.getByText('当前在线 123 台')).toBeVisible()
+  expect(document.querySelector('.asset-result-total')).toHaveTextContent('当前在线 123 台终端')
   expect(screen.getByTitle('6')).toBeVisible()
   fireEvent.click(screen.getByTitle('6'))
   await waitFor(() =>
@@ -331,53 +330,12 @@ it('supports quick device_type pills without mounting deprecated campus filters'
   setup('/devices?view=recent&window=24h')
   expect(fixture.organization).not.toHaveBeenCalled()
   expect(fixture.diagnostics).toHaveBeenCalledWith(true)
+  expect(screen.queryByText('识别质量与接入诊断')).not.toBeInTheDocument()
   const pill = screen.getByRole('button', { name: /手机与平板/ })
   fireEvent.click(pill)
   await waitFor(() =>
     expect(screen.getByTestId('location')).toHaveTextContent('device_type=mobile%2Ctablet'),
   )
-})
-function openDiagnostics() {
-  const diagnostics = document.querySelector('.device-diagnostics') as HTMLDetailsElement
-  diagnostics.open = true
-  fireEvent(diagnostics, new Event('toggle'))
-}
-it('reports link-layer attribution and per-source visibility', async () => {
-  fixture.diagnosticsData = {
-    total_endpoints: 36,
-    coverage: {},
-    event_count: 100,
-    mac_attributed_event_count: 6,
-    mac_attribution_rate: 0.06,
-    event_attribution_rate: 0,
-    observability: [
-      { source_event_type: 'conn', event_count: 60, mac_attributed_count: 0 },
-      { source_event_type: 'ssdp', event_count: 40, mac_attributed_count: 40 },
-    ],
-  }
-  setup('/devices?view=recent&window=24h')
-  openDiagnostics()
-  await waitFor(() => expect(document.querySelector('.device-attribution-summary')).toBeTruthy())
-  expect(screen.getByText(/6 \/ 100 事件带 MAC/)).toBeInTheDocument()
-  const rows = document.querySelectorAll('.device-observability-list > li')
-  expect(rows).toHaveLength(2)
-  expect(rows[0]).toHaveTextContent('conn')
-  expect(rows[1]).toHaveTextContent('ssdp')
-  expect(screen.queryByText('镜像事件尚未带链路层地址')).not.toBeInTheDocument()
-})
-it('warns when no mirrored event carries a link-layer address', async () => {
-  fixture.diagnosticsData = {
-    total_endpoints: 1,
-    coverage: {},
-    event_count: 100,
-    mac_attributed_event_count: 0,
-    mac_attribution_rate: 0,
-    event_attribution_rate: 0,
-    observability: [{ source_event_type: 'conn', event_count: 100, mac_attributed_count: 0 }],
-  }
-  setup('/devices?view=recent&window=24h')
-  openDiagnostics()
-  await waitFor(() => expect(screen.getByText('镜像事件尚未带链路层地址')).toBeInTheDocument())
 })
 
 it('distinguishes available summaries from incomplete historical associations', () => {

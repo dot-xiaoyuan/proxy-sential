@@ -1,9 +1,9 @@
 import '../styles/pages/devices.css'
 import { Notice as Alert } from '../shared/ui/Notice'
-import { useEffect, useState, useCallback, useRef } from 'react'
-import { Button, Input, Segmented, Select, Tag, Tooltip, Typography } from 'antd'
+import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
+import { Button, Input, Segmented, Select, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
-import { InfoCircleOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
+import { ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { resolveDeviceBrand } from '../entities/device/brandMatcher'
@@ -15,11 +15,7 @@ import {
   RandomMacBadge,
   isMeaningfulAssetValue,
 } from '../entities/device/AssetRecognitionCells'
-import {
-  DeviceLedgerOS,
-  DeviceLedgerRecognition,
-  deviceDetailsURL,
-} from '../entities/device/DeviceInventoryCells'
+import { deviceDetailsURL } from '../entities/device/DeviceInventoryCells'
 import { isIPAddress } from '../shared/ipAddress'
 import { can } from '../shared/auth/permissions'
 import { IpTrafficObservations } from '../widgets/IpTrafficObservations'
@@ -31,7 +27,6 @@ import {
 } from '../shared/api/queries'
 import type { DeviceInventoryListItem, DeviceQuery } from '../shared/api/types'
 import {
-  AppDetailDrawer,
   AppErrorAlert,
   AppLoadingState,
   AppServerPagination,
@@ -105,7 +100,6 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
   const brand = params.get('brand') || undefined
   const osFamily = params.get('os_family') || undefined
   const ecosystem = params.get('ecosystem') || undefined
-  const [inspectEndpointId, setInspectEndpointId] = useState<string | null>(null)
 
   const change = useCallback(
     (values: Record<string, string | undefined>) =>
@@ -129,13 +123,12 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     setSearchInput(query)
   }, [query])
 
-  // 综合搜索支持防抖自动查；按精确账号搜索时保持回车或点击查询触发，避免未输完频繁查询。
   useEffect(() => {
     if (searchType === 'account') return
     const timer = globalThis.setTimeout(() => {
       const trimmed = searchInput.trim()
       if (trimmed !== query) change({ q: trimmed || undefined })
-    }, 300)
+    }, 260)
     return () => globalThis.clearTimeout(timer)
   }, [searchInput, query, searchType, change])
 
@@ -203,14 +196,33 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     return () => cancelAnimationFrame(frame)
   }, [devices.data])
 
+  const brandOptions = useMemo(() => {
+    const countMap = new Map<string, number>()
+    for (const item of recognitionSummary.data?.top_brands ?? []) {
+      if (item.brand) countMap.set(item.brand.toLowerCase(), item.count)
+    }
+    const rawBrands = new Set<string>(metadata.data?.facets?.brands ?? [])
+    for (const item of recognitionSummary.data?.top_brands ?? []) {
+      if (item.brand) rawBrands.add(item.brand)
+    }
+    return [...rawBrands]
+      .map((value) => {
+        const cnt = countMap.get(value.toLowerCase())
+        const base = brandFilterLabel(value)
+        return {
+          value,
+          cnt: cnt ?? 0,
+          label: cnt ? `${base} (${cnt})` : base,
+        }
+      })
+      .sort((a, b) => b.cnt - a.cnt || a.label.localeCompare(b.label))
+      .map(({ value, label }) => ({ value, label }))
+  }, [metadata.data?.facets?.brands, recognitionSummary.data?.top_brands])
+
   const returnTo = '/devices?' + params.toString()
   const detailURL = (row: DeviceInventoryListItem) =>
     deviceDetailsURL(row) + '?return_to=' + encodeURIComponent(returnTo)
   const items = position.ready ? (devices.data?.items ?? []) : []
-  const inspectIndex = inspectEndpointId
-    ? items.findIndex((row) => row.endpoint_id === inspectEndpointId)
-    : -1
-  const inspectDevice = inspectIndex >= 0 ? items[inspectIndex] : null
   const matchSearch = items.some((row) => row.ip_match)
 
   const hasFilters = Boolean(query || deviceType || brand || confidenceLevel || osFamily || ecosystem)
@@ -227,16 +239,16 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     })
   }
 
+  const refreshAll = () => {
+    void recognitionSummary.refetch()
+    void devices.refetch()
+    void Promise.resolve(metadata.refresh()).catch(() => undefined)
+  }
+
   const searchPlaceholder =
     searchType === 'account'
       ? '输入完整上网账号'
-      : searchType === 'ip'
-        ? '输入完整 IP 地址'
-        : searchType === 'mac'
-          ? '输入完整物理地址（MAC）'
-          : searchType === 'name'
-            ? '搜索终端名称'
-            : '搜索 IP、MAC、品牌、型号或账号'
+      : '搜索 IP、MAC、品牌、型号、主机名或账号'
 
   const windowControlValue =
     view === 'history'
@@ -249,10 +261,12 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     {
       title: '设备标识',
       key: 'identity',
-      width: 215,
+      width: 220,
       render: (_, row) => {
-        const ipv4 = row.current_ipv4 || (row.current_ip && !row.current_ip.includes(':') ? row.current_ip : '')
-        const ipv6 = row.current_ipv6 || (row.current_ip && row.current_ip.includes(':') ? row.current_ip : '')
+        const ipv4 =
+          row.current_ipv4 || (row.current_ip && !row.current_ip.includes(':') ? row.current_ip : '')
+        const ipv6 =
+          row.current_ipv6 || (row.current_ip && row.current_ip.includes(':') ? row.current_ip : '')
         const primaryAddr = ipv4 || row.current_ip || ''
         const showName = !devices.data?.device_names_disabled && row.device_name?.value
         const dotClass = onlineStatusClass(row.last_seen, view)
@@ -307,7 +321,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     {
       title: '设备类型',
       key: 'device_type',
-      width: 105,
+      width: 110,
       render: (_, row) => (
         <AssetTypeCell type={row.device_type} confidence={row.device_type_confidence} />
       ),
@@ -315,7 +329,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     {
       title: '设备品牌',
       key: 'brand',
-      width: 162,
+      width: 175,
       render: (_, row) => (
         <AssetBrandCell
           brand={row.brand}
@@ -330,7 +344,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     {
       title: '上网账号 / 接入',
       key: 'access',
-      width: 146,
+      width: 155,
       render: (_, row) => (
         <div className="asset-account-cell">
           <OwnershipAccess device={row} />
@@ -358,22 +372,16 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     {
       title: '最近活跃',
       key: 'observed',
-      width: 102,
+      width: 96,
       render: (_, row) => <ObservedTime value={row.last_seen} />,
     },
     {
       title: '操作',
       key: 'action',
-      width: 95,
+      width: 84,
       fixed: 'right',
-      render: (_, row) => (
-        <div className="terminal-inventory-actions">
-          <Button type="link" size="small" onClick={() => setInspectEndpointId(row.endpoint_id)}>
-            预览
-          </Button>
-          <Link to={detailURL(row)}>查看档案</Link>
-        </div>
-      ),
+      align: 'right',
+      render: (_, row) => <Link to={detailURL(row)}>查看档案</Link>,
     },
   ]
 
@@ -385,176 +393,79 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
           : 'page device-inventory-page terminal-inventory-page'
       }
     >
-      {!embedded && (
-        <header className="device-page-header">
-          <Typography.Title level={3}>终端列表</Typography.Title>
-          <div className="device-header-actions">
-            <Link to="/devices?tab=network">路由器</Link>
-          </div>
-        </header>
-      )}
+      <section className="surface device-inventory-surface asset-clean-surface">
+        {/* 1. 204 对齐：顶部设备类型快捷胶囊 */}
+        <DeviceTypeQuickPills
+          value={deviceType}
+          summary={recognitionSummary.data}
+          total={recognitionSummary.data?.total_endpoints}
+          onChange={(nextType) => change({ device_type: nextType || undefined })}
+        />
 
-      <section className="surface device-inventory-surface">
-        <div className="device-inventory-toolbar">
-          <div className="device-inventory-summary-bar">
-            <div className="device-inventory-summary-main">
-              {!embedded && (
-                <h4 className="app-list-title">
-                  {view === 'recent' ? '当前在线终端' : '历史终端列表'}
-                </h4>
-              )}
-              {total !== undefined && (
-                <Tooltip
-                  title={
-                    metadata.data?.as_of
-                      ? `统计时间：${formatDateTime(metadata.data.as_of)}`
-                      : undefined
-                  }
-                >
-                  <strong className="device-inventory-total tabular-num">
-                    {view === 'recent'
-                      ? `当前在线 ${total.toLocaleString('zh-CN')} 台`
-                      : `共 ${total.toLocaleString('zh-CN')} 台终端`}
-                  </strong>
-                </Tooltip>
-              )}
-              <div className="device-list-freshness">
-                {devices.dataUpdatedAt > 0 && (
-                  <Typography.Text type="secondary">
-                    刷新时间{' '}
-                    {new Date(devices.dataUpdatedAt).toLocaleTimeString('zh-CN', { hour12: false })}
-                  </Typography.Text>
-                )}
-                {devices.data?.as_of && (
-                  <Typography.Text type="secondary">
-                    数据更新 {observedTimeLabel(devices.data.as_of)}
-                  </Typography.Text>
-                )}
-                {devices.data?.read_model_updating && (
-                  <Typography.Text className="device-read-model-state">数据更新中</Typography.Text>
-                )}
-                {metadata.isError && (
-                  <Typography.Text className="device-read-model-state">
-                    统计读取失败{' '}
-                    <Button
-                      type="link"
-                      size="small"
-                      onClick={() => void Promise.resolve(metadata.refresh()).catch(() => undefined)}
-                    >
-                      重试统计
-                    </Button>
-                  </Typography.Text>
-                )}
-              </div>
-            </div>
-            <div className="device-inventory-summary-actions">
-              <Tooltip title="展示接入校园网的终端资产画像、识别置信度与认证账号归属，点击查看档案或右侧快速预览。">
-                <InfoCircleOutlined className="device-info-icon" aria-label="列表说明" />
-              </Tooltip>
-              <Button
-                icon={<ReloadOutlined aria-hidden="true" />}
-                aria-label="刷新数据"
-                loading={devices.isFetching}
-                onClick={() => {
-                  void devices.refetch()
-                  void Promise.resolve(metadata.refresh()).catch(() => undefined)
-                }}
-              >
-                刷新
-              </Button>
-            </div>
-          </div>
-
-          {/* 1. 顶部设备类型快捷胶囊（204 同款，一键筛选） */}
-          <DeviceTypeQuickPills
-            value={deviceType}
-            summary={recognitionSummary.data}
-            total={recognitionSummary.data?.total_endpoints}
-            onChange={(nextType) => change({ device_type: nextType || undefined })}
+        {/* 2. 204 对齐：单行极简搜索与直出筛选栏 */}
+        <div className="asset-clean-toolbar">
+          <Input
+            allowClear
+            className="asset-clean-search"
+            aria-label="搜索终端"
+            placeholder={searchPlaceholder}
+            prefix={<SearchOutlined aria-hidden="true" />}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            onPressEnter={() => change({ q: searchInput.trim() || undefined })}
           />
 
-          {/* 2. 单行极简搜索与筛选工具栏（已清理废弃的校区/院系筛选项） */}
-          <div className="asset-clean-toolbar">
-            <div className="asset-clean-search-group">
-              <Select
-                aria-label="搜索类型"
-                className="asset-clean-search-type"
-                value={searchType}
-                options={[
-                  { value: 'all', label: '综合' },
-                  { value: 'account', label: '账号' },
-                  { value: 'ip', label: 'IP' },
-                  { value: 'mac', label: 'MAC' },
-                  { value: 'name', label: '名称' },
-                ]}
-                onChange={(value) => change({ search_type: value, q: searchInput.trim() || undefined })}
-              />
-              <Input
-                allowClear
-                className="asset-clean-search"
-                aria-label="搜索终端"
-                placeholder={searchPlaceholder}
-                prefix={<SearchOutlined aria-hidden="true" />}
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                onPressEnter={() => change({ q: searchInput.trim() || undefined })}
-              />
-              <Button onClick={() => change({ q: searchInput.trim() || undefined })}>查询</Button>
-            </div>
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            className="asset-clean-select-brand"
+            aria-label="按品牌筛选"
+            placeholder="全部品牌"
+            value={brand}
+            options={brandOptions}
+            onChange={(value) => change({ brand: value })}
+          />
 
-            <Select
-              allowClear
-              showSearch
-              optionFilterProp="label"
-              className="asset-clean-select-brand"
-              aria-label="按品牌筛选"
-              placeholder="全部品牌"
-              value={brand}
-              options={(metadata.data?.facets?.brands ?? []).map((value) => ({
-                value,
-                label: brandFilterLabel(value),
-              }))}
-              onChange={(value) => change({ brand: value })}
-            />
+          <Select
+            allowClear
+            className="asset-clean-select"
+            aria-label="按置信度筛选"
+            placeholder="全部置信度"
+            value={confidenceLevel || undefined}
+            options={CONFIDENCE_OPTIONS}
+            onChange={(value) => change({ confidence_level: value })}
+          />
 
-            <Select
-              allowClear
-              className="asset-clean-select"
-              aria-label="按置信度筛选"
-              placeholder="全部置信度"
-              value={confidenceLevel || undefined}
-              options={CONFIDENCE_OPTIONS}
-              onChange={(value) => change({ confidence_level: value })}
-            />
-
-            {hasFilters && (
-              <Button type="link" size="small" onClick={clearAll}>
-                重置筛选
-              </Button>
-            )}
-
-            <div className="asset-clean-actions">
-              <Segmented
-                aria-label="时间范围"
-                value={windowControlValue}
-                options={WINDOW_OPTIONS}
-                onChange={(val) => {
-                  const key = String(val)
-                  if (key === 'all') {
-                    change({ view: 'history', window: undefined })
-                  } else {
-                    change({ view: 'recent', window: key })
-                  }
-                }}
-              />
-            </div>
-          </div>
-
-          {searchType === 'account' && (
-            <Typography.Text className="device-list-note" type="secondary">
-              按上网账号精确检索，查看历史登录记录请进入终端档案。
-            </Typography.Text>
+          {hasFilters && (
+            <Button type="link" size="small" onClick={clearAll}>
+              重置筛选
+            </Button>
           )}
+
+          <div className="asset-clean-actions">
+            <Segmented
+              aria-label="时间范围"
+              value={windowControlValue}
+              options={WINDOW_OPTIONS}
+              onChange={(val) => {
+                const key = String(val)
+                if (key === 'all') {
+                  change({ view: 'history', window: undefined })
+                } else {
+                  change({ view: 'recent', window: key })
+                }
+              }}
+            />
+            <Button
+              icon={<ReloadOutlined aria-hidden="true" />}
+              aria-label="刷新数据"
+              loading={devices.isFetching}
+              onClick={refreshAll}
+            >
+              刷新
+            </Button>
+          </div>
         </div>
 
         {devices.isError && devices.data && (
@@ -598,6 +509,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
             />
           )}
 
+        {/* 3. 核心数据表格 */}
         {devices.isLoading ? (
           <AppLoadingState rows={8} />
         ) : devices.isError && !devices.data ? (
@@ -622,98 +534,44 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
                 action={<Button onClick={() => void position.refetch()}>重试定位</Button>}
               />
             )}
-            <AppServerPagination
-              disabled={devices.isFetching || devices.isPlaceholderData || position.isLocating}
-              page={pagination.page}
-              pageSize={pagination.pageSize}
-              total={total}
-              totalText={
-                total === undefined
-                  ? metadata.isError
-                    ? '数量读取失败'
-                    : '正在读取总数'
-                  : `共 ${total} 条`
-              }
-              onChange={updatePagination}
-            />
+            <div className="asset-result-footer">
+              <div className="asset-result-total">
+                {total !== undefined ? (
+                  <Typography.Text type="secondary">
+                    {view === 'recent' ? '当前在线 ' : '共 '}
+                    <strong className="tabular-num">{total.toLocaleString('zh-CN')}</strong> 台终端
+                  </Typography.Text>
+                ) : metadata.isError ? (
+                  <Typography.Text type="secondary">
+                    数量读取失败{' '}
+                    <Button
+                      type="link"
+                      size="small"
+                      onClick={() => void Promise.resolve(metadata.refresh()).catch(() => undefined)}
+                    >
+                      重试统计
+                    </Button>
+                  </Typography.Text>
+                ) : null}
+              </div>
+              <AppServerPagination
+                disabled={devices.isFetching || devices.isPlaceholderData || position.isLocating}
+                page={pagination.page}
+                pageSize={pagination.pageSize}
+                total={total}
+                totalText={
+                  total === undefined
+                    ? metadata.isError
+                      ? '数量读取失败'
+                      : '正在读取总数'
+                    : `共 ${total} 条`
+                }
+                onChange={updatePagination}
+              />
+            </div>
           </>
         )}
       </section>
-
-      <AppDetailDrawer
-        open={Boolean(inspectDevice)}
-        onClose={() => setInspectEndpointId(null)}
-        title={
-          inspectDevice
-            ? inspectDevice.current_ip ||
-              inspectDevice.current_ipv6 ||
-              inspectDevice.primary_mac ||
-              inspectDevice.endpoint_id
-            : ''
-        }
-        subtitle={
-          inspectDevice?.last_seen
-            ? `最近观测：${formatDateTime(inspectDevice.last_seen)}`
-            : undefined
-        }
-        detailHref={inspectDevice ? detailURL(inspectDevice) : undefined}
-        hasPrev={inspectIndex > 0}
-        hasNext={inspectIndex >= 0 && inspectIndex < items.length - 1}
-        onPrev={() => {
-          if (inspectIndex > 0) setInspectEndpointId(items[inspectIndex - 1].endpoint_id)
-        }}
-        onNext={() => {
-          if (inspectIndex >= 0 && inspectIndex < items.length - 1) {
-            setInspectEndpointId(items[inspectIndex + 1].endpoint_id)
-          }
-        }}
-      >
-        {inspectDevice && (
-          <>
-            <section className="app-detail-section">
-              <h3 className="app-detail-section-title">终端基本信息</h3>
-              <dl className="app-detail-kv-grid">
-                <div className="app-detail-kv">
-                  <dt>终端标识</dt>
-                  <dd className="mono">{inspectDevice.endpoint_id}</dd>
-                </div>
-                {inspectDevice.primary_mac && (
-                  <div className="app-detail-kv">
-                    <dt>MAC 地址</dt>
-                    <dd className="mono">{inspectDevice.primary_mac}</dd>
-                  </div>
-                )}
-                {inspectDevice.current_ip && (
-                  <div className="app-detail-kv">
-                    <dt>当前 IP</dt>
-                    <dd className="mono">{inspectDevice.current_ip}</dd>
-                  </div>
-                )}
-                {inspectDevice.current_ipv6 && (
-                  <div className="app-detail-kv">
-                    <dt>当前 IPv6</dt>
-                    <dd className="mono">{inspectDevice.current_ipv6}</dd>
-                  </div>
-                )}
-                {inspectDevice.current_access_id && (
-                  <div className="app-detail-kv">
-                    <dt>接入位置</dt>
-                    <dd>{accessLocationLabel(inspectDevice.current_access_id)}</dd>
-                  </div>
-                )}
-              </dl>
-            </section>
-            <section className="app-detail-section">
-              <h3 className="app-detail-section-title">设备分类与归属</h3>
-              <div className="terminal-inventory-profile">
-                <DeviceLedgerRecognition device={inspectDevice} showBrandLogo />
-                <DeviceLedgerOS device={inspectDevice} />
-              </div>
-              <OwnershipAccess device={inspectDevice} />
-            </section>
-          </>
-        )}
-      </AppDetailDrawer>
 
       {isIPAddress(query) &&
         pagination.page === 1 &&
@@ -721,113 +579,6 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
         !devices.isError &&
         items.length === 0 &&
         canReadTraffic && <IpTrafficObservations key={query.trim()} ip={query.trim()} />}
-
-      <details className="surface filter-disclosure device-diagnostics">
-        <summary>识别质量与接入诊断</summary>
-        <div className="filter-disclosure-content recognition-summary-surface">
-          {recognitionSummary.isLoading && <AppLoadingState rows={3} />}
-          {recognitionSummary.isError && (
-            <AppErrorAlert title="识别诊断读取失败" message={recognitionSummary.error.message} />
-          )}
-          {recognitionSummary.data && (
-            <>
-              <div className="recognition-coverage-strip">
-                <RecognitionCoverage
-                  label="厂商"
-                  value={recognitionSummary.data.coverage.vendor}
-                  total={recognitionSummary.data.total_endpoints}
-                />
-                <RecognitionCoverage
-                  label="高置信度品牌"
-                  value={recognitionSummary.data.coverage.brand}
-                  total={recognitionSummary.data.total_endpoints}
-                />
-                <RecognitionCoverage
-                  label="推测品牌"
-                  value={recognitionSummary.data.coverage.brand_inferred}
-                  total={recognitionSummary.data.total_endpoints}
-                />
-                <RecognitionCoverage
-                  label="型号"
-                  value={recognitionSummary.data.coverage.model}
-                  total={recognitionSummary.data.total_endpoints}
-                />
-                <RecognitionCoverage
-                  label="类型"
-                  value={recognitionSummary.data.coverage.device_type}
-                  total={recognitionSummary.data.total_endpoints}
-                />
-                <RecognitionCoverage
-                  label="操作系统"
-                  value={recognitionSummary.data.coverage.os_family}
-                  total={recognitionSummary.data.total_endpoints}
-                />
-                <RecognitionCoverage
-                  label="生态线索"
-                  value={recognitionSummary.data.coverage.ecosystem}
-                  total={recognitionSummary.data.total_endpoints}
-                />
-              </div>
-              <div className="recognition-summary-meta">
-                近 7 天 · 品牌线索冲突 {recognitionSummary.data.brand_inference_conflicts ?? 0} ·
-                生态匹配 {recognitionSummary.data.ecosystem_matched} · 已归属{' '}
-                {recognitionSummary.data.ecosystem_attributed} · 未归属{' '}
-                {recognitionSummary.data.ecosystem_unattributed} · 规则{' '}
-                {recognitionSummary.data.domain_rule_version || ''}
-              </div>
-              {recognitionSummary.data.event_count > 0 && (
-                <>
-                  <div className="device-attribution-summary">
-                    <Typography.Text type="secondary">链路层归属（近 24 小时）</Typography.Text>
-                    <Typography.Text strong>
-                      {recognitionSummary.data.mac_attributed_event_count ?? 0} /{' '}
-                      {recognitionSummary.data.event_count} 事件带 MAC ·{' '}
-                      {Math.round((recognitionSummary.data.mac_attribution_rate ?? 0) * 100)}%
-                    </Typography.Text>
-                  </div>
-                  {(recognitionSummary.data.observability?.length ?? 0) > 0 && (
-                    <ul className="device-observability-list" aria-label="按来源可见性">
-                      {[...(recognitionSummary.data.observability ?? [])]
-                        .sort((left, right) => right.event_count - left.event_count)
-                        .slice(0, 12)
-                        .map((item) => (
-                          <li key={item.source_event_type}>
-                            <Typography.Text className="device-observability-source">
-                              {item.source_event_type}
-                            </Typography.Text>
-                            <Typography.Text type="secondary">
-                              {item.event_count} 事件
-                            </Typography.Text>
-                            <Typography.Text strong={item.mac_attributed_count > 0}>
-                              {item.mac_attributed_count} 带 MAC
-                            </Typography.Text>
-                          </li>
-                        ))}
-                    </ul>
-                  )}
-                  {(recognitionSummary.data.mac_attributed_event_count ?? 0) === 0 && (
-                    <Alert
-                      showIcon
-                      type="warning"
-                      title="镜像事件尚未带链路层地址"
-                      description="旁路镜像需要加载链路层采集才能给连接日志附加 MAC。"
-                    />
-                  )}
-                </>
-              )}
-              {recognitionSummary.data.event_count > 0 &&
-                recognitionSummary.data.event_attribution_rate < 0.2 && (
-                  <Alert
-                    showIcon
-                    type="warning"
-                    title={`最近 24 小时终端归属率 ${Math.round(recognitionSummary.data.event_attribution_rate * 100)}%，生态命中暂无法完整写入终端画像`}
-                    description={<Link to="/ingest">检查身份接入与标准事件 endpoint_id</Link>}
-                  />
-                )}
-            </>
-          )}
-        </div>
-      </details>
     </section>
   )
 }
@@ -871,25 +622,6 @@ function ObservedTime({ value }: { value?: string }) {
     >
       {observedTimeLabel(value)}
     </Typography.Text>
-  )
-}
-
-function RecognitionCoverage({
-  label,
-  value,
-  total,
-}: {
-  label: string
-  value?: { known: number; rate: number }
-  total: number
-}) {
-  return (
-    <div className="recognition-coverage-item">
-      <Typography.Text type="secondary">{label}</Typography.Text>
-      <Typography.Text strong>
-        {value?.known ?? 0}/{total} · {Math.round((value?.rate ?? 0) * 100)}%
-      </Typography.Text>
-    </div>
   )
 }
 

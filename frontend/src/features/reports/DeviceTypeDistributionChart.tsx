@@ -79,7 +79,7 @@ export function DeviceTypeDistributionChart({
   )
   const typeRate = summary?.coverage?.device_type?.rate
   const brandRate = summary?.coverage?.brand?.rate
-  const osRate = summary?.coverage?.os?.rate
+  const osRate = summary?.coverage?.os_family?.rate ?? summary?.coverage?.os?.rate
 
   const donutOption = useMemo<AppChartOption>(() => {
     const seriesData: Array<{ name: string; value: number; itemStyle: { color: string } }> =

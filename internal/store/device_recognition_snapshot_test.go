@@ -96,3 +96,43 @@ func TestRecognitionSummaryDegradesWhenClickHouseFails(t *testing.T) {
 		t.Fatalf("unexpected degraded summary: %+v", summary)
 	}
 }
+
+func TestLoadEndpointRecognitionSummarySQL(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery(`SELECT\s+count\(\*\)`).
+		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco"}).
+			AddRow(43565, 6200, 1100, 1800, 8705, 5900, 3200))
+	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(lower\(role\)`).
+		WillReturnRows(sqlmock.NewRows([]string{"device_type", "brand", "cnt"}).
+			AddRow("desktop", "unknown", 6500).
+			AddRow("printer", "HP", 565).
+			AddRow("router", "TP-Link", 513).
+			AddRow("mobile", "Apple", 464))
+	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(filter_brand`).
+		WillReturnRows(sqlmock.NewRows([]string{"brand", "cnt"}).
+			AddRow("Apple", 1200).
+			AddRow("HP", 565))
+	mock.ExpectQuery(`SELECT\s+os_family`).
+		WillReturnRows(sqlmock.NewRows([]string{"os_family", "cnt"}).
+			AddRow("Windows", 4100).
+			AddRow("iOS", 464))
+
+	s := &PostgresStore{db: db}
+	summary, err := s.loadEndpointRecognitionSummarySQL(context.Background())
+	if err != nil {
+		t.Fatalf("loadEndpointRecognitionSummarySQL failed: %v", err)
+	}
+	if summary.TotalEndpoints != 43565 || summary.Coverage["device_type"].Known != 8705 ||
+		summary.Coverage["os_family"].Known != 5900 || len(summary.TopTypeBrands) != 4 ||
+		len(summary.TopBrands) != 2 || len(summary.TopOS) != 2 {
+		t.Fatalf("unexpected sql summary: %+v", summary)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
