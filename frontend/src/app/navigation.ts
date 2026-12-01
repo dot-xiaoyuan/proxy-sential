@@ -48,7 +48,7 @@ const item = (
   owns: (path) => path === prefix || path.startsWith(`${prefix}/`),
 })
 
-// 五大业务域主导航：态势总览 / 共享研判 / 资产台账 / 策略治理 / 系统运维。
+// 五大业务域主导航：态势总览 / 共享上网管理 / 资产台账 / 规则与策略 / 系统运维。
 export const navigation: NavigationGroup[] = [
   {
     key: 'situation',
@@ -56,7 +56,7 @@ export const navigation: NavigationGroup[] = [
     items: [
       item('overview', '防代理总览', ROUTE_PATHS.overview, 'risks:read'),
       {
-        ...item('reports', '防代理报表', ROUTE_PATHS.reports, 'identity:read'),
+        ...item('reports', '统计报表', ROUTE_PATHS.reports, 'identity:read'),
         readAlternatives: [
           { permission: 'cases:read', to: ROUTE_PATHS.reports },
           { permission: 'policies:read', to: ROUTE_PATHS.reports },
@@ -66,7 +66,7 @@ export const navigation: NavigationGroup[] = [
   },
   {
     key: 'risk',
-    title: '共享研判',
+    title: '共享上网管理',
     items: [
       {
         ...item('observations', '共享上网排查', '/shared-access', 'cases:read'),
@@ -77,14 +77,14 @@ export const navigation: NavigationGroup[] = [
           p.startsWith('/cases/'),
       },
       {
-        ...item('actions', '策略打击记录', '/actions?tab=decisions', 'policies:read'),
+        ...item('actions', '违规处置记录', '/actions?tab=decisions', 'policies:read'),
         readAlternatives: [
           { permission: 'actions:read', to: '/actions?tab=actions' },
           { permission: 'behavior-reports:read', to: '/actions?tab=reports' },
           { permission: 'behavior-reports:manage', to: '/actions?tab=reports' },
         ],
       },
-      item('ai-relay-usages', 'AI 中转站', '/ai-relay', 'events:read'),
+      item('ai-relay-usages', 'AI 代理检测', '/ai-relay', 'events:read'),
     ],
   },
   {
@@ -109,13 +109,13 @@ export const navigation: NavigationGroup[] = [
   },
   {
     key: 'strategy',
-    title: '策略治理',
+    title: '规则与策略',
     items: [
       item('policies', '防代理策略', ROUTE_PATHS.policies, 'policies:read'),
       item('whitelist', '白名单', ROUTE_PATHS.whitelist, 'policies:read'),
       item('blacklist', '黑名单', ROUTE_PATHS.blacklist, 'policies:read'),
       {
-        ...item('rules', '规则与特征库', ROUTE_PATHS.rules, 'risks:read'),
+        ...item('rules', '识别规则库', ROUTE_PATHS.rules, 'risks:read'),
         readAlternatives: [
           { permission: 'dpi:read', to: `${ROUTE_PATHS.rules}?tab=application-domains` },
           { permission: 'identity:read', to: `${ROUTE_PATHS.rules}?tab=fingerprints` },
@@ -128,7 +128,7 @@ export const navigation: NavigationGroup[] = [
     title: '系统运维',
     items: [
       {
-        ...item('sources', '认证与系统接入', '/settings/sources', 'ingest:read'),
+        ...item('sources', '数据源与认证对接', '/settings/sources', 'ingest:read'),
         readAlternatives: [{ permission: 'actions:read', to: '/settings/sources?tab=actions' }],
         owns: (p) =>
           p === '/settings/sources' ||
@@ -136,7 +136,7 @@ export const navigation: NavigationGroup[] = [
           p === '/settings/actions',
       },
       {
-        ...item('notifications', '消息与上报对接', '/settings/notifications', 'notifications:read'),
+        ...item('notifications', '通知与上报设置', '/settings/notifications', 'notifications:read'),
         readAlternatives: [
           { permission: 'behavior-reports:read', to: '/settings/notifications?tab=reports' },
           { permission: 'behavior-reports:manage', to: '/settings/notifications?tab=reports' },
@@ -156,7 +156,7 @@ export const navigation: NavigationGroup[] = [
           p.startsWith('/settings/security/') ||
           p === '/settings/organization',
       },
-      item('audit', '审计日志', '/audit', 'audit:read'),
+      item('audit', '操作日志', '/audit', 'audit:read'),
     ],
   },
 ]

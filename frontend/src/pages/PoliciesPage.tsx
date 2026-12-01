@@ -30,7 +30,7 @@ const triggerNames: Record<string, string> = {
   explicit_proxy: '明确代理风险',
 }
 const modeNames: Record<string, string> = {
-  observe: '仅观测',
+  observe: '仅观察',
   manual: '人工确认',
   automatic: '自动执行',
 }
@@ -402,7 +402,7 @@ export function PoliciesPage() {
                       {[
                         proof.account_id && `事件时账号：${proof.account_id}`,
                         proof.campus_id && `园区：${proof.campus_id}`,
-                        proof.access_domain && `接入域：${proof.access_domain}`,
+                        proof.access_domain && `区域：${proof.access_domain}`,
                       ]
                         .filter(Boolean)
                         .join(' · ')}
@@ -420,7 +420,7 @@ export function PoliciesPage() {
                   )}
                   {proof.from && proof.to && (
                     <p>
-                      观测窗口：{proof.from} 至 {proof.to}
+                      监测时段：{proof.from} 至 {proof.to}
                     </p>
                   )}
                   {proof.signal_groups?.length ? (

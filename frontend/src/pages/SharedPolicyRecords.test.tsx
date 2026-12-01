@@ -106,7 +106,7 @@ describe('共享策略打击记录', () => {
     })
     setup()
     expect(await screen.findByText('旧规则记录')).toBeInTheDocument()
-    expect(screen.getByText('原证据不足，未执行')).toBeInTheDocument()
+    expect(screen.getByText('证据不足，未执行')).toBeInTheDocument()
   })
 
   it('关联观察可按 observation_id 筛选且保留中文原因翻译', async () => {

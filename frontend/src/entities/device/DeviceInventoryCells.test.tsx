@@ -273,7 +273,7 @@ describe('terminal recognition summary', () => {
   it('marks an inferred brand without putting scores into the main list', () => {
     render(<DeviceBrandSummary device={domainOnlyDevice} />)
     expect(screen.getByText('苹果')).toBeVisible()
-    expect(screen.getByText('域名推测')).toBeVisible()
+    expect(screen.getByText('品牌推测')).toBeVisible()
     expect(screen.queryByText(/评分/)).not.toBeInTheDocument()
   })
   it('does not show a confident hardware brand when recognition conflicts', () => {
@@ -289,7 +289,7 @@ describe('terminal recognition summary', () => {
       />,
     )
     expect(screen.queryByText('—')).not.toBeInTheDocument()
-    expect(screen.getByText('线索冲突')).toBeVisible()
+    expect(screen.getByText('识别待核对')).toBeVisible()
     expect(screen.queryByText('戴尔')).not.toBeInTheDocument()
   })
   it('keeps insufficient evidence quiet and unknown manufacturer text intact', () => {
@@ -371,7 +371,7 @@ describe('terminal recognition summary', () => {
       />,
     )
     expect(screen.getByText('华为')).toBeVisible()
-    expect(screen.getByText('MAC 厂商线索')).toBeVisible()
+    expect(screen.getByText('网卡厂商参考')).toBeVisible()
     expect(screen.queryByText('推测')).not.toBeInTheDocument()
   })
   it('uses MAC as the detail link and does not expose endpoint IDs as labels', () => {
@@ -436,7 +436,7 @@ it('preserves matching MAC evidence alongside domain inference', () => {
       }}
     />,
   )
-  expect(screen.getByText('品牌线索')).toBeVisible()
+  expect(screen.getByText('品牌推测')).toBeVisible()
   expect(screen.queryByText('域名推测')).not.toBeInTheDocument()
 })
 it('shows VMware independently from hardware brand and rejects weak or randomized MAC clues', () => {
@@ -450,7 +450,7 @@ it('shows VMware independently from hardware brand and rejects weak or randomize
   render(<DeviceBrandSummary device={device} />)
   expect(screen.getByText('VMware')).toBeVisible()
   expect(document.querySelector('.brand-logo-vmware svg path')).not.toBeNull()
-  expect(screen.getByText('虚拟机线索')).toBeVisible()
+  expect(screen.getByText('虚拟设备')).toBeVisible()
   expect(screen.getByText('苹果')).toBeVisible()
   for (const candidate of [
     { ...device, primary_mac: '02:0c:29:2f:fe:f6' },
@@ -474,7 +474,7 @@ it('uses a uniform semantic glyph and text-only VMware clue in the list identity
     </MemoryRouter>,
   )
   expect(document.querySelector('.device-semantic-icon')).not.toBeNull()
-  expect(screen.getByText('VMware 虚拟平台线索')).toBeVisible()
+  expect(screen.getByText('虚拟设备')).toBeVisible()
   expect(document.querySelector('.brand-logo-vmware')).toBeNull()
   expect(screen.getByText(/品牌推测/)).toBeVisible()
 })

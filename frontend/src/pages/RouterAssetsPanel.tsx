@@ -157,8 +157,8 @@ export function RouterAssetsPanel() {
     (freshness.status === 'delayed' ||
       freshness.status === 'initializing' ||
       freshness.source_progress_status === 'unverified')
-      ? `当前已处理范围内暂无匹配的${label}类型线索`
-      : `当前观测范围内暂无匹配的${label}类型线索`
+      ? `当前范围内暂无匹配的${label}设备`
+      : `当前暂无在线的${label}设备`
   const filtered = Boolean(search || state || window !== '24h')
   const columns = [
     {
@@ -180,7 +180,7 @@ export function RouterAssetsPanel() {
             {candidate && (
               <Tooltip title={(candidate.evidence ?? []).join('；')}>
                 <Typography.Text type="secondary" className="router-chassis-candidate">
-                  疑似同一机箱：{candidate.partner_ip} · {Math.round(candidate.confidence * 100)}%
+                  疑似同一设备：{candidate.partner_ip} · {Math.round(candidate.confidence * 100)}%
                 </Typography.Text>
               </Tooltip>
             )}
@@ -221,18 +221,18 @@ export function RouterAssetsPanel() {
       ),
     },
     {
-      title: '网络范围',
+      title: '所在区域',
       key: 'scope',
       width: 110,
       render: (_: unknown, item: Device) => (
         <div className="router-identity">
           <span>{item.domain}</span>
-          {item.vlan && <Typography.Text type="secondary">VLAN {item.vlan}</Typography.Text>}
+          {item.vlan && <Typography.Text type="secondary">网段 {item.vlan}</Typography.Text>}
         </div>
       ),
     },
     {
-      title: '类型线索时间',
+      title: '最近活跃',
       key: 'network_type_last_seen',
       width: 105,
       render: (_: unknown, item: Device) => (
@@ -247,7 +247,7 @@ export function RouterAssetsPanel() {
       width: 85,
       render: (_: unknown, item: Device) => (
         <Button type="link" onClick={() => setSelected(item)}>
-          查看设备
+          查看详情
         </Button>
       ),
     },
@@ -260,13 +260,13 @@ export function RouterAssetsPanel() {
           value={view}
           options={[
             { value: 'router', label: '路由器' },
-            { value: 'ap', label: '接入点' },
+            { value: 'ap', label: '无线接入点' },
           ]}
           onChange={(value) => change('view', String(value))}
         />
       </div>
       <AppTableBar
-        searchPlaceholder="搜索设备名称、IP 或 MAC"
+        searchPlaceholder="搜索设备名称、IP 或物理地址"
         searchValue={draft}
         onSearchChange={(value) => {
           setDraft(value)
@@ -276,16 +276,16 @@ export function RouterAssetsPanel() {
         filters={
           <>
             <Select
-              aria-label="类型证据状态"
+              aria-label="在线状态"
               value={state}
               options={[
-                { value: '', label: '当前类型线索' },
-                { value: 'expired', label: '历史及到期线索' },
+                { value: '', label: '当前在线' },
+                { value: 'expired', label: '历史记录' },
               ]}
               onChange={(value) => change('state', value)}
             />
             <Select
-              aria-label="设备观测范围"
+              aria-label="统计时段"
               value={window}
               options={[
                 { value: '24h', label: '近 24 小时' },

@@ -19,7 +19,7 @@ export function ActionRecordsPage() {
           onChange={setTab}
           destroyOnHidden
           items={[
-            { key: 'decisions', label: '策略打击记录', disabled: !can(session.data, 'policies:read') },
+            { key: 'decisions', label: '违规命中记录', disabled: !can(session.data, 'policies:read') },
             { key: 'actions', label: '处置明细', disabled: !can(session.data, 'actions:read') },
             {
               key: 'reports',

@@ -162,7 +162,7 @@ export function OverviewPage() {
         quickWindows={['10m', '1h', '24h', '7d', '30d']}
         extra={
           <>
-            <Tag color="blue">观察模式（只记录、不实际下线）</Tag>
+            <Tag color="blue">观察模式（仅记录，不自动断网）</Tag>
             {degradedComponents.length > 0 ? (
               canReadIngest ? (
                 <Link to="/settings/sources?tab=diagnostics">
@@ -202,7 +202,7 @@ export function OverviewPage() {
             icon={<AlertOutlined className="text-danger-color" />}
             statusColor={overdueCases > 0 ? 'red' : 'blue'}
             statusText={overdueCases > 0 ? `超时 ${overdueCases} 条` : '进入排查'}
-            title="待复核共享事件"
+            title="待处理共享事件"
             value={openCases}
           />
         </Link>
@@ -212,7 +212,7 @@ export function OverviewPage() {
               icon={<SafetyCertificateOutlined className="text-primary-color" />}
               statusColor="blue"
               statusText="近 1 小时 · 仅记录"
-              title="共享策略命中"
+              title="确认违规命中"
               value={trendTotals ? trendTotals.matched : 0}
             />
           </Link>
@@ -220,8 +220,8 @@ export function OverviewPage() {
           <AppMetricCard
             icon={<SafetyCertificateOutlined className="text-primary-color" />}
             statusColor="blue"
-            statusText="共享线索"
-            title="风险线索"
+            statusText="疑似共享"
+            title="疑似共享记录"
             value={overview.data.throughput.evidence}
           />
         )}
@@ -231,9 +231,9 @@ export function OverviewPage() {
               icon={<DeploymentUnitOutlined className="text-primary-color" />}
               statusColor="green"
               statusText={
-                routerSummary.data ? `已确认 ${routerSummary.data.confirmed} 台` : '路由器列表'
+                routerSummary.data ? `已确认 ${routerSummary.data.confirmed} 台` : '查看路由器'
               }
-              title="已发现路由器"
+              title="在线路由器数"
               value={routerTotal ?? 0}
             />
           </Link>
@@ -251,7 +251,7 @@ export function OverviewPage() {
             icon={<DatabaseOutlined className="text-primary-color" />}
             statusColor="blue"
             statusText={windowLabels[overview.data.window ?? quickWindow] ?? quickWindow}
-            title="累计检测记录"
+            title="累计监测记录"
             value={overview.data.throughput.events}
           />
         </Link>
@@ -263,30 +263,30 @@ export function OverviewPage() {
             <Card className="surface-card overview-panel" size="small">
               <PanelHeader
                 icon={<SafetyCertificateOutlined />}
-                title="近 1 小时共享判定趋势"
+                title="近 1 小时共享上网趋势"
                 meta={
                   <Link className="overview-panel-link" to="/reports">
-                    防代理报表 <RightOutlined />
+                    统计报表 <RightOutlined />
                   </Link>
                 }
               />
               {sharedTrend.isPending ? (
                 <AppLoadingState rows={3} />
               ) : sharedTrend.isError || !sharedTrend.data ? (
-                <Alert type="warning" showIcon title="共享判定趋势暂不可用" />
+                <Alert type="warning" showIcon title="共享上网趋势暂不可用" />
               ) : (
                 <div className="overview-trend-body">
                   <dl className="report-facts">
                     <div>
-                      <dt>策略命中</dt>
+                      <dt>确认违规</dt>
                       <dd>{(trendTotals?.matched ?? 0).toLocaleString('zh-CN')}</dd>
                     </div>
                     <div>
-                      <dt>待确认</dt>
+                      <dt>疑似待核查</dt>
                       <dd>{(trendTotals?.insufficient ?? 0).toLocaleString('zh-CN')}</dd>
                     </div>
                     <div>
-                      <dt>已结束</dt>
+                      <dt>已下线</dt>
                       <dd>{(trendTotals?.expired ?? 0).toLocaleString('zh-CN')}</dd>
                     </div>
                   </dl>
@@ -348,7 +348,7 @@ export function OverviewPage() {
                 )}
                 {canReadActions && (
                   <Link className="overview-quick-link" to="/actions?tab=decisions">
-                    <span>策略打击记录</span>
+                    <span>违规处置记录</span>
                     <RightOutlined />
                   </Link>
                 )}
@@ -360,7 +360,7 @@ export function OverviewPage() {
                 )}
                 {canReadIdentity && (
                   <Link className="overview-quick-link" to="/devices?tab=network">
-                    <span>已发现路由器列表</span>
+                    <span>在线路由器列表</span>
                     <RightOutlined />
                   </Link>
                 )}

@@ -180,8 +180,8 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
         aria-label="终端范围"
         value={view}
         options={[
-          { label: '近期观测', value: 'recent' },
-          { label: '全部历史', value: 'history' },
+          { label: '当前在线', value: 'recent' },
+          { label: '历史记录', value: 'history' },
         ]}
         onChange={(value) => change({ view: String(value) })}
       />
@@ -189,14 +189,14 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
   )
   const searchPlaceholder =
     searchType === 'account'
-      ? '输入完整账号（最新观测关联）'
+      ? '输入完整上网账号'
       : searchType === 'ip'
-        ? '输入完整 IP（含历史精确匹配）'
+        ? '输入完整 IP 地址'
         : searchType === 'mac'
-          ? '输入完整 MAC'
+          ? '输入完整物理地址（MAC）'
           : searchType === 'name'
             ? '搜索终端名称'
-            : '搜索终端名称、MAC、IP 或账号'
+            : '搜索终端名称、IP、物理地址或账号'
   const searchTypeControl = (
     <Select
       aria-label="搜索类型"
@@ -205,7 +205,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
         { value: 'all', label: '综合' },
         { value: 'account', label: '账号' },
         { value: 'ip', label: 'IP' },
-        { value: 'mac', label: 'MAC' },
+        { value: 'mac', label: '物理地址' },
         { value: 'name', label: '名称' },
       ]}
       onChange={(value) => change({ search_type: value, q: searchInput.trim() })}
@@ -214,7 +214,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
   const timeControl =
     view === 'recent' ? (
       <Segmented
-        aria-label="观测时间范围"
+        aria-label="活跃时段"
         value={quickWindow}
         options={[
           { label: '10 分钟', value: '10m' },
@@ -260,7 +260,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     <Select
       allowClear
       className="ecosystem-filter"
-      placeholder="生态线索"
+      placeholder="品牌生态"
       value={ecosystem}
       options={[
         'Apple',
@@ -379,7 +379,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     ...(visibleColumns.includes('observed')
       ? [
           {
-            title: '最近观测',
+            title: '最近活跃',
             key: 'observed',
             width: 85,
             render: (_: unknown, row: DeviceInventoryListItem) => (
@@ -447,7 +447,11 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
         <div className="device-inventory-toolbar">
           <div className="device-inventory-summary-bar">
             <div className="device-inventory-summary-main">
-              {!embedded && <h4 className="app-list-title">终端列表</h4>}
+              {!embedded && (
+                <h4 className="app-list-title">
+                  {view === 'recent' ? '当前在线终端' : '历史终端列表'}
+                </h4>
+              )}
               {total !== undefined && (
                 <Tooltip
                   title={
@@ -456,25 +460,25 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
                       : undefined
                   }
                 >
-                  <strong className="device-inventory-total tabular-num">{total} 个终端身份</strong>
+                  <strong className="device-inventory-total tabular-num">
+                    {view === 'recent' ? `当前在线 ${total} 台` : `共 ${total} 台终端`}
+                  </strong>
                 </Tooltip>
               )}
               <div className="device-list-freshness">
                 {devices.dataUpdatedAt > 0 && (
                   <Typography.Text type="secondary">
-                    列表刷新{' '}
+                    刷新时间{' '}
                     {new Date(devices.dataUpdatedAt).toLocaleTimeString('zh-CN', { hour12: false })}
                   </Typography.Text>
                 )}
                 {devices.data?.as_of && (
                   <Typography.Text type="secondary">
-                    画像更新时间 {observedTimeLabel(devices.data.as_of)}
+                    数据更新 {observedTimeLabel(devices.data.as_of)}
                   </Typography.Text>
                 )}
                 {devices.data?.read_model_updating && (
-                  <Typography.Text className="device-read-model-state">
-                    画像摘要更新中
-                  </Typography.Text>
+                  <Typography.Text className="device-read-model-state">数据更新中</Typography.Text>
                 )}
                 {metadata.isError && (
                   <Typography.Text className="device-read-model-state">
@@ -492,7 +496,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
             </div>
             <div className="device-inventory-summary-actions">
               {embedded && scopeControls}
-              <Tooltip title="近期观测不等于在线，终端身份数不等于物理终端数；账号和接入位置为观测关联。">
+              <Tooltip title="按所选时段展示活跃终端，点击终端可查看详细上网记录与归属信息。">
                 <InfoCircleOutlined className="device-info-icon" aria-label="列表说明" />
               </Tooltip>
               <Popover
@@ -530,7 +534,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
           {inlineBar}
           {searchType === 'account' && (
             <Typography.Text className="device-list-note" type="secondary">
-              账号精确匹配最新观测候选，不代表在线或登记责任人；历史账号请进入详情溯源。
+              按上网账号精确检索，查看历史登录记录请进入终端详情。
             </Typography.Text>
           )}
         </div>
@@ -541,21 +545,21 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
           <Alert
             type="info"
             showIcon
-            title="历史关联正在回填"
-            description="当前显示已生成的终端摘要；历史检索和关联统计尚不完整，更新延迟以处理状态为准。"
+            title="历史数据正在同步"
+            description="当前展示已生成的终端列表，历史记录同步完成后统计将自动更新。"
           />
         )}
         {devices.data?.read_model_state?.error && (
           <Alert
             type="warning"
             showIcon
-            title="检索投影更新异常"
-            description="保留上次已物化结果；关联变更可能尚未完成更新。"
+            title="终端列表同步异常"
+            description="暂显示上次正常数据，最新变化稍后自动恢复。"
           />
         )}
         {matchSearch && (
           <Typography.Paragraph className="device-list-note" type="secondary">
-            精确 IP 匹配 · {view === 'recent' ? '所选时间内的观测与会话' : '全部历史关联'}
+            精确 IP 匹配 · {view === 'recent' ? '当前所选时段' : '历史记录'}
           </Typography.Paragraph>
         )}
         {isIPAddress(query) &&
@@ -646,7 +650,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
         {inspectDevice && (
           <>
             <section className="app-detail-section">
-              <h3 className="app-detail-section-title">终端标识与网络地址</h3>
+              <h3 className="app-detail-section-title">终端基本信息</h3>
               <dl className="app-detail-kv-grid">
                 <div className="app-detail-kv">
                   <dt>终端标识</dt>
@@ -679,7 +683,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
               </dl>
             </section>
             <section className="app-detail-section">
-              <h3 className="app-detail-section-title">画像与归属</h3>
+              <h3 className="app-detail-section-title">设备分类与归属</h3>
               <div className="terminal-inventory-profile">
                 <DeviceLedgerRecognition device={inspectDevice} showBrandLogo />
                 <DeviceLedgerOS device={inspectDevice} />

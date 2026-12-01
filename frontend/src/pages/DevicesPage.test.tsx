@@ -149,7 +149,7 @@ describe('终端列表分页与搜索', () => {
     setup('/devices?page=2&limit=50')
     await settle()
     expect(screen.getByTestId('location')).toHaveTextContent('page=2&limit=50')
-    fireEvent.change(screen.getByPlaceholderText('搜索终端名称、MAC、IP 或账号'), {
+    fireEvent.change(screen.getByPlaceholderText('搜索终端名称、IP、物理地址或账号'), {
       target: { value: 'Dell' },
     })
     fireEvent.click(screen.getByRole('button', { name: /查\s*询/ }))
@@ -173,7 +173,7 @@ it('keeps the requested page when positioning fails even if the independent coun
 
 it('restores search and scope from the URL', async () => {
   setup('/devices?view=history&q=office&page=1&limit=20')
-  expect(screen.getByPlaceholderText('搜索终端名称、MAC、IP 或账号')).toHaveValue('office')
+  expect(screen.getByPlaceholderText('搜索终端名称、IP、物理地址或账号')).toHaveValue('office')
   expect(screen.queryByText('10 分钟')).not.toBeInTheDocument()
   await settle()
   expect(screen.getByTestId('location')).toHaveTextContent('q=office')
@@ -256,7 +256,7 @@ it('retains independent identity counts and access conflicts with the unified vi
     },
   ]
   setup('/devices?view=history&search_type=ip&q=192.0.2.9')
-  expect(screen.getByText('123 个终端身份')).toBeVisible()
+  expect(screen.getByText('共 123 台终端')).toBeVisible()
   expect(screen.getByRole('img', { name: '打印机' })).toBeVisible()
   expect(screen.getByText('Linux')).toBeVisible()
   expect(screen.getByText('user-a')).toBeVisible()
@@ -270,7 +270,7 @@ it('retains independent identity counts and access conflicts with the unified vi
 })
 it('restores exact account search and waits for explicit submit', async () => {
   setup('/devices?view=recent&window=24h&search_type=account&q=Student-A&page=2')
-  const input = screen.getByPlaceholderText('输入完整账号（最新观测关联）')
+  const input = screen.getByPlaceholderText('输入完整上网账号')
   expect(input).toHaveValue('Student-A')
   fireEvent.change(input, { target: { value: 'Student-B' } })
   await settle()
@@ -314,7 +314,7 @@ it('uses numeric page positioning even when the prior response has no next curso
   fixture.nextCursor = null
   fixture.items = [{ endpoint_id: 'only-page', current_ip: '192.0.2.10' }]
   setup('/devices?view=recent&window=24h')
-  expect(screen.getByText('123 个终端身份')).toBeVisible()
+  expect(screen.getByText('当前在线 123 台')).toBeVisible()
   expect(screen.getByTitle('6')).toBeVisible()
   fireEvent.click(screen.getByTitle('6'))
   await waitFor(() =>
@@ -387,7 +387,7 @@ it('distinguishes available summaries from incomplete historical associations', 
   }
   fixture.items = [{ endpoint_id: 'summary-only', current_ip: '192.0.2.19' }]
   setup('/devices')
-  expect(screen.getByText('历史关联正在回填')).toBeInTheDocument()
-  expect(screen.getByText(/历史检索和关联统计尚不完整/)).toBeInTheDocument()
+  expect(screen.getByText('历史数据正在同步')).toBeInTheDocument()
+  expect(screen.getByText(/当前展示已生成的终端列表/)).toBeInTheDocument()
   expect(screen.getAllByRole('link', { name: '192.0.2.19' }).length).toBeGreaterThan(0)
 })

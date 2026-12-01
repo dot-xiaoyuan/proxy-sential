@@ -101,29 +101,29 @@ export function DeviceBrandSummary({ device }: { device: DeviceDisplayItem }) {
         )}
         {inferred && !reference && (
           <Tooltip
-            title={`推测 ${inference.brand} · 域名证据评分 ${Math.round(inference.confidence * 100)}%，不确认硬件品牌；查看详情了解依据。`}
+            title={`推测品牌 ${inference.brand}（可信度 ${Math.round(inference.confidence * 100)}%），点击查看详情了解依据。`}
           >
-            <Tag className="device-inference-tag">域名推测</Tag>
+            <Tag className="device-inference-tag">品牌推测</Tag>
           </Tooltip>
         )}
         {reference && (
           <Tooltip
-            title={`${reference.explanation} · 来源：${reference.vendor} · 参考评分 ${Math.round(reference.confidence * 100)}%${inferred ? `；域名推测 ${inference.brand}，证据评分 ${Math.round(inference.confidence * 100)}%` : ''}`}
+            title={`${reference.explanation} · 网卡厂商：${reference.vendor} · 可信度 ${Math.round(reference.confidence * 100)}%${inferred ? `；推测品牌 ${inference.brand}（${Math.round(inference.confidence * 100)}%）` : ''}`}
           >
-            <Tag className="device-inference-tag">{inferred ? '品牌线索' : 'MAC 厂商线索'}</Tag>
+            <Tag className="device-inference-tag">{inferred ? '品牌推测' : '网卡厂商参考'}</Tag>
           </Tooltip>
         )}
         {conflict && (
-          <Tooltip title="识别线索存在冲突，查看详情核对证据">
-            <Tag className="device-conflict-tag">线索冲突</Tag>
+          <Tooltip title="识别信息存在冲突，点击查看详情核对">
+            <Tag className="device-conflict-tag">识别待核对</Tag>
           </Tooltip>
         )}
       </div>
       {platform && (
-        <Tooltip title="MAC 注册厂商为 VMware，提示虚拟网卡/虚拟化平台；不确认宿主机品牌，也不作为代理或共享上网的判定依据。">
+        <Tooltip title="检测到虚拟网卡特征，可能为虚拟机设备，不作为代理或共享上网判定依据。">
           <div className="device-platform-clue">
             <BrandLogo brandKey="VMware" />
-            <Tag className="device-inference-tag">虚拟机线索</Tag>
+            <Tag className="device-inference-tag">虚拟设备</Tag>
           </div>
         </Tooltip>
       )}
@@ -132,14 +132,14 @@ export function DeviceBrandSummary({ device }: { device: DeviceDisplayItem }) {
           <OperatingSystemLabel family={os} confirmed={(device.os_family_confidence ?? 0) >= 0.8} />
           {(device.os_family_confidence ?? 0) < 0.8 && (
             <Tooltip
-              title={`操作系统线索置信度 ${Math.round((device.os_family_confidence ?? 0) * 100)}%，查看详情核对识别证据。`}
+              title={`操作系统推测可信度 ${Math.round((device.os_family_confidence ?? 0) * 100)}%，查看详情了解依据。`}
             >
               <Tag className="device-inference-tag">系统推测</Tag>
             </Tooltip>
           )}
         </div>
       )}
-      {device.discovery?.conflict && <Tag className="device-conflict-tag">发现线索冲突</Tag>}
+      {device.discovery?.conflict && <Tag className="device-conflict-tag">识别待核对</Tag>}
       {!!device.discovery?.capabilities?.length && (
         <Typography.Text type="secondary" className="device-model">
           {device.discovery.capabilities
@@ -255,35 +255,35 @@ export function DeviceIdentityCell({
           {reference &&
             (!inferred || reference.brand.toLowerCase() !== inferred.brand?.toLowerCase()) && (
               <Tooltip
-                title={`${reference.explanation} · 参考评分 ${Math.round(reference.confidence * 100)}%`}
+                title={`${reference.explanation} · 可信度 ${Math.round(reference.confidence * 100)}%`}
               >
                 <Tag className="device-inference-tag">
-                  {resolveDeviceBrand({ brand: reference.brand }).name || reference.brand} · MAC
-                  厂商线索
+                  {resolveDeviceBrand({ brand: reference.brand }).name || reference.brand} ·
+                  网卡厂商参考
                 </Tag>
               </Tooltip>
             )}
           {!recognitionDimensionConflict(device, 'os_family') &&
             !os &&
             !isEmptyRecognition(device.os_family) && (
-              <Tooltip title={`置信度 ${Math.round((device.os_family_confidence ?? 0) * 100)}%`}>
-                <Tag className="device-inference-tag">{device.os_family} · 系统线索</Tag>
+              <Tooltip title={`可信度 ${Math.round((device.os_family_confidence ?? 0) * 100)}%`}>
+                <Tag className="device-inference-tag">{device.os_family} · 系统推测</Tag>
               </Tooltip>
             )}
           {platform && (
-            <Tooltip title="VMware 注册厂商仅提示虚拟网卡或虚拟化平台，不确认宿主机品牌。">
+            <Tooltip title="检测到虚拟网卡特征，可能为虚拟机设备。">
               <Tag className="device-platform-tag">
                 <CloudServerOutlined />
-                VMware 虚拟平台线索
+                虚拟设备
               </Tag>
             </Tooltip>
           )}
           {(device.recognition_conflict || inference?.status === 'conflict') && (
-            <Tooltip title="识别线索存在冲突，查看详情核对证据">
-              <Tag className="device-conflict-tag">线索冲突</Tag>
+            <Tooltip title="识别信息存在冲突，点击查看详情核对">
+              <Tag className="device-conflict-tag">识别待核对</Tag>
             </Tooltip>
           )}
-          {device.discovery?.conflict && <Tag className="device-conflict-tag">发现线索冲突</Tag>}
+          {device.discovery?.conflict && <Tag className="device-conflict-tag">识别待核对</Tag>}
           {('libraries' in device ? (device.libraries ?? []) : []).map((library) => (
             <Tooltip
               key={library}

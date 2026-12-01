@@ -133,8 +133,8 @@ export function AppShell() {
           <SentinelLogo />
           {!collapsed && (
             <div className="brand-copy">
-              <div className="brand-title">Proxy Sentinel</div>
-              <div className="brand-subtitle">高校网络风险运营平台</div>
+              <div className="brand-title">防代理监测系统</div>
+              <div className="brand-subtitle">高校共享上网治理平台</div>
             </div>
           )}
         </div>
@@ -204,7 +204,7 @@ export function AppShell() {
         onClose={() => setDrawerOpen(false)}
         open={drawerOpen}
         placement="left"
-        title="Proxy Sentinel"
+        title="防代理监测系统"
         size={300}
       >
         {menu}

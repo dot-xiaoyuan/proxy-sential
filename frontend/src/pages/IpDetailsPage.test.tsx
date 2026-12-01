@@ -79,7 +79,7 @@ it('可访问的 IP 详情隐藏设备缺省字段并保留真实系统', () => 
 })
 it('影子建议动作展示中文且风险置信度保留', () => {
   setup()
-  expect(screen.getByText('影子观察')).toBeInTheDocument()
+  expect(screen.getByText('观察记录')).toBeInTheDocument()
   expect(screen.queryByText('shadow_watch')).toBeNull()
   expect(screen.getByText('79%')).toBeInTheDocument()
 })
@@ -116,7 +116,7 @@ it('有效高风险保留等级分数、影子复核和原始证据追溯', () =
   expect(screen.getByText('高风险')).toBeInTheDocument()
   expect(screen.getByRole('progressbar', { name: '风险分 97' })).toBeInTheDocument()
   expect(screen.getByText('85%')).toBeInTheDocument()
-  expect(screen.getByText('人工复核（影子）')).toBeInTheDocument()
+  expect(screen.getByText('人工核查（仅记录）')).toBeInTheDocument()
   expect(screen.getByTitle('protocol_rule')).toHaveTextContent('协议规则')
   expect(screen.queryByText('proof-fixture')).toBeNull()
   expect(screen.getByRole('textbox', { name: '复核原因' })).toBeInTheDocument()

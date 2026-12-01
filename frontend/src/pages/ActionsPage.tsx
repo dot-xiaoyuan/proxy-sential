@@ -140,11 +140,11 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
         shadow_ready: editing?.shadow_ready ?? false,
         updated_at: editing?.updated_at ?? new Date().toISOString(),
       })
-      void message.success('连接器配置已保存')
+      void message.success('处置通道配置已保存')
       setEditing(undefined)
       void connectors.refetch()
     } catch (error) {
-      void message.error(error instanceof Error ? error.message : '连接器保存失败')
+      void message.error(error instanceof Error ? error.message : '处置通道保存失败')
     } finally {
       setSaving(false)
     }
@@ -152,26 +152,26 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const toggleConnector = async (item: ActionConnector, enabled: boolean) => {
     try {
       await api.saveActionConnector({ ...item, enabled })
-      void message.success(enabled ? '连接器已启用' : '连接器已停用')
+      void message.success(enabled ? '处置通道已启用' : '处置通道已停用')
       void connectors.refetch()
     } catch (error) {
-      void message.error(error instanceof Error ? error.message : '连接器状态更新失败')
+      void message.error(error instanceof Error ? error.message : '处置通道状态更新失败')
     }
   }
   const connectorColumns: ColumnsType<ActionConnector> = [
     {
-      title: '连接器',
+      title: '处置通道',
       key: 'name',
       width: 160,
       render: (_, item) => (
         <div className="connector-name">
           <strong>{item.name}</strong>
-          {item.connector_type === 'srun4k' && <Tag>4K 托管</Tag>}
+          {item.connector_type === 'srun4k' && <Tag>认证系统托管</Tag>}
         </div>
       ),
     },
     {
-      title: '端点',
+      title: '接口地址',
       dataIndex: 'endpoint_url',
       width: 210,
       onCell: () => ({ className: 'connector-endpoint-cell' }),
@@ -182,16 +182,16 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
       ),
     },
     {
-      title: '运行与验收',
+      title: '运行模式',
       key: 'mode',
       width: 250,
       onCell: () => ({ className: 'connector-mode-cell' }),
       render: (_, item) =>
         item.connector_type === 'srun4k' ? (
-          <span className="connector-muted">4K 托管通道，运行状态由 4K 接入配置维护</span>
+          <span className="connector-muted">认证系统托管通道，运行状态由认证接入配置维护</span>
         ) : (
           <div className="connector-mode">
-            <span>{item.mode === 'active' ? '真实模式' : '影子模式'}</span>
+            <span>{item.mode === 'active' ? '自动处置模式' : '观察模式（仅记录）'}</span>
             <span>
               {item.shadow_ready ? '已通过观察验证' : '观察验证中'} · 已复核{' '}
               {item.shadow_reviewed_count ?? 0}/{item.shadow_candidate_count ?? 0} · 准确率{' '}
@@ -326,12 +326,12 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
           <Space size={8} wrap>
             {readOnly && <Tag>观察期只读</Tag>}
             {connectorData?.global_stop && <Tag color="red">已紧急停止</Tag>}
-            {genericConnectors.length > 0 && <Tag>{genericConnectors.length} 个连接器</Tag>}
+            {genericConnectors.length > 0 && <Tag>{genericConnectors.length} 个通道</Tag>}
           </Space>
         </summary>
         <div className="actions-advanced-body">
           <AppListHeader
-            title="外部处置接口（下线/限速/封禁）"
+            title="外部处置通道（下线/限速/封禁）"
             count={`${genericConnectors.length} 个`}
             actions={
               <Space className="actions-mode-controls" wrap>
@@ -358,17 +358,17 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
                     </Popconfirm>
                   </Space>
                 )}
-                {canWrite && <Button onClick={() => openEditor()}>新增处置连接器</Button>}
+                {canWrite && <Button onClick={() => openEditor()}>新增外部处置通道</Button>}
               </Space>
             }
           />
           <AppListSection
             isError={connectors.isError}
-            errorTitle="连接器状态读取失败"
+            errorTitle="处置通道状态读取失败"
             isLoading={connectors.isLoading}
             loadingRows={3}
             isEmpty={!genericConnectors.length}
-            emptyText="暂未配置外部处置连接器"
+            emptyText="暂未配置外部处置通道"
           >
             <AppTable
               rowKey="connector_id"
@@ -404,7 +404,7 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
       </Modal>
       <Modal
         className="connector-editor-modal"
-        title={editing ? '编辑处置连接器' : '新增处置连接器'}
+        title={editing ? '编辑外部处置通道' : '新增外部处置通道'}
         open={editing !== undefined}
         confirmLoading={saving}
         onCancel={() => setEditing(undefined)}
@@ -413,25 +413,25 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
         forceRender
       >
         <Form form={form} layout="vertical">
-          <Form.Item name="connector_type" label="连接器类型" rules={[{ required: true }]}>
-            <Select options={[{ value: 'hmac', label: '标准 HTTP 签名接口（HMAC）' }]} />
+          <Form.Item name="connector_type" label="通道类型" rules={[{ required: true }]}>
+            <Select options={[{ value: 'hmac', label: '标准签名接口' }]} />
           </Form.Item>
-          <Form.Item name="connector_id" label="连接器 ID" rules={[{ required: true }]}>
+          <Form.Item name="connector_id" label="通道标识" rules={[{ required: true }]}>
             <Input disabled={Boolean(editing)} />
           </Form.Item>
-          <Form.Item name="name" label="名称" rules={[{ required: true }]}>
+          <Form.Item name="name" label="通道名称" rules={[{ required: true }]}>
             <Input />
           </Form.Item>
           <Form.Item
             name="endpoint_url"
-            label="接口请求地址（HTTP/HTTPS）"
+            label="接口地址"
             rules={[{ required: true }, { type: 'url' }]}
           >
             <Input />
           </Form.Item>
           <Form.Item
             name="secret"
-            label={editing ? 'HMAC 密钥（留空保持不变）' : 'HMAC 密钥'}
+            label={editing ? '接口签名密钥（留空保持不变）' : '接口签名密钥'}
             rules={editing ? [] : [{ required: true, min: 16 }]}
           >
             <Input.Password />
@@ -439,10 +439,10 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
           <Form.Item name="mode" label="运行模式">
             <Select
               options={[
-                { value: 'shadow', label: '影子模式' },
+                { value: 'shadow', label: '观察模式（仅记录）' },
                 {
                   value: 'active',
-                  label: '真实模式（需通过七天验收）',
+                  label: '自动处置模式（需通过七天观察验收）',
                   disabled: !editing?.shadow_ready,
                 },
               ]}
@@ -451,7 +451,7 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
           <Form.Item name="enabled" label="启用" valuePropName="checked">
             <Switch />
           </Form.Item>
-          <Form.Item name="action_mapping" label="动作映射 JSON">
+          <Form.Item name="action_mapping" label="动作参数配置">
             <Input.TextArea rows={5} />
           </Form.Item>
         </Form>

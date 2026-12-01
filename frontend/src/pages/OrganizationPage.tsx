@@ -381,16 +381,15 @@ export function OrganizationPage({ embedded = false }: { embedded?: boolean } = 
             },
             {
               key: 'zones',
-              label: '网段与位置映射',
+              label: '楼栋 IP 归属配置',
               children: (
                 <>
                   <p className="organization-guidance">
-                    用 IP 网段关联楼宇或区域，例如 222.204.88.0/23 对应行政楼。VLAN、SSID
-                    与接入点均为可选信息。
+                    将 IP 网段关联到具体校区或楼栋（例如 222.204.88.0/23 对应行政楼），其余项可选。
                   </p>
                   <AppListHeader
-                    title="网段与位置映射"
-                    count={`${zoneList.data?.page.total ?? 0} 个映射`}
+                    title="楼栋 IP 归属配置"
+                    count={`${zoneList.data?.page.total ?? 0} 条配置`}
                   />
                   <AppListSection
                     isError={zoneList.isError}

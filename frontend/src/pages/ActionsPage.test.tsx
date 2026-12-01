@@ -114,7 +114,7 @@ describe('4K分通道配置与全局只读保护', () => {
     renderPage()
     await screen.findByText('认证同步')
     expect(await screen.findByRole('button', { name: '编辑 4K 配置' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '新增处置连接器' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '新增外部处置通道' })).toBeInTheDocument()
   })
 
   it('尚无4K接入时提供新增入口', async () => {

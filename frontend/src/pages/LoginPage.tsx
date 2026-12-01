@@ -37,8 +37,8 @@ export function LoginPage() {
             <header className="login-brand-bar">
               <AppBrandLogo className="login-brand-logo" size={28} />
               <div className="login-brand-copy">
-                <strong>Proxy Sentinel</strong>
-                <span>高校网络防代理与风险运营平台</span>
+                <strong>防代理监测系统</strong>
+                <span>高校共享上网治理平台</span>
               </div>
             </header>
 

@@ -44,9 +44,9 @@ it('默认读取全部账号范围的有效路由线索并保留待确认语义'
   expect(query.get('identity_state')).toBe('supported')
   expect(query.get('has_account')).toBeNull()
   expect(query.get('router_status') || '').toBe('')
-  expect(screen.getAllByText('身份待确认').length).toBeGreaterThan(0)
-  expect(screen.queryByText('路由器身份已确认')).not.toBeInTheDocument()
-  expect(screen.getByText('共享关系待核验')).toBeInTheDocument()
+  expect(screen.getAllByText('高度疑似').length).toBeGreaterThan(0)
+  expect(screen.queryByText('已确认路由器')).not.toBeInTheDocument()
+  expect(screen.getByText('疑似共享')).toBeInTheDocument()
 })
 
 it('允许通过链接限定已确认身份并保留账号分组', async () => {
@@ -87,9 +87,9 @@ it('无账号的有效路由记录默认可见且仍需独立核验共享关系'
     </QueryClientProvider>,
   )
   expect(await screen.findByText('TP-Link TL-WDR5620')).toBeInTheDocument()
-  expect(screen.getByText('共享关系待核验')).toBeInTheDocument()
-  expect(screen.queryByText('已确认当前共享')).not.toBeInTheDocument()
-  expect(screen.getByRole('link', { name: '查看路由器资产' })).toHaveAttribute(
+  expect(screen.getByText('疑似共享')).toBeInTheDocument()
+  expect(screen.queryByText('已确认共享')).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '查看全部路由器' })).toHaveAttribute(
     'href',
     '/devices?tab=network&routers_view=router',
   )

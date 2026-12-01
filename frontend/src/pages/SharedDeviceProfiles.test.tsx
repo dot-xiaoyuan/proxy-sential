@@ -175,7 +175,7 @@ describe('共享设备持久化档案', () => {
       pending_jobs: 0,
     })
     setup()
-    expect(await screen.findByText('身份线索')).toBeInTheDocument()
+    expect(await screen.findByText('初步疑似')).toBeInTheDocument()
     expect(screen.getAllByText('身份当前有效').length).toBe(2)
     expect(screen.queryByText(/历史身份依据|身份已过期/)).not.toBeInTheDocument()
     expect(screen.getByText('厂商线索：Huawei')).toHaveClass('shared-profile-role-hint')

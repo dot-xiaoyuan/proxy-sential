@@ -37,7 +37,7 @@ export function RouterObservationDetailsPage() {
   if (query.isError || !query.data)
     return (
       <main className="page router-detail-page">
-        <AppErrorAlert title="路由观察读取失败" message={query.error?.message || '记录不存在'} />
+        <AppErrorAlert title="路由器详情读取失败" message={query.error?.message || '记录不存在'} />
       </main>
     )
   const item = query.data
@@ -52,37 +52,36 @@ export function RouterObservationDetailsPage() {
   const summaryItems = [
     {
       key: 'brand',
-      label: item.brand_reference_only ? '厂商线索' : '品牌',
+      label: item.brand_reference_only ? '厂商参考' : '品牌',
       children: item.brand || '',
     },
     { key: 'series', label: '系列', children: item.series || '' },
     { key: 'model', label: '型号', children: item.model || '' },
     {
       key: 'role',
-      label: item.current ? '角色' : '历史角色',
+      label: item.current ? '设备类型' : '历史设备类型',
       children: routerRoleLabels[item.role] || '',
     },
-    { key: 'ip', label: 'IP', children: item.ip || '' },
-    { key: 'mac', label: 'MAC', children: item.mac || '' },
-    { key: 'vlan', label: 'VLAN', children: item.vlans?.join(', ') || '' },
+    { key: 'ip', label: 'IP 地址', children: item.ip || '' },
+    { key: 'mac', label: '物理地址', children: item.mac || '' },
+    { key: 'vlan', label: '所在网段', children: item.vlans?.join(', ') || '' },
     {
       key: 'association',
-      label: '关联质量',
+      label: '关联方式',
       children: routerAssociationLabels[item.association_quality] || '',
     },
     {
       key: 'sources',
-      label: item.current ? '独立来源' : '历史来源',
+      label: item.current ? '识别依据' : '历史依据',
       children: item.sources.length
-        ? `${item.independent_sources} · ${item.sources.map((source) => routerSourceLabels[source] || source).join('、')}`
+        ? item.sources.map((source) => routerSourceLabels[source] || source).join('、')
         : '',
     },
     { key: 'first', label: '首次发现', children: formatTime(item.first_seen) },
-    { key: 'last', label: '最近发现', children: formatTime(item.last_seen) },
-    { key: 'rules', label: '规则版本', children: item.rule_version },
+    { key: 'last', label: '最近活跃', children: formatTime(item.last_seen) },
     {
       key: 'expires',
-      label: item.current ? '判定有效至' : '失效时间',
+      label: item.current ? '有效至' : '下线时间',
       children: formatTime(item.expires_at),
     },
   ].filter((entry) => entry.children !== '')
@@ -90,14 +89,14 @@ export function RouterObservationDetailsPage() {
     <main className="page router-detail-page">
       <header className="router-detail-header">
         <div>
-          <Link to={safeReturnTo(params.get('return_to'), '/discovery?tab=routers')}>
-            返回设备中心
+          <Link to={safeReturnTo(params.get('return_to'), '/devices?tab=network')}>
+            返回路由器列表
           </Link>
           <Typography.Title level={3}>
             {item.current
               ? [item.brand, item.model || item.series, routerRoleLabels[item.role]]
                   .filter(Boolean)
-                  .join(' · ') || '路由器识别详情'
+                  .join(' · ') || '路由器详情'
               : '历史路由器记录'}
           </Typography.Title>
         </div>
@@ -113,7 +112,7 @@ export function RouterObservationDetailsPage() {
             )}
           </Space>
         ) : (
-          <Tag>已失效</Tag>
+          <Tag>已下线</Tag>
         )}
       </header>
       {!item.current && (

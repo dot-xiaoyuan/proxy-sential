@@ -12,19 +12,19 @@ describe('五大域菜单与溯源导航', () => {
   it('按五大域组织主导航并正确归属详情路由', () => {
     expect(navigation.map((g) => g.title)).toEqual([
       '态势总览',
-      '共享研判',
+      '共享上网管理',
       '资产台账',
-      '策略治理',
+      '规则与策略',
       '系统运维',
     ])
     expect(navigation.find((g) => g.key === 'situation')?.items.map((item) => item.title)).toEqual([
       '防代理总览',
-      '防代理报表',
+      '统计报表',
     ])
     expect(navigation.find((g) => g.key === 'risk')?.items.map((item) => item.title)).toEqual([
       '共享上网排查',
-      '策略打击记录',
-      'AI 中转站',
+      '违规处置记录',
+      'AI 代理检测',
     ])
     expect(
       visibleNavigation({
@@ -39,13 +39,13 @@ describe('五大域菜单与溯源导航', () => {
       '防代理策略',
       '白名单',
       '黑名单',
-      '规则与特征库',
+      '识别规则库',
     ])
     expect(navigation.find((g) => g.key === 'system')?.items.map((item) => item.title)).toEqual([
-      '认证与系统接入',
-      '消息与上报对接',
+      '数据源与认证对接',
+      '通知与上报设置',
       '组织与权限',
-      '审计日志',
+      '操作日志',
     ])
 
     expect(routeOwner('/discovery', '')?.entry.key).toBe('devices')

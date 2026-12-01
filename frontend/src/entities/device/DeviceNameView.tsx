@@ -8,8 +8,8 @@ import type { EndpointDeviceInventory } from '../../shared/api/types'
 
 const sources: Record<string, string> = {
   manual: '人工备注',
-  dhcp_fqdn: 'DHCP FQDN',
-  dhcp_hostname: 'DHCP 主机名',
+  dhcp_fqdn: '入网域名',
+  dhcp_hostname: '入网主机名',
   mdns_hostname: 'mDNS 主机名',
   mdns_service: 'DNS-SD 服务',
 }
@@ -28,7 +28,7 @@ export function DeviceNameView({
             name
               ? [
                   sources[name.source] || name.source,
-                  name.status === 'historical' ? '历史观测，尚未重新确认' : '当前有效名称',
+                  name.status === 'historical' ? '历史设备名' : '当前设备名',
                   name.multiple_names ? '其他名称可在详情中查看' : '',
                 ]
                   .filter(Boolean)

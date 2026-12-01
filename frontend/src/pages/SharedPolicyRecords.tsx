@@ -46,17 +46,17 @@ function outcomeStatusInfo(item: SharedPolicyDecision): {
   note: string
 } {
   if (item.result === 'whitelist_suppressed') {
-    return { label: '白名单豁免', color: 'default', note: '已自动跳过打击' }
+    return { label: '白名单豁免', color: 'default', note: '已自动豁免' }
   }
   if (item.result === 'matched') {
     if (item.evidence_review_status === 'insufficient_evidence') {
-      return { label: '旧规则记录', color: 'orange', note: '原证据不足，未执行' }
+      return { label: '旧规则记录', color: 'orange', note: '证据不足，未执行' }
     }
     if (
       item.evidence_review_status === 'unverified' ||
       item.evidence_review_status === 'pending_review'
     ) {
-      return { label: '历史待核验', color: 'orange', note: '仅保留记录' }
+      return { label: '历史待核查', color: 'orange', note: '仅保留记录' }
     }
     return {
       label: formatActionTypeLabel(item.planned_action),
@@ -65,7 +65,7 @@ function outcomeStatusInfo(item: SharedPolicyDecision): {
     }
   }
   if (item.result === 'insufficient') {
-    return { label: '未触发打击', color: 'default', note: '未达策略条件' }
+    return { label: '未触发处置', color: 'default', note: '未达策略条件' }
   }
   return { label: '已过期', color: statusColor(item.result) ?? 'default', note: '仅保留记录' }
 }
@@ -186,7 +186,7 @@ export function SharedPolicyRecords() {
   const moreCount = [ip, from, to].filter(Boolean).length
   const columns: ColumnsType<SharedPolicyDecision> = [
     {
-      title: '账号 / IP',
+      title: '上网账号 / IP',
       key: 'subject',
       width: 190,
       render: (_, item) => {
@@ -207,12 +207,12 @@ export function SharedPolicyRecords() {
       render: (_, item) => (
         <div className="shared-record-behavior">
           <strong>{sharedSummaryTitle(item)}</strong>
-          {item.evidence?.authenticated_router && <Tag color="red">确认路由</Tag>}
+          {item.evidence?.authenticated_router && <Tag color="red">已确认路由器</Tag>}
         </div>
       ),
     },
     {
-      title: '共享持续时长',
+      title: '活跃时长',
       key: 'duration',
       width: 130,
       render: (_, item) => {
@@ -230,7 +230,7 @@ export function SharedPolicyRecords() {
       ),
     },
     {
-      title: '打击动作与状态',
+      title: '处置动作与状态',
       key: 'result',
       width: 155,
       render: (_, item) => {

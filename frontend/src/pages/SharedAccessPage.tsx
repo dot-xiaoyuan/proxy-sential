@@ -31,7 +31,6 @@ import {
 import {
   ReviewPagination,
   behaviorSignals,
-  behaviorStates,
   currentBehaviorLabel,
   historicalBehaviorLabel,
   states,
@@ -176,7 +175,7 @@ function SharedAccessContent() {
 
   const behaviorColumns: ColumnsType<SharedBehavior> = [
     {
-      title: '账号 / 出口 IP',
+      title: '上网账号 / IP',
       key: 'identity',
       width: 170,
       render: (_, item) => (
@@ -188,7 +187,7 @@ function SharedAccessContent() {
       ),
     },
     {
-      title: '是否路由器',
+      title: '接入设备',
       key: 'router',
       width: 155,
       render: (_, item) => {
@@ -198,7 +197,7 @@ function SharedAccessContent() {
         return (
           <div className="shared-device-summary-cell">
             <Tag color={hasAuthRouter || info.color === 'red' ? 'red' : 'orange'}>
-              {hasAuthRouter ? '确认路由' : info.label}
+              {hasAuthRouter ? '已确认路由器' : info.label}
             </Tag>
             {info.detail && <span className="shared-access-muted">{info.detail}</span>}
           </div>
@@ -246,9 +245,11 @@ function SharedAccessContent() {
           return (
             <div className="shared-device-summary-cell">
               <span className="shared-device-count-strong">
-                {routerInfo.detail || names[0] || '路由器接入'}
+                {routerInfo.detail || names[0] || '路由器直接认证接入'}
               </span>
-              <span className="shared-access-muted">NAT 下游设备被隐藏</span>
+              <span className="shared-access-muted">
+                {routerInfo.detail || names[0] ? '路由器直接认证接入' : '已确认通过路由器共享'}
+              </span>
             </div>
           )
         }
@@ -257,7 +258,7 @@ function SharedAccessContent() {
           .map((sig) => behaviorSignals[sig] || sig)
         return (
           <div className="shared-device-summary-cell">
-            <span className="shared-device-count-strong">多终端特征</span>
+            <span className="shared-device-count-strong">多设备上网特征</span>
             {signalLabels.length > 0 && (
               <span className="shared-access-muted">{signalLabels.join(' · ')}</span>
             )}
@@ -266,7 +267,7 @@ function SharedAccessContent() {
       },
     },
     {
-      title: '持续时长',
+      title: '活跃时长',
       key: 'duration',
       width: 155,
       render: (_, item) => {
@@ -283,7 +284,7 @@ function SharedAccessContent() {
       },
     },
     {
-      title: '策略与状态',
+      title: '判定结论',
       key: 'status',
       width: 150,
       render: (_, item) => {
@@ -306,7 +307,7 @@ function SharedAccessContent() {
             {item.whitelist_match ? (
               <span className="shared-access-muted">白名单豁免</span>
             ) : item.action_id || item.decision_id ? (
-              <span className="shared-access-muted">已触发策略（仅记录）</span>
+              <span className="shared-access-muted">已命中策略（仅记录）</span>
             ) : null}
           </div>
         )
@@ -319,7 +320,7 @@ function SharedAccessContent() {
       fixed: 'right',
       render: (_, item) => (
         <Button type="link" onClick={() => setInspectObservationId(item.observation_id)}>
-          查看追溯
+          查看详情
         </Button>
       ),
     },
@@ -327,7 +328,7 @@ function SharedAccessContent() {
 
   const reviewColumns: ColumnsType<Review> = [
     {
-      title: '账号',
+      title: '上网账号',
       key: 'account',
       width: 160,
       render: (_, review) => (
@@ -343,14 +344,14 @@ function SharedAccessContent() {
       ),
     },
     {
-      title: '核验结论',
+      title: '核查结论',
       key: 'state',
       width: 140,
       render: (_, review) =>
         states[review.latest_result.state] ? <Tag>{states[review.latest_result.state]}</Tag> : null,
     },
     {
-      title: '校区 / 接入域',
+      title: '校区 / 区域',
       key: 'scope',
       width: 180,
       render: (_, review) => [review.campus_id, review.access_domain].filter(Boolean).join(' / '),
@@ -394,7 +395,7 @@ function SharedAccessContent() {
           onChange={setTab}
           items={[
             { key: 'associations', label: '共享发现' },
-            { key: 'reviews', label: '人工核验' },
+            { key: 'reviews', label: '人工核查' },
           ]}
         />
       </div>
@@ -415,22 +416,23 @@ function SharedAccessContent() {
                   aria-label="共享行为视图"
                   value={behaviorView}
                   options={[
-                    { label: '当前共享', value: 'active' },
+                    { label: '当前在线', value: 'active' },
                     { label: '历史记录', value: 'history' },
                   ]}
                   onChange={(value) => setBehaviorView(String(value))}
                 />
                 {!isHistory && (
                   <Select
-                    aria-label="判定状态"
+                    aria-label="判定结论"
                     allowClear
-                    placeholder="全部状态"
+                    placeholder="全部结论"
                     value={behaviorStatus || undefined}
                     onChange={(value) => setBehaviorStatus(value || '')}
-                    options={Object.entries(behaviorStates).map(([value, label]) => ({
-                      value,
-                      label,
-                    }))}
+                    options={[
+                      { value: 'confirmed', label: '已确认共享' },
+                      { value: 'likely', label: '高度疑似共享' },
+                      { value: 'candidate', label: '疑似共享' },
+                    ]}
                   />
                 )}
                 <Space size={6}>
@@ -442,7 +444,7 @@ function SharedAccessContent() {
           />
           <section className="surface">
             <AppListHeader
-              title={isHistory ? '历史共享记录' : '当前共享发现'}
+              title={isHistory ? '历史共享记录' : '当前在线共享账号'}
               count={
                 behavior.data
                   ? routerOnly
@@ -450,7 +452,7 @@ function SharedAccessContent() {
                     : `本页 ${behaviorItems.length} 条`
                   : undefined
               }
-              actions={<Tag color="blue">观察期：仅记录，未执行</Tag>}
+              actions={<Tag color="blue">观察模式：仅记录，不自动断网</Tag>}
             />
             {periodQuery && (
               <p className="shared-access-muted">
@@ -496,17 +498,17 @@ function SharedAccessContent() {
       {tab === 'reviews' && (
         <section className="surface">
           <AppListHeader
-            title="人工核验队列"
+            title="人工核查队列"
             count={cursor.metadata.data ? `${cursor.metadata.data.total} 条` : undefined}
-            actions={<Tag color="blue">观察期：仅记录，未执行</Tag>}
+            actions={<Tag color="blue">观察模式：仅记录，不自动断网</Tag>}
           />
           <AppListSection
             isError={reviews.isError || cursor.metadata.isError || cursor.position.isError}
-            errorTitle="人工核验队列读取失败"
+            errorTitle="人工核查队列读取失败"
             isLoading={reviews.isLoading || cursor.metadata.isPending || cursor.position.isLocating}
             loadingRows={3}
             isEmpty={!reviewItems.length}
-            emptyText="暂无人工核验记录"
+            emptyText="暂无人工核查记录"
           >
             <AppTable
               rowKey="review_id"
@@ -539,7 +541,7 @@ function SharedAccessContent() {
       <AppDetailDrawer
         open={Boolean(inspectReview)}
         onClose={() => setInspectReviewId(null)}
-        title={inspectReview ? `人工核验 · ${inspectReview.account_id}` : ''}
+        title={inspectReview ? `人工核查 · ${inspectReview.account_id}` : ''}
         subtitle={
           inspectReview
             ? [inspectReview.campus_id, inspectReview.access_domain].filter(Boolean).join(' / ')
@@ -573,11 +575,11 @@ function SharedAccessContent() {
       >
         {inspectReview && (
           <section className="app-detail-section">
-            <h3 className="app-detail-section-title">核验摘要</h3>
+            <h3 className="app-detail-section-title">核查摘要</h3>
             <dl className="app-detail-kv-grid">
               {timeRange(inspectReview.latest_result.from, inspectReview.latest_result.to) && (
                 <div className="app-detail-kv">
-                  <dt>观察时间范围</dt>
+                  <dt>监测时段</dt>
                   <dd>
                     {timeRange(inspectReview.latest_result.from, inspectReview.latest_result.to)}
                   </dd>

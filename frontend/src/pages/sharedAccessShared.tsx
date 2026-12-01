@@ -122,67 +122,67 @@ export type Status = {
   controller: { state: string; blocker: string }
 }
 export const states: Record<string, string> = {
-  partial: '采集覆盖不足',
-  expired: '证据已过期',
+  partial: '流量采集不完整',
+  expired: '记录已过期',
   processing: '处理中',
   failed: '处理失败',
   waiting: '等待数据',
-  evaluated_per_window: '按事件窗口复核',
-  healthy: '最近同步成功',
+  evaluated_per_window: '按时段自动核查',
+  healthy: '最近同步正常',
   pending: '等待检查',
   unavailable: '来源不可用',
-  stale: '数据过期',
+  stale: '数据已过期',
   disabled: '未启用',
   unknown: '尚未验证',
-  blocked: '准入阻断',
-  basis_present: '有共享候选依据',
+  blocked: '暂不满足处置条件',
+  basis_present: '发现共享依据',
   insufficient: '证据不足',
-  not_matched: '未发现共享依据',
+  not_matched: '未发现共享行为',
 }
 export const blockers: Record<string, string> = {
-  shared_evidence_expired: '共享观察证据已过期，等待新数据',
-  shared_observation_disabled: '共享观测任务未启用',
-  shared_collection_no_data: '尚无共享采集数据',
-  shared_collection_stale: '共享采集数据已过期',
-  shared_processing_failed: '共享处理失败，待办保留并重试',
-  inventory_completeness_unproven: '清单完整性尚未证明',
-  capture_coverage_not_verified: '采集覆盖尚未验证',
-  materialization_freshness_not_verified: '物化新鲜度尚未验证',
-  shared_review_gate_not_verified: '共享复核准入尚未验收',
-  manual_action_not_verified: '人工处置尚未验收',
-  identity_source_disabled: '身份来源未启用',
-  identity_source_stale: '身份来源过期',
+  shared_evidence_expired: '共享记录已过期，等待新的上网流量',
+  shared_observation_disabled: '共享检测任务未启用',
+  shared_collection_no_data: '暂无流量采集数据',
+  shared_collection_stale: '流量采集数据已过期',
+  shared_processing_failed: '数据处理失败，系统将自动重试',
+  inventory_completeness_unproven: '资产清单完整性尚未验证',
+  capture_coverage_not_verified: '旁路流量采集完整性尚未验证',
+  materialization_freshness_not_verified: '数据更新时效尚未验证',
+  shared_review_gate_not_verified: '共享复核条件尚未就绪',
+  manual_action_not_verified: '人工处置流程尚未验收',
+  identity_source_disabled: '校园网认证对接未启用',
+  identity_source_stale: '校园网认证同步已过期',
 }
 export const coverageLabels: Record<string, string> = {
-  unknown: '尚未验证，禁止处置',
-  verified: '完整覆盖已验证',
-  insufficient: '证据不足，禁止处置',
+  unknown: '流量采集未验证，暂不处置',
+  verified: '流量采集完整',
+  insufficient: '证据不足，暂不处置',
 }
 export const behaviorStates: Record<string, string> = {
-  candidate: '共享行为待核验',
-  likely: '共享行为待核验',
+  candidate: '疑似共享',
+  likely: '疑似共享',
   confirmed: '已确认共享',
 }
 export const behaviorSignals: Record<string, string> = {
-  ua_os: 'UA 自报系统',
-  ttl_path: '网络路径特征不同',
-  tcp_stack: 'TCP 特征不同',
-  tls_stack: '多种 TLS 指纹',
-  dhcp_stack: 'DHCP 特征不同',
-  router_identity: '路由器身份依据',
-  vendor_gateway_identity: '厂商网关身份已确认',
-  confirmed_same_exit_endpoints: '同一出口出现多台终端',
+  ua_os: '同时出现多种操作系统',
+  ttl_path: '数据包经过多层转发',
+  tcp_stack: '存在多套网络连接特征',
+  tls_stack: '存在多种加密通信特征',
+  dhcp_stack: '存在多种入网请求特征',
+  router_identity: '确认路由器接入',
+  vendor_gateway_identity: '匹配路由器厂商特征',
+  confirmed_same_exit_endpoints: '同一账号下多台设备上网',
   ieee1905_association: '路由器下挂多台终端',
-  coexisting_device_models: '多台设备型号重复出现',
-  device_model: '硬件型号',
+  coexisting_device_models: '同时出现多台不同型号设备',
+  device_model: '终端型号',
 }
 export const currentBehaviorLabel = (item: SharedBehavior) =>
   item.review_reason === '白名单豁免'
     ? '白名单豁免'
     : item.confirmation_basis === 'authenticated_router' && item.status === 'confirmed'
-      ? '确认路由器共享'
+      ? '已确认路由器共享'
       : item.status === 'candidate' && item.signal_groups.includes('ieee1905_association')
-        ? '多终端接入待核验'
+        ? '疑似多终端共享'
         : item.status === 'confirmed' && item.strong_anchor === 'ieee1905_association'
           ? '已确认多终端共享'
           : behaviorStates[item.status]
@@ -198,8 +198,8 @@ export const historicalBehaviorLabel = (item: SharedBehavior) =>
         (item.device_lower_bound || 0) >= 2 &&
         item.coverage_state === 'verified' &&
         !item.conflicts.length
-      ? '历史多终端证据，需核对当前状态'
-      : '历史协议线索，需复核'
+      ? '历史多终端共享记录'
+      : '历史疑似共享记录'
 export const time = formatDateTime
 export const timeRange = (from: string, to: string) => [time(from), time(to)].filter(Boolean).join(' — ')
 export const routerProfileLabel = (router: NonNullable<SharedBehavior['router']>, withScore: boolean) =>
@@ -279,16 +279,23 @@ export function SharedBehaviorEvidence({
   historical: boolean
   locationPath: string
 }) {
+  const hasTechnicalDetails =
+    item.score_components.length > 0 ||
+    item.conflicts.length > 0 ||
+    Boolean(item.decision_id) ||
+    Boolean(item.action_id) ||
+    Boolean(item.rule_version) ||
+    item.event_ids.length > 0
   return (
     <div className="shared-behavior-evidence">
       {historical && (
         <p className="shared-access-muted">
-          当时规则评分：{item.confidence} 分，不作为当前风险分数。
+          历史参考评分：{item.confidence} 分（不作为当前实时风险分数）。
         </p>
       )}
       {item.router?.assessment_id && (
         <p>
-          {historical ? '当时关联画像：' : '关联路由画像：'}
+          {historical ? '历史关联路由器：' : '关联路由器：'}
           <Link
             to={detailPath(
               `/discovery/routers/${encodeURIComponent(item.router.assessment_id)}`,
@@ -296,48 +303,49 @@ export function SharedBehaviorEvidence({
             )}
           >
             {routerProfileLabel(item.router, !historical && item.current !== false) ||
-              '查看画像记录'}
+              '查看路由器详情'}
           </Link>
         </p>
       )}
       {timeRange(item.window_start, item.window_end) && (
         <p className="shared-access-muted">
-          观察窗口：{timeRange(item.window_start, item.window_end)}
-          {time(item.last_seen) && ` · 最近证据：${time(item.last_seen)}`}
+          监测时段：{timeRange(item.window_start, item.window_end)}
+          {time(item.last_seen) && ` · 最近活跃：${time(item.last_seen)}`}
         </p>
       )}
-      {item.score_components.map((component) => (
-        <p key={component.signal}>
-          <strong>{behaviorSignals[component.signal] || component.signal}</strong>
-          <span>{component.explanation}</span>
-        </p>
-      ))}
       {item.reasons.map((reason) => (
         <p key={reason}>{reason}</p>
       ))}
-      {item.conflicts.map((conflict) => (
-        <p className="shared-behavior-conflict" key={conflict}>
-          {conflict}
-        </p>
-      ))}
       {item.review_reason && <p>{item.review_reason}</p>}
-      {item.whitelist_match && (
-        <p>
-          {item.whitelist_match.reason} · 版本 {item.whitelist_match.revision}
-        </p>
+      {item.whitelist_match && <p>白名单豁免：{item.whitelist_match.reason}</p>}
+      {item.case_id && <Link to={'/cases/' + encodeURIComponent(item.case_id)}>查看核查记录</Link>}
+      {hasTechnicalDetails && (
+        <details className="router-evidence-events">
+          <summary>技术取证详情</summary>
+          {item.score_components.map((component) => (
+            <p key={component.signal}>
+              <strong>{behaviorSignals[component.signal] || component.signal}</strong>
+              <span>{component.explanation}</span>
+            </p>
+          ))}
+          {item.conflicts.map((conflict) => (
+            <p className="shared-behavior-conflict" key={conflict}>
+              {conflict}
+            </p>
+          ))}
+          {item.decision_id && <p className="shared-access-id">策略记录编号：{item.decision_id}</p>}
+          {item.action_id && <p className="shared-access-id">处置记录编号：{item.action_id}</p>}
+          {item.rule_version && <p className="shared-access-id">规则版本：{item.rule_version}</p>}
+          <EventReferences ids={item.event_ids} />
+        </details>
       )}
-      {item.decision_id && <p className="shared-access-id">策略记录 {item.decision_id}</p>}
-      {item.case_id && <Link to={'/cases/' + encodeURIComponent(item.case_id)}>查看案件</Link>}
-      {item.action_id && <p className="shared-access-id">仅记录处置 {item.action_id}</p>}
-      <p className="shared-access-id">规则：{item.rule_version}</p>
-      <EventReferences ids={item.event_ids} />
       <Link
         to={detailPath(
           `/shared-access/observations/${encodeURIComponent(item.observation_id)}`,
           locationPath,
         )}
       >
-        查看完整识别记录
+        查看完整核查详情
       </Link>
     </div>
   )

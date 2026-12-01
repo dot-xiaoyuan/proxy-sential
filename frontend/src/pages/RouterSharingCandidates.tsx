@@ -81,7 +81,7 @@ export function RouterSharingCandidates() {
   const total = profiles.data?.page?.total
   const columns: ColumnsType<Profile> = [
     {
-      title: '路由器身份',
+      title: '路由器信息',
       key: 'identity',
       width: 240,
       render: (_, item) => {
@@ -90,18 +90,14 @@ export function RouterSharingCandidates() {
           (!!item.identity_expires_at && new Date(item.identity_expires_at).getTime() <= Date.now())
         return (
           <div className="router-sharing-identity">
-            <strong>
-              {[item.brand, item.model].filter(Boolean).join(' ') || '路由器身份记录'}
-            </strong>
-            {item.mac && <span className="shared-access-id">MAC：{item.mac}</span>}
+            <strong>{[item.brand, item.model].filter(Boolean).join(' ') || '路由器设备'}</strong>
+            {item.mac && <span className="shared-access-id">物理地址：{item.mac}</span>}
             <Tag>
-              {expired
-                ? '身份证据已过期'
-                : routerStatusLabels[item.router_status || ''] || '身份待确认'}
+              {expired ? '已下线' : routerStatusLabels[item.router_status || ''] || '高度疑似'}
             </Tag>
             {item.identity_conflict && (
-              <Tooltip title="同一物理标识（MAC/IP/VLAN）关联到多个设备档案，或协议/型号证据之间存在矛盾，系统已保守降级处理">
-                <Tag color="warning">身份存在冲突</Tag>
+              <Tooltip title="同一地址关联到多台设备信息，系统已自动降级待核查">
+                <Tag color="warning">设备信息待核对</Tag>
               </Tooltip>
             )}
           </div>
@@ -109,7 +105,7 @@ export function RouterSharingCandidates() {
       },
     },
     {
-      title: '观测地址 / 关联账号',
+      title: '上网 IP / 关联账号',
       key: 'account',
       width: 260,
       render: (_, item) => (
@@ -118,28 +114,32 @@ export function RouterSharingCandidates() {
           ip={item.ip}
           extra={
             <>
-              {item.account_conflict && <Tag color="warning">账号关联有冲突</Tag>}
-              <span className="shared-access-muted">观测地址不代表已验证的共享出口</span>
+              {item.account_conflict && <Tag color="warning">账号关联待核对</Tag>}
+              {!item.latest_account_id ? (
+                <Tag>仅发现路由器</Tag>
+              ) : (
+                <Tag color="blue">已关联账号</Tag>
+              )}
             </>
           }
         />
       ),
     },
     {
-      title: '共享关系',
+      title: '共享状态',
       key: 'sharing',
       width: 280,
       render: (_, item) => (
         <div className="router-sharing-relation">
           {item.current_shared ? (
             <>
-              <Tag color="red">已确认当前共享</Tag>
-              <span className="shared-access-muted">已关联到当前共享上网行为</span>
+              <Tag color="red">已确认共享</Tag>
+              <span className="shared-access-muted">正在共享上网</span>
             </>
           ) : (
             <>
-              <Tag>共享关系待核验</Tag>
-              <span className="shared-access-muted">暂未观察到明确下游多终端共享</span>
+              <Tag>疑似共享</Tag>
+              <span className="shared-access-muted">暂未发现下游多台设备</span>
             </>
           )}
           {item.identity_assessment_id && (
@@ -149,14 +149,14 @@ export function RouterSharingCandidates() {
                 location.pathname + location.search,
               )}
             >
-              查看身份依据
+              查看路由器详情
             </Link>
           )}
         </div>
       ),
     },
     {
-      title: '最近观测',
+      title: '最近活跃',
       key: 'seen',
       width: 160,
       render: (_, item) => (
@@ -169,7 +169,7 @@ export function RouterSharingCandidates() {
                 location.pathname + location.search,
               )}
             >
-              查看关联观察
+              查看共享详情
             </Link>
           )}
         </div>
@@ -179,7 +179,7 @@ export function RouterSharingCandidates() {
   return (
     <>
       <AppTableBar
-        searchPlaceholder="IP、MAC、账号、品牌或型号"
+        searchPlaceholder="搜索 IP、物理地址、账号、品牌或型号"
         searchValue={searchInput}
         onSearchChange={setSearchInput}
         filters={
@@ -189,19 +189,19 @@ export function RouterSharingCandidates() {
               aria-label="账号关联范围"
               value={accountGroup}
               options={[
-                { label: '全部账号范围', value: 'all' },
-                { label: '有关联账号', value: 'linked' },
-                { label: '无关联账号', value: 'empty' },
+                { label: '全部账号', value: 'all' },
+                { label: '已关联账号', value: 'linked' },
+                { label: '未关联账号', value: 'empty' },
               ]}
               onChange={setAccountGroup}
             />
             <Select
-              aria-label="路由身份状态"
+              aria-label="路由器状态"
               className="shared-profile-filter"
               value={routerStatus}
               onChange={setRouterStatus}
               options={[
-                { value: '', label: '全部身份状态' },
+                { value: '', label: '全部状态' },
                 ...Object.entries(routerStatusLabels).map(([value, label]) => ({ value, label })),
               ]}
             />
@@ -210,12 +210,12 @@ export function RouterSharingCandidates() {
       />
       <section className="surface">
         <AppListHeader
-          title="路由器共享核验"
+          title="路由器共享核查"
           count={total === undefined ? undefined : `${total} 条`}
-          actions={<Link to="/devices?tab=network&routers_view=router">查看路由器资产</Link>}
+          actions={<Link to="/devices?tab=network&routers_view=router">查看全部路由器</Link>}
         />
         <p className="shared-access-muted router-sharing-note">
-          展示身份证据当前有效的路由器档案，包含尚无认证账号的记录。同一设备在不同来源范围可有多条档案；资产类型、路由器身份和共享行为分别核验，数量口径不同。这里的记录不代表已确认共享，历史及辅助线索可在终端档案查看。
+          展示当前在线的路由器设备及校园网账号关联情况。
         </p>
         {profiles.data?.freshness_state === 'stale' && (
           <Alert

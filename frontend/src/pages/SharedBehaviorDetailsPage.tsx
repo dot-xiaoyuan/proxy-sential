@@ -32,46 +32,42 @@ export function SharedBehaviorDetailsPage() {
       ),
   })
   if (detail.isLoading) return <AppLoadingState rows={5} />
-  if (detail.isError || !detail.data) return <AppErrorAlert title="共享网关识别记录读取失败" />
+  if (detail.isError || !detail.data) return <AppErrorAlert title="共享上网记录读取失败" />
   const item = detail.data
   return (
     <section className="page shared-access-page">
       <AppPageHeader
-        title={`${item.current === false ? '历史共享观察' : item.signal_groups.includes('ieee1905_association') ? '共享网关识别记录' : '共享行为记录'}：${item.ip}`}
+        title={`${item.current === false ? '历史共享记录' : '共享上网详情'}：${item.ip}`}
         subtitle={
           item.current === false ? historicalBehaviorLabel(item) : currentBehaviorLabel(item)
         }
         extra={
-          <Link to={safeReturnTo(params.get('return_to'), '/shared-access')}>返回共享发现</Link>
+          <Link to={safeReturnTo(params.get('return_to'), '/shared-access')}>返回共享上网排查</Link>
         }
       />
       {item.current === false && (
         <Alert
           type="warning"
           showIcon
-          title="历史记录，当前判定已失效"
-          description="下方保留当时规则的判定与原始证据，仅供追溯，不作为当前共享状态。"
+          title="历史记录，当前状态已下线"
+          description="下方保留历史判定结论与取证信息，仅供追溯，不代表当前仍在共享上网。"
         />
       )}
       <AppFactBar
-        label="共享确认口径"
+        label="判定口径"
         items={[
-          '认证出口接入明确的路由器，或可直接关联多个终端时确认共享',
-          '白名单豁免，处置仅记录',
+          '校园网账号直接使用路由器接入，或同一账号下同时发现多台终端时确认共享',
+          '白名单自动豁免，当前处于观察模式（仅记录，不自动断网）',
         ]}
       />
       {item.review_reason && <p>{item.review_reason}</p>}
-      {item.whitelist_match && (
-        <p>
-          {item.whitelist_match.reason} · 版本 {item.whitelist_match.revision}
-        </p>
-      )}
-      {item.case_id && <Link to={'/cases/' + encodeURIComponent(item.case_id)}>查看共享案件</Link>}
-      {item.action_id && <Tag color="blue">已生成仅记录处置单</Tag>}
+      {item.whitelist_match && <p>白名单豁免：{item.whitelist_match.reason}</p>}
+      {item.case_id && <Link to={'/cases/' + encodeURIComponent(item.case_id)}>查看核查记录</Link>}
+      {item.action_id && <Tag color="blue">已生成处置记录（仅记录）</Tag>}
       <Link
         to={`/actions?tab=decisions&observation_id=${encodeURIComponent(item.observation_id)}&decision_result=all`}
       >
-        查看对应策略记录
+        查看违规处置记录
       </Link>
       <Card title="判定摘要">
         <Space wrap>
@@ -93,19 +89,19 @@ export function SharedBehaviorDetailsPage() {
             .map((signal) => (
               <Tag key={signal}>
                 {item.current === false && signal === 'router_identity'
-                  ? '历史路由画像'
+                  ? '历史关联路由器'
                   : behaviorSignals[signal] || signal}
               </Tag>
             ))}
         </Space>
         {timeRange(item.window_start, item.window_end) && (
-          <p>观察时段：{timeRange(item.window_start, item.window_end)}</p>
+          <p>监测时段：{timeRange(item.window_start, item.window_end)}</p>
         )}
-        <p>最近观测：{time(item.last_seen)}</p>
-        {item.account_id && <p className="shared-access-id">关联认证账号：{item.account_id}</p>}
+        <p>最近活跃：{time(item.last_seen)}</p>
+        {item.account_id && <p className="shared-access-id">上网账号：{item.account_id}</p>}
         {item.router?.assessment_id && (
           <p className={item.current === false ? 'shared-access-muted' : ''}>
-            {item.current === false ? '当时关联路由器：' : '关联路由器：'}
+            {item.current === false ? '历史关联路由器：' : '关联路由器：'}
             <Link
               to={detailPath(
                 `/discovery/routers/${encodeURIComponent(item.router.assessment_id)}`,
@@ -143,7 +139,7 @@ export function SharedBehaviorDetailsPage() {
           </div>
         </Card>
       )}
-      <Card title="识别依据与说明">
+      <Card title="判定依据与说明">
         <div className="shared-behavior-evidence">
           {item.score_components.map((component) => (
             <p key={component.signal}>
@@ -161,23 +157,7 @@ export function SharedBehaviorDetailsPage() {
           ))}
         </div>
       </Card>
-      {Object.keys(item.feature_samples).length > 0 && (
-        <Card title="观测特征摘要">
-          <div className="shared-behavior-evidence">
-            {Object.entries(item.feature_samples).map(([family, values]) => (
-              <section key={family}>
-                <strong>{behaviorSignals[family] || family}</strong>
-                {Object.entries(values).map(([value, sample]) => (
-                  <p className="shared-access-id" key={value}>
-                    {value}（观测 {sample.count} 次）
-                  </p>
-                ))}
-              </section>
-            ))}
-          </div>
-        </Card>
-      )}
-      <Card title={item.current === false ? '历史判定记录' : '判定历史'}>
+      <Card title={item.current === false ? '历史判定记录' : '判定变化记录'}>
         <div className="shared-behavior-list">
           {item.history.map((entry, index) => (
             <article
@@ -211,10 +191,24 @@ export function SharedBehaviorDetailsPage() {
         </div>
       </Card>
       <details className="shared-trace-tech-details">
-        <summary>技术明细（供开发/排障展开）</summary>
+        <summary>技术取证详情（供运维/开发展开）</summary>
+        {Object.keys(item.feature_samples).length > 0 && (
+          <div className="shared-behavior-evidence">
+            {Object.entries(item.feature_samples).map(([family, values]) => (
+              <section key={family}>
+                <strong>{behaviorSignals[family] || family}</strong>
+                {Object.entries(values).map(([value, sample]) => (
+                  <p className="shared-access-id" key={value}>
+                    {value}（出现 {sample.count} 次）
+                  </p>
+                ))}
+              </section>
+            ))}
+          </div>
+        )}
         <p className="shared-access-muted">
-          观察 ID：{item.observation_id} · 规则版本：{item.rule_version}
-          {item.action_id ? ` · 处置 ID：${item.action_id}` : ''}
+          记录编号：{item.observation_id} · 规则版本：{item.rule_version}
+          {item.action_id ? ` · 处置编号：${item.action_id}` : ''}
         </p>
         <EventReferences ids={item.event_ids} />
       </details>

@@ -107,7 +107,7 @@ it('shows discovered routers without requiring a risk or router-assessment recor
         !String(path).includes('/discovery/devices/position'),
     ),
   ).toBe(true)
-  fireEvent.click(screen.getByRole('button', { name: '查看设备' }))
+  fireEvent.click(screen.getByRole('button', { name: '查看详情' }))
   expect(await screen.findByText('设备资料')).toBeInTheDocument()
   expect(screen.queryByText('确认违规')).not.toBeInTheDocument()
 })
@@ -174,7 +174,7 @@ it('annotates an LLDP-only router with a same-chassis candidate', async () => {
       evidence: ['同厂商前缀 00:e0:67:2a:4f', 'MAC 相邻（末字节差 3）'],
     },
   ])
-  expect(await screen.findByText('疑似同一机箱：192.168.0.1 · 90%')).toBeVisible()
+  expect(await screen.findByText('疑似同一设备：192.168.0.1 · 90%')).toBeVisible()
 })
 
 it('maps the access-point view to the discovery access_point type', async () => {
@@ -270,7 +270,7 @@ it('keeps every returned evidence reference in the grouped detail instead of tru
       request.mock.calls.filter(([path]) => String(path).startsWith('/discovery/devices?')).length,
     ).toBeGreaterThanOrEqual(2),
   )
-  fireEvent.click(screen.getByRole('button', { name: '查看设备' }))
+  fireEvent.click(screen.getByRole('button', { name: '查看详情' }))
   expect(await screen.findByText(/本次摘要 12 条，按内容归并为 1 组/)).toBeInTheDocument()
   expect(screen.getByText('原始事件索引（12 条）')).toBeInTheDocument()
   expect(screen.getByText('观测记录 #12')).toBeInTheDocument()
@@ -327,10 +327,10 @@ it('uses opaque discovery cursors and resets the cursor when the asset search ch
       request.mock.calls.some(([path]) => String(path).includes('cursor=opaque-router-cursor')),
     ).toBe(true),
   )
-  fireEvent.change(screen.getByPlaceholderText('搜索设备名称、IP 或 MAC'), {
+  fireEvent.change(screen.getByPlaceholderText('搜索设备名称、IP 或物理地址'), {
     target: { value: '192.0.2.10' },
   })
-  fireEvent.keyDown(screen.getByPlaceholderText('搜索设备名称、IP 或 MAC'), {
+  fireEvent.keyDown(screen.getByPlaceholderText('搜索设备名称、IP 或物理地址'), {
     key: 'Enter',
     code: 'Enter',
   })
