@@ -1,5 +1,6 @@
 import '../styles/pages/shared-access.css'
 import '../styles/pages/system.css'
+import { Navigate, useSearchParams } from 'react-router-dom'
 import { Segmented, Tag } from 'antd'
 import { useUrlState } from '../shared/ui/useUrlState'
 import { AppListHeader } from '../shared/ui'
@@ -11,7 +12,20 @@ import { can } from '../shared/auth/permissions'
 
 export function ActionRecordsPage() {
   const session = useSession()
+  const [searchParams] = useSearchParams()
   const [tab, setTab] = useUrlState('tab', 'decisions', ['decisions', 'actions', 'reports'])
+  const canReadCases = can(session.data, 'cases:read')
+
+  // 当用户具备共享监测权限时，将旧 /actions 入口收敛到统一的「共享上网监测与处置」核心视图，避免并列重复列表。
+  if (canReadCases) {
+    const next = new URLSearchParams()
+    const obsId = searchParams.get('observation_id')
+    if (obsId) next.set('observation_id', obsId)
+    if (searchParams.get('tab') === 'reports') next.set('reports_drawer', '1')
+    const qs = next.toString()
+    return <Navigate replace to={qs ? `/shared-access?${qs}` : '/shared-access'} />
+  }
+
   const viewOptions = [
     {
       value: 'decisions',

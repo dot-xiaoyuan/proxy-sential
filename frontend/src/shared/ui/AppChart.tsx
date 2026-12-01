@@ -1,15 +1,24 @@
 import { useEffect, useRef } from 'react'
 import * as echarts from 'echarts/core'
 import type { ComposeOption } from 'echarts/core'
-import { BarChart, LineChart, type BarSeriesOption, type LineSeriesOption } from 'echarts/charts'
+import {
+  BarChart,
+  LineChart,
+  PieChart,
+  type BarSeriesOption,
+  type LineSeriesOption,
+  type PieSeriesOption,
+} from 'echarts/charts'
 import {
   AriaComponent,
   GridComponent,
   LegendComponent,
+  TitleComponent,
   TooltipComponent,
   type AriaComponentOption,
   type GridComponentOption,
   type LegendComponentOption,
+  type TitleComponentOption,
   type TooltipComponentOption,
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
@@ -18,6 +27,8 @@ import { CanvasRenderer } from 'echarts/renderers'
 echarts.use([
   BarChart,
   LineChart,
+  PieChart,
+  TitleComponent,
   GridComponent,
   TooltipComponent,
   LegendComponent,
@@ -28,6 +39,8 @@ echarts.use([
 export type AppChartOption = ComposeOption<
   | BarSeriesOption
   | LineSeriesOption
+  | PieSeriesOption
+  | TitleComponentOption
   | GridComponentOption
   | TooltipComponentOption
   | LegendComponentOption

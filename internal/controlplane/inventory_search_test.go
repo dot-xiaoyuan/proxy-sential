@@ -35,6 +35,34 @@ func TestInventorySearchTypeValidationAndCacheIsolation(t *testing.T) {
 	}
 }
 
+func TestInventoryTypeAndConfidenceValidation(t *testing.T) {
+	s := NewServer(Options{ShadowDir: t.TempDir(), ReadOnly: true})
+	r := &inventoryModeReader{Reader: s.reader}
+	s.reader = r
+	for _, q := range []string{"device_type=invalid!type", "confidence_level=superhigh"} {
+		for _, path := range []string{"/device-inventory", "/device-inventory/metadata", "/device-inventory/position"} {
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1"+path+"?"+q, nil))
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("%s %s: expected 400 got %d", path, q, w.Code)
+			}
+		}
+	}
+	if len(r.queries) != 0 {
+		t.Fatal("invalid device_type or confidence_level reached storage reader")
+	}
+	for _, q := range []string{"device_type=mobile,tablet&confidence_level=high", "device_type=tablet,mobile&confidence_level=high", "device_type=unknown&confidence_level=unidentified"} {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/device-inventory?"+q, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: %s", q, w.Body.String())
+		}
+	}
+	if len(r.queries) != 3 || r.queries[0].DeviceType != "mobile,tablet" || r.queries[1].DeviceType != "mobile,tablet" || r.queries[0].ConfidenceLevel != "high" || r.queries[2].DeviceType != "unknown" || r.queries[2].ConfidenceLevel != "unidentified" {
+		t.Fatalf("unexpected parsed queries: %+v", r.queries)
+	}
+}
+
 func TestDeviceInventoryRejectsLegacyOffsetCursor(t *testing.T) {
 	s := NewServer(Options{ShadowDir: t.TempDir(), ReadOnly: true})
 	r := &inventoryModeReader{Reader: s.reader}

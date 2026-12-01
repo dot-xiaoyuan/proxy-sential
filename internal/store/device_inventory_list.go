@@ -110,6 +110,33 @@ func (s *PostgresStore) ListDeviceInventory(ctx context.Context, query Query) (D
 	if query.Ecosystem != "" {
 		add("lower(r.ecosystem_hint)=lower($N)", query.Ecosystem)
 	}
+	if query.DeviceType != "" {
+		types := strings.Split(query.DeviceType, ",")
+		placeholders := make([]string, 0, len(types))
+		hasUnknown := false
+		for _, item := range types {
+			if item == "unknown" {
+				hasUnknown = true
+			}
+			args = append(args, item)
+			placeholders = append(placeholders, "$"+strconvArg(len(args)))
+		}
+		expr := "lower(r.role)"
+		if hasUnknown {
+			expr = "coalesce(nullif(lower(r.role),''),'unknown')"
+		}
+		where = append(where, expr+" IN ("+strings.Join(placeholders, ",")+")")
+	}
+	switch query.ConfidenceLevel {
+	case "high":
+		where = append(where, "coalesce(nullif(lower(r.role),''),'unknown')<>'unknown' AND coalesce(r.confidence,0) >= 0.85")
+	case "medium":
+		where = append(where, "coalesce(nullif(lower(r.role),''),'unknown')<>'unknown' AND coalesce(r.confidence,0) >= 0.65 AND coalesce(r.confidence,0) < 0.85")
+	case "low":
+		where = append(where, "coalesce(nullif(lower(r.role),''),'unknown')<>'unknown' AND coalesce(r.confidence,0) < 0.65")
+	case "unidentified":
+		where = append(where, "coalesce(nullif(lower(r.role),''),'unknown')='unknown'")
+	}
 	if ip := net.ParseIP(strings.TrimSpace(query.SrcIP)); ip != nil {
 		addExactIP(ip.String())
 	}

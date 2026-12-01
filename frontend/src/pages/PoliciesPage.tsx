@@ -229,7 +229,7 @@ export function PoliciesPage() {
       width: 180,
       render: (_, p) =>
         p.record_only ? (
-          <Link to="/actions?tab=decisions">查看打击记录</Link>
+          <Link to="/shared-access">查看共享与打击记录</Link>
         ) : (
           <div className="policy-toolbar">
             <Button

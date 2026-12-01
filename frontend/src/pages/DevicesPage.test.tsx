@@ -149,7 +149,7 @@ describe('终端列表分页与搜索', () => {
     setup('/devices?page=2&limit=50')
     await settle()
     expect(screen.getByTestId('location')).toHaveTextContent('page=2&limit=50')
-    fireEvent.change(screen.getByPlaceholderText('搜索终端名称、IP、物理地址或账号'), {
+    fireEvent.change(screen.getByPlaceholderText('搜索 IP、MAC、品牌、型号或账号'), {
       target: { value: 'Dell' },
     })
     fireEvent.click(screen.getByRole('button', { name: /查\s*询/ }))
@@ -173,8 +173,7 @@ it('keeps the requested page when positioning fails even if the independent coun
 
 it('restores search and scope from the URL', async () => {
   setup('/devices?view=history&q=office&page=1&limit=20')
-  expect(screen.getByPlaceholderText('搜索终端名称、IP、物理地址或账号')).toHaveValue('office')
-  expect(screen.queryByText('10 分钟')).not.toBeInTheDocument()
+  expect(screen.getByPlaceholderText('搜索 IP、MAC、品牌、型号或账号')).toHaveValue('office')
   await settle()
   expect(screen.getByTestId('location')).toHaveTextContent('q=office')
 })
@@ -183,7 +182,7 @@ it('treats a legacy null items response as an empty list', () => {
   setup('/devices?view=recent&window=24h')
   expect(screen.getAllByText('没有匹配的终端').length).toBeGreaterThan(0)
 })
-it('leads the identity column with IPv4 and keeps IPv6 in the address column', () => {
+it('leads the identity column with IPv4 and keeps IPv6 secondary', () => {
   fixture.items = [
     {
       endpoint_id: 'named',
@@ -209,25 +208,19 @@ it('leads the identity column with IPv4 and keeps IPv6 in the address column', (
   )
   const rows = [...container.querySelectorAll('.ant-table-tbody tr.ant-table-row')]
   expect(rows).toHaveLength(4)
-  expect(rows[0].querySelector('td[data-label="IPv4 / 终端"]')).toHaveTextContent('192.0.2.10')
-  expect(rows[0].querySelector('td[data-label="IPv4 / 终端"]')).toHaveTextContent('DESKTOP-01')
-  expect(rows[0].querySelector('td[data-label="IPv4 / 终端"]')).toHaveTextContent(
+  expect(rows[0].querySelector('td[data-label="设备标识"]')).toHaveTextContent('192.0.2.10')
+  expect(rows[0].querySelector('td[data-label="设备标识"]')).toHaveTextContent('DESKTOP-01')
+  expect(rows[0].querySelector('td[data-label="设备标识"]')).toHaveTextContent(
     '00:11:22:33:44:10',
   )
   expect(rows[1]).not.toHaveTextContent('192.0.2.')
-  expect(rows[1].querySelector('td[data-label="IPv4 / 终端"]')).toHaveTextContent(
+  expect(rows[1].querySelector('td[data-label="设备标识"]')).toHaveTextContent(
     '00:11:22:33:44:11',
   )
-  expect(
-    rows[1].querySelector('td[data-label="IPv4 / 终端"] .terminal-inventory-primary'),
-  ).toBeNull()
-  expect(rows[2].querySelector('td[data-label="IPv4 / 终端"]')).toHaveTextContent(
-    '00:11:22:33:44:12',
-  )
-  expect(rows[2].querySelector('td[data-label="IPv6 地址"]')).toHaveTextContent('2001:db8::12')
-  expect(rows[3].querySelector('td[data-label="IPv4 / 终端"]')).toHaveTextContent('192.0.2.99')
-  expect(rows[3].querySelector('td[data-label="IPv4 / 终端"]')).toHaveTextContent('DUAL-01')
-  expect(rows[3].querySelector('td[data-label="IPv6 地址"]')).toHaveTextContent('2001:db8::99')
+  expect(rows[2].querySelector('td[data-label="设备标识"]')).toHaveTextContent('2001:db8::12')
+  expect(rows[3].querySelector('td[data-label="设备标识"]')).toHaveTextContent('192.0.2.99')
+  expect(rows[3].querySelector('td[data-label="设备标识"]')).toHaveTextContent('DUAL-01')
+  expect(rows[3].querySelector('td[data-label="设备标识"]')).toHaveTextContent('2001:db8::99')
 })
 
 it('retains independent identity counts and access conflicts with the unified visual layout', () => {
@@ -259,11 +252,13 @@ it('retains independent identity counts and access conflicts with the unified vi
   expect(screen.getByText('共 123 台终端')).toBeVisible()
   expect(screen.getByRole('img', { name: '打印机' })).toBeVisible()
   expect(screen.getByText('Linux')).toBeVisible()
+  expect(screen.getByText('95%')).toBeVisible()
+  expect(screen.getByText('高可信')).toBeVisible()
   expect(screen.getByText('user-a')).toBeVisible()
   expect(screen.getByText('端口 1/0/8 · VLAN 204')).toBeVisible()
   expect(screen.getByText('接入位置冲突')).toBeVisible()
   expect(screen.getByText('历史 IP 命中')).toBeVisible()
-  const detail = screen.getByRole('link', { name: '查看详情' })
+  const detail = screen.getByRole('link', { name: '查看档案' })
   expect(decodeURIComponent(detail.getAttribute('href')!)).toContain(
     'return_to=/devices?view=history&search_type=ip&q=192.0.2.9',
   )
@@ -324,16 +319,23 @@ it('uses numeric page positioning even when the prior response has no next curso
   )
   expect(screen.getByTestId('location')).toHaveTextContent('page=6')
 })
-it('mounts campus filters only when expanded and enables diagnostics separately', async () => {
+it('supports quick device_type pills without mounting deprecated campus filters', async () => {
+  fixture.diagnosticsData = {
+    total_endpoints: 50,
+    coverage: { device_type: { known: 30, rate: 0.6 } },
+    top_type_brands: [
+      { device_type: 'mobile', brand: 'Apple', count: 20 },
+      { device_type: 'printer', brand: 'HP', count: 10 },
+    ],
+  }
   setup('/devices?view=recent&window=24h')
   expect(fixture.organization).not.toHaveBeenCalled()
-  fireEvent.click(screen.getByRole('button', { name: /更多筛选/ }))
-  await waitFor(() => expect(fixture.organization).toHaveBeenCalled())
-  expect(fixture.diagnostics).toHaveBeenLastCalledWith(false)
-  const diagnostics = document.querySelector('.device-diagnostics') as HTMLDetailsElement
-  diagnostics.open = true
-  fireEvent(diagnostics, new Event('toggle'))
-  await waitFor(() => expect(fixture.diagnostics).toHaveBeenLastCalledWith(true))
+  expect(fixture.diagnostics).toHaveBeenCalledWith(true)
+  const pill = screen.getByRole('button', { name: /手机与平板/ })
+  fireEvent.click(pill)
+  await waitFor(() =>
+    expect(screen.getByTestId('location')).toHaveTextContent('device_type=mobile%2Ctablet'),
+  )
 })
 function openDiagnostics() {
   const diagnostics = document.querySelector('.device-diagnostics') as HTMLDetailsElement

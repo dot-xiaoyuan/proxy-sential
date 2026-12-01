@@ -320,11 +320,12 @@
 }
 
 .overview-health-state-delayed,
+.overview-health-state-degraded,
 .overview-health-state-stale,
 .overview-health-state-idle,
 .overview-health-state-no_data,
 .overview-health-state-initializing {
-  color: #b45309;
+  color: #c2410c;
 }
 
 .overview-health-state-unavailable {

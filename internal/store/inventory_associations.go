@@ -136,6 +136,39 @@ func applyLatestInventoryAssociations(item *EndpointDeviceInventory, profile End
 
 func NormalizeInventorySearch(q *Query) error { return normalizeInventorySearch(q) }
 func normalizeInventorySearch(q *Query) error {
+	if raw := strings.TrimSpace(q.DeviceType); raw != "" {
+		parts := strings.Split(raw, ",")
+		seen := make(map[string]struct{}, len(parts))
+		tokens := make([]string, 0, len(parts))
+		for _, part := range parts {
+			token := strings.ToLower(strings.TrimSpace(part))
+			if token == "" || len(token) > 32 {
+				return fmt.Errorf("invalid device_type filter")
+			}
+			for _, ch := range token {
+				if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
+					return fmt.Errorf("invalid device_type filter")
+				}
+			}
+			if _, ok := seen[token]; !ok {
+				seen[token] = struct{}{}
+				tokens = append(tokens, token)
+			}
+		}
+		if len(tokens) > 16 {
+			return fmt.Errorf("too many device_type values")
+		}
+		sort.Strings(tokens)
+		q.DeviceType = strings.Join(tokens, ",")
+	}
+	if level := strings.ToLower(strings.TrimSpace(q.ConfidenceLevel)); level != "" {
+		switch level {
+		case "high", "medium", "low", "unidentified":
+			q.ConfidenceLevel = level
+		default:
+			return fmt.Errorf("invalid confidence_level filter")
+		}
+	}
 	q.Q = strings.TrimSpace(q.Q)
 	if q.SrcIP != "" {
 		ip := net.ParseIP(strings.TrimSpace(q.SrcIP))

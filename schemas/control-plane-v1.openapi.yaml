@@ -3652,6 +3652,13 @@ paths:
         - name: ecosystem
           in: query
           schema: { type: string }
+        - name: device_type
+          in: query
+          description: Comma-separated device types to filter (e.g. mobile,tablet or unknown).
+          schema: { type: string }
+        - name: confidence_level
+          in: query
+          schema: { type: string, enum: [high, medium, low, unidentified] }
         - $ref: "#/components/parameters/CampusIdQuery"
         - $ref: "#/components/parameters/DepartmentQuery"
         - $ref: "#/components/parameters/PersonTypeQuery"
@@ -4914,6 +4921,19 @@ paths:
           in: query
           schema:
             type: string
+        - name: device_type
+          in: query
+          schema:
+            type: string
+        - name: confidence_level
+          in: query
+          schema:
+            type: string
+            enum:
+              - high
+              - medium
+              - low
+              - unidentified
         - $ref: '#/components/parameters/CampusIdQuery'
         - $ref: '#/components/parameters/DepartmentQuery'
         - $ref: '#/components/parameters/PersonTypeQuery'

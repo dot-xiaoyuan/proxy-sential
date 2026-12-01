@@ -12,13 +12,12 @@ import {
   RightOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons'
-import { Card, Select, Tag, Typography } from 'antd'
+import { Card, Tag, Typography } from 'antd'
 
 import { request } from '../shared/api/client'
 import type { components } from '../shared/api/generated'
 import {
   useDeviceRecognitionSummary,
-  useOrganization,
   useOverview,
   useSession,
   useSystemStatus,
@@ -76,27 +75,22 @@ export function OverviewPage() {
     '30d',
   ])
   const quickWindow = windowValue as ReportWindow
-  const [campusId, setCampusId] = useUrlState('campus_id', '')
   const [sensorId] = useUrlState('sensor_id', '')
   const session = useSession()
 
   const context = new URLSearchParams({
     window: quickWindow,
-    ...(campusId ? { campus_id: campusId } : {}),
     ...(sensorId ? { sensor_id: sensorId } : {}),
   }).toString()
 
   const canReadIdentity = can(session.data, 'identity:read')
   const canReadPolicies = can(session.data, 'policies:read')
   const canReadCases = can(session.data, 'cases:read')
-  const canReadActions = can(session.data, 'actions:read')
   const canReadIngest = can(session.data, 'ingest:read')
 
-  const organization = useOrganization(can(session.data, 'organization:read'))
   const overview = useOverview({
     window: quickWindow,
     sensor_id: sensorId || undefined,
-    campus_id: campusId || undefined,
   })
   const system = useSystemStatus()
   const recognitionSummary = useDeviceRecognitionSummary(canReadIdentity)
@@ -151,7 +145,7 @@ export function OverviewPage() {
     Boolean(item.status),
   )
   const degradedComponents = healthComponents.filter(([, item]) =>
-    ['unavailable', 'stale', 'delayed'].includes(item.status ?? ''),
+    ['unavailable', 'degraded', 'stale', 'delayed'].includes(item.status ?? ''),
   )
   const onlineEndpointsCount = recognitionSummary.data?.total_endpoints ?? totalRiskObjects
   const typeRecognitionRate = recognitionSummary.data?.coverage?.device_type?.rate
@@ -191,19 +185,6 @@ export function OverviewPage() {
             ) : system.data ? (
               <Tag color="green">系统检测正常</Tag>
             ) : null}
-            <Select
-              aria-label="校区筛选"
-              className="campus-filter"
-              value={campusId}
-              onChange={setCampusId}
-              options={[
-                { value: '', label: '全部校区' },
-                ...(organization.data?.campuses ?? []).map((item) => ({
-                  value: item.campus_id,
-                  label: item.name,
-                })),
-              ]}
-            />
           </>
         }
       />
@@ -268,7 +249,7 @@ export function OverviewPage() {
           />
         )}
         {canReadPolicies ? (
-          <Link className="overview-metric-link" to="/actions?tab=decisions">
+          <Link className="overview-metric-link" to="/shared-access">
             <AppMetricCard
               icon={<SafetyCertificateOutlined className="text-primary-color" />}
               statusColor="blue"
@@ -363,19 +344,13 @@ export function OverviewPage() {
             <div className="overview-quick-links">
               {canReadCases && (
                 <Link className="overview-quick-link" to={`/shared-access?${context}`}>
-                  <span>共享上网排查</span>
+                  <span>共享上网监测与处置</span>
                   <RightOutlined />
                 </Link>
               )}
               {canReadIdentity && (
                 <Link className="overview-quick-link" to="/devices?tab=network">
                   <span>路由器台账与打击时间线</span>
-                  <RightOutlined />
-                </Link>
-              )}
-              {canReadActions && (
-                <Link className="overview-quick-link" to="/actions?tab=decisions">
-                  <span>策略处置台账（仅记录）</span>
                   <RightOutlined />
                 </Link>
               )}

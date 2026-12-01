@@ -2202,6 +2202,8 @@ func (s *Server) handleDeviceInventoryMode(w http.ResponseWriter, r *http.Reques
 		query.InventoryCursor = rawInventoryCursor
 	}
 	query.InventorySearchType = r.URL.Query().Get("search_type")
+	query.DeviceType = r.URL.Query().Get("device_type")
+	query.ConfidenceLevel = r.URL.Query().Get("confidence_level")
 	if err := store.NormalizeInventorySearch(&query); err != nil {
 		writeError(w, 400, "bad_device_query", err.Error())
 		return

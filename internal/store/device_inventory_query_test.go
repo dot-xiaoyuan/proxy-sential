@@ -139,6 +139,49 @@ func TestInventoryCursorIsBoundToFilters(t *testing.T) {
 	if _, err = decodeInventoryCursor(q, raw); err == nil {
 		t.Fatal("cursor was accepted for a different filter")
 	}
+	typed := Query{View: "recent", Window: "24h", DeviceType: "mobile,tablet", ConfidenceLevel: "high", InventorySearchType: "all", Limit: 20}
+	rawTyped, err := encodeInventoryCursor(typed, &at, "endpoint-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = decodeInventoryCursor(typed, rawTyped); err != nil {
+		t.Fatalf("typed cursor should decode: %v", err)
+	}
+	typed.ConfidenceLevel = "low"
+	if _, err = decodeInventoryCursor(typed, rawTyped); err == nil {
+		t.Fatal("cursor was accepted for a different confidence_level")
+	}
+}
+
+func TestDeviceInventorySupportsDeviceTypeAndConfidenceLevelFilters(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := &PostgresStore{db: db}
+	now := time.Now().UTC()
+	mock.ExpectQuery(`SELECT bootstrap_complete,last_error,last_success_at,updated_at FROM endpoint_state_watermark`).WillReturnRows(sqlmock.NewRows([]string{"complete", "error", "success", "at"}).AddRow(true, "", now, now))
+	mock.ExpectQuery(`(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*coalesce\(r.confidence,0\) >= 0.85`).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), "mobile", "tablet", 21, 0).
+		WillReturnRows(sqlmock.NewRows([]string{"list_item", "updated_at"})).
+		RowsWillBeClosed()
+	mock.ExpectQuery(`SELECT\s+EXISTS\(SELECT 1 FROM endpoint_recognition_jobs`).WillReturnRows(sqlmock.NewRows([]string{"updating"}).AddRow(false))
+
+	page, err := s.ListDeviceInventory(context.Background(), Query{
+		View:                  "recent",
+		Window:                "24h",
+		DeviceType:            "mobile,tablet",
+		ConfidenceLevel:       "high",
+		InventorySkipMetadata: true,
+		Limit:                 20,
+	})
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("device type + confidence filter failed: %+v %v", page, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestDeviceInventoryMatchedIPEvidenceUsesTextProjectionIP(t *testing.T) {

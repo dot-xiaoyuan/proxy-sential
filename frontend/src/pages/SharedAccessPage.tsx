@@ -3,11 +3,13 @@ import '../styles/pages/shared-access.css'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Button, Segmented, Select, Space, Switch, Tag, Typography } from 'antd'
+import { Button, Drawer, Segmented, Select, Space, Switch, Tag, Typography } from 'antd'
+import { UnorderedListOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { request } from '../shared/api/client'
 import { useSession } from '../shared/api/queries'
 import { can } from '../shared/auth/permissions'
+import { BehaviorReportRecords } from './BehaviorReportsPage'
 import { useUrlState } from '../shared/ui/useUrlState'
 import { detailPath } from '../shared/routing/returnTo'
 import {
@@ -75,7 +77,10 @@ function SharedAccessContent() {
   )
   const isHistory = behaviorView === 'history'
   const location = useLocation()
+  const [searchParams, setSearchParams] = useSearchParams()
   const session = useSession()
+  const canReadBehaviorReports =
+    can(session.data, 'behavior-reports:read') || can(session.data, 'behavior-reports:manage')
   const [behaviorStatus, setBehaviorStatus] = useUrlState('status', '', undefined, [
     'observations_cursors',
     'observations_page',
@@ -109,8 +114,41 @@ function SharedAccessContent() {
       : ''
   const paginationKey = `${behaviorView}:${behaviorStatus}:${confidenceRange}:${effectiveSort}:${behaviorKeyword}:${periodQuery}`
   const behaviorPagination = useRecordCursorPagination(paginationKey)
-  const [inspectObservationId, setInspectObservationId] = useState<string | null>(null)
+  const urlObservationId = searchParams.get('observation_id') || ''
+  const urlReportsDrawer = searchParams.get('reports_drawer') === '1'
+  const [inspectObservationId, setInspectObservationId] = useState<string | null>(
+    urlObservationId || null,
+  )
+  const [reportsDrawerOpen, setReportsDrawerOpen] = useState<boolean>(urlReportsDrawer)
   const [behaviorSearchInput, setBehaviorSearchInput] = useState(behaviorKeyword)
+
+  useEffect(() => {
+    if (urlObservationId) {
+      setInspectObservationId(urlObservationId)
+    }
+  }, [urlObservationId])
+  useEffect(() => {
+    if (urlReportsDrawer) {
+      setReportsDrawerOpen(true)
+    }
+  }, [urlReportsDrawer])
+
+  const closeTraceDrawer = () => {
+    setInspectObservationId(null)
+    if (searchParams.has('observation_id')) {
+      const next = new URLSearchParams(searchParams)
+      next.delete('observation_id')
+      setSearchParams(next, { replace: true })
+    }
+  }
+  const closeReportsDrawer = () => {
+    setReportsDrawerOpen(false)
+    if (searchParams.has('reports_drawer')) {
+      const next = new URLSearchParams(searchParams)
+      next.delete('reports_drawer')
+      setSearchParams(next, { replace: true })
+    }
+  }
 
   useEffect(() => {
     setBehaviorSearchInput((cur) => (cur.trim() === behaviorKeyword ? cur : behaviorKeyword))
@@ -390,7 +428,7 @@ function SharedAccessContent() {
       />
       <section className="surface">
         <AppListHeader
-          title={isHistory ? '历史共享上网记录' : '当前在线共享上网排查'}
+          title={isHistory ? '历史共享违规记录' : '实时共享上网监测与处置'}
           count={
             behavior.data
               ? routerOnly
@@ -398,7 +436,20 @@ function SharedAccessContent() {
                 : `本页 ${behaviorItems.length} 条`
               : undefined
           }
-          actions={<Tag color="blue">观察模式：仅记录，不自动断网</Tag>}
+          actions={
+            <Space wrap size={8}>
+              <Tag color="blue">观察模式：仅记录，不自动断网</Tag>
+              {canReadBehaviorReports && (
+                <Button
+                  size="small"
+                  icon={<UnorderedListOutlined aria-hidden="true" />}
+                  onClick={() => setReportsDrawerOpen(true)}
+                >
+                  行为上报流水
+                </Button>
+              )}
+            </Space>
+          }
         />
         {periodQuery && (
           <p className="shared-access-muted">
@@ -440,8 +491,9 @@ function SharedAccessContent() {
         />
       </section>
       <SharedTraceDrawer
-        open={Boolean(inspectObservation)}
-        onClose={() => setInspectObservationId(null)}
+        open={Boolean(inspectObservation || inspectObservationId)}
+        observationId={inspectObservationId || undefined}
+        onClose={closeTraceDrawer}
         observation={inspectObservation}
         hasPrev={inspectObservationIndex > 0}
         hasNext={inspectObservationIndex >= 0 && inspectObservationIndex < behaviorItems.length - 1}
@@ -456,6 +508,17 @@ function SharedAccessContent() {
           }
         }}
       />
+      {canReadBehaviorReports && (
+        <Drawer
+          open={reportsDrawerOpen}
+          onClose={closeReportsDrawer}
+          title="行为上报流水（仅记录）"
+          size="large"
+          destroyOnHidden
+        >
+          <BehaviorReportRecords recordOnly />
+        </Drawer>
+      )}
     </section>
   )
 }

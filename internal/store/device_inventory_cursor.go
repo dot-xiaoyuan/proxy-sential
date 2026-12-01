@@ -21,15 +21,16 @@ func inventoryQuerySignature(q Query) string {
 	// itself is deliberately excluded so a token cannot be replayed for another
 	// filter or sort order.
 	type signatureQuery struct {
-		View, Q, SensorID, CampusID, Department, PersonType string
-		SSID, VLAN, AP, NASIP, Ecosystem, Brand, OSFamily   string
-		Window, SrcIP, SearchType                           string
+		View, Q, SensorID, CampusID, Department, PersonType          string
+		SSID, VLAN, AP, NASIP, Ecosystem, Brand, OSFamily            string
+		DeviceType, ConfidenceLevel, Window, SrcIP, SearchType       string
 	}
 	b, _ := json.Marshal(signatureQuery{
 		View: q.View, Q: q.Q, SensorID: q.SensorID, CampusID: q.CampusID,
 		Department: q.Department, PersonType: q.PersonType, SSID: q.SSID,
 		VLAN: q.VLAN, AP: q.AP, NASIP: q.NASIP, Ecosystem: q.Ecosystem,
-		Brand: q.Brand, OSFamily: q.OSFamily, Window: q.Window, SrcIP: q.SrcIP,
+		Brand: q.Brand, OSFamily: q.OSFamily, DeviceType: q.DeviceType,
+		ConfidenceLevel: q.ConfidenceLevel, Window: q.Window, SrcIP: q.SrcIP,
 		SearchType: q.InventorySearchType,
 	})
 	sum := sha256.Sum256(b)

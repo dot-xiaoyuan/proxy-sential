@@ -1,8 +1,9 @@
 import { useMemo } from 'react'
 import { useLocation } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
-import { Descriptions, Space, Tag, Timeline, Typography } from 'antd'
-import { request } from '../../shared/api/client'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { App as AntApp, Button, Descriptions, Popconfirm, Space, Tag, Timeline, Typography } from 'antd'
+import { api, request } from '../../shared/api/client'
+import type { components } from '../../shared/api/generated'
 import { useSession } from '../../shared/api/queries'
 import { can } from '../../shared/auth/permissions'
 import { policiesAPI } from '../policies/api'
@@ -16,7 +17,7 @@ import {
   DeviceTypeChips,
   formatDateTime,
 } from '../../shared/ui'
-import { statusText } from '../../shared/ui/status'
+import { statusColor, statusText } from '../../shared/ui/status'
 import { summarizeDeviceTypes } from '../../entities/device/deviceTypeLabels'
 import type { EnforcementAction, SharedPolicyDecision } from '../../shared/api/types'
 import {
@@ -548,9 +549,12 @@ export function SharedTimelineList({ items }: { items: SharedTimelineEvent[] }) 
   )
 }
 
+type OutboxRow = components['schemas']['BehaviorReportOutboxRow']
+
 type SharedTraceDrawerProps = {
   open: boolean
   onClose: () => void
+  observationId?: string
   observation?: SharedBehavior | null
   decision?: SharedPolicyDecision | null
   hasPrev?: boolean
@@ -562,6 +566,7 @@ type SharedTraceDrawerProps = {
 export function SharedTraceDrawer({
   open,
   onClose,
+  observationId: explicitObservationId,
   observation,
   decision,
   hasPrev,
@@ -570,7 +575,10 @@ export function SharedTraceDrawer({
   onNext,
 }: SharedTraceDrawerProps) {
   const location = useLocation()
-  const observationId = observation?.observation_id || decision?.observation_id || ''
+  const session = useSession()
+  const { message } = AntApp.useApp()
+  const observationId =
+    explicitObservationId || observation?.observation_id || decision?.observation_id || ''
   const trace = useSharedTraceData({ open, observationId, observation, decision })
   const {
     canReadCases,
@@ -579,6 +587,7 @@ export function SharedTraceDrawer({
     actionsQuery,
     activeObservation,
     primaryDecision,
+    matchedActions,
     knownDevices,
     deviceCount,
     subjectAccount,
@@ -589,6 +598,47 @@ export function SharedTraceDrawer({
     timelineItems,
     latestActionSummary,
   } = trace
+
+  const canRevoke = can(session.data, 'actions:revoke')
+  const canReadBehaviorReports =
+    can(session.data, 'behavior-reports:read') || can(session.data, 'behavior-reports:manage')
+
+  const revokeMutation = useMutation({
+    mutationFn: (actionId: string) => api.revokeAction(actionId),
+    onSuccess: () => {
+      void message.success('撤销请求已提交')
+      void actionsQuery.refetch()
+    },
+    onError: (error: Error) => {
+      void message.error(error.message || '撤销请求提交失败')
+    },
+  })
+
+  const outboxQuery = useQuery({
+    queryKey: ['shared-trace-outbox', observationId, subjectAccount],
+    queryFn: () => request<{ items: OutboxRow[] }>('/behavior-reports/outbox?seek=1&limit=50'),
+    enabled: open && canReadBehaviorReports && Boolean(observationId || subjectAccount),
+    staleTime: 15_000,
+  })
+
+  const matchedOutbox = useMemo(() => {
+    const rows = outboxQuery.data?.items ?? []
+    return rows.filter(
+      (row) =>
+        (observationId && row.observation_id === observationId) ||
+        (subjectAccount && row.account_id === subjectAccount),
+    )
+  }, [outboxQuery.data, observationId, subjectAccount])
+
+  const revocableActions = useMemo(
+    () =>
+      canRevoke
+        ? matchedActions.filter(
+            (act) => act.mode !== 'record_only' && act.status === 'succeeded',
+          )
+        : [],
+    [canRevoke, matchedActions],
+  )
 
   const detailHref =
     observationId && canReadCases
@@ -685,7 +735,45 @@ export function SharedTraceDrawer({
           <section className="app-detail-section">
             <h3 className="app-detail-section-title">共享与打击时间线</h3>
             <SharedTimelineList items={timelineItems} />
+            {revocableActions.length > 0 && (
+              <div className="shared-trace-revoke-bar">
+                {revocableActions.map((act) => (
+                  <Popconfirm
+                    key={act.action_id}
+                    title={`确认撤销该处置动作（${formatActionTypeLabel(act.action_type)}）？`}
+                    okText="确认撤销"
+                    cancelText="取消"
+                    disabled={revokeMutation.isPending}
+                    onConfirm={() => revokeMutation.mutate(act.action_id)}
+                  >
+                    <Button size="small" danger loading={revokeMutation.isPending}>
+                      撤销{formatActionTypeLabel(act.action_type)}
+                    </Button>
+                  </Popconfirm>
+                ))}
+              </div>
+            )}
           </section>
+
+          {matchedOutbox.length > 0 && (
+            <section className="app-detail-section">
+              <h3 className="app-detail-section-title">
+                行为上报流水（{matchedOutbox.length} 条）
+              </h3>
+              <div className="shared-trace-outbox-list">
+                {matchedOutbox.slice(0, 10).map((row) => (
+                  <div key={row.report_id} className="shared-trace-outbox-item">
+                    <Space wrap size={[6, 4]}>
+                      <Tag color={statusColor(row.status)}>{statusText(row.status)}</Tag>
+                      <span className="shared-trace-outbox-channel">{row.channel_id}</span>
+                      <span className="shared-access-muted">{row.ip}</span>
+                    </Space>
+                    <span className="shared-access-muted">{formatDateTime(row.occurred_at)}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           <section className="app-detail-section">
             <h3 className="app-detail-section-title">

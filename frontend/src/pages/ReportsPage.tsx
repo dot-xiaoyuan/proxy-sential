@@ -2,11 +2,10 @@ import '../styles/pages/reports.css'
 import '../styles/pages/overview.css'
 import { ReloadOutlined } from '@ant-design/icons'
 import { useIsFetching, useQueryClient } from '@tanstack/react-query'
-import { Button, Tag } from 'antd'
+import { Button } from 'antd'
 
 import {
   EndpointCoverageReport,
-  HighRiskAreaReport,
   RouterReport,
   SharedBehaviorReport,
   SharingTrendReport,
@@ -34,14 +33,11 @@ export function ReportsPage() {
   return (
     <main className="page reports-page">
       <div className="report-toolbar">
-        <Tag color="blue">防代理核心统计与系统负载</Tag>
         <Button
           className="report-refresh"
           icon={<ReloadOutlined />}
           loading={fetching}
-          onClick={() =>
-            void queryClient.invalidateQueries({ refetchType: 'active' })
-          }
+          onClick={() => void queryClient.invalidateQueries({ refetchType: 'active' })}
         >
           刷新报表与负载
         </Button>
@@ -57,14 +53,8 @@ export function ReportsPage() {
       )}
 
       {identity && (
-        <div className="report-panels">
+        <div className="report-panels report-panels-even">
           <RouterReport />
-          <HighRiskAreaReport />
-        </div>
-      )}
-
-      {identity && (
-        <div className="report-panels">
           <EndpointCoverageReport />
         </div>
       )}

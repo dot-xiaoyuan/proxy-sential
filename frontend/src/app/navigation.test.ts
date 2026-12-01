@@ -22,8 +22,7 @@ describe('五大域菜单与溯源导航', () => {
       '统计报表',
     ])
     expect(navigation.find((g) => g.key === 'risk')?.items.map((item) => item.title)).toEqual([
-      '共享上网排查',
-      '违规处置记录',
+      '共享上网监测与处置',
       'AI 代理检测',
     ])
     expect(
@@ -64,6 +63,7 @@ describe('五大域菜单与溯源导航', () => {
     expect(routeOwner('/settings/actions', '')?.entry.key).toBe('sources')
     expect(routeOwner('/settings/behavior-reports', '')?.entry.key).toBe('notifications')
     expect(routeOwner('/settings/organization', '')?.entry.key).toBe('users')
+    expect(routeOwner('/actions', '?tab=decisions')?.entry.key).toBe('observations')
     expect(routeOwner('/shared-access/reviews/review-1', '')?.entry.key).toBe('observations')
     expect(routeOwner('/cases/case-1', '')?.entry.key).toBe('observations')
     expect(routeOwner('/ips/10.0.0.1', '')?.entry.key).toBe('overview')

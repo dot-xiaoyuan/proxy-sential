@@ -406,6 +406,8 @@ export type DeviceQuery = {
   view?: 'recent' | 'history'
   brand?: string
   os_family?: string
+  device_type?: string
+  confidence_level?: 'high' | 'medium' | 'low' | 'unidentified'
   sensor_id?: string
   campus_id?: string
   department?: string

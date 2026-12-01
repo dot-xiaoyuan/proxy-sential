@@ -123,28 +123,30 @@ func (s *DBStore) GetDeviceRecognitionSummary(ctx context.Context, version strin
 	result.DomainProcessingError = processingError
 	result.Window = "24h"
 	result.AsOf = catalogAsOf.UTC().Format(time.RFC3339Nano)
-	data, err := s.ch.query(ctx, fmt.Sprintf(`SELECT count() AS event_count,countIf(endpoint_id!='') AS attributed_event_count FROM normalized_events PREWHERE timestamp>=now()-INTERVAL 24 HOUR FORMAT JSONEachRow`))
-	if err != nil {
-		return result, fmt.Errorf("query event attribution: %w", err)
-	}
-	var eventRows []struct {
-		EventCount int `json:"event_count"`
-		Attributed int `json:"attributed_event_count"`
-	}
-	if err := decodeJSONEachRow(data, &eventRows); err != nil {
-		return result, err
-	}
-	if len(eventRows) > 0 {
-		result.EventCount, result.AttributedEventCount = eventRows[0].EventCount, eventRows[0].Attributed
-		if result.EventCount > 0 {
-			result.EventAttributionRate = float64(result.AttributedEventCount) / float64(result.EventCount)
+	// ClickHouse 24 小时事件归因统计仅作补充观测指标；若高负载或超时则降级返回
+	// PostgreSQL 已准备好的设备识别快照，避免整页分布图读取失败。
+	chEventCtx, cancelEvent := context.WithTimeout(ctx, 3*time.Second)
+	data, err := s.ch.query(chEventCtx, fmt.Sprintf(`SELECT count() AS event_count,countIf(endpoint_id!='') AS attributed_event_count FROM normalized_events PREWHERE timestamp>=now()-INTERVAL 24 HOUR FORMAT JSONEachRow`))
+	cancelEvent()
+	if err == nil {
+		var eventRows []struct {
+			EventCount int `json:"event_count"`
+			Attributed int `json:"attributed_event_count"`
+		}
+		if decodeJSONEachRow(data, &eventRows) == nil && len(eventRows) > 0 {
+			result.EventCount, result.AttributedEventCount = eventRows[0].EventCount, eventRows[0].Attributed
+			if result.EventCount > 0 {
+				result.EventAttributionRate = float64(result.AttributedEventCount) / float64(result.EventCount)
+			}
 		}
 	}
 	// Per-source observability answers "how much of the mirror can identify a
 	// device at all": a device identification rate is only meaningful once
 	// link-layer attribution and self-report visibility are known separately.
 	// A failed breakdown degrades to an empty list instead of failing the page.
-	data, err = s.ch.query(ctx, `SELECT source_event_type,count() AS event_count,countIf(subject_mac!='') AS mac_attributed_count FROM normalized_events PREWHERE timestamp>=now()-INTERVAL 24 HOUR GROUP BY source_event_type ORDER BY event_count DESC LIMIT 32 FORMAT JSONEachRow`)
+	chObsCtx, cancelObs := context.WithTimeout(ctx, 2*time.Second)
+	data, err = s.ch.query(chObsCtx, `SELECT source_event_type,count() AS event_count,countIf(subject_mac!='') AS mac_attributed_count FROM normalized_events PREWHERE timestamp>=now()-INTERVAL 24 HOUR GROUP BY source_event_type ORDER BY event_count DESC LIMIT 32 FORMAT JSONEachRow`)
+	cancelObs()
 	if err == nil {
 		var rows []struct {
 			SourceEventType    string `json:"source_event_type"`
@@ -167,7 +169,9 @@ func (s *DBStore) GetDeviceRecognitionSummary(ctx context.Context, version strin
 		}
 	}
 	if version != "" {
-		data, err = s.ch.query(ctx, fmt.Sprintf(`SELECT count() AS matched,countIf(attributed=1) AS attributed FROM domain_ecosystem_observations FINAL WHERE rule_version=%s AND observed_at>=now()-INTERVAL 7 DAY FORMAT JSONEachRow`, chQuote(version)))
+		chDomCtx, cancelDom := context.WithTimeout(ctx, 2*time.Second)
+		data, err = s.ch.query(chDomCtx, fmt.Sprintf(`SELECT count() AS matched,countIf(attributed=1) AS attributed FROM domain_ecosystem_observations FINAL WHERE rule_version=%s AND observed_at>=now()-INTERVAL 7 DAY FORMAT JSONEachRow`, chQuote(version)))
+		cancelDom()
 		if err == nil {
 			var domainRows []struct {
 				Matched    int `json:"matched"`

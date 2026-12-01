@@ -1,4 +1,5 @@
-import { Progress, Tag } from 'antd'
+import { useMemo } from 'react'
+import { Tag } from 'antd'
 import { Link } from 'react-router-dom'
 import type { DeviceRecognitionSummary } from '../../shared/api/types'
 import {
@@ -6,6 +7,7 @@ import {
   normalizeDeviceTypeKey,
 } from '../../entities/device/deviceTypeLabels'
 import { renderDeviceTypeIcon } from '../../shared/ui'
+import { AppChart, type AppChartOption } from '../../shared/ui/AppChart'
 
 export type TypeDistItem = {
   key: string
@@ -13,6 +15,17 @@ export type TypeDistItem = {
   count: number
   percent: number
 }
+
+const TYPE_PALETTE = [
+  '#2257a7',
+  '#0ea5e9',
+  '#10b981',
+  '#f59e0b',
+  '#6366f1',
+  '#14b8a6',
+  '#f97316',
+  '#64748b',
+] as const
 
 export function aggregateDeviceTypeDistribution(
   summary?: DeviceRecognitionSummary,
@@ -42,7 +55,7 @@ export function aggregateDeviceTypeDistribution(
   if (tailSum > 0) {
     items.push({
       key: 'other',
-      label: '其他类型',
+      label: '其他已识别类型',
       count: tailSum,
       percent: Math.round((tailSum / denominator) * 1000) / 10,
     })
@@ -55,71 +68,131 @@ type DeviceTypeDistributionChartProps = {
   compact?: boolean
 }
 
-// 展示当前在线终端的类型构成占比，用于总览与报表页直观呈现设备结构。
+// 采用与 204 资产发现统一的 ECharts 环形图 + 带色点图例，呈现当前在线终端结构与识别覆盖率。
 export function DeviceTypeDistributionChart({
   summary,
   compact = false,
 }: DeviceTypeDistributionChartProps) {
   const { items, totalKnown, totalEndpoints } = aggregateDeviceTypeDistribution(
     summary,
-    compact ? 5 : 8,
+    compact ? 6 : 7,
   )
   const typeRate = summary?.coverage?.device_type?.rate
   const brandRate = summary?.coverage?.brand?.rate
   const osRate = summary?.coverage?.os?.rate
 
+  const donutOption = useMemo<AppChartOption>(() => {
+    const seriesData: Array<{ name: string; value: number; itemStyle: { color: string } }> =
+      items.map((item, idx) => ({
+        name: item.label,
+        value: item.count,
+        itemStyle: { color: TYPE_PALETTE[idx % TYPE_PALETTE.length] },
+      }))
+    const remainder = Math.max(0, totalEndpoints - items.reduce((acc, cur) => acc + cur.count, 0))
+    if (remainder > 0 && seriesData.length > 0) {
+      seriesData.push({
+        name: '其余终端',
+        value: remainder,
+        itemStyle: { color: '#e2e8f0' },
+      })
+    }
+    return {
+      animation: false,
+      tooltip: {
+        trigger: 'item',
+        backgroundColor: '#0f172a',
+        borderWidth: 0,
+        textStyle: { color: '#ffffff', fontSize: 12 },
+        formatter: (params: unknown) => {
+          const item = params as { name?: string; value?: number; percent?: number }
+          if (!item?.name) return ''
+          return `${item.name}：${Number(item.value ?? 0).toLocaleString('zh-CN')} 台（${item.percent ?? 0}%）`
+        },
+      },
+      title: {
+        text: totalEndpoints.toLocaleString('zh-CN'),
+        subtext: '在线终端(台)',
+        left: 'center',
+        top: '38%',
+        itemGap: 4,
+        textStyle: { fontSize: 20, fontWeight: 700, color: '#0f172a' },
+        subtextStyle: { fontSize: 11, color: '#64748b' },
+      },
+      series: [
+        {
+          type: 'pie',
+          radius: ['62%', '84%'],
+          center: ['50%', '50%'],
+          avoidLabelOverlap: false,
+          itemStyle: { borderColor: '#ffffff', borderWidth: 2, borderRadius: 3 },
+          label: { show: false },
+          emphasis: { scale: true, scaleSize: 3 },
+          data: seriesData,
+        },
+      ],
+    }
+  }, [items, totalEndpoints])
+
   return (
     <div className={`ps-type-dist${compact ? ' is-compact' : ''}`}>
       {!compact && (
-        <div className="ps-type-dist-rates">
-          <div className="ps-type-dist-rate-item">
-            <span>在线设备总数</span>
-            <strong>{totalEndpoints.toLocaleString('zh-CN')} 台</strong>
+        <dl className="report-facts">
+          <div>
+            <dt>在线设备总数</dt>
+            <dd>{totalEndpoints.toLocaleString('zh-CN')} 台</dd>
           </div>
           {typeof typeRate === 'number' && (
-            <div className="ps-type-dist-rate-item">
-              <span>设备类型识别率</span>
-              <strong>{(typeRate * 100).toFixed(1)}%</strong>
+            <div>
+              <dt>类型识别率</dt>
+              <dd>{(typeRate * 100).toFixed(1)}%</dd>
             </div>
           )}
           {typeof brandRate === 'number' && (
-            <div className="ps-type-dist-rate-item">
-              <span>厂商识别率</span>
-              <strong>{(brandRate * 100).toFixed(1)}%</strong>
+            <div>
+              <dt>厂商识别率</dt>
+              <dd>{(brandRate * 100).toFixed(1)}%</dd>
             </div>
           )}
           {typeof osRate === 'number' && (
-            <div className="ps-type-dist-rate-item">
-              <span>操作系统识别率</span>
-              <strong>{(osRate * 100).toFixed(1)}%</strong>
+            <div>
+              <dt>系统识别率</dt>
+              <dd>{(osRate * 100).toFixed(1)}%</dd>
             </div>
           )}
-        </div>
+        </dl>
       )}
       {items.length > 0 ? (
-        <div className="ps-type-dist-bars">
-          {items.map((item) => (
-            <div className="ps-type-dist-row" key={item.key}>
-              <div className="ps-type-dist-label">
-                <span className="ps-type-dist-name">
+        <div className="ps-type-donut-layout">
+          <div className="ps-type-donut-canvas">
+            <AppChart
+              ariaLabel="当前在线终端类型分布环形图"
+              className="ps-type-donut-chart"
+              option={donutOption}
+            />
+          </div>
+          <div className="ps-type-donut-legend" role="list">
+            {items.map((item, idx) => (
+              <div className="ps-type-legend-row" key={item.key} role="listitem">
+                <div className="ps-type-legend-left">
+                  <span className={`ps-type-dot ps-type-dot-${idx % TYPE_PALETTE.length}`} />
                   {renderDeviceTypeIcon(item.key)}
-                  <span>{item.label}</span>
-                  {item.key === 'router' && <Tag color="red">关注对象</Tag>}
-                </span>
-                <strong>
-                  {item.count.toLocaleString('zh-CN')} 台（{item.percent.toFixed(1)}%）
-                </strong>
+                  <span className="ps-type-legend-name">{item.label}</span>
+                  {item.key === 'router' && <Tag color="red">关注</Tag>}
+                </div>
+                <div className="ps-type-legend-right">
+                  <strong>{item.count.toLocaleString('zh-CN')}</strong>
+                  <span>{item.percent.toFixed(1)}%</span>
+                </div>
               </div>
-              <Progress percent={Math.min(100, item.percent)} showInfo={false} size="small" />
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       ) : (
         <div className="ps-type-dist-empty">
           <span>
             当前累计识别 {totalKnown.toLocaleString('zh-CN')} 台终端，详情可前往
             <Link to="/devices?tab=terminal"> 终端列表 </Link>
-            按品牌与系统查看。
+            查看设备品牌与系统信息。
           </span>
         </div>
       )}

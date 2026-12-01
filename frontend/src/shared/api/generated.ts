@@ -4641,6 +4641,8 @@ export interface paths {
                     brand?: string;
                     os_family?: string;
                     ecosystem?: string;
+                    device_type?: string;
+                    confidence_level?: "high" | "medium" | "low" | "unidentified";
                     campus_id?: components["parameters"]["CampusIdQuery"];
                     department?: components["parameters"]["DepartmentQuery"];
                     person_type?: components["parameters"]["PersonTypeQuery"];
@@ -15949,6 +15951,9 @@ export interface operations {
                 brand?: string;
                 os_family?: string;
                 ecosystem?: string;
+                /** @description Comma-separated device types to filter (e.g. mobile,tablet or unknown). */
+                device_type?: string;
+                confidence_level?: "high" | "medium" | "low" | "unidentified";
                 campus_id?: components["parameters"]["CampusIdQuery"];
                 department?: components["parameters"]["DepartmentQuery"];
                 person_type?: components["parameters"]["PersonTypeQuery"];
@@ -15996,6 +16001,9 @@ export interface operations {
                 brand?: string;
                 os_family?: string;
                 ecosystem?: string;
+                /** @description Comma-separated device types to filter (e.g. mobile,tablet or unknown). */
+                device_type?: string;
+                confidence_level?: "high" | "medium" | "low" | "unidentified";
                 campus_id?: components["parameters"]["CampusIdQuery"];
                 department?: components["parameters"]["DepartmentQuery"];
                 person_type?: components["parameters"]["PersonTypeQuery"];

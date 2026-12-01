@@ -39,6 +39,8 @@ type Query struct {
 	Ecosystem       string
 	Brand           string
 	OSFamily        string
+	DeviceType      string
+	ConfidenceLevel string
 	From            string
 	To              string
 	Window          string

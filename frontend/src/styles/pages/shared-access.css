@@ -1593,3 +1593,33 @@
   padding-top: 10px;
   border-top: 1px solid #e2e8f0;
 }
+
+.shared-trace-revoke-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.shared-trace-outbox-list {
+  display: grid;
+  gap: 8px;
+}
+
+.shared-trace-outbox-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.shared-trace-outbox-channel {
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 500;
+}

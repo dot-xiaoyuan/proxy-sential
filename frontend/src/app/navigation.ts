@@ -69,20 +69,20 @@ export const navigation: NavigationGroup[] = [
     title: '共享上网管理',
     items: [
       {
-        ...item('observations', '共享上网排查', '/shared-access', 'cases:read'),
-        owns: (p) =>
-          p === '/shared-access' ||
-          p.startsWith('/shared-access/') ||
-          p === '/cases' ||
-          p.startsWith('/cases/'),
-      },
-      {
-        ...item('actions', '违规处置记录', '/actions?tab=decisions', 'policies:read'),
+        ...item('observations', '共享上网监测与处置', '/shared-access', 'cases:read'),
         readAlternatives: [
+          { permission: 'policies:read', to: '/actions?tab=decisions' },
           { permission: 'actions:read', to: '/actions?tab=actions' },
           { permission: 'behavior-reports:read', to: '/actions?tab=reports' },
           { permission: 'behavior-reports:manage', to: '/actions?tab=reports' },
         ],
+        owns: (p) =>
+          p === '/shared-access' ||
+          p.startsWith('/shared-access/') ||
+          p === '/cases' ||
+          p.startsWith('/cases/') ||
+          p === '/actions' ||
+          p.startsWith('/actions/'),
       },
       item('ai-relay-usages', 'AI 代理检测', '/ai-relay', 'events:read'),
     ],

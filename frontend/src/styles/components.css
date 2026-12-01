@@ -3095,6 +3095,9 @@ pre.wrap-code {
 
 .app-chart {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
   height: 240px;
   min-height: 240px;
 }

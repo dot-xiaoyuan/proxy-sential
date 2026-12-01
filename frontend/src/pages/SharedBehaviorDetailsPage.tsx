@@ -103,9 +103,9 @@ export function SharedBehaviorDetailsPage() {
       {item.case_id && <Link to={'/cases/' + encodeURIComponent(item.case_id)}>查看核查记录</Link>}
       {item.action_id && <Tag color="blue">已生成处置记录（仅记录）</Tag>}
       <Link
-        to={`/actions?tab=decisions&observation_id=${encodeURIComponent(item.observation_id)}&decision_result=all`}
+        to={`/shared-access?observation_id=${encodeURIComponent(item.observation_id)}`}
       >
-        查看违规处置记录
+        在列表追溯打击时间线
       </Link>
       <Card title="判定摘要">
         <Space wrap>

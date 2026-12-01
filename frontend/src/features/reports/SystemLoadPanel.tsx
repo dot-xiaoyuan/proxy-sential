@@ -15,6 +15,7 @@ const componentNames: Record<string, string> = {
   authentication_oidc: '单点登录 (OIDC)',
   collector: '流量采集器',
   operations: '策略与处置引擎',
+  operations_workers: '后台工作线程',
   identity_ingest: '认证身份入库',
   identity_pipeline: '身份流水线',
   inventory_projection: '终端台账投影',
@@ -29,6 +30,7 @@ const componentStateText: Record<string, string> = {
   file_mode: '文件模式',
   memory_mode: '内存模式',
   delayed: '有延迟',
+  degraded: '降级运行',
   stale: '状态过期',
   idle: '空闲',
   no_data: '暂无数据',
@@ -105,7 +107,7 @@ export function SystemLoadPanel() {
     ([, comp]) => comp.status && comp.status !== 'disabled',
   )
   const degradedCount = components.filter(([, comp]) =>
-    ['unavailable', 'stale', 'delayed'].includes(comp.status ?? ''),
+    ['unavailable', 'degraded', 'stale', 'delayed'].includes(comp.status ?? ''),
   ).length
 
   return (

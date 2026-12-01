@@ -97,7 +97,7 @@ export function ActionHistory() {
               <Space wrap>
                 {item.mode === 'record_only' && item.policy_parameters?.observation_id ? (
                   <Link
-                    to={`/actions?tab=decisions&observation_id=${encodeURIComponent(item.policy_parameters.observation_id)}&decision_result=all`}
+                    to={`/shared-access?observation_id=${encodeURIComponent(item.policy_parameters.observation_id)}`}
                   >
                     策略依据
                   </Link>

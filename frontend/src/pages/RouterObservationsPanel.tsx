@@ -22,7 +22,7 @@ import {
   useMediaQuery,
   useRecordCursorPagination,
 } from '../shared/ui'
-import { BrandLogo } from '../entities/device/BrandLogo'
+import { AssetBrandCell } from '../entities/device/AssetRecognitionCells'
 import { routerLibraryLabels } from '../entities/device/libraryLabels'
 import {
   LatestPolicyActionCell,
@@ -554,19 +554,12 @@ function RouterRecognition({ item }: { item: RouterAssessment }) {
   })()
   return (
     <div className="router-recognition">
-      <div className="router-recognition-head">
-        {brand && <BrandLogo brandKey={brand} />}
-        <Tag className={`router-role router-role-${item.role}`}>
-          {item.status === 'candidate'
-            ? `${roleLabels[item.role] || item.role}线索`
-            : roleLabels[item.role] || item.role}
-        </Tag>
-      </div>
-      {model && (
-        <span className="router-model" title={model}>
-          {model}
-        </span>
-      )}
+      <AssetBrandCell brand={brand} model={model} />
+      <Tag className={`router-role router-role-${item.role}`}>
+        {item.status === 'candidate'
+          ? `${roleLabels[item.role] || item.role}线索`
+          : roleLabels[item.role] || item.role}
+      </Tag>
     </div>
   )
 }

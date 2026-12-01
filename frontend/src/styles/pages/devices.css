@@ -2366,6 +2366,9 @@
   color: #475569;
   background: #f8fafc;
   border-color: #e2e8f0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .router-library,
@@ -2376,7 +2379,10 @@
   background: #ffffff;
   border: 1px dashed #cbd5e1;
   white-space: nowrap;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .router-basis {
@@ -4118,5 +4124,384 @@
   .device-inventory-summary-bar {
     margin: -14px -14px 12px;
     padding: 10px 14px;
+  }
+}
+
+/* 204 对齐：资产台账快捷胶囊、品牌徽标、在线圆点与置信度进度条 */
+.asset-type-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.asset-brand-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.asset-brand-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.asset-brand-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: #f1f5f9;
+  color: #334155;
+  flex-shrink: 0;
+}
+
+.asset-brand-icon-wrap svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+
+.asset-brand-monogram {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  flex-shrink: 0;
+}
+
+.asset-brand-monogram.is-blue {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.asset-brand-monogram.is-cyan {
+  background: #ecfeff;
+  color: #0e7490;
+}
+
+.asset-brand-monogram.is-red {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.asset-brand-monogram.is-orange {
+  background: #fff7ed;
+  color: #c2410c;
+}
+
+.asset-brand-monogram.is-indigo {
+  background: #eef2ff;
+  color: #4338ca;
+}
+
+.asset-brand-monogram.is-green {
+  background: #f0fdf4;
+  color: #15803d;
+}
+
+.asset-brand-monogram.is-slate {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.asset-brand-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #0f172a;
+}
+
+.asset-brand-sub {
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 27px;
+}
+
+.asset-brand-sub-plain {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.asset-random-mac-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  height: 17px;
+  border-radius: 4px;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #c2410c;
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.asset-confidence-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 96px;
+}
+
+.asset-conf-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #0f172a;
+}
+
+.asset-conf-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.asset-conf-badge.is-high {
+  background: #f0fdf4;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
+.asset-conf-badge.is-medium {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+}
+
+.asset-conf-badge.is-low {
+  background: #fffbeb;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+
+.asset-conf-bar {
+  margin: 0 !important;
+  line-height: 1 !important;
+}
+
+.asset-conf-bar .ant-progress-outer {
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.asset-quick-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #edf2f7;
+}
+
+.asset-quick-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.asset-quick-pill:hover {
+  border-color: #93c5fd;
+  color: #1d4ed8;
+  background: #f8fafc;
+}
+
+.asset-quick-pill.is-active {
+  background: #2257a7;
+  border-color: #2257a7;
+  color: #ffffff;
+}
+
+.asset-quick-pill strong {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.88;
+}
+
+.asset-quick-pill.is-active strong {
+  color: #ffffff;
+  opacity: 1;
+}
+
+.asset-clean-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid #edf2f7;
+  margin-bottom: 12px;
+}
+
+.asset-clean-search-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 280px;
+  min-width: 240px;
+  max-width: 460px;
+}
+
+.asset-clean-search-type {
+  width: 92px;
+  flex-shrink: 0;
+}
+
+.asset-clean-search {
+  flex: 1 1 auto;
+  min-width: 140px;
+}
+
+.asset-clean-select {
+  width: 152px;
+}
+
+.asset-clean-select-brand {
+  width: 168px;
+}
+
+.asset-clean-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.asset-clean-actions .ant-segmented {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.asset-id-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.asset-id-primary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.asset-id-ip-link {
+  font-weight: 600;
+  font-size: 13px;
+  color: #0f172a;
+  overflow-wrap: anywhere;
+}
+
+.asset-id-ip-link:hover {
+  color: #2257a7;
+}
+
+.asset-id-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 11.5px;
+  color: #64748b;
+  min-width: 0;
+}
+
+.asset-id-hostname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 150px;
+}
+
+.asset-id-ipv6 {
+  font-size: 11.5px;
+  color: #475569;
+  overflow-wrap: anywhere;
+}
+
+.asset-online-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.asset-online-dot.is-online {
+  background: #16a34a;
+}
+
+.asset-online-dot.is-recent {
+  background: #2257a7;
+}
+
+.asset-online-dot.is-offline {
+  background: #cbd5e1;
+}
+
+.asset-account-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.asset-account-name {
+  color: #0f172a;
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.asset-access-loc {
+  font-size: 11.5px;
+  color: #64748b;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .asset-clean-search-group {
+    min-width: 100%;
+    max-width: 100%;
+  }
+
+  .asset-clean-actions {
+    margin-left: 0;
+    width: 100%;
   }
 }

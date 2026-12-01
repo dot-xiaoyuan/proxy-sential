@@ -8,6 +8,7 @@ import type { components } from '../shared/api/generated'
 import { AppErrorAlert, AppListHeader, AppTable, AppTableBar } from '../shared/ui'
 import { RecordCursorPagination } from '../shared/ui/RecordCursorPagination'
 import { DeviceAddress } from '../entities/device/DeviceAddress'
+import { AssetBrandCell } from '../entities/device/AssetRecognitionCells'
 import { DiscoveryDeviceIcon } from '../entities/device/DiscoveryDeviceIcon'
 import { observedTimeLabel, observedTimeTitle } from '../shared/ui/observedTime'
 import { routerSourceLabels } from './routerLabels'
@@ -191,15 +192,11 @@ export function RouterAssetsPanel() {
     {
       title: '类型 / 厂商型号',
       key: 'type',
-      width: 175,
+      width: 195,
       render: (_: unknown, item: Device) => (
         <div className="router-identity">
           <Tag>{networkTypeStatusLabel(item)}</Tag>
-          {(item.manufacturer || item.model_name) && (
-            <Typography.Text type="secondary">
-              {[item.manufacturer, item.model_name].filter(Boolean).join(' · ')}
-            </Typography.Text>
-          )}
+          <AssetBrandCell brand={item.manufacturer} model={item.model_name} />
         </div>
       ),
     },
