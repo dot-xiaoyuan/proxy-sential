@@ -3,35 +3,37 @@ import { DeviceAddress } from '../entities/device/DeviceAddress'
 import { detailPath } from '../shared/routing/returnTo'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Button, Checkbox, Form, Input, InputNumber, Select, Switch, Tag, Tooltip } from 'antd'
+import { Button, Checkbox, Form, Input, InputNumber, Segmented, Select, Switch, Tag, Tooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { InfoCircleOutlined } from '@ant-design/icons'
 import { api } from '../shared/api/client'
 import type { RouterAssessment, RouterObservationQuery } from '../shared/api/types'
 import {
-  AppDetailDrawer,
   AppErrorAlert,
   AppListHeader,
   AppLoadingState,
   AppTable,
   AppTableBar,
+  ConfidenceBadge,
+  DeviceTypeChips,
   RecordCursorPagination,
   SubjectIdentityCell,
-  formatDateTime,
   useMediaQuery,
   useRecordCursorPagination,
 } from '../shared/ui'
 import { BrandLogo } from '../entities/device/BrandLogo'
 import { routerLibraryLabels } from '../entities/device/libraryLabels'
 import {
-  routerConflictLabels,
+  LatestPolicyActionCell,
+} from '../features/shared-access/SharedTraceDrawer'
+import { RouterTraceDrawer } from '../features/shared-access/RouterTraceDrawer'
+import {
   routerRoleLabels,
   routerSourceLabels,
   routerStatusLabels,
 } from './routerLabels'
 import { routerVerdictExplanation } from './routerVerdictExplanation'
-import { RouterAssetsPanel } from './RouterAssetsPanel'
 
 const statusLabels = routerStatusLabels
 const roleLabels = routerRoleLabels
@@ -90,7 +92,6 @@ export function RouterObservationsPanel() {
   return (
     <div className="router-detail-page">
       <RouterRoleObservationsPanel />
-      <RouterAssetsPanel />
     </div>
   )
 }
@@ -168,47 +169,84 @@ function RouterRoleObservationsPanel() {
   const inspectItem = inspectIndex >= 0 ? items[inspectIndex] : null
   const columns: ColumnsType<RouterAssessment> = [
     {
-      title: '识别结果',
+      title: '路由器 / 接入设备',
       key: 'recognition',
-      width: 185,
+      width: 145,
       render: (_, item) => <RouterRecognition item={item} />,
     },
     {
-      title: '地址',
+      title: '地址与关联账号',
       key: 'identity',
       width: 165,
-      render: (_, item) => <DeviceIdentity item={item} />,
+      render: (_, item) => (
+        <div className="router-identity-auth-cell">
+          <DeviceIdentity item={item} />
+          {showAuth && <AuthIdentity item={item} />}
+        </div>
+      ),
     },
     {
-      title: '判定依据',
-      key: 'evidence',
-      width: 195,
-      render: (_, item) => <RouterEvidence item={item} />,
+      title: '识别置信度',
+      key: 'confidence',
+      width: 120,
+      render: (_, item) => <RouterConfidenceCell item={item} />,
     },
-    ...(showAuth
-      ? [
-          {
-            title: '关联账号',
-            key: 'auth',
-            width: 145,
-            render: (_: unknown, item: RouterAssessment) => <AuthIdentity item={item} />,
-          },
-        ]
-      : []),
+    {
+      title: '下挂识别设备类型',
+      key: 'shared_devices',
+      width: 175,
+      render: (_, item) => {
+        const shared = item.shared_summary
+        const hasRouterAuth =
+          shared?.confirmation_basis === 'authenticated_router' ||
+          (item.status === 'confirmed' && Boolean(item.auth_bindings?.length))
+        return (
+          <DeviceTypeChips
+            counts={shared?.device_type_counts}
+            devices={shared?.known_devices}
+            totalCount={Math.max(
+              shared?.known_device_count ?? 0,
+              shared?.device_lower_bound ?? 0,
+            )}
+            hasRouterAuth={hasRouterAuth}
+            routerDetail={[item.brand, item.model].filter(Boolean).join(' ')}
+          />
+        )
+      },
+    },
+    {
+      title: '策略与执行动作',
+      key: 'enforcement',
+      width: 155,
+      render: (_, item) =>
+        item.shared_summary ? (
+          <LatestPolicyActionCell
+            policyId={item.shared_summary.latest_policy_id}
+            decisionResult={item.shared_summary.latest_decision_result}
+            actionType={item.shared_summary.latest_action_type}
+            actionStatus={item.shared_summary.latest_action_status}
+            actionMode={item.shared_summary.latest_action_mode}
+            actionAt={item.shared_summary.latest_action_at}
+          />
+        ) : (
+          <span className="shared-access-muted">仅识别设备，暂未触发策略</span>
+        ),
+    },
     {
       title: '最近观测',
       dataIndex: 'last_seen',
-      width: 100,
+      width: 90,
       render: (value?: string) => <ObservedTime value={value} />,
     },
     {
       title: '操作',
       key: 'action',
-      width: 130,
+      width: 110,
+      fixed: 'right',
       render: (_, item) => (
         <div className="shared-behavior-row-actions">
           <Button type="link" onClick={() => setInspectAssessmentId(item.assessment_id)}>
-            预览
+            打击时间线
           </Button>
           <Link
             to={detailPath(
@@ -216,12 +254,20 @@ function RouterRoleObservationsPanel() {
               location.pathname + location.search,
             )}
           >
-            查看详情
+            详情
           </Link>
         </div>
       ),
     },
   ]
+  const confidencePreset =
+    query.confidence_min === 80 && query.confidence_max === undefined
+      ? 'high'
+      : query.confidence_min === 60 && query.confidence_max === 79
+        ? 'medium'
+        : query.confidence_min === undefined && query.confidence_max === 59
+          ? 'low'
+          : 'all'
   return (
     <div className="router-observations-shell">
       {/* Filters and the list identity share one card so the table is not pushed down. */}
@@ -233,6 +279,65 @@ function RouterRoleObservationsPanel() {
           onSearch={(value) => search(value)}
           filters={
             <>
+              <Segmented
+                aria-label="设备角色视图"
+                value={view}
+                options={[
+                  { label: '路由器', value: 'router' },
+                  { label: '无线 AP', value: 'ap' },
+                ]}
+                onChange={(nextView) => {
+                  setParams(
+                    (current) => {
+                      const next = new URLSearchParams(current)
+                      next.set('routers_view', String(nextView))
+                      next.delete('routers_page')
+                      return next
+                    },
+                    { replace: true },
+                  )
+                }}
+              />
+              <Select
+                aria-label="置信度区间"
+                value={confidencePreset}
+                onChange={(preset) => {
+                  const base = { ...form.getFieldsValue(), keyword: searchDraft.trim() }
+                  if (preset === 'high') {
+                    base.confidence_min = 80
+                    base.confidence_max = undefined
+                  } else if (preset === 'medium') {
+                    base.confidence_min = 60
+                    base.confidence_max = 79
+                  } else if (preset === 'low') {
+                    base.confidence_min = undefined
+                    base.confidence_max = 59
+                  } else {
+                    base.confidence_min = undefined
+                    base.confidence_max = undefined
+                  }
+                  submit(base)
+                }}
+                options={[
+                  { value: 'all', label: '全部置信度' },
+                  { value: 'high', label: '≥80% 高置信' },
+                  { value: 'medium', label: '60%–79% 高度疑似' },
+                  { value: 'low', label: '<60% 疑似线索' },
+                ]}
+              />
+              <Select
+                aria-label="路由器判定状态"
+                allowClear
+                placeholder="全部状态"
+                value={query.status || undefined}
+                onChange={(value) =>
+                  submit({ ...form.getFieldsValue(), keyword: searchDraft.trim(), status: value })
+                }
+                options={Object.entries(statusLabels).map(([value, label]) => ({
+                  value,
+                  label,
+                }))}
+              />
               <Checkbox
                 checked={Boolean(hasAuthBinding)}
                 onChange={(event) =>
@@ -243,7 +348,7 @@ function RouterRoleObservationsPanel() {
                   })
                 }
               >
-                只看有认证身份
+                只看已关联账号
               </Checkbox>
               <Button size="small" type="text" onClick={() => setMoreOpen((value) => !value)}>
                 {moreOpen ? '收起筛选' : '更多筛选'}
@@ -302,10 +407,10 @@ function RouterRoleObservationsPanel() {
                       }))}
                     />
                   </Form.Item>
-                  <Form.Item name="confidence_min" label="最低分">
+                  <Form.Item name="confidence_min" label="最低置信度 (%)">
                     <InputNumber min={0} max={100} />
                   </Form.Item>
-                  <Form.Item name="confidence_max" label="最高分">
+                  <Form.Item name="confidence_max" label="最高置信度 (%)">
                     <InputNumber min={0} max={100} />
                   </Form.Item>
                   <Form.Item name="first_seen_from" label="首次发现起">
@@ -344,26 +449,19 @@ function RouterRoleObservationsPanel() {
       </Form>
       <section className="surface center-list-surface">
         <AppListHeader
-          title={view === 'ap' ? '接入点观察' : '路由器观察'}
+          title={view === 'ap' ? '无线接入点（AP）台账' : '路由器台账'}
           actions={
             <Tooltip
               title={
                 view === 'ap'
-                  ? '本页识别接入点。接入点记录不参与路由器确认；分类基于 DHCP、LLDP、管理面等证据，仍可能受弱信号影响。'
-                  : '本页识别路由器，不代表下游共享已确认。分数表示证据匹配强度；路由器确认还要求明确路由角色、独立来源、强证据和可靠设备关联，基础设施及排除证据会阻断确认。'
+                  ? '本页展示被动识别到的无线接入点，与普通路由器分开筛选，不计入违规路由器。'
+                  : '展示全网识别到的路由器及其置信度、精确匹配的认证账号、下挂识别终端类型与最新策略执行动作。'
               }
             >
               <InfoCircleOutlined aria-label="网络设备说明" />
             </Tooltip>
           }
         />
-        {query.include_candidates && (!query.status || query.status === 'candidate') && (
-          <div className="router-candidate-note" role="note">
-            候选记录仅是待核验的{view === 'ap' ? '接入点' : '路由'}角色线索，可能来自 SSDP
-            等弱信号；不计入已确认{view === 'ap' ? '接入点' : '路由'}
-            资产或共享违规。资产类型由下方设备列表独立展示。
-          </div>
-        )}
         {observations.isLoading ? (
           <AppLoadingState rows={6} />
         ) : observations.isError ? (
@@ -375,7 +473,7 @@ function RouterRoleObservationsPanel() {
               columns={columns}
               dataSource={items}
               tableLayout="fixed"
-              scroll={{ x: showAuth ? 865 : 720 }}
+              scroll={{ x: 960 }}
               locale={{ emptyText: view === 'ap' ? '暂无匹配的接入点' : '暂无匹配的路由器' }}
             />
             {(items.length > 0 || page > 1) && (
@@ -394,39 +492,10 @@ function RouterRoleObservationsPanel() {
           </>
         )}
       </section>
-      <AppDetailDrawer
+      <RouterTraceDrawer
         open={Boolean(inspectItem)}
         onClose={() => setInspectAssessmentId(null)}
-        title={
-          inspectItem
-            ? [inspectItem.brand, inspectItem.model, inspectItem.ip || inspectItem.mac]
-                .filter(Boolean)
-                .join(' · ') || inspectItem.assessment_id
-            : ''
-        }
-        subtitle={
-          inspectItem?.last_seen ? `最近观测：${formatDateTime(inspectItem.last_seen)}` : undefined
-        }
-        badges={
-          inspectItem && (
-            <div className="router-recognition-head">
-              <Tag className={`router-role router-role-${inspectItem.role}`}>
-                {roleLabels[inspectItem.role] || inspectItem.role}
-              </Tag>
-              <Tag color={inspectItem.status === 'confirmed' ? 'blue' : 'gold'}>
-                {statusLabels[inspectItem.status]} · {inspectItem.confidence} 分
-              </Tag>
-            </div>
-          )
-        }
-        detailHref={
-          inspectItem
-            ? detailPath(
-                `/devices/network/${encodeURIComponent(inspectItem.assessment_id)}`,
-                location.pathname + location.search,
-              )
-            : undefined
-        }
+        item={inspectItem}
         hasPrev={inspectIndex > 0}
         hasNext={inspectIndex >= 0 && inspectIndex < items.length - 1}
         onPrev={() => {
@@ -437,59 +506,7 @@ function RouterRoleObservationsPanel() {
             setInspectAssessmentId(items[inspectIndex + 1].assessment_id)
           }
         }}
-      >
-        {inspectItem && (
-          <>
-            <section className="app-detail-section">
-              <h3 className="app-detail-section-title">设备标识与归属</h3>
-              <dl className="app-detail-kv-grid">
-                {inspectItem.ip && (
-                  <div className="app-detail-kv">
-                    <dt>IP 地址</dt>
-                    <dd className="mono">{inspectItem.ip}</dd>
-                  </div>
-                )}
-                {inspectItem.mac && (
-                  <div className="app-detail-kv">
-                    <dt>MAC 地址</dt>
-                    <dd className="mono">{inspectItem.mac}</dd>
-                  </div>
-                )}
-                {inspectItem.rule_version && (
-                  <div className="app-detail-kv">
-                    <dt>规则版本</dt>
-                    <dd className="mono">{inspectItem.rule_version}</dd>
-                  </div>
-                )}
-                {inspectItem.first_seen && (
-                  <div className="app-detail-kv">
-                    <dt>首次观测</dt>
-                    <dd>{formatDateTime(inspectItem.first_seen)}</dd>
-                  </div>
-                )}
-              </dl>
-              <AuthIdentity item={inspectItem} />
-            </section>
-            <section className="app-detail-section">
-              <h3 className="app-detail-section-title">判定依据</h3>
-              <RouterEvidence item={inspectItem} />
-              {(inspectItem.score_components || []).length > 0 && (
-                <div className="shared-behavior-evidence">
-                  {inspectItem.score_components?.map((component) => (
-                    <p key={component.evidence_id}>
-                      <strong>
-                        {routerSourceLabels[component.source_family] || component.source_family} (
-                        {component.score > 0 ? `+${component.score}` : component.score})
-                      </strong>
-                      <span>{component.explanation}</span>
-                    </p>
-                  ))}
-                </div>
-              )}
-            </section>
-          </>
-        )}
-      </AppDetailDrawer>
+      />
     </div>
   )
 }
@@ -553,74 +570,60 @@ function RouterRecognition({ item }: { item: RouterAssessment }) {
     </div>
   )
 }
-function RouterEvidence({ item }: { item: RouterAssessment }) {
+function RouterConfidenceCell({ item }: { item: RouterAssessment }) {
   const sources = item.sources || []
   const components = item.score_components || []
-  const basis =
-    components.length > 0 ? (
-      <div className="router-basis">
-        <b>识别依据 · 规则 {item.rule_version || ''}</b>
-        {components.map((component) => (
-          <div key={component.evidence_id}>
-            {routerSourceLabels[component.source_family] || component.source_family}{' '}
-            {component.score > 0 ? `+${component.score}` : component.score} ·{' '}
-            {component.explanation}
-          </div>
-        ))}
-      </div>
-    ) : undefined
+  const tooltip = (
+    <div className="router-basis">
+      <b>识别依据 · 置信度 {item.confidence}%</b>
+      {sources.length > 0 && (
+        <div>来源：{sources.map((s) => routerSourceLabels[s] || s).join('、')}</div>
+      )}
+      {components.map((component) => (
+        <div key={component.evidence_id}>
+          {routerSourceLabels[component.source_family] || component.source_family}{' '}
+          {component.score > 0 ? `+${component.score}%` : `${component.score}%`} ·{' '}
+          {component.explanation}
+        </div>
+      ))}
+      {item.status !== 'confirmed' && <div>待确认原因：{routerVerdictExplanation(item)}</div>}
+    </div>
+  )
   return (
     <div className="router-recognition-evidence">
-      <Tooltip title={basis}>
-        <span className={`router-score router-score-${item.status}`}>
-          {statusLabels[item.status]} · 匹配 {item.confidence} 分
-        </span>
+      <Tooltip title={tooltip}>
+        <div>
+          <ConfidenceBadge
+            value={item.confidence}
+            statusText={statusLabels[item.status]}
+            compact
+            danger={item.status === 'confirmed'}
+          />
+        </div>
       </Tooltip>
-      {sources.slice(0, 3).map((source) => (
+      {sources.slice(0, 2).map((source) => (
         <Tag key={source} className="router-source">
           {routerSourceLabels[source] || source}
         </Tag>
       ))}
-      {sources.length > 3 && (
-        <Tooltip title={sources.map((source) => routerSourceLabels[source] || source).join('、')}>
-          <Tag className="router-source">+{sources.length - 3}</Tag>
-        </Tooltip>
-      )}
       {(item.libraries || []).map((library) => (
         <Tag key={library} className="router-library">
           {routerLibraryLabels[library] || library}
         </Tag>
       ))}
-      {item.ambiguous && <Tag color="warning">关联不唯一</Tag>}
       {item.conflicts.length > 0 && (
-        <Tooltip
-          title={item.conflicts
-            .map((conflict) => routerConflictLabels[conflict] || conflict)
-            .join('、')}
-        >
-          <Tag
-            color={
-              item.conflicts.every((conflict) =>
-                ['infrastructure_role', 'ambiguous_association'].includes(conflict),
-              )
-                ? 'warning'
-                : 'error'
-            }
-          >
-            {item.conflicts.every((conflict) =>
-              ['infrastructure_role', 'ambiguous_association'].includes(conflict),
-            )
-              ? '确认受限'
-              : '证据冲突'}
-          </Tag>
-        </Tooltip>
-      )}
-      {item.status !== 'confirmed' && (
-        <span className="router-verdict-reason">未确认：{routerVerdictExplanation(item)}</span>
+        <Tag color="warning">
+          {item.conflicts.every((conflict) =>
+            ['infrastructure_role', 'ambiguous_association'].includes(conflict),
+          )
+            ? '确认受限'
+            : '证据冲突'}
+        </Tag>
       )}
     </div>
   )
 }
+
 function DeviceIdentity({
   item,
   historical = false,

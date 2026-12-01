@@ -106,7 +106,19 @@ export const dpiAndActivityHandlers = [
                             { value: 'dns', count: 160, last_seen: new Date().toISOString() },
                             { value: '未知', count: 40, last_seen: new Date().toISOString() },
                           ]
-                        : activity.protocol_counts
+                        : dimension === 'campus'
+                          ? [
+                              { value: '前湖主校区', count: 1420, last_seen: new Date().toISOString() },
+                              { value: '青山湖校区', count: 430, last_seen: new Date().toISOString() },
+                              { value: '东湖校区', count: 185, last_seen: new Date().toISOString() },
+                            ]
+                          : dimension === 'department'
+                            ? [
+                                { value: '信息工程学院', count: 520, last_seen: new Date().toISOString() },
+                                { value: '机电工程学院', count: 380, last_seen: new Date().toISOString() },
+                                { value: '经管学院', count: 290, last_seen: new Date().toISOString() },
+                              ]
+                            : activity.protocol_counts
     const total = source.reduce((sum, item) => sum + item.count, 0)
     const unknown = source.find((item) => item.value === '未知')?.count ?? 0
     return HttpResponse.json({

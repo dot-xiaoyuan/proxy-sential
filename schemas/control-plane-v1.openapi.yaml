@@ -842,6 +842,8 @@ paths:
         - { name: status, in: query, schema: { type: string, enum: [candidate, likely, confirmed] } }
         - { name: coverage_state, in: query, schema: { type: string, enum: [unknown, partial, verified] } }
         - { name: confidence_min, in: query, schema: { type: integer, minimum: 0, maximum: 100 } }
+        - { name: confidence_max, in: query, schema: { type: integer, minimum: 0, maximum: 100 } }
+        - { name: sort, in: query, schema: { type: string, enum: [last_seen, confidence] } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
         - { name: cursor, in: query, description: Opaque keyset cursor scoped to the current filters, schema: { type: string } }
       responses:
@@ -1128,6 +1130,7 @@ paths:
                         required: [logical_cpus]
                         properties:
                           logical_cpus: { type: integer }
+                          cpu_used_percent: { type: number }
                           load_1: { type: number }
                           load_5: { type: number }
                           load_15: { type: number }
@@ -6359,6 +6362,12 @@ components:
         known_device_basis: { type: string, enum: [explicit_hardware_model_lower_bound, ieee1905_association_current] }
         known_device_window: { type: string, enum: [24h, current] }
         known_devices: { type: array, items: { $ref: '#/components/schemas/SharedBehaviorKnownDevice' } }
+        latest_policy_id: { type: string }
+        latest_decision_result: { type: string }
+        latest_action_type: { type: string }
+        latest_action_status: { type: string }
+        latest_action_mode: { type: string }
+        latest_action_at: { type: string, format: date-time }
     SharedBehaviorHistory:
       type: object
       required: [status, confidence, signal_groups, coverage_state, rule_version, observed_at, created_at]
@@ -8559,6 +8568,36 @@ components:
         evidence: { type: array, items: { $ref: '#/components/schemas/RouterEvidence' } }
         auth_bindings: { type: array, items: { $ref: '#/components/schemas/RouterAuthBinding' }, description: Current authentication sessions linked only by exact MAC or endpoint identity. These bindings do not affect router confidence. }
         merged_records: { type: integer, minimum: 1, description: Number of active incremental assessments represented by this device row. }
+        shared_summary: { $ref: '#/components/schemas/RouterSharedSummary' }
+    RouterSharedDevice:
+      type: object
+      properties:
+        device_type: { type: string }
+        brand: { type: string }
+        model: { type: string }
+        os_family: { type: string }
+        first_seen: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time }
+    RouterSharedSummary:
+      type: object
+      properties:
+        observation_id: { type: string }
+        status: { type: string }
+        confidence: { type: integer, minimum: 0, maximum: 100 }
+        confirmation_basis: { type: string }
+        current: { type: boolean }
+        device_lower_bound: { type: integer }
+        known_device_count: { type: integer }
+        device_type_counts:
+          type: object
+          additionalProperties: { type: integer }
+        known_devices: { type: array, items: { $ref: '#/components/schemas/RouterSharedDevice' } }
+        latest_policy_id: { type: string }
+        latest_decision_result: { type: string }
+        latest_action_type: { type: string }
+        latest_action_status: { type: string }
+        latest_action_mode: { type: string }
+        latest_action_at: { type: string, format: date-time }
     RouterAssessmentHistory:
       type: object
       required: [status, confidence, rule_version, changed_at, conflicts]
@@ -8576,6 +8615,12 @@ components:
           properties:
             current: { type: boolean, description: Whether the stored verdict has unexpired supporting facts; false marks a historical observation. }
             history: { type: array, items: { $ref: '#/components/schemas/RouterAssessmentHistory' } }
+    RouterBrandCount:
+      type: object
+      required: [brand, count]
+      properties:
+        brand: { type: string }
+        count: { type: integer, minimum: 0 }
     RouterObservationReport:
       type: object
       required: [as_of, candidate, likely, confirmed]
@@ -8584,6 +8629,7 @@ components:
         candidate: { type: integer, minimum: 0 }
         likely: { type: integer, minimum: 0 }
         confirmed: { type: integer, minimum: 0 }
+        top_brands: { type: array, items: { $ref: '#/components/schemas/RouterBrandCount' } }
     SharedBehaviorReport:
       type: object
       required: [as_of, pending_review, confirmed]

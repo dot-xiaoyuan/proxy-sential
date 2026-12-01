@@ -1559,3 +1559,37 @@
     grid-template-columns: 1fr;
   }
 }
+
+.action-records-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.action-records-controls .ant-segmented {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.router-identity-auth-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.router-detail-devices-stack {
+  width: 100%;
+}
+
+.router-drawer-desc {
+  margin-top: 4px;
+}
+
+.router-drawer-footer-link {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #e2e8f0;
+}

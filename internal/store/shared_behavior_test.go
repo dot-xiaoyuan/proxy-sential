@@ -85,6 +85,21 @@ func TestListSharedBehaviorUsesBoundedScopedCursor(t *testing.T) {
 	}
 }
 
+func TestSharedBehaviorSupportsConfidenceRangeAndSort(t *testing.T) {
+	minVal, maxVal := 60, 79
+	where, args, err := sharedBehaviorWhere(SharedBehaviorQuery{ConfidenceMin: &minVal, ConfidenceMax: &maxVal, Sort: "confidence"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(where, "confidence>=") || !strings.Contains(where, "confidence<=") || len(args) != 2 {
+		t.Fatalf("unexpected confidence range where: %s args=%v", where, args)
+	}
+	badSort := "invalid_col"
+	if _, _, sortErr := sharedBehaviorWhere(SharedBehaviorQuery{Sort: badSort}); sortErr == nil {
+		t.Fatal("expected error for invalid sort")
+	}
+}
+
 func TestGetSharedBehaviorCombinesWindowHistoryByGateway(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {

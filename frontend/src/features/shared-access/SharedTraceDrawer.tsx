@@ -12,9 +12,12 @@ import {
   AppDetailDrawer,
   AppErrorAlert,
   AppLoadingState,
+  ConfidenceBadge,
+  DeviceTypeChips,
   formatDateTime,
 } from '../../shared/ui'
 import { statusText } from '../../shared/ui/status'
+import { summarizeDeviceTypes } from '../../entities/device/deviceTypeLabels'
 import type { EnforcementAction, SharedPolicyDecision } from '../../shared/api/types'
 import {
   behaviorSignals,
@@ -107,38 +110,111 @@ export function routerSummaryInfo(router?: SharedBehavior['router']): {
   return { label: '', color: 'default', detail }
 }
 
-type SharedTraceDrawerProps = {
-  open: boolean
-  onClose: () => void
-  observation?: SharedBehavior | null
-  decision?: SharedPolicyDecision | null
-  hasPrev?: boolean
-  hasNext?: boolean
-  onPrev?: () => void
-  onNext?: () => void
+export function LatestPolicyActionCell({
+  policyId,
+  decisionResult,
+  actionType,
+  actionStatus,
+  actionMode,
+  actionAt,
+  whitelistMatch,
+}: {
+  policyId?: string
+  decisionResult?: string
+  actionType?: string
+  actionStatus?: string
+  actionMode?: string
+  actionAt?: string
+  whitelistMatch?: unknown
+}) {
+  if (whitelistMatch || decisionResult === 'whitelist_suppressed') {
+    return (
+      <div className="ps-enforcement-cell">
+        <Tag>白名单豁免</Tag>
+        <span className="ps-enforcement-meta">已跳过自动处置</span>
+      </div>
+    )
+  }
+  const hasAction = Boolean(actionType || decisionResult === 'matched')
+  if (!hasAction) {
+    if (decisionResult === 'insufficient') {
+      return (
+        <div className="ps-enforcement-cell">
+          <Tag>暂未触发打击</Tag>
+          <span className="ps-enforcement-meta">仅观察记录</span>
+        </div>
+      )
+    }
+    if (decisionResult === 'expired') {
+      return (
+        <div className="ps-enforcement-cell">
+          <Tag>窗口已结束</Tag>
+          <span className="ps-enforcement-meta">历史归档</span>
+        </div>
+      )
+    }
+    return null
+  }
+  const isRecordOnly =
+    actionMode === 'record_only' ||
+    actionMode === 'shadow' ||
+    actionStatus === 'record_only' ||
+    actionStatus === 'recorded' ||
+    !actionStatus
+  const actionLabel = formatActionTypeLabel(actionType || 'record_only')
+  const policyLabel = policyId ? sharedPolicyLabel(policyId) : ''
+  const color =
+    actionStatus === 'failed' || actionStatus === 'blocked'
+      ? 'red'
+      : isRecordOnly
+        ? 'gold'
+        : 'green'
+  return (
+    <div className="ps-enforcement-cell">
+      <Tag color={color}>
+        {actionLabel}
+        {isRecordOnly ? ' · 仅记录' : ` · ${statusText(actionStatus)}`}
+      </Tag>
+      <span className="ps-enforcement-meta">
+        {isRecordOnly ? '观察模式、未下发设备' : '已下发'}
+        {policyLabel ? ` · ${policyLabel}` : ''}
+        {actionAt ? ` · ${formatDateTime(actionAt)}` : ''}
+      </span>
+    </div>
+  )
 }
 
-export function SharedTraceDrawer({
+export type SharedTimelineEvent = {
+  key: string
+  time: string
+  color: 'blue' | 'orange' | 'green' | 'red' | 'gray'
+  stage: string
+  title: string
+  description?: string
+}
+
+export function useSharedTraceData({
   open,
-  onClose,
+  observationId,
   observation,
   decision,
-  hasPrev,
-  hasNext,
-  onPrev,
-  onNext,
-}: SharedTraceDrawerProps) {
+  extraEvents,
+}: {
+  open: boolean
+  observationId: string
+  observation?: SharedBehavior | null
+  decision?: SharedPolicyDecision | null
+  extraEvents?: SharedTimelineEvent[]
+}) {
   const session = useSession()
-  const location = useLocation()
   const canReadCases = can(session.data, 'cases:read')
   const canReadPolicies = can(session.data, 'policies:read')
   const canReadActions = can(session.data, 'actions:read')
-  const observationId = observation?.observation_id || decision?.observation_id || ''
 
   const policiesQuery = useQuery({
     queryKey: ['policies'],
     queryFn: () => policiesAPI.list(),
-    enabled: open && can(session.data, 'policies:read'),
+    enabled: open && canReadPolicies,
     staleTime: 60_000,
   })
   const policyNameMap = useMemo(() => {
@@ -241,13 +317,7 @@ export function SharedTraceDrawer({
     Boolean(primaryDecision?.evidence?.authenticated_router)
 
   const timelineItems = useMemo(() => {
-    const events: {
-      key: string
-      time: string
-      color: 'blue' | 'orange' | 'green' | 'red' | 'gray'
-      title: string
-      description?: string
-    }[] = []
+    const events: SharedTimelineEvent[] = [...(extraEvents ?? [])]
 
     if (startAt) {
       const names = knownDevices
@@ -259,6 +329,7 @@ export function SharedTraceDrawer({
         key: 'first-seen',
         time: startAt,
         color: 'blue',
+        stage: '发现阶段',
         title: '首次发现共享行为',
         description:
           names.length > 0
@@ -274,6 +345,7 @@ export function SharedTraceDrawer({
         key: 'router',
         time: activeObservation?.window_start || startAt || endAt,
         color: routerInfo.color === 'red' || hasRouterAuth ? 'red' : 'orange',
+        stage: '设备定性',
         title: hasRouterAuth
           ? '确认出口接入路由器'
           : `${routerInfo.label}${routerInfo.detail ? `：${routerInfo.detail}` : ''}`,
@@ -288,6 +360,7 @@ export function SharedTraceDrawer({
         key: 'sustained',
         time: endAt,
         color: 'blue',
+        stage: '持续观测',
         title: durationText ? `共享行为持续（已持续 ${durationText}）` : '最近一次共享观测',
         description:
           deviceCount > 1 ? `窗口内共确认至少 ${deviceCount} 台设备同时在线使用` : undefined,
@@ -304,6 +377,7 @@ export function SharedTraceDrawer({
           key: `dec-${dec.decision_id}`,
           time: dec.evaluated_at,
           color: 'gray',
+          stage: '白名单',
           title: `命中白名单豁免（${policyName}）`,
           description: '账号或出口在有效白名单内，系统已自动跳过打击动作',
         })
@@ -313,14 +387,16 @@ export function SharedTraceDrawer({
           key: `dec-${dec.decision_id}`,
           time: dec.evaluated_at,
           color: 'orange',
+          stage: '策略命中',
           title: `命中策略《${policyName}》`,
-          description: `${triggerPrefix}计划执行动作：${formatActionTypeLabel(dec.planned_action)}（${dec.delivery_status === 'record_only' ? '仅记录、未执行' : '未下发'}）`,
+          description: `${triggerPrefix}计划动作：${formatActionTypeLabel(dec.planned_action)}（${dec.delivery_status === 'record_only' ? '仅记录、未执行' : '未下发'}）`,
         })
       } else if (dec.result === 'insufficient') {
         events.push({
           key: `dec-${dec.decision_id}`,
           time: dec.evaluated_at,
           color: 'gray',
+          stage: '策略评估',
           title: `策略评估未触发打击（${policyName}）`,
           description: dec.reasons?.[0] ? sharedReason(dec.reasons[0]) : '未满足自动打击条件',
         })
@@ -329,6 +405,7 @@ export function SharedTraceDrawer({
           key: `dec-${dec.decision_id}`,
           time: dec.evaluated_at,
           color: 'gray',
+          stage: '窗口结束',
           title: `共享窗口已结束（${policyName}）`,
           description: '历史证据留档，未执行新增打击',
         })
@@ -343,7 +420,11 @@ export function SharedTraceDrawer({
       const durSec = typeof params?.duration_seconds === 'number' ? params.duration_seconds : 0
       const detailExtras: string[] = []
       if (rateKbps > 0) {
-        detailExtras.push(rateKbps >= 1024 ? `限速 ${(rateKbps / 1024).toFixed(rateKbps % 1024 === 0 ? 0 : 1)} Mbps` : `限速 ${rateKbps} Kbps`)
+        detailExtras.push(
+          rateKbps >= 1024
+            ? `限速 ${(rateKbps / 1024).toFixed(rateKbps % 1024 === 0 ? 0 : 1)} Mbps`
+            : `限速 ${rateKbps} Kbps`,
+        )
       }
       if (durSec > 0) {
         detailExtras.push(
@@ -364,6 +445,7 @@ export function SharedTraceDrawer({
             : act.status === 'executed' || act.status === 'completed' || act.status === 'succeeded'
               ? 'green'
               : 'blue',
+        stage: isRecordOnly ? '仅记录动作' : '打击动作',
         title: `触发打击动作：${formatActionTypeLabel(act.action_type)}${extraText}`,
         description: isRecordOnly
           ? '当前处于观察模式：已生成仅记录处置单，未向网络设备真实下发'
@@ -373,6 +455,7 @@ export function SharedTraceDrawer({
 
     return events.sort((a, b) => Date.parse(a.time || '0') - Date.parse(b.time || '0'))
   }, [
+    extraEvents,
     startAt,
     endAt,
     durationText,
@@ -387,13 +470,6 @@ export function SharedTraceDrawer({
     policyNameMap,
   ])
 
-  const detailHref =
-    observationId && canReadCases
-      ? detailPath(
-          `/shared-access/observations/${encodeURIComponent(observationId)}`,
-          `${location.pathname}${location.search}`,
-        )
-      : undefined
   const latestAction = matchedActions[matchedActions.length - 1]
   const latestActionSummary = latestAction
     ? latestAction.mode === 'shadow' ||
@@ -401,7 +477,128 @@ export function SharedTraceDrawer({
       latestAction.status === 'recorded'
       ? `${formatActionTypeLabel(latestAction.action_type)}（仅记录、未执行）`
       : `${formatActionTypeLabel(latestAction.action_type)}（${statusText(latestAction.status)}）`
-    : ''
+    : activeObservation?.latest_action_type
+      ? `${formatActionTypeLabel(activeObservation.latest_action_type)}（${activeObservation.latest_action_mode === 'record_only' || activeObservation.latest_action_mode === 'shadow' || !activeObservation.latest_action_status ? '仅记录、未执行' : statusText(activeObservation.latest_action_status)}）`
+      : ''
+
+  return {
+    canReadCases,
+    detailQuery,
+    decisionsQuery,
+    actionsQuery,
+    activeObservation,
+    primaryDecision,
+    matchedActions,
+    knownDevices,
+    deviceCount,
+    subjectAccount,
+    subjectIp,
+    startAt,
+    endAt,
+    durationText,
+    routerInfo,
+    hasRouterAuth,
+    timelineItems,
+    latestActionSummary,
+  }
+}
+
+export function SharedTimelineList({ items }: { items: SharedTimelineEvent[] }) {
+  if (items.length === 0) {
+    return <Typography.Text type="secondary">暂无时间线记录</Typography.Text>
+  }
+  return (
+    <Timeline
+      className="shared-trace-timeline"
+      items={items.map((item) => ({
+        key: item.key,
+        color: item.color,
+        content: (
+          <div className="shared-trace-timeline-node">
+            <div className="shared-trace-timeline-head">
+              <Space wrap size={[6, 4]}>
+                <Tag
+                  color={
+                    item.color === 'red'
+                      ? 'red'
+                      : item.color === 'orange'
+                        ? 'gold'
+                        : item.color === 'green'
+                          ? 'green'
+                          : item.color === 'blue'
+                            ? 'blue'
+                            : 'default'
+                  }
+                >
+                  {item.stage}
+                </Tag>
+                <strong>{item.title}</strong>
+              </Space>
+              <span className="shared-access-muted">{formatDateTime(item.time)}</span>
+            </div>
+            {item.description && (
+              <Typography.Text type="secondary" className="shared-trace-timeline-desc">
+                {item.description}
+              </Typography.Text>
+            )}
+          </div>
+        ),
+      }))}
+    />
+  )
+}
+
+type SharedTraceDrawerProps = {
+  open: boolean
+  onClose: () => void
+  observation?: SharedBehavior | null
+  decision?: SharedPolicyDecision | null
+  hasPrev?: boolean
+  hasNext?: boolean
+  onPrev?: () => void
+  onNext?: () => void
+}
+
+export function SharedTraceDrawer({
+  open,
+  onClose,
+  observation,
+  decision,
+  hasPrev,
+  hasNext,
+  onPrev,
+  onNext,
+}: SharedTraceDrawerProps) {
+  const location = useLocation()
+  const observationId = observation?.observation_id || decision?.observation_id || ''
+  const trace = useSharedTraceData({ open, observationId, observation, decision })
+  const {
+    canReadCases,
+    detailQuery,
+    decisionsQuery,
+    actionsQuery,
+    activeObservation,
+    primaryDecision,
+    knownDevices,
+    deviceCount,
+    subjectAccount,
+    subjectIp,
+    durationText,
+    routerInfo,
+    hasRouterAuth,
+    timelineItems,
+    latestActionSummary,
+  } = trace
+
+  const detailHref =
+    observationId && canReadCases
+      ? detailPath(
+          `/shared-access/observations/${encodeURIComponent(observationId)}`,
+          `${location.pathname}${location.search}`,
+        )
+      : undefined
+  const typeSummary = summarizeDeviceTypes(knownDevices)
+  const confidenceValue = activeObservation?.confidence
 
   return (
     <AppDetailDrawer
@@ -445,25 +642,34 @@ export function SharedTraceDrawer({
           )}
           <section className="shared-trace-summary-grid">
             <div className="shared-trace-summary-card">
-              <span className="shared-trace-summary-label">是否接路由器</span>
+              <span className="shared-trace-summary-label">共享置信度</span>
+              {confidenceValue !== undefined ? (
+                <ConfidenceBadge
+                  value={confidenceValue}
+                  compact
+                  danger={activeObservation?.status === 'confirmed'}
+                  showTierLabel
+                />
+              ) : (
+                <strong className="shared-trace-summary-value">规则匹配中</strong>
+              )}
+            </div>
+            <div className="shared-trace-summary-card">
+              <span className="shared-trace-summary-label">接入与识别设备类型</span>
               <strong className="shared-trace-summary-value">
-                {detailQuery.isError && !activeObservation
-                  ? '证据读取失败'
+                {typeSummary.length > 0
+                  ? typeSummary.map((item) => `${item.label}×${item.count}`).join('、')
                   : hasRouterAuth
-                    ? `确认接入路由器${routerInfo.detail ? `（${routerInfo.detail}）` : ''}`
+                    ? `路由器直连认证${routerInfo.detail ? `（${routerInfo.detail}）` : ''}`
                     : routerInfo.label
                       ? `${routerInfo.label}${routerInfo.detail ? `（${routerInfo.detail}）` : ''}`
-                      : '暂未发现路由器特征'}
+                      : deviceCount > 0
+                        ? `${deviceCount} 台设备`
+                        : '多设备上网特征'}
               </strong>
             </div>
             <div className="shared-trace-summary-card">
-              <span className="shared-trace-summary-label">共享设备数</span>
-              <strong className="shared-trace-summary-value">
-                {deviceCount > 0 ? `${deviceCount} 台设备` : '多设备特征'}
-              </strong>
-            </div>
-            <div className="shared-trace-summary-card">
-              <span className="shared-trace-summary-label">策略与打击结果</span>
+              <span className="shared-trace-summary-label">策略与打击动作</span>
               <strong className="shared-trace-summary-value">
                 {decisionsQuery.isError && !primaryDecision
                   ? '策略记录读取失败'
@@ -478,66 +684,20 @@ export function SharedTraceDrawer({
 
           <section className="app-detail-section">
             <h3 className="app-detail-section-title">共享与打击时间线</h3>
-            {timelineItems.length > 0 ? (
-              <Timeline
-                className="shared-trace-timeline"
-                items={timelineItems.map((item) => ({
-                  key: item.key,
-                  color: item.color,
-                  content: (
-                    <div className="shared-trace-timeline-node">
-                      <div className="shared-trace-timeline-head">
-                        <strong>{item.title}</strong>
-                        <span className="shared-access-muted">{formatDateTime(item.time)}</span>
-                      </div>
-                      {item.description && (
-                        <Typography.Text type="secondary" className="shared-trace-timeline-desc">
-                          {item.description}
-                        </Typography.Text>
-                      )}
-                    </div>
-                  ),
-                }))}
-              />
-            ) : (
-              <Typography.Text type="secondary">暂无时间线记录</Typography.Text>
-            )}
+            <SharedTimelineList items={timelineItems} />
           </section>
 
           <section className="app-detail-section">
             <h3 className="app-detail-section-title">
-              共享设备清单{knownDevices.length > 0 ? `（${knownDevices.length} 台）` : ''}
+              已识别共享设备明细{knownDevices.length > 0 ? `（${knownDevices.length} 台）` : ''}
             </h3>
-            {knownDevices.length > 0 ? (
-              <div className="shared-trace-device-list">
-                {knownDevices.map((device) => (
-                  <div className="shared-trace-device-card" key={device.identity_id}>
-                    <div className="shared-trace-device-head">
-                      <strong>{formatDeviceDisplayName(device) || '网络终端'}</strong>
-                      <Space wrap size={[4, 4]}>
-                        {device.os_family && <Tag>{device.os_family}</Tag>}
-                        {device.device_type && (
-                          <Tag color="blue">
-                            {deviceTypeLabels[device.device_type.toLowerCase()] ??
-                              device.device_type}
-                          </Tag>
-                        )}
-                      </Space>
-                    </div>
-                    <div className="shared-trace-device-meta">
-                      <span>首次发现：{formatDateTime(device.first_seen)}</span>
-                      <span>最近活跃：{formatDateTime(device.last_seen)}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <Typography.Text type="secondary">
-                {deviceCount > 1
-                  ? `已通过流量特征确认至少 ${deviceCount} 台设备共用同一出口，当前暂无细分型号明细。`
-                  : '当前暂无细分设备型号明细。'}
-              </Typography.Text>
-            )}
+            <DeviceTypeChips
+              mode="detail"
+              devices={knownDevices}
+              totalCount={deviceCount}
+              hasRouterAuth={hasRouterAuth}
+              routerDetail={routerInfo.detail}
+            />
           </section>
 
           <details className="shared-trace-tech-details">

@@ -91,6 +91,12 @@ type BehaviorAssessment struct {
 	StrongAnchor            string                              `json:"strong_anchor,omitempty"`
 	DeviceLowerBound        int                                 `json:"device_lower_bound"`
 	ReferenceDeviceCount24h int                                 `json:"reference_device_count_24h,omitempty"`
+	LatestPolicyID          string                              `json:"latest_policy_id,omitempty"`
+	LatestDecisionResult    string                              `json:"latest_decision_result,omitempty"`
+	LatestActionType        string                              `json:"latest_action_type,omitempty"`
+	LatestActionStatus      string                              `json:"latest_action_status,omitempty"`
+	LatestActionMode        string                              `json:"latest_action_mode,omitempty"`
+	LatestActionAt          string                              `json:"latest_action_at,omitempty"`
 }
 
 // AssessBehavior deliberately separates observable NAT/shared-gateway behavior

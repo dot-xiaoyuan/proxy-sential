@@ -3,7 +3,7 @@ import '../styles/pages/shared-access.css'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Button, Segmented, Select, Space, Switch, Tabs, Tag, Typography } from 'antd'
+import { Button, Segmented, Select, Space, Switch, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { request } from '../shared/api/client'
 import { useSession } from '../shared/api/queries'
@@ -15,31 +15,27 @@ import {
   useRecordCursorPagination,
 } from '../shared/ui/RecordCursorPagination'
 import {
-  AppDetailDrawer,
   AppListHeader,
   AppListSection,
   AppTable,
   AppTableBar,
+  ConfidenceBadge,
+  DeviceTypeChips,
   SubjectIdentityCell,
 } from '../shared/ui'
 import {
+  LatestPolicyActionCell,
   SharedTraceDrawer,
-  formatDeviceDisplayName,
   formatDurationText,
   routerSummaryInfo,
 } from '../features/shared-access/SharedTraceDrawer'
 import {
-  ReviewPagination,
   behaviorSignals,
   currentBehaviorLabel,
   historicalBehaviorLabel,
-  states,
   time,
   timeRange,
-  useReviewPagination,
   type CursorPage,
-  type Page,
-  type Review,
   type SharedBehavior,
 } from './sharedAccessShared'
 
@@ -51,46 +47,52 @@ export function SharedAccessPage() {
   const rawTab = searchParams.get('tab')
   if (rawTab === 'routers' || rawTab === 'devices') {
     const next = new URLSearchParams(searchParams)
-    next.set('tab', 'network')
-    next.set('network_view', rawTab === 'routers' ? 'candidates' : 'profiles')
-    return <Navigate replace to={`/devices?${next.toString()}`} />
+    next.delete('tab')
+    next.delete('network_view')
+    return <Navigate replace to={`/devices?tab=network&${next.toString()}`} />
   }
   if (rawTab === 'history') {
     const next = new URLSearchParams(searchParams)
-    next.set('tab', 'associations')
+    next.delete('tab')
     next.set('behavior_view', 'history')
+    return <Navigate replace to={`/shared-access?${next.toString()}`} />
+  }
+  if (rawTab === 'reviews') {
+    const next = new URLSearchParams(searchParams)
+    next.delete('tab')
+    if (!next.has('status')) next.set('status', 'likely')
     return <Navigate replace to={`/shared-access?${next.toString()}`} />
   }
   return <SharedAccessContent />
 }
 
 function SharedAccessContent() {
-  const [tab, setTab] = useUrlState(
-    'tab',
-    'associations',
-    ['associations', 'reviews'],
-    [
-      'behavior_view',
-      'status',
-      'observations_cursors',
-      'observations_page',
-      'observations_limit',
-    ],
-  )
   const [behaviorView, setBehaviorView] = useUrlState(
     'behavior_view',
     'active',
     ['active', 'history'],
-    ['status', 'observations_cursors', 'observations_page', 'observations_limit'],
+    ['status', 'confidence_range', 'sort', 'observations_cursors', 'observations_page'],
   )
-  const isHistory = tab === 'associations' && behaviorView === 'history'
+  const isHistory = behaviorView === 'history'
   const location = useLocation()
   const session = useSession()
-  const cursor = useReviewPagination('/shared-access/reviews', 'reviews', tab === 'reviews')
   const [behaviorStatus, setBehaviorStatus] = useUrlState('status', '', undefined, [
     'observations_cursors',
     'observations_page',
   ])
+  const [confidenceRange, setConfidenceRange] = useUrlState(
+    'confidence_range',
+    'all',
+    ['all', 'high', 'medium', 'low'],
+    ['observations_cursors', 'observations_page'],
+  )
+  const [sortOrder, setSortOrder] = useUrlState(
+    'sort',
+    'last_seen',
+    ['last_seen', 'confidence'],
+    ['observations_cursors', 'observations_page'],
+  )
+  const effectiveSort = isHistory ? 'last_seen' : sortOrder
   const [behaviorKeyword, setBehaviorKeyword] = useUrlState('keyword', '', undefined, [
     'observations_cursors',
     'observations_page',
@@ -98,18 +100,16 @@ function SharedAccessContent() {
   const [routerOnly, setRouterOnly] = useState(false)
   const period = new URLSearchParams(location.search)
   const periodQuery =
-    tab === 'associations' && !isHistory && period.has('from') && period.has('to')
+    !isHistory && period.has('from') && period.has('to')
       ? new URLSearchParams({
           from: period.get('from')!,
           to: period.get('to')!,
           outcome: period.get('outcome') ?? 'outlets',
         }).toString()
       : ''
-  const behaviorPagination = useRecordCursorPagination(
-    `${tab}:${behaviorView}:${behaviorStatus}:${behaviorKeyword}:${periodQuery}`,
-  )
+  const paginationKey = `${behaviorView}:${behaviorStatus}:${confidenceRange}:${effectiveSort}:${behaviorKeyword}:${periodQuery}`
+  const behaviorPagination = useRecordCursorPagination(paginationKey)
   const [inspectObservationId, setInspectObservationId] = useState<string | null>(null)
-  const [inspectReviewId, setInspectReviewId] = useState<string | null>(null)
   const [behaviorSearchInput, setBehaviorSearchInput] = useState(behaviorKeyword)
 
   useEffect(() => {
@@ -123,14 +123,12 @@ function SharedAccessContent() {
     return () => globalThis.clearTimeout(timer)
   }, [behaviorSearchInput, behaviorKeyword, setBehaviorKeyword])
 
-  const reviews = useQuery({
-    queryKey: ['shared-access-reviews', cursor.cursor, cursor.pageSize, cursor.snapshot],
-    queryFn: () =>
-      request<Page<Review>>(
-        `/shared-access/reviews?limit=${cursor.pageSize}&cursor=${encodeURIComponent(cursor.cursor)}&snapshot=${encodeURIComponent(cursor.snapshot)}`,
-      ),
-    enabled: tab === 'reviews' && cursor.ready,
-  })
+  const confidenceBounds = useMemo(() => {
+    if (confidenceRange === 'high') return { min: '80', max: '' }
+    if (confidenceRange === 'medium') return { min: '60', max: '79' }
+    if (confidenceRange === 'low') return { min: '', max: '59' }
+    return { min: '', max: '' }
+  }, [confidenceRange])
 
   const behavior = useQuery({
     queryKey: [
@@ -138,17 +136,31 @@ function SharedAccessContent() {
       behaviorPagination.cursor,
       behaviorPagination.pageSize,
       behaviorStatus,
+      confidenceRange,
+      effectiveSort,
       behaviorKeyword,
-      tab,
       behaviorView,
       periodQuery,
     ],
-    queryFn: () =>
-      request<CursorPage<SharedBehavior>>(
-        `/shared-access/observations?limit=${behaviorPagination.pageSize}&cursor=${encodeURIComponent(behaviorPagination.cursor)}&view=${periodQuery ? 'period&' + periodQuery : isHistory ? 'history' : 'traffic'}${isHistory ? '&history_basis=shared' : ''}&status=${encodeURIComponent(behaviorStatus)}&keyword=${encodeURIComponent(behaviorKeyword)}`,
-      ),
+    queryFn: () => {
+      const qs = new URLSearchParams({
+        limit: String(behaviorPagination.pageSize),
+        cursor: behaviorPagination.cursor,
+        view: isHistory ? 'history' : 'traffic',
+      })
+      if (isHistory) qs.set('history_basis', 'shared')
+      if (behaviorStatus) qs.set('status', behaviorStatus)
+      if (behaviorKeyword) qs.set('keyword', behaviorKeyword)
+      if (confidenceBounds.min) qs.set('confidence_min', confidenceBounds.min)
+      if (confidenceBounds.max) qs.set('confidence_max', confidenceBounds.max)
+      if (effectiveSort === 'confidence') qs.set('sort', 'confidence')
+      const base = qs.toString()
+      const url = periodQuery
+        ? `/shared-access/observations?${base}&view=period&${periodQuery}`
+        : `/shared-access/observations?${base}`
+      return request<CursorPage<SharedBehavior>>(url)
+    },
     refetchInterval: 30000,
-    enabled: tab === 'associations',
   })
 
   const rawBehaviorItems = behavior.data?.items ?? []
@@ -167,12 +179,6 @@ function SharedAccessContent() {
   const inspectObservation =
     inspectObservationIndex >= 0 ? behaviorItems[inspectObservationIndex] : null
 
-  const reviewItems = reviews.data?.items ?? []
-  const inspectReviewIndex = inspectReviewId
-    ? reviewItems.findIndex((item) => item.review_id === inspectReviewId)
-    : -1
-  const inspectReview = inspectReviewIndex >= 0 ? reviewItems[inspectReviewIndex] : null
-
   const behaviorColumns: ColumnsType<SharedBehavior> = [
     {
       title: '上网账号 / IP',
@@ -187,25 +193,31 @@ function SharedAccessContent() {
       ),
     },
     {
-      title: '接入设备',
+      title: '接入方式',
       key: 'router',
       width: 155,
       render: (_, item) => {
         const hasAuthRouter = item.confirmation_basis === 'authenticated_router'
         const info = routerSummaryInfo(item.router)
-        if (!hasAuthRouter && !info.label) return null
+        const label = isHistory ? historicalBehaviorLabel(item) : currentBehaviorLabel(item)
         return (
           <div className="shared-device-summary-cell">
-            <Tag color={hasAuthRouter || info.color === 'red' ? 'red' : 'orange'}>
-              {hasAuthRouter ? '已确认路由器' : info.label}
-            </Tag>
-            {info.detail && <span className="shared-access-muted">{info.detail}</span>}
+            {hasAuthRouter || info.label ? (
+              <>
+                <Tag color={hasAuthRouter || info.color === 'red' ? 'red' : 'orange'}>
+                  {hasAuthRouter ? '确认路由器接入' : info.label}
+                </Tag>
+                {info.detail && <span className="shared-access-muted">{info.detail}</span>}
+              </>
+            ) : (
+              <Tag color={item.status === 'confirmed' ? 'red' : 'orange'}>{label}</Tag>
+            )}
           </div>
         )
       },
     },
     {
-      title: '共享设备',
+      title: '识别设备类型',
       key: 'devices',
       width: 220,
       render: (_, item) => {
@@ -215,42 +227,18 @@ function SharedAccessContent() {
           item.known_device_count ?? 0,
           item.device_lower_bound ?? 0,
         )
-        const names = devices
-          .slice(0, 2)
-          .map((d) => formatDeviceDisplayName(d))
-          .filter(Boolean)
-        const onlySelfRouter =
-          total === 1 &&
-          devices.length === 1 &&
-          devices[0].device_type?.toLowerCase() === 'router'
-        if (!onlySelfRouter && (total > 0 || names.length > 0)) {
-          const extra = Math.max(0, total - names.length)
+        const hasRouterAuth =
+          item.confirmation_basis === 'authenticated_router' ||
+          Boolean(routerSummaryInfo(item.router).label)
+        const routerDetail = routerSummaryInfo(item.router).detail
+        if (devices.length > 0 || hasRouterAuth || total > 1) {
           return (
-            <div className="shared-device-summary-cell">
-              {total > 0 && <span className="shared-device-count-strong">{total} 台设备</span>}
-              {names.length > 0 && (
-                <Space wrap size={[4, 4]}>
-                  {names.map((name, idx) => (
-                    <Tag key={`${name}-${idx}`}>{name}</Tag>
-                  ))}
-                  {extra > 0 && <Tag color="blue">+{extra} 台</Tag>}
-                </Space>
-              )}
-            </div>
-          )
-        }
-        const hasAuthRouter = item.confirmation_basis === 'authenticated_router'
-        const routerInfo = routerSummaryInfo(item.router)
-        if (hasAuthRouter || routerInfo.label || onlySelfRouter) {
-          return (
-            <div className="shared-device-summary-cell">
-              <span className="shared-device-count-strong">
-                {routerInfo.detail || names[0] || '路由器直接认证接入'}
-              </span>
-              <span className="shared-access-muted">
-                {routerInfo.detail || names[0] ? '路由器直接认证接入' : '已确认通过路由器共享'}
-              </span>
-            </div>
+            <DeviceTypeChips
+              devices={devices}
+              totalCount={total}
+              hasRouterAuth={hasRouterAuth}
+              routerDetail={routerDetail}
+            />
           )
         }
         const signalLabels = (item.signal_groups ?? [])
@@ -267,9 +255,22 @@ function SharedAccessContent() {
       },
     },
     {
+      title: '共享置信度',
+      key: 'confidence',
+      width: 145,
+      render: (_, item) => (
+        <ConfidenceBadge
+          value={item.confidence}
+          statusText={isHistory ? '历史留档' : currentBehaviorLabel(item)}
+          compact
+          danger={!isHistory && item.status === 'confirmed'}
+        />
+      ),
+    },
+    {
       title: '活跃时长',
       key: 'duration',
-      width: 155,
+      width: 145,
       render: (_, item) => {
         const dur = formatDurationText(
           item.first_seen || item.window_start,
@@ -284,98 +285,34 @@ function SharedAccessContent() {
       },
     },
     {
-      title: '判定结论',
-      key: 'status',
-      width: 150,
-      render: (_, item) => {
-        const label = isHistory ? historicalBehaviorLabel(item) : currentBehaviorLabel(item)
-        return (
-          <div className="shared-device-summary-cell">
-            <Tag
-              color={
-                item.whitelist_match
-                  ? 'default'
-                  : item.status === 'confirmed'
-                    ? 'red'
-                    : item.status === 'likely'
-                      ? 'orange'
-                      : 'default'
-              }
-            >
-              {label}
-            </Tag>
-            {item.whitelist_match ? (
-              <span className="shared-access-muted">白名单豁免</span>
-            ) : item.action_id || item.decision_id ? (
-              <span className="shared-access-muted">已命中策略（仅记录）</span>
-            ) : null}
-          </div>
-        )
-      },
+      title: '策略与执行动作',
+      key: 'enforcement',
+      width: 175,
+      render: (_, item) => (
+        <LatestPolicyActionCell
+          policyId={item.latest_policy_id}
+          decisionResult={item.latest_decision_result}
+          actionType={item.latest_action_type || (item.action_id ? 'record_only' : undefined)}
+          actionStatus={item.latest_action_status}
+          actionMode={item.latest_action_mode}
+          actionAt={item.latest_action_at}
+          whitelistMatch={item.whitelist_match}
+        />
+      ),
     },
     {
       title: '操作',
       key: 'actions',
-      width: 110,
+      width: 135,
       fixed: 'right',
       render: (_, item) => (
-        <Button type="link" onClick={() => setInspectObservationId(item.observation_id)}>
-          查看详情
-        </Button>
-      ),
-    },
-  ]
-
-  const reviewColumns: ColumnsType<Review> = [
-    {
-      title: '上网账号',
-      key: 'account',
-      width: 160,
-      render: (_, review) => (
-        <Link
-          className="mono wrap-text"
-          to={detailPath(
-            `/shared-access/reviews/${review.review_id}`,
-            location.pathname + location.search,
-          )}
-        >
-          <strong>{review.account_id}</strong>
-        </Link>
-      ),
-    },
-    {
-      title: '核查结论',
-      key: 'state',
-      width: 140,
-      render: (_, review) =>
-        states[review.latest_result.state] ? <Tag>{states[review.latest_result.state]}</Tag> : null,
-    },
-    {
-      title: '校区 / 区域',
-      key: 'scope',
-      width: 180,
-      render: (_, review) => [review.campus_id, review.access_domain].filter(Boolean).join(' / '),
-    },
-    {
-      title: '设备数',
-      key: 'devices',
-      width: 110,
-      render: (_, review) =>
-        review.latest_result.quantity_known ? `${review.latest_result.device_lower_bound} 台` : '',
-    },
-    {
-      title: '操作',
-      key: 'action',
-      width: 140,
-      fixed: 'right',
-      render: (_, review) => (
         <div className="shared-behavior-row-actions">
-          <Button type="link" onClick={() => setInspectReviewId(review.review_id)}>
-            快速预览
+          <Button type="link" onClick={() => setInspectObservationId(item.observation_id)}>
+            打击时间线
           </Button>
           <Link
             to={detailPath(
-              `/shared-access/reviews/${review.review_id}`,
+              `/shared-access/observations/${encodeURIComponent(item.observation_id)}`,
               location.pathname + location.search,
             )}
           >
@@ -388,139 +325,120 @@ function SharedAccessContent() {
 
   return (
     <section className="page shared-access-page">
-      <div className="page-tabs-row">
-        <Tabs
-          className="page-section-tabs"
-          activeKey={tab}
-          onChange={setTab}
-          items={[
-            { key: 'associations', label: '共享发现' },
-            { key: 'reviews', label: '人工核查' },
-          ]}
-        />
-      </div>
-      {tab === 'associations' && (
-        <>
-          <AppTableBar
-            searchPlaceholder={
-              !isHistory && can(session.data, 'identity:read')
-                ? '搜索账号、IP 或设备'
-                : '搜索 IP、品牌或型号'
-            }
-            searchValue={behaviorSearchInput}
-            onSearchChange={setBehaviorSearchInput}
-            filters={
-              <Space wrap>
-                <Segmented
-                  className="shared-account-range"
-                  aria-label="共享行为视图"
-                  value={behaviorView}
+      <AppTableBar
+        searchPlaceholder={
+          !isHistory && can(session.data, 'identity:read')
+            ? '搜索账号、IP、品牌或型号'
+            : '搜索 IP、品牌或型号'
+        }
+        searchValue={behaviorSearchInput}
+        onSearchChange={setBehaviorSearchInput}
+        filters={
+          <Space wrap>
+            <Segmented
+              className="shared-account-range"
+              aria-label="共享行为视图"
+              value={behaviorView}
+              options={[
+                { label: '当前在线', value: 'active' },
+                { label: '历史记录', value: 'history' },
+              ]}
+              onChange={(value) => setBehaviorView(String(value))}
+            />
+            {!isHistory && (
+              <>
+                <Select
+                  aria-label="判定结论"
+                  allowClear
+                  placeholder="全部结论"
+                  value={behaviorStatus || undefined}
+                  onChange={(value) => setBehaviorStatus(value || '')}
                   options={[
-                    { label: '当前在线', value: 'active' },
-                    { label: '历史记录', value: 'history' },
+                    { value: 'confirmed', label: '已确认共享' },
+                    { value: 'likely', label: '高度疑似' },
+                    { value: 'candidate', label: '疑似线索' },
                   ]}
-                  onChange={(value) => setBehaviorView(String(value))}
                 />
-                {!isHistory && (
-                  <Select
-                    aria-label="判定结论"
-                    allowClear
-                    placeholder="全部结论"
-                    value={behaviorStatus || undefined}
-                    onChange={(value) => setBehaviorStatus(value || '')}
-                    options={[
-                      { value: 'confirmed', label: '已确认共享' },
-                      { value: 'likely', label: '高度疑似共享' },
-                      { value: 'candidate', label: '疑似共享' },
-                    ]}
-                  />
-                )}
-                <Space size={6}>
-                  <Switch size="small" checked={routerOnly} onChange={setRouterOnly} />
-                  <Typography.Text type="secondary">仅看本页路由器</Typography.Text>
-                </Space>
-              </Space>
-            }
-          />
-          <section className="surface">
-            <AppListHeader
-              title={isHistory ? '历史共享记录' : '当前在线共享账号'}
-              count={
-                behavior.data
-                  ? routerOnly
-                    ? `本页命中 ${behaviorItems.length} / ${rawBehaviorItems.length} 条`
-                    : `本页 ${behaviorItems.length} 条`
-                  : undefined
-              }
-              actions={<Tag color="blue">观察模式：仅记录，不自动断网</Tag>}
-            />
-            {periodQuery && (
-              <p className="shared-access-muted">
-                统计时段 {timeRange(period.get('from')!, period.get('to')!)}
-              </p>
+                <Select
+                  aria-label="置信度区间"
+                  value={confidenceRange}
+                  onChange={(value) => setConfidenceRange(value)}
+                  options={[
+                    { value: 'all', label: '全部置信度' },
+                    { value: 'high', label: '≥80% 高置信' },
+                    { value: 'medium', label: '60%–79% 高度疑似' },
+                    { value: 'low', label: '<60% 疑似线索' },
+                  ]}
+                />
+                <Select
+                  aria-label="排序方式"
+                  value={sortOrder}
+                  onChange={(value) => setSortOrder(value)}
+                  options={[
+                    { value: 'last_seen', label: '最近活跃优先' },
+                    { value: 'confidence', label: '高置信优先' },
+                  ]}
+                />
+              </>
             )}
-            <AppListSection
-              isError={behavior.isError}
-              errorTitle="共享发现读取失败"
-              isLoading={behavior.isLoading}
-              loadingRows={4}
-              isEmpty={!behaviorItems.length}
-              emptyText={
-                routerOnly
-                  ? '本页暂无识别为路由器的共享账号'
-                  : isHistory
-                    ? '暂无历史共享记录'
-                    : '当前时段暂无共享发现'
-              }
-            >
-              <AppTable
-                rowKey="observation_id"
-                columns={behaviorColumns}
-                dataSource={behaviorItems}
-                tableLayout="fixed"
-                scroll={{ x: 960 }}
-              />
-            </AppListSection>
-            <RecordCursorPagination
-              page={behaviorPagination.page}
-              pageSize={behaviorPagination.pageSize}
-              count={rawBehaviorItems.length}
-              nextCursor={behavior.data?.page.next_cursor ?? ''}
-              fetching={behavior.isFetching}
-              onFirst={behaviorPagination.first}
-              onNext={() => behaviorPagination.next(behavior.data?.page.next_cursor ?? '')}
-              onPrevious={behaviorPagination.previous}
-              onPageSizeChange={behaviorPagination.changePageSize}
-            />
-          </section>
-        </>
-      )}
-      {tab === 'reviews' && (
-        <section className="surface">
-          <AppListHeader
-            title="人工核查队列"
-            count={cursor.metadata.data ? `${cursor.metadata.data.total} 条` : undefined}
-            actions={<Tag color="blue">观察模式：仅记录，不自动断网</Tag>}
+            <Space size={6}>
+              <Switch size="small" checked={routerOnly} onChange={setRouterOnly} />
+              <Typography.Text type="secondary">仅看接入路由器</Typography.Text>
+            </Space>
+          </Space>
+        }
+      />
+      <section className="surface">
+        <AppListHeader
+          title={isHistory ? '历史共享上网记录' : '当前在线共享上网排查'}
+          count={
+            behavior.data
+              ? routerOnly
+                ? `本页命中 ${behaviorItems.length} / ${rawBehaviorItems.length} 条`
+                : `本页 ${behaviorItems.length} 条`
+              : undefined
+          }
+          actions={<Tag color="blue">观察模式：仅记录，不自动断网</Tag>}
+        />
+        {periodQuery && (
+          <p className="shared-access-muted">
+            统计时段 {timeRange(period.get('from')!, period.get('to')!)}
+          </p>
+        )}
+        <AppListSection
+          isError={behavior.isError}
+          errorTitle="共享发现读取失败"
+          isLoading={behavior.isLoading}
+          loadingRows={4}
+          isEmpty={!behaviorItems.length}
+          emptyText={
+            routerOnly
+              ? '本页暂无识别为路由器的共享账号'
+              : isHistory
+                ? '暂无历史共享记录'
+                : '当前时段暂无共享发现'
+          }
+        >
+          <AppTable
+            rowKey="observation_id"
+            columns={behaviorColumns}
+            dataSource={behaviorItems}
+            tableLayout="fixed"
+            scroll={{ x: 1125 }}
           />
-          <AppListSection
-            isError={reviews.isError || cursor.metadata.isError || cursor.position.isError}
-            errorTitle="人工核查队列读取失败"
-            isLoading={reviews.isLoading || cursor.metadata.isPending || cursor.position.isLocating}
-            loadingRows={3}
-            isEmpty={!reviewItems.length}
-            emptyText="暂无人工核查记录"
-          >
-            <AppTable
-              rowKey="review_id"
-              columns={reviewColumns}
-              dataSource={reviewItems}
-              tableLayout="fixed"
-              scroll={{ x: 730 }}
-            />
-          </AppListSection>
-          <ReviewPagination value={cursor} loading={reviews.isFetching} />
-        </section>
-      )}
+        </AppListSection>
+        <RecordCursorPagination
+          page={behaviorPagination.page}
+          pageSize={behaviorPagination.pageSize}
+          count={rawBehaviorItems.length}
+          nextCursor={behavior.data?.page.next_cursor ?? ''}
+          fetching={behavior.isFetching}
+          onFirst={behaviorPagination.first}
+          onNext={() => behaviorPagination.next(behavior.data?.page.next_cursor ?? '')}
+          onPrevious={behaviorPagination.previous}
+          onPageSizeChange={behaviorPagination.changePageSize}
+        />
+      </section>
       <SharedTraceDrawer
         open={Boolean(inspectObservation)}
         onClose={() => setInspectObservationId(null)}
@@ -538,70 +456,6 @@ function SharedAccessContent() {
           }
         }}
       />
-      <AppDetailDrawer
-        open={Boolean(inspectReview)}
-        onClose={() => setInspectReviewId(null)}
-        title={inspectReview ? `人工核查 · ${inspectReview.account_id}` : ''}
-        subtitle={
-          inspectReview
-            ? [inspectReview.campus_id, inspectReview.access_domain].filter(Boolean).join(' / ')
-            : undefined
-        }
-        badges={
-          inspectReview && states[inspectReview.latest_result.state] ? (
-            <Tag>{states[inspectReview.latest_result.state]}</Tag>
-          ) : undefined
-        }
-        detailHref={
-          inspectReview
-            ? detailPath(
-                `/shared-access/reviews/${inspectReview.review_id}`,
-                location.pathname + location.search,
-              )
-            : undefined
-        }
-        hasPrev={inspectReviewIndex > 0}
-        hasNext={inspectReviewIndex >= 0 && inspectReviewIndex < reviewItems.length - 1}
-        onPrev={() => {
-          if (inspectReviewIndex > 0) {
-            setInspectReviewId(reviewItems[inspectReviewIndex - 1].review_id)
-          }
-        }}
-        onNext={() => {
-          if (inspectReviewIndex >= 0 && inspectReviewIndex < reviewItems.length - 1) {
-            setInspectReviewId(reviewItems[inspectReviewIndex + 1].review_id)
-          }
-        }}
-      >
-        {inspectReview && (
-          <section className="app-detail-section">
-            <h3 className="app-detail-section-title">核查摘要</h3>
-            <dl className="app-detail-kv-grid">
-              {timeRange(inspectReview.latest_result.from, inspectReview.latest_result.to) && (
-                <div className="app-detail-kv">
-                  <dt>监测时段</dt>
-                  <dd>
-                    {timeRange(inspectReview.latest_result.from, inspectReview.latest_result.to)}
-                  </dd>
-                </div>
-              )}
-              {inspectReview.latest_result.quantity_known && (
-                <div className="app-detail-kv">
-                  <dt>确认设备数</dt>
-                  <dd>{inspectReview.latest_result.device_lower_bound} 台</dd>
-                </div>
-              )}
-            </dl>
-            {inspectReview.last_conclusion && (
-              <div className="shared-access-item">
-                <strong>最近人工结论</strong>
-                <p>{inspectReview.last_conclusion.reason}</p>
-                <p className="shared-access-muted">操作者：{inspectReview.last_conclusion.operator_id}</p>
-              </div>
-            )}
-          </section>
-        )}
-      </AppDetailDrawer>
     </section>
   )
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -31,12 +32,42 @@ func TestRouterObservationReportCountsDeviceWinners(t *testing.T) {
 	}
 	defer db.Close()
 	now := time.Now().UTC()
-	mock.ExpectQuery(`SELECT now\(\).*DISTINCT ON \(device_key\).*expires_at>now\(\).*ip IS NOT NULL.*active_router_fact.*role=\$1.*ORDER BY device_key,status_rank DESC`).
+	mock.ExpectQuery(`WITH current_routers AS MATERIALIZED.*DISTINCT ON \(device_key\).*expires_at>now\(\).*ip IS NOT NULL.*active_router_fact.*role=\$1.*ORDER BY device_key,status_rank DESC`).
 		WithArgs("router").
-		WillReturnRows(sqlmock.NewRows([]string{"now", "candidate", "likely", "confirmed"}).AddRow(now, 12, 3, 0))
+		WillReturnRows(sqlmock.NewRows([]string{"now", "candidate", "likely", "confirmed", "top_brands"}).
+			AddRow(now, 12, 3, 1, []byte(`[{"brand":"TP-Link","count":9},{"brand":"Xiaomi","count":4}]`)))
 	report, err := (&PostgresStore{db: db}).GetRouterObservationReport(context.Background())
-	if err != nil || report != (RouterObservationReport{AsOf: now, Candidate: 12, Likely: 3}) {
+	if err != nil || report.AsOf != now || report.Candidate != 12 || report.Likely != 3 || report.Confirmed != 1 ||
+		!reflect.DeepEqual(report.TopBrands, []RouterBrandCount{{Brand: "TP-Link", Count: 9}, {Brand: "Xiaomi", Count: 4}}) {
 		t.Fatalf("unexpected report: %+v err=%v", report, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAttachRouterSharedSummaryPopulatesDeviceTypesAndAction(t *testing.T) {
+	db, mock, err := sqlmock.New(sqlmock.ValueConverterOption(sharedIdentityTestConverter{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	at := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	obsRaw := `{"observation_id":"obs-1","sensor_id":"s1","ip":"10.1.1.10","status":"confirmed","confidence":95,"confirmation_basis":"authenticated_router","device_lower_bound":2,"known_device_count":2,"known_devices":[{"identity_id":"d1","brand":"Apple","model":"iPhone 15","device_type":"phone","observations":3},{"identity_id":"d2","brand":"Lenovo","model":"ThinkPad","device_type":"laptop","observations":2}]}`
+	mock.ExpectQuery(`FROM unnest\(\$1::inet\[\]\)`).
+		WillReturnRows(sqlmock.NewRows([]string{"ip", "observation", "current"}).AddRow("10.1.1.10", []byte(obsRaw), true))
+	mock.ExpectQuery(`FROM policy_decision_records`).
+		WillReturnRows(sqlmock.NewRows([]string{"observation_id", "result", "evaluated_at", "policy_id", "planned_action", "mode", "execution_id", "delivery_status"}).
+			AddRow("obs-1", "matched", at, "pol-1", "disconnect", "record_only", "exec-1", "record_only"))
+	mock.ExpectQuery(`FROM enforcement_actions`).
+		WillReturnRows(sqlmock.NewRows([]string{"action_id", "execution_id", "action_type", "status", "mode", "created_at"}).
+			AddRow("act-1", "exec-1", "disconnect", "recorded", "record_only", at))
+
+	items := []evidence.RouterAssessment{{AssessmentID: "ra-1", IP: "10.1.1.10", Status: "confirmed", Confidence: 92}}
+	(&PostgresStore{db: db}).attachRouterSharedSummary(context.Background(), items)
+	s := items[0].SharedSummary
+	if s == nil || s.ObservationID != "obs-1" || s.DeviceTypeCounts["phone"] != 1 || s.DeviceTypeCounts["laptop"] != 1 || s.LatestActionType != "disconnect" || s.LatestActionMode != "record_only" {
+		t.Fatalf("unexpected shared summary: %+v", s)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

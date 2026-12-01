@@ -3397,3 +3397,110 @@ pre.wrap-code {
   margin-right: 8px;
   white-space: nowrap;
 }
+
+/* 百分比置信度组件 */
+.ps-confidence-badge {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 96px;
+}
+
+.ps-confidence-badge.is-compact {
+  min-width: 82px;
+}
+
+.ps-confidence-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ps-confidence-value {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.ps-confidence-badge--danger .ps-confidence-value {
+  color: #b91c1c;
+}
+
+.ps-confidence-badge--high .ps-confidence-value {
+  color: #163a72;
+}
+
+.ps-confidence-badge--medium .ps-confidence-value {
+  color: #b45309;
+}
+
+.ps-confidence-badge--low .ps-confidence-value {
+  color: #475569;
+}
+
+.ps-confidence-tag.ant-tag {
+  margin: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ps-confidence-bar.ant-progress {
+  margin: 0;
+  line-height: 1;
+}
+
+.ps-confidence-bar--danger .ant-progress-bg {
+  background-color: #dc2626 !important;
+}
+
+.ps-confidence-bar--high .ant-progress-bg {
+  background-color: #2563eb !important;
+}
+
+.ps-confidence-bar--medium .ant-progress-bg {
+  background-color: #d97706 !important;
+}
+
+.ps-confidence-bar--low .ant-progress-bg {
+  background-color: #94a3b8 !important;
+}
+
+/* 设备类型摘要胶囊与策略执行摘要 */
+.ps-device-type-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ps-device-type-total {
+  font-size: 13px;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.ps-device-type-sub {
+  font-size: 12px;
+  color: #64748b;
+  overflow-wrap: anywhere;
+}
+
+.ps-device-type-chip.ant-tag {
+  margin: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ps-enforcement-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ps-enforcement-meta {
+  font-size: 12px;
+  color: #475569;
+  overflow-wrap: anywhere;
+}

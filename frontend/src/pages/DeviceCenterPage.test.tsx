@@ -28,9 +28,15 @@ describe('设备中心子菜单页面', () => {
     expect(screen.getByTestId('terminal-panel')).toBeVisible()
     expect(screen.queryByRole('tab')).toBeNull()
   })
-  it('路由器独立展示', () => {
+  it('路由器独立展示且不再出现重复标签页', () => {
     renderAt('/devices?tab=network')
     expect(screen.getByTestId('network-panel')).toBeVisible()
+    expect(screen.queryByRole('tab')).toBeNull()
+  })
+  it('旧的多Tab路由器参数自动收口到单一路由器列表', () => {
+    renderAt('/devices?tab=network&network_view=candidates')
+    expect(screen.getByTestId('network-panel')).toBeVisible()
+    expect(screen.queryByRole('tab')).toBeNull()
   })
   it('旧的 IP 流量观察参数回退到终端列表', () => {
     renderAt('/devices?tab=ip&ip=10.157.2.191')

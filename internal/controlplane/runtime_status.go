@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"bufio"
+	"math"
 	"os"
 	"runtime"
 	runtimemetrics "runtime/metrics"
@@ -15,10 +16,14 @@ type runtimeSampler struct {
 	mu                 sync.Mutex
 	lastSampledAt      time.Time
 	lastCPUTimeSeconds float64
+	hasHostCPU         bool
+	lastHostTotal      uint64
+	lastHostIdle       uint64
 }
 
 type hostRuntimeStatus struct {
 	LogicalCPUs         int                   `json:"logical_cpus"`
+	CPUUsedPercent      *float64              `json:"cpu_used_percent,omitempty"`
 	Load1               *float64              `json:"load_1,omitempty"`
 	Load5               *float64              `json:"load_5,omitempty"`
 	Load15              *float64              `json:"load_15,omitempty"`
@@ -70,12 +75,85 @@ func captureRuntimeStatus(sampler *runtimeSampler, startedAt time.Time) runtimeS
 		SampledAt: now.UTC().Format(time.RFC3339Nano),
 	}
 	readLinuxHostRuntime(&status.Host)
+	status.Host.CPUUsedPercent = sampler.sampleHostCPUPercent()
 	rootFilesystem, rootErr := readRootFilesystemStatus()
 	status.Host.RootFilesystem = rootFilesystem
 	status.Host.RootFilesystemError = errorString(rootErr)
 	status.Process.ResidentMemoryBytes = readLinuxResidentMemory()
 	status.Process.CPUPercent = sampler.sampleCPUPercent(now, readRuntimeCPUSeconds(), status.Process.GOMAXPROCS)
 	return status
+}
+
+func (s *runtimeSampler) sampleHostCPUPercent() *float64 {
+	raw, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return nil
+	}
+	total, idle, ok := parseProcStatCPUTimes(string(raw))
+	if !ok {
+		return nil
+	}
+	return s.computeHostCPUPercent(total, idle)
+}
+
+func (s *runtimeSampler) computeHostCPUPercent(total, idle uint64) *float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.hasHostCPU || total <= s.lastHostTotal {
+		s.hasHostCPU = true
+		s.lastHostTotal = total
+		s.lastHostIdle = idle
+		return nil
+	}
+	totalDelta := total - s.lastHostTotal
+	var idleDelta uint64
+	if idle >= s.lastHostIdle {
+		idleDelta = idle - s.lastHostIdle
+	}
+	s.lastHostTotal = total
+	s.lastHostIdle = idle
+	if totalDelta == 0 {
+		return nil
+	}
+	var busy uint64
+	if totalDelta > idleDelta {
+		busy = totalDelta - idleDelta
+	}
+	percent := math.Round(float64(busy)/float64(totalDelta)*1000) / 10
+	if percent > 100 {
+		percent = 100
+	}
+	return &percent
+}
+
+func parseProcStatCPUTimes(raw string) (total, idle uint64, ok bool) {
+	scanner := bufio.NewScanner(strings.NewReader(raw))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "cpu ") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			return 0, 0, false
+		}
+		var sum uint64
+		var idleVal, iowaitVal uint64
+		for i, field := range fields[1:] {
+			val, err := strconv.ParseUint(field, 10, 64)
+			if err != nil {
+				return 0, 0, false
+			}
+			sum += val
+			if i == 3 {
+				idleVal = val
+			} else if i == 4 {
+				iowaitVal = val
+			}
+		}
+		return sum, idleVal + iowaitVal, true
+	}
+	return 0, 0, false
 }
 
 func (s *runtimeSampler) sampleCPUPercent(now time.Time, cpuTimeSeconds float64, logicalCPUs int) float64 {

@@ -25,6 +25,8 @@ type SharedBehaviorQuery struct {
 	Status        string
 	CoverageState string
 	ConfidenceMin *int
+	ConfidenceMax *int
+	Sort          string
 	SearchAccount bool `json:",omitempty"`
 	Limit         int
 	Cursor        string
@@ -42,9 +44,10 @@ type SharedBehaviorCursorPage struct {
 }
 
 type sharedBehaviorCursor struct {
-	At    time.Time `json:"at"`
-	ID    string    `json:"id"`
-	Scope string    `json:"scope"`
+	Confidence int       `json:"confidence,omitempty"`
+	At         time.Time `json:"at"`
+	ID         string    `json:"id"`
+	Scope      string    `json:"scope"`
 }
 
 func sharedBehaviorCursorScope(query SharedBehaviorQuery) string {
@@ -192,6 +195,15 @@ func sharedBehaviorWhere(query SharedBehaviorQuery) (string, []any, error) {
 		}
 		add(`confidence>=$%d`, *query.ConfidenceMin)
 	}
+	if query.ConfidenceMax != nil {
+		if *query.ConfidenceMax < 0 || *query.ConfidenceMax > 100 {
+			return "", nil, fmt.Errorf("invalid maximum confidence")
+		}
+		add(`confidence<=$%d`, *query.ConfidenceMax)
+	}
+	if query.Sort != "" && query.Sort != "last_seen" && query.Sort != "confidence" {
+		return "", nil, fmt.Errorf("invalid shared behavior sort")
+	}
 	return "WHERE " + strings.Join(clauses, " AND "), args, nil
 }
 
@@ -238,21 +250,33 @@ func (s *PostgresStore) ListSharedBehavior(ctx context.Context, query SharedBeha
 	if err != nil {
 		return SharedBehaviorPage{}, err
 	}
+	// history 视图在 377 万级历史表上仅允许走 (last_seen DESC, observation_id DESC) 部分索引，
+	// 避免无索引置信度全表排序；当前在线与时段视图允许按高置信优先排序。
+	orderByConfidence := query.Sort == "confidence" && query.View != "history"
+	orderExpr := "ORDER BY last_seen DESC,observation_id DESC"
+	if orderByConfidence {
+		orderExpr = "ORDER BY confidence DESC,last_seen DESC,observation_id DESC"
+	}
 	if query.Cursor != "" {
 		cursor, cursorErr := decodeSharedBehaviorCursor(query.Cursor, sharedBehaviorCursorScope(query))
 		if cursorErr != nil {
 			return SharedBehaviorPage{}, cursorErr
 		}
-		args = append(args, cursor.At, cursor.ID)
-		where += fmt.Sprintf(" AND (last_seen,observation_id)<($%d,$%d)", len(args)-1, len(args))
+		if orderByConfidence {
+			args = append(args, cursor.Confidence, cursor.At, cursor.ID)
+			where += fmt.Sprintf(" AND (confidence,last_seen,observation_id)<($%d,$%d,$%d)", len(args)-2, len(args)-1, len(args))
+		} else {
+			args = append(args, cursor.At, cursor.ID)
+			where += fmt.Sprintf(" AND (last_seen,observation_id)<($%d,$%d)", len(args)-1, len(args))
+		}
 	}
 	args = append(args, query.Limit+1)
 	// 先按索引有序分页取出最多 Limit+1 行，再仅对本页结果关联案件/处置文档，避免扫描阶段逐行执行相关子查询。
-	sqlQuery := `SELECT observation,last_seen,observation_id FROM shared_behavior_observations ` + where + fmt.Sprintf(` ORDER BY last_seen DESC,observation_id DESC LIMIT $%d`, len(args))
+	sqlQuery := `SELECT observation,last_seen,observation_id FROM shared_behavior_observations ` + where + ` ` + orderExpr + fmt.Sprintf(` LIMIT $%d`, len(args))
 	if query.View == "traffic" || query.Status == "confirmed" || query.View == "period" {
-		sqlQuery = `WITH paged AS (SELECT observation_id,observation,last_seen,current FROM shared_behavior_observations ` + where + fmt.Sprintf(` ORDER BY last_seen DESC,observation_id DESC LIMIT $%d) SELECT `, len(args)) +
+		sqlQuery = `WITH paged AS (SELECT observation_id,observation,confidence,last_seen,current FROM shared_behavior_observations ` + where + ` ` + orderExpr + fmt.Sprintf(` LIMIT $%d) SELECT `, len(args)) +
 			strings.ReplaceAll(sharedFindingDocument, "shared_behavior_observations.observation_id", "paged.observation_id") +
-			`,last_seen,observation_id FROM paged ORDER BY last_seen DESC,observation_id DESC`
+			`,last_seen,observation_id FROM paged ` + orderExpr
 	}
 	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
 	if err != nil {
@@ -260,6 +284,7 @@ func (s *PostgresStore) ListSharedBehavior(ctx context.Context, query SharedBeha
 	}
 	defer rows.Close()
 	page := SharedBehaviorPage{Items: []sharedaccess.BehaviorAssessment{}, Page: SharedBehaviorCursorPage{Limit: query.Limit}}
+	var lastConfidence int
 	var lastAt time.Time
 	var lastID string
 	for rows.Next() {
@@ -283,14 +308,19 @@ func (s *PostgresStore) ListSharedBehavior(ctx context.Context, query SharedBeha
 			item.Current = false
 		}
 		page.Items = append(page.Items, item)
-		lastAt, lastID = at, id
+		lastConfidence, lastAt, lastID = item.Confidence, at, id
 	}
 	if err = rows.Err(); err != nil {
 		return page, err
 	}
 	s.enrichSharedBehaviorKnownDevices(ctx, page.Items)
+	s.enrichSharedBehaviorEnforcement(ctx, page.Items)
 	if page.Page.HasMore {
-		raw, _ := json.Marshal(sharedBehaviorCursor{At: lastAt, ID: lastID, Scope: sharedBehaviorCursorScope(query)})
+		cur := sharedBehaviorCursor{At: lastAt, ID: lastID, Scope: sharedBehaviorCursorScope(query)}
+		if orderByConfidence {
+			cur.Confidence = lastConfidence
+		}
+		raw, _ := json.Marshal(cur)
 		next := base64.RawURLEncoding.EncodeToString(raw)
 		page.Page.NextCursor = &next
 	}
@@ -382,6 +412,20 @@ func (s *PostgresStore) enrichSharedBehaviorKnownDevices(ctx context.Context, it
 	}
 }
 
+func (s *PostgresStore) enrichSharedBehaviorEnforcement(ctx context.Context, items []sharedaccess.BehaviorAssessment) {
+	if s == nil || s.db == nil || len(items) == 0 {
+		return
+	}
+	obsIDs := make([]string, len(items))
+	actIDs := make([]string, len(items))
+	for i := range items {
+		obsIDs[i] = items[i].ObservationID
+		actIDs[i] = items[i].ActionID
+	}
+	summaries := loadLatestEnforcementByObservationIDs(ctx, s.db, obsIDs, actIDs)
+	applySummaryToSharedBehavior(items, summaries)
+}
+
 func (s *PostgresStore) GetSharedBehavior(ctx context.Context, id string) (SharedBehaviorDetail, bool, error) {
 	var raw []byte
 	var sensorID, campusID, accessDomain, ip string
@@ -427,7 +471,13 @@ ORDER BY h.observed_at DESC,h.history_id DESC LIMIT 200`, sensorID, campusID, ac
 		}
 		result.History = append(result.History, item)
 	}
-	return result, true, rows.Err()
+	if histErr := rows.Err(); histErr != nil {
+		return SharedBehaviorDetail{}, false, histErr
+	}
+	enriched := []sharedaccess.BehaviorAssessment{result.BehaviorAssessment}
+	s.enrichSharedBehaviorEnforcement(ctx, enriched)
+	result.BehaviorAssessment = enriched[0]
+	return result, true, nil
 }
 
 func (s *DBStore) ListSharedBehavior(ctx context.Context, query SharedBehaviorQuery) (SharedBehaviorPage, error) {

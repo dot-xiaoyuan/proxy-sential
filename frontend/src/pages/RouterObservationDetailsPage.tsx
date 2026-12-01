@@ -3,11 +3,18 @@ import '../styles/pages/shared-access.css'
 import { Notice as Alert } from '../shared/ui/Notice'
 import { safeReturnTo } from '../shared/routing/returnTo'
 import { useQuery } from '@tanstack/react-query'
-import { Descriptions, Progress, Space, Tag, Timeline, Typography } from 'antd'
+import { Descriptions, Space, Tag, Timeline, Typography } from 'antd'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../shared/api/client'
 import type { RouterEvidence } from '../shared/api/types'
-import { AppEmptyState, AppErrorAlert, AppLoadingState, formatDateTime } from '../shared/ui'
+import {
+  AppEmptyState,
+  AppErrorAlert,
+  AppLoadingState,
+  ConfidenceBadge,
+  formatDateTime,
+} from '../shared/ui'
+import { RouterEnforcementSection } from '../features/shared-access/RouterTraceDrawer'
 import {
   routerAssociationLabels,
   routerConflictLabels,
@@ -101,18 +108,13 @@ export function RouterObservationDetailsPage() {
           </Typography.Title>
         </div>
         {item.current ? (
-          <Space wrap>
-            <Tag className={`router-status router-status-${item.status}`}>
-              {routerStatusLabels[item.status]}
-            </Tag>
-            {item.status === 'candidate' ? (
-              <span className="router-score-muted">{item.confidence} 分</span>
-            ) : (
-              <strong>{item.confidence} 分</strong>
-            )}
-          </Space>
+          <ConfidenceBadge
+            value={item.confidence}
+            statusText={routerStatusLabels[item.status]}
+            danger={item.status === 'confirmed'}
+          />
         ) : (
-          <Tag>已下线</Tag>
+          <Tag>已下线 · 历史 {item.confidence}%</Tag>
         )}
       </header>
       {!item.current && (
@@ -129,13 +131,13 @@ export function RouterObservationDetailsPage() {
           showIcon
           title={
             isAccessPoint
-              ? `接入点记录 · 证据匹配 ${item.confidence} 分`
-              : `证据匹配 ${item.confidence} 分，尚未确认路由器`
+              ? `接入点记录 · 识别置信度 ${item.confidence}%`
+              : `识别置信度 ${item.confidence}%，尚未确认路由器`
           }
           description={
             isAccessPoint
               ? `${routerVerdictExplanation(item)}。接入点分类用于识别无线接入设备，不参与路由器确认。`
-              : `${routerVerdictExplanation(item)}。匹配分衡量证据吻合程度；确认还要求路由角色、至少两类独立来源、强证据、唯一关联，且没有基础设施或排除标记。`
+              : `${routerVerdictExplanation(item)}。置信度衡量证据匹配程度；确认还要求路由角色、至少两类独立来源、强证据、唯一关联，且没有基础设施或排除标记。`
           }
         />
       )}
@@ -221,24 +223,28 @@ export function RouterObservationDetailsPage() {
       )}
       {item.current ? (
         <section className="surface router-detail-section">
-          <Typography.Title level={4}>证据匹配分构成</Typography.Title>
-          <Progress
-            percent={item.confidence}
-            status={item.status === 'confirmed' ? 'success' : 'normal'}
+          <Typography.Title level={4}>识别置信度构成</Typography.Title>
+          <ConfidenceBadge
+            value={item.confidence}
+            statusText={routerStatusLabels[item.status]}
+            danger={item.status === 'confirmed'}
           />
           <ScoreComponents components={item.score_components} />
         </section>
       ) : (
         <section className="surface router-detail-section">
           <details className="router-historical-score">
-            <summary>查看历史分数（{item.confidence} 分）</summary>
+            <summary>查看历史置信度（{item.confidence}%）</summary>
             <Typography.Paragraph type="secondary">
-              历史判定：{routerStatusLabels[item.status]}。分数不代表当前风险或设备确认。
+              历史判定：{routerStatusLabels[item.status]}。历史置信度不代表当前风险或设备确认。
             </Typography.Paragraph>
             <ScoreComponents components={item.score_components} />
           </details>
         </section>
       )}
+      <section className="surface router-detail-section">
+        <RouterEnforcementSection item={item} open />
+      </section>
       <section className="surface router-detail-section">
         <div className="router-detail-section-heading">
           <Typography.Title level={4}>当前有效证据</Typography.Title>
@@ -272,7 +278,7 @@ export function RouterObservationDetailsPage() {
             content: (
               <div className="router-history-item">
                 <strong>
-                  {routerStatusLabels[entry.status]} · {entry.confidence} 分
+                  {routerStatusLabels[entry.status]} · {entry.confidence}%
                 </strong>
                 <span>{formatTime(entry.changed_at)}</span>
                 {entry.conflicts.length > 0 && (
@@ -344,7 +350,7 @@ function EvidenceItem({ item }: { item: RouterEvidence }) {
           {strength && <Tag>{strength}</Tag>}
           <Tag>
             {item.score > 0 ? '+' : ''}
-            {item.score} 分
+            {item.score}%
           </Tag>
           {item.exclusion && <Tag color="error">排除规则</Tag>}
           {item.ambiguous && <Tag color="warning">关联不唯一</Tag>}

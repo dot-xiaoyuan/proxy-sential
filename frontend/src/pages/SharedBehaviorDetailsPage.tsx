@@ -5,8 +5,21 @@ import { useQuery } from '@tanstack/react-query'
 import { Card, Space, Tag } from 'antd'
 import { request } from '../shared/api/client'
 import { detailPath, safeReturnTo } from '../shared/routing/returnTo'
-import { AppErrorAlert, AppFactBar, AppLoadingState, AppPageHeader } from '../shared/ui'
+import {
+  AppErrorAlert,
+  AppFactBar,
+  AppLoadingState,
+  AppPageHeader,
+  ConfidenceBadge,
+  DeviceTypeChips,
+} from '../shared/ui'
 import { Notice as Alert } from '../shared/ui/Notice'
+import {
+  LatestPolicyActionCell,
+  SharedTimelineList,
+  routerSummaryInfo,
+  useSharedTraceData,
+} from '../features/shared-access/SharedTraceDrawer'
 import {
   EventReferences,
   behaviorSignals,
@@ -23,17 +36,31 @@ import {
 export function SharedBehaviorDetailsPage() {
   const [params] = useSearchParams()
   const location = useLocation()
-  const { observationId } = useParams()
+  const { observationId = '' } = useParams()
   const detail = useQuery({
     queryKey: ['shared-access-observation', observationId],
     queryFn: () =>
       request<SharedBehaviorDetail>(
-        `/shared-access/observations/${encodeURIComponent(observationId ?? '')}`,
+        `/shared-access/observations/${encodeURIComponent(observationId)}`,
       ),
   })
-  if (detail.isLoading) return <AppLoadingState rows={5} />
-  if (detail.isError || !detail.data) return <AppErrorAlert title="共享上网记录读取失败" />
   const item = detail.data
+  const trace = useSharedTraceData({
+    open: Boolean(item),
+    observationId,
+    observation: item ?? null,
+  })
+
+  if (detail.isLoading) return <AppLoadingState rows={5} />
+  if (detail.isError || !item) return <AppErrorAlert title="共享上网记录读取失败" />
+  const routerInfo = routerSummaryInfo(item.router)
+  const hasRouterAuth =
+    item.confirmation_basis === 'authenticated_router' || Boolean(routerInfo.label)
+  const totalDevices = Math.max(
+    item.known_devices?.length ?? 0,
+    item.known_device_count ?? 0,
+    item.device_lower_bound ?? 0,
+  )
   return (
     <section className="page shared-access-page">
       <AppPageHeader
@@ -42,7 +69,18 @@ export function SharedBehaviorDetailsPage() {
           item.current === false ? historicalBehaviorLabel(item) : currentBehaviorLabel(item)
         }
         extra={
-          <Link to={safeReturnTo(params.get('return_to'), '/shared-access')}>返回共享上网排查</Link>
+          <Space wrap>
+            <ConfidenceBadge
+              value={item.confidence}
+              statusText={
+                item.current === false ? historicalBehaviorLabel(item) : currentBehaviorLabel(item)
+              }
+              danger={item.current !== false && item.status === 'confirmed'}
+            />
+            <Link to={safeReturnTo(params.get('return_to'), '/shared-access')}>
+              返回共享上网排查
+            </Link>
+          </Space>
         }
       />
       {item.current === false && (
@@ -120,25 +158,40 @@ export function SharedBehaviorDetailsPage() {
           </p>
         </Card>
       )}
-      {item.known_devices.length > 0 && (
-        <Card title={`已识别设备清单（${item.known_devices.length} 台）`}>
-          <div className="shared-access-grid">
-            {item.known_devices.map((device) => (
-              <article className="shared-access-item" key={device.identity_id}>
-                <strong>
-                  {[device.brand, device.model].filter(Boolean).join(' ') ||
-                    [device.os_family, device.device_type].filter(Boolean).join(' ') ||
-                    '网络终端'}
-                </strong>
-                <p className="shared-access-muted">
-                  {[device.os_family, device.device_type].filter(Boolean).join(' · ')}
-                  {time(device.last_seen) ? ` · 最近活跃：${time(device.last_seen)}` : ''}
-                </p>
-              </article>
-            ))}
-          </div>
-        </Card>
-      )}
+      <Card title="策略动作与打击时间线">
+        <Space orientation="vertical" size={12} className="router-detail-devices-stack">
+          <LatestPolicyActionCell
+            policyId={item.latest_policy_id}
+            decisionResult={item.latest_decision_result}
+            actionType={item.latest_action_type || (item.action_id ? 'record_only' : undefined)}
+            actionStatus={item.latest_action_status}
+            actionMode={item.latest_action_mode}
+            actionAt={item.latest_action_at}
+            whitelistMatch={item.whitelist_match}
+          />
+          <SharedTimelineList items={trace.timelineItems} />
+        </Space>
+      </Card>
+      <Card
+        title={`已识别下挂设备明细${item.known_devices.length > 0 ? `（${item.known_devices.length} 台）` : ''}`}
+      >
+        <Space orientation="vertical" size={10} className="router-detail-devices-stack">
+          <DeviceTypeChips
+            mode="summary"
+            devices={item.known_devices}
+            totalCount={totalDevices}
+            hasRouterAuth={hasRouterAuth}
+            routerDetail={routerInfo.detail}
+          />
+          <DeviceTypeChips
+            mode="detail"
+            devices={item.known_devices}
+            totalCount={totalDevices}
+            hasRouterAuth={hasRouterAuth}
+            routerDetail={routerInfo.detail}
+          />
+        </Space>
+      </Card>
       <Card title="判定依据与说明">
         <div className="shared-behavior-evidence">
           {item.score_components.map((component) => (
@@ -179,7 +232,7 @@ export function SharedBehaviorDetailsPage() {
                   {behaviorStates[entry.status]}
                 </Tag>
                 <span className={item.current === false ? 'shared-access-muted' : ''}>
-                  {entry.confidence} 分
+                  {entry.confidence}%
                 </span>
                 {entry.signal_groups.map((signal) => (
                   <Tag key={signal}>{behaviorSignals[signal] || signal}</Tag>

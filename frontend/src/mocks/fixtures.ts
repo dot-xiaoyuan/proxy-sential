@@ -1007,12 +1007,20 @@ export const systemStatus = {
     sampled_at: new Date().toISOString(),
     host: {
       logical_cpus: 8,
+      cpu_used_percent: 24.6,
       load_1: 1.72,
       load_5: 1.38,
       load_15: 1.16,
       memory_total_bytes: 16 * 1024 ** 3,
       memory_used_bytes: 8.6 * 1024 ** 3,
       memory_used_percent: 53.8,
+      root_filesystem: {
+        mount_point: '/',
+        total_bytes: 500 * 1024 ** 3,
+        used_bytes: 280 * 1024 ** 3,
+        available_bytes: 220 * 1024 ** 3,
+        used_percent: 56.0,
+      },
     },
     process: {
       cpu_percent: 6.4,

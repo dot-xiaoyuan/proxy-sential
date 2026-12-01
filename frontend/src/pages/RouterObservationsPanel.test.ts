@@ -38,4 +38,10 @@ describe('router observation role view', () => {
       ),
     ).toEqual({ role: 'ap', include_candidates: true, has_auth_binding: true })
   })
+
+  it('parses confidence_max preset boundary', () => {
+    expect(
+      routerObservationQueryFromParams(new URLSearchParams('router_confidence_max=59')),
+    ).toEqual({ role: 'router', include_candidates: true, confidence_max: 59 })
+  })
 })

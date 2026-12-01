@@ -203,11 +203,14 @@ export function SharedPolicyRecords() {
     {
       title: '共享概况',
       key: 'behavior',
-      width: 195,
+      width: 210,
       render: (_, item) => (
         <div className="shared-record-behavior">
           <strong>{sharedSummaryTitle(item)}</strong>
-          {item.evidence?.authenticated_router && <Tag color="red">已确认路由器</Tag>}
+          {item.evidence?.authenticated_router && <Tag color="red">路由器直连认证</Tag>}
+          {(item.evidence?.device_lower_bound ?? 0) > 1 && (
+            <Tag color="blue">{item.evidence?.device_lower_bound} 台终端共用</Tag>
+          )}
         </div>
       ),
     },
@@ -348,12 +351,12 @@ export function SharedPolicyRecords() {
             />
           </div>
         ) : (
-          <AppTable
-            rowKey="decision_id"
-            columns={columns}
-            dataSource={items}
-            scroll={{ x: 960 }}
-          />
+            <AppTable
+              rowKey="decision_id"
+              columns={columns}
+              dataSource={items}
+              scroll={{ x: 1090 }}
+            />
         )}
         <SharedTraceDrawer
           open={Boolean(inspectDecision)}

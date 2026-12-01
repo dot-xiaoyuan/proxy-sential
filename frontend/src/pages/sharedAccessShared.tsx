@@ -70,6 +70,12 @@ export type SharedBehavior = {
     first_seen: string
     last_seen: string
   }[]
+  latest_policy_id?: string
+  latest_decision_result?: string
+  latest_action_type?: string
+  latest_action_status?: string
+  latest_action_mode?: string
+  latest_action_at?: string
 }
 export type SharedBehaviorDetail = SharedBehavior & {
   history: {
@@ -207,7 +213,7 @@ export const routerProfileLabel = (router: NonNullable<SharedBehavior['router']>
     router.brand,
     router.model,
     router.status && routerStatusLabels[router.status],
-    withScore && router.status && `${router.confidence} 分`,
+    withScore && router.status && `${router.confidence}%`,
   ]
     .filter(Boolean)
     .join(' · ')

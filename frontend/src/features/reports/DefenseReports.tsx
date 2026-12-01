@@ -1,15 +1,22 @@
 import '../../styles/pages/reports.css'
 import { lazy, Suspense, type ReactNode } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
-import { Select, Tag } from 'antd'
+import { Progress, Segmented, Select, Tag } from 'antd'
 import { Link } from 'react-router-dom'
 
 import { routerStatusLabels } from '../../entities/device/routerLabels'
 import { request } from '../../shared/api/client'
 import type { components } from '../../shared/api/generated'
+import {
+  useActivityReport,
+  useDeviceRecognitionSummary,
+  useSession,
+} from '../../shared/api/queries'
+import { can } from '../../shared/auth/permissions'
 import { AppErrorAlert, AppLoadingState, formatDateTime } from '../../shared/ui'
 import { displayField, statusColor, statusText } from '../../shared/ui/status'
 import { useUrlState } from '../../shared/ui/useUrlState'
+import { DeviceTypeDistributionChart } from './DeviceTypeDistributionChart'
 import { useReportQuery } from './useReportQuery'
 
 type RouterObservationReport = components['schemas']['RouterObservationReport']
@@ -123,38 +130,151 @@ export function RouterReport() {
     request<RouterObservationReport>('/router-observations/summary', { signal }),
   )
   return (
-    <ReportPanel title="路由器识别分布" query={query}>
-      {({ as_of, candidate = 0, likely = 0, confirmed = 0 }) => {
+    <ReportPanel title="路由器识别与品牌分布" query={query}>
+      {({ as_of, candidate = 0, likely = 0, confirmed = 0, top_brands = [] }) => {
         const total = candidate + likely + confirmed
+        const topMax = top_brands.length ? Math.max(...top_brands.map((b) => b.count), 1) : 1
         return (
           <>
             <div className="report-total">
               <strong>{total.toLocaleString('zh-CN')}</strong>
-              <span>台当前观测设备</span>
+              <span>台当前在线路由（已确认 {confirmed.toLocaleString('zh-CN')} 台）</span>
             </div>
             <MeterChart
               label="路由器身份状态"
               max={total}
               items={[
-                { label: routerStatusLabels.candidate, value: candidate, tone: 'slate' },
-                { label: routerStatusLabels.likely, value: likely, tone: 'amber' },
                 { label: routerStatusLabels.confirmed, value: confirmed, tone: 'blue' },
+                { label: routerStatusLabels.likely, value: likely, tone: 'amber' },
+                { label: routerStatusLabels.candidate, value: candidate, tone: 'slate' },
               ]}
             />
-            <p className="report-meta">
-              按设备去重统计校园网内识别到的路由器，与共享上网判定分别汇总。
-            </p>
+            {top_brands.length > 0 && (
+              <div className="report-brand-ranking">
+                <h3>路由器品牌 Top 分布</h3>
+                <div className="report-brand-list">
+                  {top_brands.slice(0, 6).map((item) => (
+                    <div className="report-brand-row" key={item.brand}>
+                      <div className="report-meter-label">
+                        <span>{item.brand}</span>
+                        <strong>
+                          {item.count.toLocaleString('zh-CN')} 台（
+                          {total > 0 ? ((item.count / total) * 100).toFixed(1) : '0'}%）
+                        </strong>
+                      </div>
+                      <Progress
+                        percent={Math.round((item.count / topMax) * 100)}
+                        showInfo={false}
+                        size="small"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             <footer className="report-panel-footer">
               <time className="report-meta" dateTime={as_of}>
                 {formatDateTime(as_of)}
               </time>
               <Link className="report-link" to="/devices?tab=network&routers_view=router">
-                查看路由器列表
+                查看路由器台账
               </Link>
             </footer>
           </>
         )
       }}
+    </ReportPanel>
+  )
+}
+
+export function HighRiskAreaReport() {
+  const { data: session } = useSession()
+  const canReadDpi = can(session, 'dpi:read')
+  const [dimension, setDimension] = useUrlState('area_dim', 'campus', ['campus', 'department'])
+  const query = useActivityReport({ window: '24h', dimension, limit: 6 }, canReadDpi)
+
+  if (!canReadDpi) return null
+
+  return (
+    <ReportPanel
+      title="活跃区域分布（近 24 小时）"
+      query={query}
+      extra={
+        <Segmented
+          size="small"
+          aria-label="区域统计维度"
+          value={dimension}
+          options={[
+            { label: '按校区', value: 'campus' },
+            { label: '按院系', value: 'department' },
+          ]}
+          onChange={(val) => setDimension(String(val))}
+        />
+      }
+    >
+      {(report) => {
+        const items = (report.items ?? []).filter((item) => item.label && item.count > 0)
+        return (
+          <>
+            <div className="report-total">
+              <strong>{report.total.toLocaleString('zh-CN')}</strong>
+              <span>条区域活跃记录（已归属 {report.classified_count.toLocaleString('zh-CN')} 条）</span>
+            </div>
+            {items.length > 0 ? (
+              <div className="report-brand-list">
+                {items.map((item) => {
+                  const pct = Math.round(item.share * 1000) / 10
+                  return (
+                    <div className="report-brand-row" key={item.key || item.label}>
+                      <div className="report-meter-label">
+                        <span>{item.label}</span>
+                        <strong>
+                          {item.count.toLocaleString('zh-CN')}（{pct.toFixed(1)}%）
+                        </strong>
+                      </div>
+                      <Progress percent={Math.min(100, pct)} showInfo={false} size="small" />
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <p className="report-no-trend">当前时段暂无可统计的区域分布</p>
+            )}
+            <footer className="report-panel-footer">
+              <span className="report-meta">统计口径：近 24 小时可归属活跃事件</span>
+              <Link className="report-link" to="/shared-access">
+                进入共享排查
+              </Link>
+            </footer>
+          </>
+        )
+      }}
+    </ReportPanel>
+  )
+}
+
+export function EndpointCoverageReport() {
+  const { data: session } = useSession()
+  const canReadIdentity = can(session, 'identity:read')
+  const query = useDeviceRecognitionSummary(canReadIdentity)
+
+  if (!canReadIdentity) return null
+
+  return (
+    <ReportPanel title="在线终端类型分布与识别覆盖率" query={query}>
+      {(summary) => (
+        <>
+          <DeviceTypeDistributionChart summary={summary} />
+          <footer className="report-panel-footer">
+            <span className="report-meta">
+              统计时间 {formatDateTime(summary.as_of)} · 分母为实际在线可观测设备
+            </span>
+            <Link className="report-link" to="/devices?tab=terminal">
+              查看终端列表
+            </Link>
+          </footer>
+        </>
+      )}
     </ReportPanel>
   )
 }
@@ -280,7 +400,6 @@ export function SharedBehaviorReport() {
         const link = (outcome: string) =>
           '/shared-access?' +
           new URLSearchParams({
-            tab: 'associations',
             from: report.from ?? '',
             to: report.as_of,
             outcome,

@@ -46,7 +46,8 @@ func (s *Server) handleSharedBehavior(w http.ResponseWriter, r *http.Request, pa
 	}
 	query := store.SharedBehaviorQuery{
 		Keyword: r.URL.Query().Get("keyword"), IP: r.URL.Query().Get("ip"), Status: r.URL.Query().Get("status"),
-		CoverageState: r.URL.Query().Get("coverage_state"), View: r.URL.Query().Get("view"), HistoryBasis: r.URL.Query().Get("history_basis"), Limit: 20,
+		CoverageState: r.URL.Query().Get("coverage_state"), View: r.URL.Query().Get("view"), HistoryBasis: r.URL.Query().Get("history_basis"),
+		Sort: r.URL.Query().Get("sort"), Limit: 20,
 	}
 	if query.View == "period" {
 		query.From, _ = time.Parse(time.RFC3339Nano, r.URL.Query().Get("from"))
@@ -72,6 +73,14 @@ func (s *Server) handleSharedBehavior(w http.ResponseWriter, r *http.Request, pa
 			return
 		}
 		query.ConfidenceMin = &parsed
+	}
+	if value := r.URL.Query().Get("confidence_max"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_confidence", "confidence_max 必须为整数")
+			return
+		}
+		query.ConfidenceMax = &parsed
 	}
 	page, err := reader.ListSharedBehavior(ctx, query)
 	if err != nil {

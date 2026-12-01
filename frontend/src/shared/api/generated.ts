@@ -6073,6 +6073,13 @@ export interface components {
             /** @enum {string} */
             known_device_window?: "24h" | "current";
             known_devices: components["schemas"]["SharedBehaviorKnownDevice"][];
+            latest_policy_id?: string;
+            latest_decision_result?: string;
+            latest_action_type?: string;
+            latest_action_status?: string;
+            latest_action_mode?: string;
+            /** Format: date-time */
+            latest_action_at?: string;
         };
         SharedBehaviorHistory: {
             /** @enum {string} */
@@ -8057,6 +8064,37 @@ export interface components {
             auth_bindings?: components["schemas"]["RouterAuthBinding"][];
             /** @description Number of active incremental assessments represented by this device row. */
             merged_records?: number;
+            shared_summary?: components["schemas"]["RouterSharedSummary"];
+        };
+        RouterSharedDevice: {
+            device_type?: string;
+            brand?: string;
+            model?: string;
+            os_family?: string;
+            /** Format: date-time */
+            first_seen?: string;
+            /** Format: date-time */
+            last_seen?: string;
+        };
+        RouterSharedSummary: {
+            observation_id?: string;
+            status?: string;
+            confidence?: number;
+            confirmation_basis?: string;
+            current?: boolean;
+            device_lower_bound?: number;
+            known_device_count?: number;
+            device_type_counts?: {
+                [key: string]: number;
+            };
+            known_devices?: components["schemas"]["RouterSharedDevice"][];
+            latest_policy_id?: string;
+            latest_decision_result?: string;
+            latest_action_type?: string;
+            latest_action_status?: string;
+            latest_action_mode?: string;
+            /** Format: date-time */
+            latest_action_at?: string;
         };
         RouterAssessmentHistory: {
             /** @enum {string} */
@@ -8072,12 +8110,17 @@ export interface components {
             current: boolean;
             history: components["schemas"]["RouterAssessmentHistory"][];
         };
+        RouterBrandCount: {
+            brand: string;
+            count: number;
+        };
         RouterObservationReport: {
             /** Format: date-time */
             as_of: string;
             candidate: number;
             likely: number;
             confirmed: number;
+            top_brands?: components["schemas"]["RouterBrandCount"][];
         };
         SharedBehaviorReport: {
             /** Format: date-time */
@@ -11172,6 +11215,8 @@ export interface operations {
                 status?: "candidate" | "likely" | "confirmed";
                 coverage_state?: "unknown" | "partial" | "verified";
                 confidence_min?: number;
+                confidence_max?: number;
+                sort?: "last_seen" | "confidence";
                 limit?: number;
                 /** @description Opaque keyset cursor scoped to the current filters */
                 cursor?: string;
@@ -11669,6 +11714,7 @@ export interface operations {
                             sampled_at: string;
                             host: {
                                 logical_cpus: number;
+                                cpu_used_percent?: number;
                                 load_1?: number;
                                 load_5?: number;
                                 load_15?: number;

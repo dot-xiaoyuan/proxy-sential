@@ -37,6 +37,12 @@ export const fullPolicyDemoBehavior = {
   expires_at: '2026-12-30T02:05:00Z',
   decision_id: 'dec-4stage-block',
   action_id: 'act-4stage-block',
+  latest_policy_id: 'policy-shared-dorm',
+  latest_decision_result: 'matched',
+  latest_action_type: 'disconnect',
+  latest_action_mode: 'record_only',
+  latest_action_status: 'record_only',
+  latest_action_at: '2026-11-30T02:05:10Z',
   router: {
     assessment_id: 'router-demo-xdr3010',
     status: 'confirmed',
@@ -202,12 +208,36 @@ export const sharedAccessHandlers = [
       checked_at: new Date().toISOString(),
     }),
   ),
-  http.get('/api/v1/shared-access/observations', () =>
-    HttpResponse.json({
-      items: [fullPolicyDemoBehavior, sharedBehavior],
+  http.get('/api/v1/shared-access/observations', ({ request }) => {
+    const url = new URL(request.url)
+    const status = url.searchParams.get('status') || ''
+    const keyword = (url.searchParams.get('keyword') || '').trim().toLowerCase()
+    const minConf = Number(url.searchParams.get('confidence_min') || 0)
+    const maxConf = Number(url.searchParams.get('confidence_max') || 100)
+    const sort = url.searchParams.get('sort') || ''
+    let list = [fullPolicyDemoBehavior, sharedBehavior].filter((item) => {
+      if (status && item.status !== status) return false
+      if (item.confidence < minConf || item.confidence > maxConf) return false
+      if (keyword) {
+        const accountId = 'account_id' in item ? item.account_id : ''
+        const routerBrand = 'brand' in item.router ? item.router.brand : ''
+        const routerModel = 'model' in item.router ? item.router.model : ''
+        const text = [accountId, item.ip, routerBrand, routerModel, item.observation_id]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+        if (!text.includes(keyword)) return false
+      }
+      return true
+    })
+    if (sort === 'confidence') {
+      list = [...list].sort((a, b) => b.confidence - a.confidence)
+    }
+    return HttpResponse.json({
+      items: list,
       page: { limit: 20, has_more: false, next_cursor: null },
-    }),
-  ),
+    })
+  }),
   http.get('/api/v1/shared-access/observations/summary', () =>
     HttpResponse.json({
       as_of: new Date().toISOString(),

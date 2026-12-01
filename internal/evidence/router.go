@@ -135,6 +135,37 @@ type RouterAssessment struct {
 	// assessments resolve to the same physical device. It is presentation
 	// metadata and is not persisted in the assessment snapshot.
 	MergedRecords int `json:"merged_records,omitempty"`
+	// SharedSummary 为只读视图挂载关联的共享上网行为与最新策略动作摘要，不持久化进路由评估快照。
+	SharedSummary *RouterSharedSummary `json:"shared_summary,omitempty"`
+}
+
+// RouterSharedDevice 表示路由器下识别出的单个下挂终端只读摘要。
+type RouterSharedDevice struct {
+	DeviceType string `json:"device_type,omitempty"`
+	Brand      string `json:"brand,omitempty"`
+	Model      string `json:"model,omitempty"`
+	OSFamily   string `json:"os_family,omitempty"`
+	FirstSeen  string `json:"first_seen,omitempty"`
+	LastSeen   string `json:"last_seen,omitempty"`
+}
+
+// RouterSharedSummary 汇总路由器关联出口的共享行为置信度、下挂终端类型与最新策略处置摘要。
+type RouterSharedSummary struct {
+	ObservationID        string               `json:"observation_id,omitempty"`
+	Status               string               `json:"status,omitempty"`
+	Confidence           int                  `json:"confidence,omitempty"`
+	ConfirmationBasis    string               `json:"confirmation_basis,omitempty"`
+	Current              bool                 `json:"current,omitempty"`
+	DeviceLowerBound     int                  `json:"device_lower_bound,omitempty"`
+	KnownDeviceCount     int                  `json:"known_device_count,omitempty"`
+	DeviceTypeCounts     map[string]int       `json:"device_type_counts,omitempty"`
+	KnownDevices         []RouterSharedDevice `json:"known_devices,omitempty"`
+	LatestPolicyID       string               `json:"latest_policy_id,omitempty"`
+	LatestDecisionResult string               `json:"latest_decision_result,omitempty"`
+	LatestActionType     string               `json:"latest_action_type,omitempty"`
+	LatestActionStatus   string               `json:"latest_action_status,omitempty"`
+	LatestActionMode     string               `json:"latest_action_mode,omitempty"`
+	LatestActionAt       string               `json:"latest_action_at,omitempty"`
 }
 
 type RouterResult struct {

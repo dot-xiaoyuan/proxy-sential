@@ -6,17 +6,23 @@ import { useQuery } from '@tanstack/react-query'
 import {
   AlertOutlined,
   CheckCircleOutlined,
-  DatabaseOutlined,
+  DashboardOutlined,
   DeploymentUnitOutlined,
+  LaptopOutlined,
   RightOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons'
 import { Card, Select, Tag, Typography } from 'antd'
 
-import { routerStatusLabels } from './routerLabels'
 import { request } from '../shared/api/client'
 import type { components } from '../shared/api/generated'
-import { useOrganization, useOverview, useSession, useSystemStatus } from '../shared/api/queries'
+import {
+  useDeviceRecognitionSummary,
+  useOrganization,
+  useOverview,
+  useSession,
+  useSystemStatus,
+} from '../shared/api/queries'
 import type { RiskLevel } from '../shared/api/types'
 import { can } from '../shared/auth/permissions'
 import {
@@ -29,6 +35,7 @@ import {
 } from '../shared/ui'
 import { Notice as Alert } from '../shared/ui/Notice'
 import { useUrlState } from '../shared/ui/useUrlState'
+import { DeviceTypeDistributionChart } from '../features/reports/DeviceTypeDistributionChart'
 
 const SharedTrendChart = lazy(() =>
   import('../features/reports/SharedTrendChart').then((module) => ({
@@ -41,19 +48,11 @@ type SharedDecisionTrend = components['schemas']['SharedDecisionTrend']
 
 const levelOrder: RiskLevel[] = ['confirmed', 'high', 'suspicious', 'normal']
 
-const levelNames: Record<RiskLevel, string> = {
+  const levelNames: Record<RiskLevel, string> = {
   confirmed: '确认违规',
   high: '高风险',
   suspicious: '疑似线索',
   normal: '正常终端',
-}
-
-const windowLabels: Record<string, string> = {
-  '10m': '近 10 分钟',
-  '1h': '近 1 小时',
-  '24h': '近 24 小时',
-  '7d': '近 7 天',
-  '30d': '近 30 天',
 }
 
 function PanelHeader({ icon, title, meta }: { icon: ReactNode; title: string; meta?: ReactNode }) {
@@ -100,6 +99,7 @@ export function OverviewPage() {
     campus_id: campusId || undefined,
   })
   const system = useSystemStatus()
+  const recognitionSummary = useDeviceRecognitionSummary(canReadIdentity)
 
   const routerSummary = useQuery({
     queryKey: ['overview-router-summary'],
@@ -153,6 +153,23 @@ export function OverviewPage() {
   const degradedComponents = healthComponents.filter(([, item]) =>
     ['unavailable', 'stale', 'delayed'].includes(item.status ?? ''),
   )
+  const onlineEndpointsCount = recognitionSummary.data?.total_endpoints ?? totalRiskObjects
+  const typeRecognitionRate = recognitionSummary.data?.coverage?.device_type?.rate
+  const hostRuntime = system.data?.runtime?.host
+  const hostCpuText =
+    typeof hostRuntime?.cpu_used_percent === 'number'
+      ? `CPU ${hostRuntime.cpu_used_percent.toFixed(1)}%`
+      : typeof hostRuntime?.load_1 === 'number'
+        ? `负载 ${hostRuntime.load_1.toFixed(2)}`
+        : ''
+  const hostMemText =
+    typeof hostRuntime?.memory_used_percent === 'number'
+      ? `内存 ${hostRuntime.memory_used_percent.toFixed(1)}%`
+      : ''
+  const hostDiskText =
+    typeof hostRuntime?.root_filesystem?.used_percent === 'number'
+      ? `磁盘 ${hostRuntime.root_filesystem.used_percent.toFixed(1)}%`
+      : ''
 
   return (
     <main className="page overview-page">
@@ -196,35 +213,39 @@ export function OverviewPage() {
         value={overview.data.statistics_as_of}
       />
 
-      <section className="metric-grid overview-metric-grid" aria-label="防代理核心治理指标">
+      <section className="metric-grid overview-metric-grid" aria-label="防代理核心实时指标">
+        {canReadIdentity ? (
+          <Link className="overview-metric-link" to="/devices?tab=terminal">
+            <AppMetricCard
+              icon={<LaptopOutlined className="text-primary-color" />}
+              statusColor="blue"
+              statusText={
+                typeof typeRecognitionRate === 'number'
+                  ? `类型识别 ${(typeRecognitionRate * 100).toFixed(1)}%`
+                  : '查看终端'
+              }
+              title="当前在线终端数"
+              value={onlineEndpointsCount}
+            />
+          </Link>
+        ) : (
+          <AppMetricCard
+            icon={<CheckCircleOutlined className="text-success-color" />}
+            statusColor="green"
+            statusText="实时统计"
+            title="当前监测终端"
+            value={totalRiskObjects}
+          />
+        )}
         <Link className="overview-metric-link" to="/shared-access">
           <AppMetricCard
             icon={<AlertOutlined className="text-danger-color" />}
             statusColor={overdueCases > 0 ? 'red' : 'blue'}
             statusText={overdueCases > 0 ? `超时 ${overdueCases} 条` : '进入排查'}
-            title="待处理共享事件"
+            title="当前共享上网账号"
             value={openCases}
           />
         </Link>
-        {canReadPolicies ? (
-          <Link className="overview-metric-link" to="/actions?tab=decisions">
-            <AppMetricCard
-              icon={<SafetyCertificateOutlined className="text-primary-color" />}
-              statusColor="blue"
-              statusText="近 1 小时 · 仅记录"
-              title="确认违规命中"
-              value={trendTotals ? trendTotals.matched : 0}
-            />
-          </Link>
-        ) : (
-          <AppMetricCard
-            icon={<SafetyCertificateOutlined className="text-primary-color" />}
-            statusColor="blue"
-            statusText="疑似共享"
-            title="疑似共享记录"
-            value={overview.data.throughput.evidence}
-          />
-        )}
         {canReadIdentity ? (
           <Link className="overview-metric-link" to="/devices?tab=network&routers_view=router">
             <AppMetricCard
@@ -246,132 +267,48 @@ export function OverviewPage() {
             value={overview.data.throughput.risks}
           />
         )}
-        <Link className="overview-metric-link" to="/reports">
+        {canReadPolicies ? (
+          <Link className="overview-metric-link" to="/actions?tab=decisions">
+            <AppMetricCard
+              icon={<SafetyCertificateOutlined className="text-primary-color" />}
+              statusColor="blue"
+              statusText="近 1 小时 · 仅记录"
+              title="策略命中记录"
+              value={trendTotals.matched}
+            />
+          </Link>
+        ) : (
           <AppMetricCard
-            icon={<DatabaseOutlined className="text-primary-color" />}
+            icon={<SafetyCertificateOutlined className="text-primary-color" />}
             statusColor="blue"
-            statusText={windowLabels[overview.data.window ?? quickWindow] ?? quickWindow}
-            title="累计监测记录"
-            value={overview.data.throughput.events}
+            statusText="疑似共享"
+            title="疑似共享记录"
+            value={overview.data.throughput.evidence}
           />
-        </Link>
+        )}
       </section>
 
-      {(canReadPolicies || canReadIdentity) && (
-        <section className="overview-cockpit-grid" aria-label="防代理治理态势">
-          {canReadPolicies && (
-            <Card className="surface-card overview-panel" size="small">
-              <PanelHeader
-                icon={<SafetyCertificateOutlined />}
-                title="近 1 小时共享上网趋势"
-                meta={
-                  <Link className="overview-panel-link" to="/reports">
-                    统计报表 <RightOutlined />
-                  </Link>
-                }
-              />
-              {sharedTrend.isPending ? (
-                <AppLoadingState rows={3} />
-              ) : sharedTrend.isError || !sharedTrend.data ? (
-                <Alert type="warning" showIcon title="共享上网趋势暂不可用" />
-              ) : (
-                <div className="overview-trend-body">
-                  <dl className="report-facts">
-                    <div>
-                      <dt>确认违规</dt>
-                      <dd>{(trendTotals?.matched ?? 0).toLocaleString('zh-CN')}</dd>
-                    </div>
-                    <div>
-                      <dt>疑似待核查</dt>
-                      <dd>{(trendTotals?.insufficient ?? 0).toLocaleString('zh-CN')}</dd>
-                    </div>
-                    <div>
-                      <dt>已下线</dt>
-                      <dd>{(trendTotals?.expired ?? 0).toLocaleString('zh-CN')}</dd>
-                    </div>
-                  </dl>
-                  <Suspense fallback={<AppLoadingState rows={3} />}>
-                    <SharedTrendChart buckets={sharedTrend.data.buckets} />
-                  </Suspense>
-                </div>
-              )}
-            </Card>
-          )}
-
+      <section className="overview-cockpit-grid" aria-label="实时设备分布与防代理脉搏">
+        {canReadIdentity ? (
           <Card className="surface-card overview-panel" size="small">
             <PanelHeader
-              icon={<AlertOutlined />}
-              title="路由器识别与快捷入口"
+              icon={<LaptopOutlined />}
+              title="当前在线终端类型分布"
               meta={
-                <Link className="overview-panel-link" to="/shared-access">
-                  共享上网排查 <RightOutlined />
+                <Link className="overview-panel-link" to="/devices?tab=terminal">
+                  终端列表 <RightOutlined />
                 </Link>
               }
             />
-            <div className="overview-cockpit-stack">
-              {canReadIdentity && routerSummary.data && (
-                <div className="report-meters" role="group" aria-label="路由器识别分布">
-                  {[
-                    {
-                      label: routerStatusLabels.confirmed,
-                      value: routerSummary.data.confirmed ?? 0,
-                      tone: 'blue',
-                    },
-                    {
-                      label: routerStatusLabels.likely,
-                      value: routerSummary.data.likely ?? 0,
-                      tone: 'amber',
-                    },
-                    {
-                      label: routerStatusLabels.candidate,
-                      value: routerSummary.data.candidate ?? 0,
-                      tone: 'slate',
-                    },
-                  ].map((item) => (
-                    <div className={`report-meter tone-${item.tone}`} key={item.label}>
-                      <div className="report-meter-label">
-                        <span>{item.label}</span>
-                        <strong>{(item.value ?? 0).toLocaleString('zh-CN')}</strong>
-                      </div>
-                      <meter min={0} max={Math.max(routerTotal ?? 1, 1)} value={item.value ?? 0} />
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="overview-quick-links">
-                {canReadCases && (
-                  <Link className="overview-quick-link" to={`/shared-access?${context}`}>
-                    <span>共享上网排查</span>
-                    <RightOutlined />
-                  </Link>
-                )}
-                {canReadActions && (
-                  <Link className="overview-quick-link" to="/actions?tab=decisions">
-                    <span>违规处置记录</span>
-                    <RightOutlined />
-                  </Link>
-                )}
-                {canReadPolicies && (
-                  <Link className="overview-quick-link" to="/policies">
-                    <span>防代理策略配置</span>
-                    <RightOutlined />
-                  </Link>
-                )}
-                {canReadIdentity && (
-                  <Link className="overview-quick-link" to="/devices?tab=network">
-                    <span>在线路由器列表</span>
-                    <RightOutlined />
-                  </Link>
-                )}
-              </div>
-            </div>
+            {recognitionSummary.isPending ? (
+              <AppLoadingState rows={4} />
+            ) : recognitionSummary.isError || !recognitionSummary.data ? (
+              <Alert type="warning" showIcon title="终端类型分布暂不可用" />
+            ) : (
+              <DeviceTypeDistributionChart summary={recognitionSummary.data} compact />
+            )}
           </Card>
-        </section>
-      )}
-
-      {totalRiskObjects > 0 && (
-        <section className="overview-risk-summary">
+        ) : totalRiskObjects > 0 ? (
           <Card className="surface-card overview-panel" size="small">
             <PanelHeader
               icon={<SafetyCertificateOutlined />}
@@ -394,6 +331,86 @@ export function OverviewPage() {
                   </div>
                 )
               })}
+            </div>
+          </Card>
+        ) : null}
+
+        <Card className="surface-card overview-panel" size="small">
+          <PanelHeader
+            icon={<SafetyCertificateOutlined />}
+            title="近 1 小时防代理打击脉搏与入口"
+            meta={
+              <Link className="overview-panel-link" to="/reports">
+                完整报表 <RightOutlined />
+              </Link>
+            }
+          />
+          <div className="overview-cockpit-stack">
+            {canReadPolicies && (
+              <>
+                {sharedTrend.isPending ? (
+                  <AppLoadingState rows={2} />
+                ) : sharedTrend.isError || !sharedTrend.data ? (
+                  <Alert type="warning" showIcon title="共享趋势暂不可用" />
+                ) : (
+                  <Suspense fallback={<AppLoadingState rows={2} />}>
+                    <SharedTrendChart buckets={sharedTrend.data.buckets} />
+                  </Suspense>
+                )}
+              </>
+            )}
+
+            <div className="overview-quick-links">
+              {canReadCases && (
+                <Link className="overview-quick-link" to={`/shared-access?${context}`}>
+                  <span>共享上网排查</span>
+                  <RightOutlined />
+                </Link>
+              )}
+              {canReadIdentity && (
+                <Link className="overview-quick-link" to="/devices?tab=network">
+                  <span>路由器台账与打击时间线</span>
+                  <RightOutlined />
+                </Link>
+              )}
+              {canReadActions && (
+                <Link className="overview-quick-link" to="/actions?tab=decisions">
+                  <span>策略处置台账（仅记录）</span>
+                  <RightOutlined />
+                </Link>
+              )}
+              {canReadPolicies && (
+                <Link className="overview-quick-link" to="/policies">
+                  <span>防代理策略配置</span>
+                  <RightOutlined />
+                </Link>
+              )}
+            </div>
+          </div>
+        </Card>
+      </section>
+
+      {system.data && (
+        <section aria-label="系统运行状态简报">
+          <Card className="surface-card overview-health-summary-card" size="small">
+            <div className="overview-health-summary-bar">
+              <div className="overview-health-summary-title">
+                <DashboardOutlined />
+                <span>系统负载简报</span>
+              </div>
+              <div className="overview-health-summary-chips">
+                {hostCpuText && <Tag>{hostCpuText}</Tag>}
+                {hostMemText && <Tag>{hostMemText}</Tag>}
+                {hostDiskText && <Tag>{hostDiskText}</Tag>}
+                <Tag color={degradedComponents.length > 0 ? 'orange' : 'green'}>
+                  {degradedComponents.length > 0
+                    ? `${degradedComponents.length} 项组件需关注`
+                    : '服务全部正常'}
+                </Tag>
+                <Link className="overview-panel-link" to="/reports">
+                  查看系统负载与完整报表 <RightOutlined />
+                </Link>
+              </div>
             </div>
           </Card>
         </section>

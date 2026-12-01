@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
+import { RouterAssetsPanel } from './RouterAssetsPanel'
 import { RouterObservationsPanel } from './RouterObservationsPanel'
 
 const { request, observations } = vi.hoisted(() => ({ request: vi.fn(), observations: vi.fn() }))
@@ -70,6 +71,22 @@ function setup(
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
       <MemoryRouter initialEntries={[entry]}>
+        <RouterAssetsPanel />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+function setupObservations(
+  entry = '/devices?tab=network&routers_view=router',
+  assessments: Array<Record<string, unknown>> = [],
+) {
+  observations.mockResolvedValue({ items: assessments, page: { total: 0 } })
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MemoryRouter initialEntries={[entry]}>
         <RouterObservationsPanel />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -89,11 +106,6 @@ it('shows discovered routers without requiring a risk or router-assessment recor
   expect(screen.getByText(/旧事实尚未完成回填与核验/)).toBeVisible()
   expect(screen.getByText(/只有带有效设备类型的发现事实才会进入此列表/)).toBeVisible()
   expect(screen.getByText('路由器类型线索')).toBeVisible()
-  await waitFor(() =>
-    expect(observations).toHaveBeenCalledWith(
-      expect.objectContaining({ role: 'router', include_candidates: true }),
-    ),
-  )
   const list = request.mock.calls.find(([path]) => String(path).startsWith('/discovery/devices?'))!
   const query = new URL(String(list[0]), 'http://localhost').searchParams
   expect(query.get('mode')).toBe('passive')
@@ -187,49 +199,39 @@ it('maps the access-point view to the discovery access_point type', async () => 
   expect(calls.every((url) => url.searchParams.get('type') === 'access_point')).toBe(true)
 })
 
-it('loads route role evidence before passive asset classification', async () => {
-  setup()
-  await screen.findByText('宿舍路由设备')
+it('loads route role evidence independently without embedding passive discovery asset table', async () => {
+  setupObservations()
   await waitFor(() =>
     expect(observations).toHaveBeenCalledWith(
       expect.objectContaining({ role: 'router', include_candidates: true }),
     ),
   )
-  expect(
-    screen.getByText(
-      '被动协议公告提供设备类型线索，整机类型需核验；违规与共享行为由独立角色评估判断。',
-    ),
-  ).toBeVisible()
+  expect(request).not.toHaveBeenCalled()
 })
 
-it('shows current SSDP router candidates as unconfirmed role clues without promoting them to assets', async () => {
-  setup(
-    '/devices?tab=network&routers_view=router',
-    [],
-    [
-      {
-        assessment_id: 'ssdp-router-candidate',
-        role: 'router',
-        status: 'candidate',
-        confidence: 55,
-        ip: '192.0.2.30',
-        mac: '02:00:00:00:00:30',
-        conflicts: ['infrastructure_role'],
-        sources: ['ssdp'],
-        score_components: [],
-        libraries: [],
-        last_seen: '2026-11-16T11:45:30Z',
-      },
-    ],
-  )
+it('shows current SSDP router candidates with percentage confidence without redundant asset tables', async () => {
+  setupObservations('/devices?tab=network&routers_view=router', [
+    {
+      assessment_id: 'ssdp-router-candidate',
+      role: 'router',
+      status: 'candidate',
+      confidence: 55,
+      ip: '192.0.2.30',
+      mac: '02:00:00:00:00:30',
+      conflicts: ['infrastructure_role'],
+      sources: ['ssdp'],
+      score_components: [],
+      libraries: [],
+      last_seen: '2026-11-16T11:45:30Z',
+    },
+  ])
   expect(await screen.findByText('192.0.2.30')).toBeVisible()
   expect(screen.getByText('路由器线索')).toBeVisible()
-  expect(screen.getByText(/候选记录仅是待核验的路由角色线索/)).toBeVisible()
-  expect(screen.getByText(/不计入已确认路由资产或共享违规/)).toBeVisible()
+  expect(screen.getByText('55%')).toBeVisible()
 })
 
 it('restores the default candidate view after the operator resets an exclusion', async () => {
-  setup('/devices?tab=network&routers_view=router&router_include_candidates=false')
+  setupObservations('/devices?tab=network&routers_view=router&router_include_candidates=false')
   await waitFor(() =>
     expect(observations).toHaveBeenCalledWith(
       expect.objectContaining({ role: 'router', include_candidates: false }),

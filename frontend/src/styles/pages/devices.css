@@ -1580,6 +1580,14 @@
 
 .router-detail-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.router-observations-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   min-width: 0;
 }
@@ -2212,6 +2220,7 @@
 .center-list-surface,
 .device-center-network {
   min-width: 0;
+  max-width: 100%;
 }
 
 @media (max-width: 560px) {

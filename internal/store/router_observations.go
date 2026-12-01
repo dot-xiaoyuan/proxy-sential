@@ -15,6 +15,7 @@ import (
 
 	"proxy-sentinel/internal/evidence"
 	"proxy-sentinel/internal/fingerprint"
+	"proxy-sentinel/internal/sharedaccess"
 )
 
 type RouterQuery struct {
@@ -469,6 +470,7 @@ WHERE f.assessment_id = (
 	if err = s.attachEndpointLibraries(ctx, page.Items); err != nil {
 		return page, err
 	}
+	s.attachRouterSharedSummary(ctx, page.Items)
 	if page.Page.HasMore && len(page.Items) > 0 {
 		last := page.Items[len(page.Items)-1]
 		at, err := time.Parse(time.RFC3339Nano, last.LastSeen)
@@ -547,7 +549,13 @@ func (s *PostgresStore) GetRouterObservation(ctx context.Context, id string) (Ro
 		_ = json.Unmarshal(conflicts, &item.Conflicts)
 		result.History = append(result.History, item)
 	}
-	return result, true, historyRows.Err()
+	if histErr := historyRows.Err(); histErr != nil {
+		return RouterObservationDetail{}, false, histErr
+	}
+	detailItems := []evidence.RouterAssessment{result.RouterAssessment}
+	s.attachRouterSharedSummary(ctx, detailItems)
+	result.SharedSummary = detailItems[0].SharedSummary
+	return result, true, nil
 }
 
 type routerAuthSession struct {
@@ -599,6 +607,109 @@ GROUP BY s.endpoint_id`, keys)
 		items[index].Libraries = distinctSortedStrings(libraries)
 	}
 	return nil
+}
+
+// attachRouterSharedSummary 对当前页或详情中的路由器按 IP 走索引批量关联最新共享行为、
+// 下挂已识别设备类型汇总及最新策略处置动作摘要。查询错误安全降级，不影响路由器主列表返回。
+func (s *PostgresStore) attachRouterSharedSummary(ctx context.Context, items []evidence.RouterAssessment) {
+	if s == nil || s.db == nil || len(items) == 0 {
+		return
+	}
+	ips := make([]string, 0, len(items))
+	seenIP := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		ip := strings.TrimSpace(item.IP)
+		if ip == "" {
+			continue
+		}
+		if _, ok := seenIP[ip]; !ok {
+			seenIP[ip] = struct{}{}
+			ips = append(ips, ip)
+		}
+	}
+	if len(ips) == 0 {
+		return
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT host(u.ip),
+		       `+strings.ReplaceAll(sharedFindingDocument, "shared_behavior_observations.observation_id", "b.observation_id")+`,
+		       b.current
+		FROM unnest($1::inet[]) AS u(ip)
+		CROSS JOIN LATERAL (
+		  SELECT observation_id, observation, current
+		  FROM shared_behavior_observations
+		  WHERE ip = u.ip
+		  ORDER BY current DESC, last_seen DESC, observation_id DESC
+		  LIMIT 1
+		) b
+	`, ips)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	byIP := make(map[string]sharedaccess.BehaviorAssessment, len(ips))
+	orderedKeys := make([]string, 0, len(ips))
+	for rows.Next() {
+		var ip string
+		var raw []byte
+		var current bool
+		if scanErr := rows.Scan(&ip, &raw, &current); scanErr != nil {
+			continue
+		}
+		var behavior sharedaccess.BehaviorAssessment
+		if unmarshalErr := json.Unmarshal(raw, &behavior); unmarshalErr != nil {
+			continue
+		}
+		behavior.Current = current
+		if existing, exists := byIP[ip]; !exists || routerSharedSummaryPriorityBetter(behavior, existing) {
+			if !exists {
+				orderedKeys = append(orderedKeys, ip)
+			}
+			byIP[ip] = behavior
+		}
+	}
+	if len(byIP) == 0 {
+		return
+	}
+	behaviors := make([]sharedaccess.BehaviorAssessment, 0, len(orderedKeys))
+	for _, ip := range orderedKeys {
+		behaviors = append(behaviors, byIP[ip])
+	}
+	s.enrichSharedBehaviorKnownDevices(ctx, behaviors)
+	obsIDs := make([]string, 0, len(behaviors))
+	actIDs := make([]string, 0, len(behaviors))
+	for _, b := range behaviors {
+		obsIDs = append(obsIDs, b.ObservationID)
+		actIDs = append(actIDs, b.ActionID)
+	}
+	enforcementMap := loadLatestEnforcementByObservationIDs(ctx, s.db, obsIDs, actIDs)
+	applySummaryToSharedBehavior(behaviors, enforcementMap)
+	for i, ip := range orderedKeys {
+		byIP[ip] = behaviors[i]
+	}
+	for index := range items {
+		b, ok := byIP[strings.TrimSpace(items[index].IP)]
+		if !ok {
+			continue
+		}
+		items[index].SharedSummary = &evidence.RouterSharedSummary{
+			ObservationID:        b.ObservationID,
+			Status:               b.Status,
+			Confidence:           b.Confidence,
+			ConfirmationBasis:    b.ConfirmationBasis,
+			Current:              b.Current,
+			DeviceLowerBound:     b.DeviceLowerBound,
+			KnownDeviceCount:     b.KnownDeviceCount,
+			DeviceTypeCounts:     buildDeviceTypeCounts(b.KnownDevices),
+			KnownDevices:         buildRouterSharedDevices(b.KnownDevices),
+			LatestPolicyID:       b.LatestPolicyID,
+			LatestDecisionResult: b.LatestDecisionResult,
+			LatestActionType:     b.LatestActionType,
+			LatestActionStatus:   b.LatestActionStatus,
+			LatestActionMode:     b.LatestActionMode,
+			LatestActionAt:       b.LatestActionAt,
+		}
+	}
 }
 
 func routerSummaryKey(mac string) string {

@@ -1,13 +1,17 @@
 import '../styles/pages/reports.css'
+import '../styles/pages/overview.css'
 import { ReloadOutlined } from '@ant-design/icons'
 import { useIsFetching, useQueryClient } from '@tanstack/react-query'
-import { Button } from 'antd'
+import { Button, Tag } from 'antd'
 
 import {
+  EndpointCoverageReport,
+  HighRiskAreaReport,
   RouterReport,
   SharedBehaviorReport,
   SharingTrendReport,
 } from '../features/reports/DefenseReports'
+import { SystemLoadPanel } from '../features/reports/SystemLoadPanel'
 import { useSession } from '../shared/api/queries'
 import { can } from '../shared/auth/permissions'
 import { Notice } from '../shared/ui/Notice'
@@ -30,24 +34,38 @@ export function ReportsPage() {
   return (
     <main className="page reports-page">
       <div className="report-toolbar">
+        <Tag color="blue">防代理核心统计与系统负载</Tag>
         <Button
           className="report-refresh"
           icon={<ReloadOutlined />}
           loading={fetching}
           onClick={() =>
-            void queryClient.invalidateQueries({ queryKey: ['reports'], refetchType: 'active' })
+            void queryClient.invalidateQueries({ refetchType: 'active' })
           }
         >
-          刷新报表
+          刷新报表与负载
         </Button>
       </div>
-      <div className="report-panels">
-        {policies && <SharingTrendReport />}
-        {identity && <RouterReport />}
-      </div>
-      {cases && (
+
+      <SystemLoadPanel />
+
+      {(policies || cases) && (
         <div className="report-panels">
-          <SharedBehaviorReport />
+          {policies && <SharingTrendReport />}
+          {cases && <SharedBehaviorReport />}
+        </div>
+      )}
+
+      {identity && (
+        <div className="report-panels">
+          <RouterReport />
+          <HighRiskAreaReport />
+        </div>
+      )}
+
+      {identity && (
+        <div className="report-panels">
+          <EndpointCoverageReport />
         </div>
       )}
     </main>

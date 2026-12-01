@@ -451,10 +451,11 @@ export function useEvent(eventId: string) {
   })
 }
 
-export function useIngestStatus() {
+export function useIngestStatus(enabled = true) {
   return useQuery({
     queryKey: queryKeys.ingestStatus,
     queryFn: ({ signal }) => api.ingestStatus(signal),
+    enabled,
   })
 }
 

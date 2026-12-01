@@ -257,3 +257,126 @@
     padding-inline: 8px;
   }
 }
+
+.system-load-header-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.system-load-subcard {
+  border-radius: 8px;
+  border-color: #e2e8f0;
+  background: #ffffff;
+}
+
+.system-load-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: #0f172a;
+  font-size: 13px;
+}
+
+.system-load-card-head .report-meta {
+  margin-inline-start: auto;
+}
+
+.report-brand-ranking {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ps-border-color);
+}
+
+.report-brand-ranking h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ps-text-primary);
+}
+
+.report-brand-list {
+  display: grid;
+  gap: 8px;
+}
+
+.report-brand-row {
+  display: grid;
+  gap: 2px;
+}
+
+.ps-type-dist {
+  display: grid;
+  gap: 14px;
+}
+
+.ps-type-dist-rates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.ps-type-dist-rate-item {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  background: var(--ps-bg-body);
+  border-radius: 6px;
+}
+
+.ps-type-dist-rate-item span {
+  font-size: 12px;
+  color: var(--ps-text-secondary);
+}
+
+.ps-type-dist-rate-item strong {
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--ps-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ps-type-dist-bars {
+  display: grid;
+  gap: 10px;
+}
+
+.ps-type-dist-row {
+  display: grid;
+  gap: 3px;
+}
+
+.ps-type-dist-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.ps-type-dist-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ps-text-primary);
+  font-weight: 500;
+}
+
+.ps-type-dist-label strong {
+  color: var(--ps-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ps-type-dist-empty {
+  padding: 18px 12px;
+  border-radius: 6px;
+  background: var(--ps-bg-body);
+  color: var(--ps-text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
