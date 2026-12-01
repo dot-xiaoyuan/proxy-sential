@@ -112,18 +112,18 @@ body {
 }
 
 .app-sider .ant-menu-item:hover {
-  color: #075985 !important;
+  color: #163a72 !important;
   background-color: #f1f5f9 !important;
 }
 
 .app-sider .ant-menu-item-selected {
-  background-color: #eff6ff !important;
-  color: #075985 !important;
+  background-color: #eef4fb !important;
+  color: #163a72 !important;
   font-weight: 600 !important;
 }
 
 .app-sider .ant-menu-item-selected a {
-  color: #075985 !important;
+  color: #163a72 !important;
 }
 
 .app-sider .ant-menu-item a {
@@ -348,7 +348,9 @@ body {
   border: 1px solid var(--ps-border-color);
   border-radius: 8px;
   background: var(--ps-bg-surface);
-  box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.03);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 1px 3px rgba(15, 23, 42, 0.02);
 }
 
 .app-content .ant-card > .ant-card-head {
@@ -378,10 +380,6 @@ body {
 
 .app-content .page {
   gap: 12px;
-}
-
-.app-content .app-server-pagination {
-  margin-top: 12px;
 }
 
 /* === 全局壳层与通用组件响应式断点 === */
@@ -567,18 +565,6 @@ body {
   }
 }
 
-.device-inventory-surface > .app-server-pagination {
-  position: static;
-  z-index: auto;
-}
-
-.device-name-panel .ant-pagination {
-  margin-top: 16px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
 .compact-list-table td.discovery-range-cell {
   white-space: normal;
   overflow-wrap: anywhere;
@@ -674,11 +660,6 @@ body {
 .terminal-diagnostics .surface {
   border: 0;
   box-shadow: none;
-}
-
-.terminal-workspace .app-server-pagination {
-  position: static;
-  z-index: auto;
 }
 
 .app-filter-panel > .router-filter-grid {

@@ -3745,10 +3745,6 @@
   max-height: 360px;
 }
 
-.ip-traffic-pagination {
-  margin-top: 12px;
-}
-
 @media (max-width: 560px) {
   .ip-traffic-form,
   .ip-traffic-facts {

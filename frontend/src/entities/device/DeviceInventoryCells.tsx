@@ -525,8 +525,8 @@ export function DeviceLedgerRecognition({
     (device.device_type_confidence ?? 0) < 0.8 &&
     !isEmptyRecognition(device.device_type)
       ? {
-          label: `${deviceTypeLabel(device.device_type!)} · 类型线索`,
-          detail: `${deviceTypeLabel(device.device_type!)} · 类型线索`,
+          label: `${deviceTypeLabel(device.device_type!)} · 类型推测`,
+          detail: `${deviceTypeLabel(device.device_type!)} · 类型推测`,
         }
       : undefined,
     device.brand_inference?.status === 'inferred' &&
@@ -538,16 +538,16 @@ export function DeviceLedgerRecognition({
       : undefined,
     device.brand_reference && !isEmptyRecognition(device.brand_reference.brand)
       ? {
-          label: `${resolveDeviceBrand({ brand: device.brand_reference.brand }).name || device.brand_reference.brand} · MAC 厂商线索`,
-          detail: `${device.brand_reference.brand} · MAC 厂商线索：${device.brand_reference.explanation}`,
+          label: `${resolveDeviceBrand({ brand: device.brand_reference.brand }).name || device.brand_reference.brand} · 网卡厂商参考`,
+          detail: `${device.brand_reference.brand} · 网卡厂商参考：${device.brand_reference.explanation}`,
         }
       : undefined,
     !recognitionDimensionConflict(device, 'os_family') &&
     (device.os_family_confidence ?? 0) < 0.8 &&
     !isEmptyRecognition(device.os_family)
       ? {
-          label: `${device.os_family} · 系统线索`,
-          detail: `${device.os_family} · 系统线索（${Math.round((device.os_family_confidence ?? 0) * 100)}%）`,
+          label: `${device.os_family} · 系统推测`,
+          detail: `${device.os_family} · 系统推测（${Math.round((device.os_family_confidence ?? 0) * 100)}%）`,
         }
       : undefined,
   ].filter((item): item is { label: string; detail: string } => Boolean(item))
@@ -573,10 +573,10 @@ export function DeviceLedgerRecognition({
       )}
       <div className="device-identity-clues">
         {platform && (
-          <Tooltip title="虚拟网卡或虚拟化平台线索，不确认宿主机品牌。">
+          <Tooltip title="检测到虚拟网卡特征，可能为虚拟机设备。">
             <Tag className="device-platform-tag">
               <CloudServerOutlined />
-              VMware 虚拟平台线索
+              虚拟设备
             </Tag>
           </Tooltip>
         )}

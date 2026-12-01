@@ -433,15 +433,6 @@
   color: #b91c1c;
 }
 
-.shared-behavior-pagination {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-top: 16px;
-}
-
 .shared-behavior-card .ant-tag,
 .shared-behavior-card summary {
   white-space: nowrap;
@@ -459,10 +450,6 @@
 
   .shared-behavior-card {
     padding: 14px;
-  }
-
-  .shared-behavior-pagination {
-    align-items: flex-start;
   }
 }
 
@@ -1375,24 +1362,9 @@
   min-width: 0;
 }
 
-.shared-access-page .app-server-pagination {
-  margin-top: 16px;
-}
-
-@media (max-width: 1100px) {
-  .shared-access-page .app-server-pagination {
-    justify-content: flex-start;
-  }
-}
-
 .shared-health-disclosure .filter-disclosure-content {
   display: grid;
   gap: 12px;
-}
-
-.shared-profile-panel > .app-server-pagination {
-  position: static;
-  z-index: auto;
 }
 
 .shared-profile-page-loading > .app-loading-state {
@@ -1434,12 +1406,6 @@
   .shared-access-page .page-section-tabs .ant-tabs-ink-bar {
     display: none;
   }
-}
-
-.router-sharing-candidates .app-server-pagination {
-  margin-top: 16px;
-  position: static;
-  z-index: auto;
 }
 
 .app-content .shared-profile-panel {

@@ -7,31 +7,39 @@
   margin-bottom: 8px;
 }
 
-/* 统一分页条规范：AppServerPagination 与 RecordCursorPagination 共用底部对齐、左侧汇总与响应式折行 */
+/* 全站唯一统一分页规范：AppServerPagination（AntD Pagination）与 RecordCursorPagination 共用同一高度、间距、按钮态与响应式规则 */
 .app-server-pagination,
 .ps-pagination-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  margin-top: 12px;
-  padding: 12px 0 2px;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 14px 0 2px;
   border-top: 1px solid var(--ps-border-subtle);
-  background: var(--ps-bg-surface);
+  background: transparent;
+  position: static;
+  z-index: auto;
 }
 
 .app-server-pagination {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
+  justify-content: flex-end;
+}
+
+.app-server-pagination::before,
+.app-server-pagination::after {
+  display: none !important;
+  content: none !important;
 }
 
 .app-server-pagination .ant-pagination-total-text,
 .ps-pagination-summary {
-  margin-inline-end: auto;
+  margin-inline-end: auto !important;
   color: var(--ps-text-secondary);
   font-size: 13px;
+  line-height: 32px;
+  height: 32px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex-shrink: 0;
@@ -40,6 +48,72 @@
 .app-server-pagination.ant-pagination-disabled .ant-pagination-total-text,
 .ps-cursor-pagination[aria-busy='true'] .ps-pagination-summary {
   opacity: 0.72;
+}
+
+.app-server-pagination > li {
+  margin-inline-end: 0 !important;
+}
+
+.app-server-pagination .ant-pagination-prev,
+.app-server-pagination .ant-pagination-next,
+.app-server-pagination .ant-pagination-item {
+  min-width: 32px;
+  height: 32px;
+  line-height: 30px;
+  border-radius: 6px;
+}
+
+.app-server-pagination .ant-pagination-item {
+  border: 1px solid var(--ps-border-color);
+  background: var(--ps-bg-surface);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-server-pagination .ant-pagination-item a {
+  color: var(--ps-text-primary);
+  font-size: 13px;
+}
+
+.app-server-pagination .ant-pagination-item:not(.ant-pagination-item-active):hover,
+.app-server-pagination .ant-pagination-prev:not(.ant-pagination-disabled):hover .ant-pagination-item-link,
+.app-server-pagination .ant-pagination-next:not(.ant-pagination-disabled):hover .ant-pagination-item-link {
+  border-color: var(--ps-border-strong);
+  background: var(--ps-bg-surface-hover);
+  color: var(--ps-text-primary);
+}
+
+.app-server-pagination .ant-pagination-item-active {
+  border-color: var(--ps-primary-color);
+  background: var(--ps-brand-soft);
+  font-weight: 600;
+}
+
+.app-server-pagination .ant-pagination-item-active a {
+  color: var(--ps-primary-active);
+}
+
+.app-server-pagination .ant-pagination-prev .ant-pagination-item-link,
+.app-server-pagination .ant-pagination-next .ant-pagination-item-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--ps-border-color);
+  border-radius: 6px;
+  background: var(--ps-bg-surface);
+  color: var(--ps-text-secondary);
+}
+
+.app-server-pagination .ant-pagination-disabled .ant-pagination-item-link {
+  border-color: var(--ps-border-color);
+  background: var(--ps-bg-surface-subtle);
+  color: #cbd5e1;
+}
+
+.app-server-pagination .ant-pagination-options {
+  margin-inline-start: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .ps-pagination-bar.ps-cursor-pagination {
@@ -70,18 +144,18 @@
   justify-content: center;
   min-width: 32px;
   height: 32px;
-  padding: 0 6px;
-  border: 1px solid #d9d9d9;
+  padding: 0 8px;
+  border: 1px solid var(--ps-border-color);
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--ps-bg-surface);
   color: var(--ps-text-primary);
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1;
   box-sizing: border-box;
   transition:
-    color 0.2s ease,
-    border-color 0.2s ease,
-    background-color 0.2s ease;
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .ps-pagination-btn {
@@ -92,11 +166,13 @@
   width: 32px;
   padding: 0;
   font-size: 12px;
+  color: var(--ps-text-secondary);
 }
 
 .ps-pagination-btn:hover:not(:disabled) {
-  border-color: var(--ps-primary-color);
-  color: var(--ps-primary-color);
+  border-color: var(--ps-border-strong);
+  background: var(--ps-bg-surface-hover);
+  color: var(--ps-text-primary);
 }
 
 .ps-pagination-btn:focus-visible {
@@ -105,16 +181,16 @@
 }
 
 .ps-pagination-btn:disabled {
-  border-color: #e2e8f0;
-  background: #f8fafc;
-  color: rgba(15, 23, 42, 0.25);
+  border-color: var(--ps-border-color);
+  background: var(--ps-bg-surface-subtle);
+  color: #cbd5e1;
   cursor: not-allowed;
 }
 
 .ps-pagination-item-active {
   border-color: var(--ps-primary-color);
-  background: #ffffff;
-  color: var(--ps-primary-color);
+  background: var(--ps-brand-soft);
+  color: var(--ps-primary-active);
   font-weight: 600;
 }
 
@@ -124,7 +200,7 @@
   justify-content: center;
   min-width: 24px;
   height: 32px;
-  color: rgba(15, 23, 42, 0.35);
+  color: var(--ps-text-muted);
   font-size: 12px;
   letter-spacing: 1px;
   user-select: none;
@@ -148,6 +224,8 @@
   .ps-pagination-summary {
     flex: 1 0 100%;
     margin: 0;
+    height: auto;
+    line-height: 20px;
     white-space: nowrap;
   }
   .app-server-pagination > li {
@@ -156,13 +234,12 @@
   }
   .app-server-pagination .ant-pagination-options,
   .ps-pagination-controls {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: flex-end;
     flex-wrap: wrap;
     gap: 6px;
     margin-inline-start: 0;
-    width: 100%;
   }
   .app-server-pagination .ant-pagination-options-quick-jumper {
     display: inline-flex;
@@ -269,8 +346,11 @@ a:hover {
 }
 
 .surface-card {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--ps-border-color);
   border-radius: 8px;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 1px 3px rgba(15, 23, 42, 0.02);
 }
 
 .surface-card > .ant-card-head {
@@ -342,11 +422,13 @@ a:hover {
 }
 
 .surface {
-  padding: 16px;
+  padding: 20px;
   border: 1px solid var(--ps-border-color);
   border-radius: 8px;
   background: var(--ps-bg-surface);
-  box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.03);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 1px 3px rgba(15, 23, 42, 0.02);
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
@@ -1476,12 +1558,6 @@ pre.wrap-code {
 .account-placeholder {
   color: #64748b;
   font-size: 12px;
-}
-
-.list-pagination {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 12px;
 }
 
 .compact-list-table .ant-table-cell {
@@ -2898,7 +2974,6 @@ pre.wrap-code {
 
 .stream-events-form .ant-btn,
 .stream-event-main .ant-btn,
-.stream-events-pagination .ant-btn,
 .ant-tag {
   white-space: nowrap;
   flex-shrink: 0;
@@ -2956,13 +3031,6 @@ pre.wrap-code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 420px;
-}
-
-.stream-events-pagination {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
 }
 
 @media (max-width: 900px) {
@@ -3159,11 +3227,11 @@ pre.wrap-code {
   flex-shrink: 0;
 }
 
-.surface {
-  box-shadow: var(--ps-shadow-card);
-}
-
 @media (max-width: 560px) {
+  .surface {
+    padding: var(--ps-pad-mobile);
+  }
+
   .app-page-skeleton-card {
     padding: var(--ps-pad-mobile);
   }

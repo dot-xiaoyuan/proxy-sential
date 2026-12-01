@@ -27,14 +27,16 @@ export function AppServerPagination({
     <Pagination
       aria-busy={disabled}
       aria-label="列表分页"
-      className="list-pagination app-server-pagination ps-pagination-bar"
+      className="app-server-pagination ps-pagination-bar ps-server-pagination"
       current={page}
       disabled={disabled || !hasTotal}
       pageSize={pageSize}
       pageSizeOptions={[20, 50]}
       showQuickJumper
       showSizeChanger={showSizeChanger}
-      showTotal={() => totalText ?? (hasTotal ? `共 ${total} 条` : '正在读取总数')}
+      showTotal={() =>
+        totalText ?? (hasTotal ? `共 ${(total ?? 0).toLocaleString('zh-CN')} 条` : '正在读取总数')
+      }
       total={hasTotal ? total : 0}
       onChange={(nextPage, nextSize) => onChange(nextSize !== pageSize ? 1 : nextPage, nextSize)}
     />

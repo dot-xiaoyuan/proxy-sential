@@ -202,8 +202,7 @@
 
 .ai-relay-summary,
 .ai-relay-domains,
-.ai-relay-event,
-.ai-relay-pagination {
+.ai-relay-event {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 18px;
@@ -260,14 +259,9 @@
   border-radius: 8px;
 }
 
-.ai-relay-event a,
-.ai-relay-pagination button {
+.ai-relay-event a {
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-.ai-relay-pagination {
-  justify-content: flex-end;
 }
 
 @media (max-width: 560px) {

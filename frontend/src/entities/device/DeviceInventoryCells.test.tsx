@@ -103,7 +103,7 @@ it('uses a supported hardware brand logo without promoting inferred brands or vi
     />,
   )
   expect(document.querySelector('.brand-logo-vmware')).toBeNull()
-  expect(screen.getByText('VMware 虚拟平台线索')).toBeVisible()
+  expect(screen.getByText('虚拟设备')).toBeVisible()
   rerender(
     <DeviceLedgerRecognition
       device={{
@@ -187,7 +187,7 @@ it('ledger prioritizes confident recognition and keeps weak OS out of the OS col
   expect(screen.getByText('笔记本电脑')).toBeVisible()
   expect(screen.getByText('戴尔 · Latitude')).toBeVisible()
   expect(screen.queryByText('Windows')).not.toBeInTheDocument()
-  expect(screen.getByText(/品牌推测|系统线索/)).toBeVisible()
+  expect(screen.getByText(/品牌推测|系统推测/)).toBeVisible()
 })
 it('ledger keeps VMware as a virtual clue and does not render its logo or hardware brand', () => {
   const device = {
@@ -200,7 +200,7 @@ it('ledger keeps VMware as a virtual clue and does not render its logo or hardwa
     brand_confidence: 0.9,
   }
   render(<DeviceLedgerRecognition device={device} />)
-  expect(screen.getByText('VMware 虚拟平台线索')).toBeVisible()
+  expect(screen.getByText('虚拟设备')).toBeVisible()
   expect(document.querySelector('.brand-logo-vmware')).toBeNull()
   expect(screen.queryByText('VMware', { exact: true })).not.toBeInTheDocument()
 })
