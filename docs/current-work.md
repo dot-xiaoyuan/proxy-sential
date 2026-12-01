@@ -1,6 +1,27 @@
-# 当前工作（2026-11-30，北京时间）
+# 当前工作（2026-12-01，北京时间）
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
+
+## 184 报表/总览统一、共享上网去重与资产台账对齐 204 治理发布（12 月 1 日）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `1fd9ac82`，构建单一标准包 `2026.12.01-1fd9ac82`（SHA256 `9565c93f128b064f9a5294c041cef7c069d03b97486b3c0197c333b612f1bd7f`）平滑升级 184（保留全部业务库，PG 265/265、CH 78/78 迁移校验一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.01-1fd9ac82`，`18080/readyz` 与 `18082/readyz` 就绪）。
+
+**核心改动与根因修复。**
+- **后端识别汇总超时降级与轻量筛选扩展（零 SQL 迁移）**：
+  - 修复 `internal/store/device_recognition_summary.go` 中 ClickHouse `normalized_events` / `domain_ecosystem_observations` 24 小时扫描超时导致 `/api/v1/device-recognition/summary` 整体报错的问题，为辅助查询加上短超时与静默降级，确保前端「终端类型分布」稳定返回 PostgreSQL 快照；
+  - 扩展 `/device-inventory`（含 `/metadata`、`/position`）与 `schemas/control-plane-v1.openapi.yaml` 支持 `device_type`（逗号分隔）与 `confidence_level`（`high` / `medium` / `low` / `unidentified`）筛选并纳入游标签名与缓存键。
+- **共享上网管理去重收敛**：
+  - `frontend/src/app/navigation.ts` 移除独立重复菜单「违规处置记录」，合并为「共享上网监测与处置」单一核心列表（`SharedAccessPage`），右上角增加「行为上报流水」抽屉，`SharedTraceDrawer` 整合动作撤销与关联上报流水，旧 `/actions` 入口按权限平滑重定向或兜底。
+- **清理校区并统一总览/报表视觉与 ECharts**：
+  - 彻底删除已废弃的 `HighRiskAreaReport`（按校区/院系，原后端返回 400）及 `OverviewPage`「全部校区」筛选框；修复 `SystemLoadPanel` 中 `operations_workers`（`后台工作线程`）与 `degraded`（`降级运行`）中文映射；
+  - `ReportsPage`、`DefenseReports`、`DeviceTypeDistributionChart` 统一字号层级（卡片头 `15px/600`、主 KPI `24px/700 tabular-nums`、正文 `13px`、说明 `12px`），采用 204 同款 ECharts 环形图与横向柱状图。
+- **资产台账对齐 204 呈现**：
+  - 新增 `AssetRecognitionCells.tsx`（零 TSX 内联 `style`、严格遵守缺失字段留空规范），`DevicesPage` 增加设备类型快捷胶囊与极简单行筛选栏，7 列表格呈现对齐 204 在线圆点、品牌徽标、百分比置信度进度条并保留 184 校园网「上网账号 / 接入」列，同步对齐 `RouterObservationsPanel` 与 `RouterAssetsPanel`。
+
+**验证与清理。**
+- **代码测试**：`go test ./internal/store/... ./internal/controlplane/...`、`go vet ./...`、`go build ./...` 全部通过（含新增 ClickHouse 降级单测与 `device_type`/`confidence_level` 参数及 SQL 测试）；前端 `pnpm lint`（0 error）、`pnpm typecheck`（OpenAPI 契约一致）、57/57 Vitest（241/241 用例）与 `pnpm build` 全部通过。
+- **Mock 三视口浏览验收**：在 `1440×900`、`1280×800`、`390×844` 验证 `/overview`、`/reports`、`/shared-access`（含时间线与行为上报流水抽屉）、`/devices?tab=terminal`、`/devices?tab=network` 零溢出、零内联样式、无禁用占位词、0 控制台/网络错误（修复首轮检查发现的 `reports` 柱状图 539px 锁定及 `devices` 1280px 过宽后复测全部通过；「最近活跃」列宽最终调至 102px 后未再额外重启浏览器截图，仅重跑全部静态与单测构建）。
+- **现场验收与清理**：184 `18080/readyz`、`18082/readyz`、20/20 进程可执行路径、本地与现场 `index.html`（`index-Bc17lo4a.js`）均校验一致；已清理 184 旧目录 `2026.12.01-61e1b70f`、`previous`、`frontend-previous` 与暂存目录，更新现场唯一包 `/opt/proxy-sentinel/proxy-sentinel-current.tar.gz` 并通过 `sha256sum` 校验，根盘可用 `651G`（62%）。（注：本轮未在 184 执行管理员登录态 API 实测回放。）
 
 ## 184 共享上网仅记录多级阶梯策略落地与现场真实流量验收（11 月 30 日晚）
 
