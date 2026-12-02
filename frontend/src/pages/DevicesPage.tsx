@@ -45,6 +45,13 @@ const WINDOW_OPTIONS = [
   { label: '全部', value: 'all' },
 ]
 
+const TOTAL_SCOPE_LABELS: Record<string, string> = {
+  all: '累计台账 ',
+  '10m': '近 10 分钟活跃 ',
+  '24h': '近 24 小时活跃 ',
+  '7d': '近 7 天活跃 ',
+}
+
 const CONFIDENCE_OPTIONS = [
   { value: 'high', label: '高可信 (≥85%)' },
   { value: 'medium', label: '较可信 (65%~84%)' },
@@ -538,7 +545,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
               <div className="asset-result-total">
                 {total !== undefined ? (
                   <Typography.Text type="secondary">
-                    {view === 'recent' ? '当前在线 ' : '共 '}
+                    {TOTAL_SCOPE_LABELS[windowControlValue] ?? '累计台账 '}
                     <strong className="tabular-num">{total.toLocaleString('zh-CN')}</strong> 台终端
                   </Typography.Text>
                 ) : metadata.isError ? (

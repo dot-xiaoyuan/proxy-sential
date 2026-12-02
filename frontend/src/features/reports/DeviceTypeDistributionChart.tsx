@@ -123,7 +123,7 @@ export function DeviceTypeDistributionChart({
       },
       title: {
         text: totalEndpoints.toLocaleString('zh-CN'),
-        subtext: '在线终端(台)',
+        subtext: '累计终端(台)',
         left: 'center',
         top: '38%',
         itemGap: 4,
@@ -150,7 +150,7 @@ export function DeviceTypeDistributionChart({
       {!compact && (
         <dl className="report-facts">
           <div>
-            <dt>在线设备总数</dt>
+            <dt>台账终端总数</dt>
             <dd>{totalEndpoints.toLocaleString('zh-CN')} 台</dd>
           </div>
           {typeof typeRate === 'number' && (
@@ -177,7 +177,7 @@ export function DeviceTypeDistributionChart({
         <div className="ps-type-donut-layout">
           <div className="ps-type-donut-canvas">
             <AppChart
-              ariaLabel="当前在线终端类型分布环形图"
+              ariaLabel="终端类型分布环形图"
               className="ps-type-donut-chart"
               option={donutOption}
             />

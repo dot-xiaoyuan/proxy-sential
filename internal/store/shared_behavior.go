@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"proxy-sentinel/internal/sharedaccess"
@@ -95,7 +96,9 @@ type SharedBehaviorReader interface {
 }
 
 func sharedBehaviorWhere(query SharedBehaviorQuery) (string, []any, error) {
-	clauses := []string{"current=true", "rule_version='" + sharedaccess.BehaviorRuleVersion + "'", "expires_at>now()", "window_end>now()-interval '20 minutes'", "window_end<=now()", "signal_groups @> ARRAY['ieee1905_association']::text[]", "generation_id=COALESCE((SELECT min(cancel_id) FROM stream_shared_source_cutovers c WHERE c.sensor_id=shared_behavior_observations.sensor_id AND c.state='active'),'')"}
+	// 当前与流量视图的 window_end 与 last_seen 保持同步，显式补充 last_seen 窗口条件
+	// 可直接命中 shared_behavior_structured_current_v2_idx 部分索引，避免扫描全量 current 行。
+	clauses := []string{"current=true", "rule_version='" + sharedaccess.BehaviorRuleVersion + "'", "expires_at>now()", "window_end>now()-interval '20 minutes'", "window_end<=now()", "signal_groups @> ARRAY['ieee1905_association']::text[]", "generation_id=COALESCE((SELECT min(cancel_id) FROM stream_shared_source_cutovers c WHERE c.sensor_id=shared_behavior_observations.sensor_id AND c.state='active'),'')", "last_seen>now()-interval '25 minutes'"}
 	if query.View != "" && query.View != "current" && query.View != "traffic" && query.View != "history" && query.View != "period" {
 		return "", nil, fmt.Errorf("invalid shared behavior view")
 	}
@@ -313,8 +316,32 @@ func (s *PostgresStore) ListSharedBehavior(ctx context.Context, query SharedBeha
 	if err = rows.Err(); err != nil {
 		return page, err
 	}
-	s.enrichSharedBehaviorKnownDevices(ctx, page.Items)
-	s.enrichSharedBehaviorEnforcement(ctx, page.Items)
+	// 并发补充关联终端与处置动作摘要并设定 2 秒硬上限，避免附加信息拖慢列表主响应。
+	if len(page.Items) > 0 {
+		enrichCtx, cancelEnrich := context.WithTimeout(ctx, 2*time.Second)
+		obsIDs := make([]string, len(page.Items))
+		actIDs := make([]string, len(page.Items))
+		for i := range page.Items {
+			obsIDs[i] = page.Items[i].ObservationID
+			actIDs[i] = page.Items[i].ActionID
+		}
+		var (
+			wg        sync.WaitGroup
+			summaries map[string]latestEnforcementSummary
+		)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			s.enrichSharedBehaviorKnownDevices(enrichCtx, page.Items)
+		}()
+		go func() {
+			defer wg.Done()
+			summaries = loadLatestEnforcementByObservationIDs(enrichCtx, s.db, obsIDs, actIDs)
+		}()
+		wg.Wait()
+		cancelEnrich()
+		applySummaryToSharedBehavior(page.Items, summaries)
+	}
 	if page.Page.HasMore {
 		cur := sharedBehaviorCursor{At: lastAt, ID: lastID, Scope: sharedBehaviorCursorScope(query)}
 		if orderByConfidence {

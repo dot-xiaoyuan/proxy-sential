@@ -205,7 +205,7 @@ export function OverviewPage() {
                   ? `类型识别 ${(typeRecognitionRate * 100).toFixed(1)}%`
                   : '查看终端'
               }
-              title="当前在线终端数"
+              title="累计发现终端数"
               value={onlineEndpointsCount}
             />
           </Link>
@@ -274,7 +274,7 @@ export function OverviewPage() {
           <Card className="surface-card overview-panel" size="small">
             <PanelHeader
               icon={<LaptopOutlined />}
-              title="当前在线终端类型分布"
+              title="累计终端类型分布"
               meta={
                 <Link className="overview-panel-link" to="/devices?tab=terminal">
                   终端列表 <RightOutlined />

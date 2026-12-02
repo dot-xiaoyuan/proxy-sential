@@ -158,3 +158,30 @@ func TestProtocolOnlyCurrentWindowsRemainInHistoricalClues(t *testing.T) {
 		t.Fatalf("explicit structured-filter disable fallback broken: %s %v", fallbackWhere, err)
 	}
 }
+
+func TestSharedBehaviorWhereIncludesLastSeenForCurrentAndTrafficViews(t *testing.T) {
+	for _, view := range []string{"", "current", "traffic"} {
+		where, _, err := sharedBehaviorWhere(SharedBehaviorQuery{View: view})
+		if err != nil {
+			t.Fatalf("view=%q err=%v", view, err)
+		}
+		if !strings.Contains(where, "last_seen>now()-interval '25 minutes'") {
+			t.Fatalf("view=%q missing last_seen index filter: %s", view, where)
+		}
+	}
+	historyWhere, _, err := sharedBehaviorWhere(SharedBehaviorQuery{View: "history"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(historyWhere, "last_seen>now()-interval '25 minutes'") {
+		t.Fatalf("history view unexpectedly included current last_seen filter: %s", historyWhere)
+	}
+	now := time.Now().UTC()
+	periodWhere, _, err := sharedBehaviorWhere(SharedBehaviorQuery{View: "period", From: now.Add(-time.Hour), To: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(periodWhere, "last_seen>now()-interval '25 minutes'") {
+		t.Fatalf("period view unexpectedly included current last_seen filter: %s", periodWhere)
+	}
+}

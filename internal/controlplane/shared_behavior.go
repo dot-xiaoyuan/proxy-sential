@@ -3,6 +3,7 @@ package controlplane
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -82,8 +83,10 @@ func (s *Server) handleSharedBehavior(w http.ResponseWriter, r *http.Request, pa
 		}
 		query.ConfidenceMax = &parsed
 	}
+	started := time.Now()
 	page, err := reader.ListSharedBehavior(ctx, query)
 	if err != nil {
+		log.Printf("shared_behavior_list_failed view=%s sort=%s status=%s duration_ms=%d err=%v", query.View, query.Sort, query.Status, time.Since(started).Milliseconds(), err)
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			writeError(w, http.StatusGatewayTimeout, "shared_behavior_timeout", "共享行为观察查询超时，请缩小范围或稍后重试")
 			return

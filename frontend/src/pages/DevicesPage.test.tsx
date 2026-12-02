@@ -248,7 +248,7 @@ it('retains independent identity counts and access conflicts with the unified vi
     },
   ]
   setup('/devices?view=history&search_type=ip&q=192.0.2.9')
-  expect(document.querySelector('.asset-result-total')).toHaveTextContent('共 123 台终端')
+  expect(document.querySelector('.asset-result-total')).toHaveTextContent('累计台账 123 台终端')
   expect(screen.getByRole('img', { name: '打印机' })).toBeVisible()
   expect(screen.getByText('Linux')).toBeVisible()
   expect(screen.getByText('95%')).toBeVisible()
@@ -308,7 +308,7 @@ it('uses numeric page positioning even when the prior response has no next curso
   fixture.nextCursor = null
   fixture.items = [{ endpoint_id: 'only-page', current_ip: '192.0.2.10' }]
   setup('/devices?view=recent&window=24h')
-  expect(document.querySelector('.asset-result-total')).toHaveTextContent('当前在线 123 台终端')
+  expect(document.querySelector('.asset-result-total')).toHaveTextContent('近 24 小时活跃 123 台终端')
   expect(screen.getByTitle('6')).toBeVisible()
   fireEvent.click(screen.getByTitle('6'))
   await waitFor(() =>
