@@ -2,6 +2,21 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 184 在线终端 15 分钟实时口径统一与资产台账窗口联动发布（12 月 2 日）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `6894f419`，构建单一标准包 `2026.12.02-6894f419`（SHA256 `5678fbd35171384bf15a73315eabd4e91a4c1f6bdfe58107db2b58e2e23c09ea`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.02-6894f419`，`18080/readyz` 为 `ready`，`18082/readyz` 为 `healthy`）。
+
+**核心改动。**
+1. **将默认在线终端与识别汇总统一为 15 分钟实时活跃口径**（[recognition_catalog_cache.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/recognition_catalog_cache.go)、[device_recognition_summary.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/device_recognition_summary.go)、[activity.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/activity.go)、[server.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/server.go)）：
+   - `NormalizeActivityWindow` 新增 `15m`；`loadEndpointRecognitionSummarySQL` 从全量扫描 7 天表改为关联 `endpoint_inventory_lookup i JOIN endpoint_entities e USING (endpoint_id) LEFT JOIN endpoint_recognition_summary r USING (endpoint_id)`（仅统计 `e.entity_role = 'endpoint'`），默认 `?window=15m` 仅纳入 `i.last_seen >= now() - 15m` 实时活跃终端，并按规范化的 `window`（`15m` / `10m` / `1h` / `24h` / `7d` / `30d` / `all`）缓存汇总结果，启动预热默认口径 `15m`。
+2. **总览、统计报表与资产台账终端页口径对齐及时间窗联动**（[OverviewPage.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/pages/OverviewPage.tsx)、[DeviceTypeDistributionChart.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/reports/DeviceTypeDistributionChart.tsx)、[DefenseReports.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/reports/DefenseReports.tsx)、[DevicesPage.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/pages/DevicesPage.tsx)、[AppTimePicker.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/shared/ui/AppTimePicker.tsx)、[client.ts](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/shared/api/client.ts)、[queries.ts](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/shared/api/queries.ts)、[types.ts](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/shared/api/types.ts)、[control-plane-v1.openapi.yaml](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/schemas/control-plane-v1.openapi.yaml)）：
+   - 态势总览与统计报表统一展示「当前在线终端」「当前在线终端类型分布与识别覆盖率」，报表页脚标示「近 15 分钟实时活跃终端（与认证实时在线口径一致）」。
+   - 资产台账终端页默认选中「实时在线」（`window=15m`），切换「近 24 小时」「近 7 天」「历史全部」时同步请求 `/api/v1/device-recognition/summary?window=...` 驱动顶部快捷设备类型胶囊与左下角总数口径。
+
+**验证与清理。**
+- **代码与本地验收**：`go test -race ./internal/store/... ./internal/controlplane/...`、`go vet ./...`、`go build ./...` 全部通过；前端 `pnpm lint`（0 error）、57/57 Vitest（240/240 用例）、`pnpm typecheck`（OpenAPI 契约与 `tsc -b`）、`pnpm build` 全部通过；Mock 模式 `1440×900` / `1280×800` / `390×844` 三视口及时间窗联动实测通过（0 溢出、0 挤压、0 控制台/网络报错）。
+- **现场验收与清理**：184 `18080/readyz`（`status=ready`）、`18082/readyz`（`state=healthy`，`online_members=18537`、`online_sessions=18501`）、外网 `http://222.204.3.184:8088/overview` 返回最新入口 `index-Cv1k4eUv.js`、控制面启动即完成 `endpoint_recognition_catalog_warmed duration_ms=901`；现场 PostgreSQL 只读核对 `15m` 实时活跃终端为 `18,759` 台（与 SRun4K 在线 1.85 万在同一量级，显著区分于 `24h` `37,901` 台与历史全量 `47,534` 台；未带登录态访问 `222.204.3.184:8088/api/v1/device-recognition/summary?window=15m` 返回 `401`）。核对无进程/systemd/挂载引用旧版后，已清理 `2026.12.02-47b52b3c`、`previous`、`frontend-previous` 与 `/tmp/ps-upgrade`，更新 `/opt/proxy-sentinel/proxy-sentinel-current.tar.gz(.sha256)` 校验一致，`/opt/proxy-sentinel/releases` 仅保留 `2026.12.02-6894f419`。
+
 ## 184 共享上网监测 504 根治与终端口径精确标示发布（12 月 2 日）
 
 **现场版本与提交。** `codex/proxy-184` 提交 `47b52b3c`（紧接 `2252e82c` / `74960977`），构建单一标准包 `2026.12.02-47b52b3c`（SHA256 `5d06f910d28dd91445061c3f4b644cdd4b87662a1a90bd237844bafd2688e86a`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.02-47b52b3c`，`18080/readyz` 为 `ready`，`18082/readyz` 为 `healthy`）。
