@@ -148,10 +148,21 @@ function RouterBrandBarChart({
       animation: false,
       tooltip: {
         trigger: 'axis',
+        appendToBody: true,
+        confine: true,
         axisPointer: { type: 'none' },
-        backgroundColor: '#0f172a',
-        borderWidth: 0,
-        textStyle: { color: '#ffffff', fontSize: 12 },
+        backgroundColor: '#ffffff',
+        borderColor: '#e2e8f0',
+        borderWidth: 1,
+        textStyle: { color: '#0f172a', fontSize: 12 },
+        extraCssText:
+          'box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12); border-radius: 8px; padding: 8px 12px;',
+        formatter: (params: unknown) => {
+          const item = Array.isArray(params) ? params[0] : params
+          const row = item as { name?: string; value?: unknown }
+          if (!row?.name) return ''
+          return `${row.name}：<strong>${Number(row.value ?? 0).toLocaleString('zh-CN')}</strong> 台`
+        },
       },
       grid: { left: 96, right: 44, top: 6, bottom: 6, containLabel: false },
       xAxis: { type: 'value', show: false },

@@ -93,20 +93,32 @@ export function DeviceTypeDistributionChart({
       seriesData.push({
         name: '其余终端',
         value: remainder,
-        itemStyle: { color: '#e2e8f0' },
+        itemStyle: { color: '#dce4ee' },
       })
     }
     return {
       animation: false,
       tooltip: {
         trigger: 'item',
-        backgroundColor: '#0f172a',
-        borderWidth: 0,
-        textStyle: { color: '#ffffff', fontSize: 12 },
+        appendToBody: true,
+        confine: true,
+        backgroundColor: '#ffffff',
+        borderColor: '#e2e8f0',
+        borderWidth: 1,
+        textStyle: { color: '#0f172a', fontSize: 12 },
+        extraCssText:
+          'box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12); border-radius: 8px; padding: 8px 12px;',
         formatter: (params: unknown) => {
-          const item = params as { name?: string; value?: number; percent?: number }
+          const item = params as {
+            name?: string
+            value?: number
+            percent?: number
+            color?: string
+          }
           if (!item?.name) return ''
-          return `${item.name}：${Number(item.value ?? 0).toLocaleString('zh-CN')} 台（${item.percent ?? 0}%）`
+          const dotColor = typeof item.color === 'string' ? item.color : '#2257a7'
+          const countText = Number(item.value ?? 0).toLocaleString('zh-CN')
+          return `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${dotColor};margin-right:6px;"></span><span style="color:#475569;">${item.name}</span> <strong style="color:#0f172a;margin-left:6px;">${countText} 台</strong> <span style="color:#64748b;margin-left:4px;">(${item.percent ?? 0}%)</span>`
         },
       },
       title: {

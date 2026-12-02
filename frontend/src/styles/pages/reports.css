@@ -48,18 +48,23 @@
 }
 
 .report-panel {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: 14px;
   min-width: 0;
   padding: 20px;
-  align-content: start;
   overflow-wrap: anywhere;
 }
 
 .report-panel-heading,
 .report-panel-footer {
   justify-content: space-between;
+}
+
+.report-panel-footer {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid #f1f5f9;
 }
 
 .report-panel h2 {

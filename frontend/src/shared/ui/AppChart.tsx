@@ -53,6 +53,24 @@ export interface AppChartProps {
   ariaLabel?: string
 }
 
+function normalizeTooltip(
+  tooltip: AppChartOption['tooltip'],
+): AppChartOption['tooltip'] {
+  if (!tooltip) return tooltip
+  if (Array.isArray(tooltip)) {
+    return tooltip.map((item) => ({
+      appendToBody: true,
+      confine: true,
+      ...item,
+    }))
+  }
+  return {
+    appendToBody: true,
+    confine: true,
+    ...tooltip,
+  }
+}
+
 export function AppChart({ option, className, ariaLabel }: AppChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
@@ -97,7 +115,11 @@ export function AppChart({ option, className, ariaLabel }: AppChartProps) {
   useEffect(() => {
     const chart = chartRef.current
     if (!chart) return
-    chart.setOption(option, { notMerge: true })
+    // 将 tooltip 统一挂载至 body 并限制在视口内，防止被图表容器 overflow: hidden 裁切遮挡。
+    const normalizedOption: AppChartOption = option.tooltip
+      ? { ...option, tooltip: normalizeTooltip(option.tooltip) }
+      : option
+    chart.setOption(normalizedOption, { notMerge: true })
     const frame =
       typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
         ? window.requestAnimationFrame(() => chartRef.current?.resize())

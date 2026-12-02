@@ -191,16 +191,18 @@ export function SystemLoadPanel() {
             )}
           </div>
           {typeof host?.load_1 === 'number' && (
-            <div className="overview-inline-stats">
+            <div className="overview-inline-stats overview-inline-stats-3">
               <div>
                 <span>1 分钟负载</span>
                 <strong>{host.load_1.toFixed(2)}</strong>
               </div>
               <div>
-                <span>5 分钟 / 15 分钟</span>
-                <strong>
-                  {(host.load_5 ?? 0).toFixed(2)} / {(host.load_15 ?? 0).toFixed(2)}
-                </strong>
+                <span>5 分钟负载</span>
+                <strong>{(host.load_5 ?? 0).toFixed(2)}</strong>
+              </div>
+              <div>
+                <span>15 分钟负载</span>
+                <strong>{(host.load_15 ?? 0).toFixed(2)}</strong>
               </div>
             </div>
           )}

@@ -269,7 +269,7 @@ export function OverviewPage() {
         )}
       </section>
 
-      <section className="overview-cockpit-grid" aria-label="实时设备分布与防代理脉搏">
+      <section className="overview-cockpit-grid" aria-label="终端分布与共享判定趋势">
         {canReadIdentity ? (
           <Card className="surface-card overview-panel" size="small">
             <PanelHeader
@@ -319,7 +319,7 @@ export function OverviewPage() {
         <Card className="surface-card overview-panel" size="small">
           <PanelHeader
             icon={<SafetyCertificateOutlined />}
-            title="近 1 小时防代理打击脉搏与入口"
+            title="近 1 小时共享上网判定趋势"
             meta={
               <Link className="overview-panel-link" to="/reports">
                 完整报表 <RightOutlined />
@@ -344,20 +344,20 @@ export function OverviewPage() {
             <div className="overview-quick-links">
               {canReadCases && (
                 <Link className="overview-quick-link" to={`/shared-access?${context}`}>
-                  <span>共享上网监测与处置</span>
-                  <RightOutlined />
+                  <AlertOutlined className="overview-quick-link-icon" />
+                  <span>共享上网排查</span>
                 </Link>
               )}
               {canReadIdentity && (
                 <Link className="overview-quick-link" to="/devices?tab=network">
-                  <span>路由器台账与打击时间线</span>
-                  <RightOutlined />
+                  <DeploymentUnitOutlined className="overview-quick-link-icon" />
+                  <span>路由器台账</span>
                 </Link>
               )}
               {canReadPolicies && (
                 <Link className="overview-quick-link" to="/policies">
-                  <span>防代理策略配置</span>
-                  <RightOutlined />
+                  <SafetyCertificateOutlined className="overview-quick-link-icon" />
+                  <span>防代理策略</span>
                 </Link>
               )}
             </div>
