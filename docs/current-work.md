@@ -1,6 +1,19 @@
-# 当前工作（2026-12-01，北京时间）
+# 当前工作（2026-12-02，北京时间）
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
+
+## 184 终端类型分布与识别覆盖率接口冷启动及超时根治发布（12 月 2 日）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `5d46e900`，构建单一标准包 `2026.12.02-5d46e900`（SHA256 `2e93da3f297a7297060610b84bf1f2789492bb584d8cdf5b6c17fdd357f94dd7`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.02-5d46e900`，`18080/readyz` 与 `18082/readyz` 就绪）。
+
+**根因与核心修复。**
+1. **解除 `RecognitionSummaryV1` 门控并加固 SQL 汇总**（[recognition_catalog_cache.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/recognition_catalog_cache.go)、[capabilities.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/capabilities.go)）：184 控制面未配置 `PROXY_SENTINEL_RECOGNITION_SUMMARY_V1=true`，导致 `fillRecognitionSummary` 与 `WarmEndpointRecognitionCatalog` 始终退回扫描 4.7 万行 `endpoint_entities` JSONB 并触发 8 秒超时；现默认在 `s.db != nil` 时直接执行 `endpoint_recognition_summary` 结构化 SQL 聚合（184 实测仅 186 ms），`oRows` 增加 `coalesce(os_family, '')` 防 NULL 扫描失败，并保留未物化测试库同帧回退。
+2. **合并并并发化 ClickHouse 辅助查询**（[device_recognition_summary.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/device_recognition_summary.go)）：将 24 小时 `normalized_events` 总量归因与按源可观测性两次全扫合并为 1 次 `GROUP BY source_event_type` 查询，与 7 天 `domain_ecosystem_observations` 查询并发执行并共享 2 秒硬上限、失败静默降级，避免原 3+2+2s 串行等待拖超时。
+3. **控制面常驻预热与前后端重试窗口匹配**（[server.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/server.go)、[statistics_cache.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/statistics_cache.go)、[queries.ts](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/shared/api/queries.ts)）：不再依赖 `PROXY_SENTINEL_EMBEDDED_READ_MODELS=true`，控制面启动即预热识别目录并每 20 秒轻量保鲜，`recognitionCatalogRetryDelay` 缩至 500ms，前端 `useDeviceRecognitionSummary` 将 503 重试扩至 6×800ms 并补充失败日志。
+
+**验证与清理。**
+- **代码测试**：`go test ./internal/store/... ./internal/controlplane/...`、`go vet ./...`、`go build ./...` 全部通过（含新增 `TestWarmEndpointRecognitionCatalogUsesSQLWithoutV1Flag`、`TestGetDeviceRecognitionSummaryMergesConcurrentClickHouseQueries`）；前端 57/57 Vitest（239/239 用例）、`pnpm typecheck` 与 `pnpm build` 全部通过。
+- **现场验收与清理**：184 控制面日志确认启动即打印 `endpoint_recognition_catalog_warmed duration_ms=481`，零 `endpoint_recognition_catalog_warm_failed` / `device_recognition_summary_failed` 报错，`18080/readyz` 全组件正常（`status=ready`），`18082/readyz` 正常；已核对无进程/systemd/挂载引用旧版后，清理 `2026.12.01-e8f0e7cd`、`previous`、`frontend-previous` 与 `/tmp/ps-upgrade`，更新 `/opt/proxy-sentinel/proxy-sentinel-current.tar.gz` 并核验 SHA256 一致，`/opt/proxy-sentinel/releases` 仅保留唯一版本 `2026.12.02-5d46e900`。
 
 ## 184 报表/总览统一、识别统计 503 根治与资产台账对齐 204 发布（12 月 1 日）
 
