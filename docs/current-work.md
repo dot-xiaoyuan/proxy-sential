@@ -2,6 +2,20 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 184 防代理总览与统计报表图表浮层及布局节奏优化发布（12 月 2 日）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `2252e82c`（紧接 `5d46e900` / `780e7fd9`），构建单一标准包 `2026.12.02-2252e82c`（SHA256 `09b44a07eabf276d80bce135d37151f44f23ad71249d4d27b237da67f71d7e12`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.02-2252e82c`，`18080/readyz` 为 `ready`，`18082/readyz` 为 `healthy`）。
+
+**视觉与交互优化内容。**
+1. **修复全站 ECharts 悬浮提示裁切并升级浮层视觉**：在 [AppChart.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/shared/ui/AppChart.tsx) 对所有图表 `tooltip` 默认启用 `appendToBody: true` 与 `confine: true`，彻底消除 `.app-chart { overflow: hidden }` 导致的环形图/柱图 hover 文案遮挡；在 [DeviceTypeDistributionChart.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/reports/DeviceTypeDistributionChart.tsx) 与 [DefenseReports.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/reports/DefenseReports.tsx) 统一白底高对比阴影浮层并补充「台」单位。
+2. **重塑趋势图样式与总览右侧布局**：在 [SharedTrendChart.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/reports/SharedTrendChart.tsx) 将堆叠柱状图重构为贴合 `#2257a7` 与 Neutral Slate 主题的平滑渐变面积折线图（右上角紧凑圆形图例）；在 [OverviewPage.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/pages/OverviewPage.tsx) 与 [overview.css](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/styles/pages/overview.css) 将右侧标题去抽象为「近 1 小时共享上网判定趋势」，底部改为 3 列紧凑图标快捷入口（「共享上网排查」「路由器台账」「防代理策略」）并调优左右栏比列 `1.2fr : 1fr`，消除 1280px 下的文字省略截断。
+3. **消除系统负载与报表卡片底部死白**：在 [SystemLoadPanel.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/reports/SystemLoadPanel.tsx)、[overview.css](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/styles/pages/overview.css) 与 [reports.css](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/styles/pages/reports.css) 中将主机负载底部均值拆为 3 列贴底对齐、中间进程监控列纵向均匀铺展、右侧管道标签紧凑排版，并将 `.report-panel` 改为 Flex 纵向分布且 `.report-panel-footer` 贴底加细分隔线，使并排报表卡片高度及页脚严丝合缝。
+
+**验证、现场处理与清理。**
+- **代码与三视口浏览验收**：`frontend/` 执行 `pnpm lint`（0 error）、57/57 Vitest（239/239 用例）、`pnpm typecheck` 与 `pnpm build` 全通过；Mock 模式 Playwright 在 `1440×900`、`1280×800`、`390×844` 验证 `/overview`（含实测环形图扇区 hover tooltip 完整无裁切及 1280px 快捷入口零截断）与 `/reports`（三列负载高度均衡、并排报表卡 `488.34px` / `472.84px` 页脚齐平、0 溢出、0 控制台/网络报错）。
+- **现场状态处理**：升级预检发现已禁用的废弃旧单元 `proxy-sentinel-control-plane.service` 处于 `activating/auto-restart (203/EXEC, 2026.10.29-ncu-purpose-r24)` 死循环导致 `application process missing` 阻塞升级，已按最小变更停用并重置为 `inactive`（当前稳定），随后平滑完成升级。
+- **现场验收与清理**：`18080/overview` 返回最新入口 `index-DsLdbzFm.js`，新进程 `1770477` 启动即完成 `endpoint_recognition_catalog_warmed duration_ms=495`（零报错）；核对无进程/systemd/挂载引用后，清理 `2026.12.02-5d46e900`、`previous`、`frontend-previous` 与 `/tmp/ps-upgrade`，更新现场 `/opt/proxy-sentinel/proxy-sentinel-current.tar.gz` 通过校验，`/opt/proxy-sentinel/releases` 仅保留 `2026.12.02-2252e82c`。
+
 ## 184 终端类型分布与识别覆盖率接口冷启动及超时根治发布（12 月 2 日）
 
 **现场版本与提交。** `codex/proxy-184` 提交 `5d46e900`，构建单一标准包 `2026.12.02-5d46e900`（SHA256 `2e93da3f297a7297060610b84bf1f2789492bb584d8cdf5b6c17fdd357f94dd7`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.02-5d46e900`，`18080/readyz` 与 `18082/readyz` 就绪）。
