@@ -83,6 +83,14 @@ func (s *Server) handleSharedBehavior(w http.ResponseWriter, r *http.Request, pa
 		}
 		query.ConfidenceMax = &parsed
 	}
+	if value := strings.TrimSpace(r.URL.Query().Get("router_only")); value != "" {
+		parsed, err := strconv.ParseBool(value)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad_router_only", "router_only 必须为布尔值")
+			return
+		}
+		query.RouterOnly = parsed
+	}
 	started := time.Now()
 	page, err := reader.ListSharedBehavior(ctx, query)
 	if err != nil {

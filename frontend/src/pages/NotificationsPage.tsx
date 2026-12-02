@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Card, Tabs } from 'antd'
 import { useSearchParams } from 'react-router-dom'
 import { request } from '../shared/api/client'
-import { useSession } from '../shared/api/queries'
+import { useGlobalReadOnly, useSession } from '../shared/api/queries'
 import { can } from '../shared/auth/permissions'
 import { AppFactBar, AppLoadingState } from '../shared/ui'
 import type { components } from '../shared/api/generated'
@@ -89,7 +89,8 @@ export function NotificationsPage() {
 
 function NotificationsSection({ activeTab }: { activeTab: string }) {
   const session = useSession()
-  const writable = can(session.data, 'notifications:manage')
+  const globalReadOnly = useGlobalReadOnly()
+  const writable = can(session.data, 'notifications:manage') && !globalReadOnly
   const cache = useQueryClient()
 
   const templates = useQuery({

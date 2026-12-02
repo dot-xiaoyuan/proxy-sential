@@ -353,7 +353,13 @@ func assignStreamPositionKeys(events []normalized.Event, source Source, epoch, f
 		}
 		events[i].RawRef["producer_event_id"] = events[i].EventID
 		events[i].RawRef["source_offset"] = position
-		events[i].EventID = "stream-" + hex.EncodeToString(sum[:16])
+		if source.Kind == "zeek-dhcp-binding" && sourceGeneration > 0 {
+			// 为带代次单调偏移的 DHCP 绑定流生成字典序右端递增的 stream- 键，
+			// 避免纯随机哈希在大表主键 B-tree 上产生机械盘随机寻道，同时保持确定性重放与兼容前缀。
+			events[i].EventID = fmt.Sprintf("stream-g%016x-%016x-%s", sourceGeneration, position, hex.EncodeToString(sum[:8]))
+		} else {
+			events[i].EventID = "stream-" + hex.EncodeToString(sum[:16])
+		}
 		if events[i].Type == "proxy_transaction" && source.ProxyProducer != nil {
 			if err := proxyprotocol.Sign(&events[i], *source.ProxyProducer); err != nil {
 				return fmt.Errorf("re-sign stream proxy event: %w", err)

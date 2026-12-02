@@ -7,8 +7,10 @@ import (
 )
 
 const (
-	ChannelTypeHTTP    = "http"
-	ChannelTypeSRunSMS = "srun_sms"
+	ChannelTypeHTTP     = "http"
+	ChannelTypeSRunSMS  = "srun_sms"
+	ChannelTypeWeCom    = "wecom"
+	ChannelTypeDingTalk = "dingtalk"
 
 	AuthNone            = "none"
 	AuthBearer          = "bearer"
@@ -85,8 +87,10 @@ func ValidateChannel(c *Channel) error {
 	if c.ChannelType == "" {
 		c.ChannelType = ChannelTypeHTTP
 	}
-	if c.ChannelType != ChannelTypeHTTP && c.ChannelType != ChannelTypeSRunSMS {
-		return fmt.Errorf("通道类型必须是 http 或 srun_sms")
+	switch c.ChannelType {
+	case ChannelTypeHTTP, ChannelTypeSRunSMS, ChannelTypeWeCom, ChannelTypeDingTalk:
+	default:
+		return fmt.Errorf("通道类型必须是 http、srun_sms、wecom 或 dingtalk")
 	}
 	if c.AuthType == "" {
 		c.AuthType = AuthNone

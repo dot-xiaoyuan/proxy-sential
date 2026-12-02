@@ -22,6 +22,7 @@ import {
   AppTable,
   AppTableBar,
   ConfidenceBadge,
+  CsvExportButton,
   DeviceTypeChips,
   SubjectIdentityCell,
 } from '../shared/ui'
@@ -102,7 +103,12 @@ function SharedAccessContent() {
     'observations_cursors',
     'observations_page',
   ])
-  const [routerOnly, setRouterOnly] = useState(false)
+  const [routerOnlyRaw, setRouterOnlyRaw] = useUrlState('router_only', '', ['', '1'], [
+    'observations_cursors',
+    'observations_page',
+  ])
+  const routerOnly = routerOnlyRaw === '1'
+  const setRouterOnly = (checked: boolean) => setRouterOnlyRaw(checked ? '1' : '')
   const period = new URLSearchParams(location.search)
   const periodQuery =
     !isHistory && period.has('from') && period.has('to')
@@ -112,7 +118,7 @@ function SharedAccessContent() {
           outcome: period.get('outcome') ?? 'outlets',
         }).toString()
       : ''
-  const paginationKey = `${behaviorView}:${behaviorStatus}:${confidenceRange}:${effectiveSort}:${behaviorKeyword}:${periodQuery}`
+  const paginationKey = `${behaviorView}:${behaviorStatus}:${confidenceRange}:${effectiveSort}:${behaviorKeyword}:${routerOnly ? '1' : '0'}:${periodQuery}`
   const behaviorPagination = useRecordCursorPagination(paginationKey)
   const urlObservationId = searchParams.get('observation_id') || ''
   const urlReportsDrawer = searchParams.get('reports_drawer') === '1'
@@ -177,6 +183,7 @@ function SharedAccessContent() {
       confidenceRange,
       effectiveSort,
       behaviorKeyword,
+      routerOnly,
       behaviorView,
       periodQuery,
     ],
@@ -191,6 +198,7 @@ function SharedAccessContent() {
       if (behaviorKeyword) qs.set('keyword', behaviorKeyword)
       if (confidenceBounds.min) qs.set('confidence_min', confidenceBounds.min)
       if (confidenceBounds.max) qs.set('confidence_max', confidenceBounds.max)
+      if (routerOnly) qs.set('router_only', 'true')
       if (effectiveSort === 'confidence') qs.set('sort', 'confidence')
       const base = qs.toString()
       const url = periodQuery
@@ -201,15 +209,7 @@ function SharedAccessContent() {
     refetchInterval: 30000,
   })
 
-  const rawBehaviorItems = behavior.data?.items ?? []
-  const behaviorItems = useMemo(() => {
-    if (!routerOnly) return rawBehaviorItems
-    return rawBehaviorItems.filter(
-      (item) =>
-        item.confirmation_basis === 'authenticated_router' ||
-        Boolean(routerSummaryInfo(item.router).label),
-    )
-  }, [rawBehaviorItems, routerOnly])
+  const behaviorItems = behavior.data?.items ?? []
 
   const inspectObservationIndex = inspectObservationId
     ? behaviorItems.findIndex((item) => item.observation_id === inspectObservationId)
@@ -238,6 +238,8 @@ function SharedAccessContent() {
         const hasAuthRouter = item.confirmation_basis === 'authenticated_router'
         const info = routerSummaryInfo(item.router)
         const label = isHistory ? historicalBehaviorLabel(item) : currentBehaviorLabel(item)
+        const reviewReason =
+          item.status !== 'confirmed' && item.review_reason?.trim() ? item.review_reason.trim() : ''
         return (
           <div className="shared-device-summary-cell">
             {hasAuthRouter || info.label ? (
@@ -249,6 +251,11 @@ function SharedAccessContent() {
               </>
             ) : (
               <Tag color={item.status === 'confirmed' ? 'red' : 'orange'}>{label}</Tag>
+            )}
+            {reviewReason && (
+              <span className="shared-access-muted" title={reviewReason}>
+                {reviewReason}
+              </span>
             )}
           </div>
         )
@@ -429,16 +436,13 @@ function SharedAccessContent() {
       <section className="surface">
         <AppListHeader
           title={isHistory ? '历史共享违规记录' : '实时共享上网监测与处置'}
-          count={
-            behavior.data
-              ? routerOnly
-                ? `本页命中 ${behaviorItems.length} / ${rawBehaviorItems.length} 条`
-                : `本页 ${behaviorItems.length} 条`
-              : undefined
-          }
+          count={behavior.data ? `本页 ${behaviorItems.length} 条` : undefined}
           actions={
             <Space wrap size={8}>
               <Tag color="blue">观察模式：仅记录，不自动断网</Tag>
+              {can(session.data, 'actions:read') && (
+                <CsvExportButton kind="actions" label="导出处置 CSV" />
+              )}
               {canReadBehaviorReports && (
                 <Button
                   size="small"
@@ -481,7 +485,7 @@ function SharedAccessContent() {
         <RecordCursorPagination
           page={behaviorPagination.page}
           pageSize={behaviorPagination.pageSize}
-          count={rawBehaviorItems.length}
+          count={behaviorItems.length}
           nextCursor={behavior.data?.page.next_cursor ?? ''}
           fetching={behavior.isFetching}
           onFirst={behaviorPagination.first}

@@ -840,6 +840,7 @@ paths:
         - { name: keyword, in: query, schema: { type: string } }
         - { name: ip, in: query, schema: { type: string } }
         - { name: status, in: query, schema: { type: string, enum: [candidate, likely, confirmed] } }
+        - { name: router_only, in: query, description: Restrict observations to router-associated outlets., schema: { type: boolean } }
         - { name: coverage_state, in: query, schema: { type: string, enum: [unknown, partial, verified] } }
         - { name: confidence_min, in: query, schema: { type: integer, minimum: 0, maximum: 100 } }
         - { name: confidence_max, in: query, schema: { type: integer, minimum: 0, maximum: 100 } }
@@ -7195,7 +7196,7 @@ components:
       properties:
         channel_id: { type: string, maxLength: 128 }
         name: { type: string, maxLength: 128 }
-        channel_type: { type: string, enum: [http, srun_sms] }
+        channel_type: { type: string, enum: [http, srun_sms, wecom, dingtalk] }
         endpoint_url: { type: string }
         token_endpoint: { type: string }
         token_scope: { type: string }

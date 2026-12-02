@@ -22,7 +22,7 @@ import {
 
 import { CaseAssessment } from '../entities/risk/CaseAssessment'
 import { can } from '../shared/auth/permissions'
-import { useCase, useCaseMutation, useSession } from '../shared/api/queries'
+import { useCase, useCaseMutation, useGlobalReadOnly, useSession } from '../shared/api/queries'
 import { AppErrorAlert, AppLoadingState, AppPageHeader, formatDateTime } from '../shared/ui'
 
 export function CaseDetailsPage() {
@@ -33,13 +33,14 @@ export function CaseDetailsPage() {
   const item = useCase(caseId)
   const mutation = useCaseMutation()
   const session = useSession()
+  const globalReadOnly = useGlobalReadOnly()
   const [comment, setComment] = useState('')
   if (item.isLoading) return <AppLoadingState rows={8} />
   if (item.isError || !item.data) return <AppErrorAlert title="案件不存在或已超过保留期" />
   const data = item.data
   const sharedEvidence = data.evidence_snapshot?.shared_access
   const routerEvidence = data.evidence_snapshot?.router_observation
-  const writable = can(session.data, 'cases:write')
+  const writable = can(session.data, 'cases:write') && !globalReadOnly
   const mutate = (
     operation: 'assign' | 'status' | 'priority' | 'disposition' | 'comment',
     value: string,

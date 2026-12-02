@@ -106,7 +106,7 @@ test.describe('Automated UI/UX Designer Probe & Design System Audit', () => {
     await context.setExtraHTTPHeaders({ 'Cache-Control': 'no-cache' })
     const started = Date.now()
     await page.goto('/overview')
-    await expect(page.getByRole('heading', { name: '运营工作台' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '防代理总览' })).toBeVisible()
     expect(Date.now() - started).toBeLessThan(1500)
   })
 

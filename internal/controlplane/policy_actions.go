@@ -567,6 +567,17 @@ func (s *Server) validatePolicyDeliveryContext(parent context.Context, a Enforce
 		if !approved {
 			return fmt.Errorf("proxy evidence requires renewed manual approval")
 		}
+	} else if ex.Definition.Trigger == "blacklist_hit" {
+		if s.blacklist == nil {
+			return fmt.Errorf("blacklist unavailable")
+		}
+		blacklistEntries, err := s.blacklist.list(ctx)
+		if err != nil {
+			return fmt.Errorf("blacklist unavailable")
+		}
+		if match := policy.MatchAccountBlacklist(blacklistEntries, a.AccountID, ss, now); match == nil {
+			return fmt.Errorf("blacklist entry no longer matched")
+		}
 	} else {
 		return fmt.Errorf("risk evidence unavailable")
 	}

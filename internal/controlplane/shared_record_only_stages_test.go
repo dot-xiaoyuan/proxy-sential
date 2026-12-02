@@ -86,3 +86,64 @@ func TestPersistRecordOnlySharedStageDecisionsProgressiveTimeline(t *testing.T) 
 		t.Fatalf("unexpected sql expectations: %v", err)
 	}
 }
+
+func TestPersistRecordOnlySharedStageDecisionsHonorsSustainAndSyncNotify(t *testing.T) {
+	previousBypass := legacyTransportTestBypass.Swap(false)
+	defer legacyTransportTestBypass.Store(previousBypass)
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	base := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	s := &Server{
+		operations: &operationsState{
+			doc: operationsDocument{
+				Policies: map[string]policy.Definition{
+					"shared-sync-notify": {
+						ID:             "shared-sync-notify",
+						Name:           "共享同步提醒策略",
+						Enabled:        true,
+						Mode:           "observe",
+						RecordOnly:     true,
+						Revision:       1,
+						Trigger:        "shared_access",
+						SustainSeconds: 120,
+						Stages: []policy.Stage{
+							{Action: "rate_limit", AfterSeconds: 60, RateKbps: 2048, DurationSeconds: 1800, SyncNotify: true, Template: "限速并同步提醒"},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	// 仅持续 90 秒（小于 SustainSeconds=120），不应写入任何阶段记录。
+	shortItem := sharedaccess.BehaviorAssessment{ObservationID: "obs-short", FirstSeen: base, LastSeen: base.Add(90 * time.Second)}
+	shortDec := sharedaccess.ObservationDecision{DecisionID: "dec-s", ExecutionID: "exec-s", ObservationID: "obs-short", EvidenceVersion: "ev1", AccountID: "acc1", IP: "10.0.0.1", Result: "matched", Known: true, Violated: true, EvaluatedAt: base.Add(90 * time.Second)}
+	mock.ExpectBegin()
+	mock.ExpectCommit()
+	tx1, _ := db.Begin()
+	if err := s.persistRecordOnlySharedStageDecisions(context.Background(), tx1, shortItem, shortDec, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = tx1.Commit()
+
+	// 持续 180 秒（满足 SustainSeconds），且 SyncNotify=true，应写入 1 条决策 + 1 条 rate_limit 动作 + 1 条 sync-notify 动作。
+	longItem := sharedaccess.BehaviorAssessment{ObservationID: "obs-long", FirstSeen: base, LastSeen: base.Add(180 * time.Second)}
+	longDec := sharedaccess.ObservationDecision{DecisionID: "dec-l", ExecutionID: "exec-l", ObservationID: "obs-long", EvidenceVersion: "ev1", AccountID: "acc1", IP: "10.0.0.1", Result: "matched", Known: true, Violated: true, EvaluatedAt: base.Add(180 * time.Second)}
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO policy_decision_records").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO enforcement_actions").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO enforcement_actions").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	tx2, _ := db.Begin()
+	if err := s.persistRecordOnlySharedStageDecisions(context.Background(), tx2, longItem, longDec, nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = tx2.Commit()
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unexpected sql expectations: %v", err)
+	}
+}

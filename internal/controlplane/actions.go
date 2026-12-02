@@ -253,11 +253,13 @@ func (s *Server) handleConnectors(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if request.ConnectorType == "srun4k" {
-		// This describes the execution capability exposed by the connector. It is
-		// not a policy action: policy authors still choose and order actions.
+		// 描述深澜 4K 原生连接器支持的全部动作能力，与 srun4k 集成初始化保持一致，
+		// 避免经连接器管理接口保存时丢失消息提醒与用户禁用映射。
 		request.ActionMapping = map[string]string{
-			"account_policy_v1":  "supported",
-			"session.disconnect": "online-drop",
+			"account_policy_v1":       "supported",
+			"session.disconnect":      "online-drop",
+			"account.notify":          "notification-outbox",
+			"account.disable_account": "safe-disable",
 		}
 	}
 

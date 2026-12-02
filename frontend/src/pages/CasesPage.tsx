@@ -6,7 +6,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { App as AntApp, Button, Input, Popover, Select, Space, Switch, Tag, Typography } from 'antd'
 import { useMemo, useState } from 'react'
 
-import { useCases, useCasesBatchMutation, useSession } from '../shared/api/queries'
+import { useCases, useCasesBatchMutation, useGlobalReadOnly, useSession } from '../shared/api/queries'
 import type { RiskCase } from '../shared/api/types'
 import {
   AppErrorAlert,
@@ -15,6 +15,7 @@ import {
   AppServerPagination,
   AppTable,
   AppTableBar,
+  CsvExportButton,
   formatDateTime,
   type UniversityDimensions,
   UniversityDimensionFilters,
@@ -70,8 +71,9 @@ export function CasesPage() {
   const [assignee, setAssignee] = useState('')
   const batch = useCasesBatchMutation()
   const session = useSession()
+  const globalReadOnly = useGlobalReadOnly()
   const { message } = AntApp.useApp()
-  const writable = can(session.data, 'cases:write')
+  const writable = can(session.data, 'cases:write') && !globalReadOnly
   const query = useCases({
     q,
     status: status || undefined,
@@ -238,6 +240,7 @@ export function CasesPage() {
                     ...Object.entries(statusNames).map(([value, label]) => ({ value, label })),
                   ]}
                 />
+                <CsvExportButton kind="cases" label="导出案件 CSV" />
               </Space>
             }
           />

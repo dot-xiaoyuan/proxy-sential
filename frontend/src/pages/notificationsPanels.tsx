@@ -40,8 +40,10 @@ type OutboxPage = components['schemas']['NotificationOutboxPage']
 type OutboxDetail = components['schemas']['NotificationOutboxDetail']
 type TestResult = components['schemas']['NotificationTestResult']
 
-const channelTypes = {
-  http: '自定义 Webhook / 企微 / 钉钉（HTTP）',
+const channelTypes: Record<string, string> = {
+  http: '自定义 Webhook（HTTP）',
+  wecom: '企业微信群机器人',
+  dingtalk: '钉钉群机器人',
   srun_sms: '短信 / 微信消息平台（深澜）',
 }
 const authTypes = {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -211,5 +212,59 @@ func TestSRunSMSSenderFetchesTokenThenSends(t *testing.T) {
 	}
 	if sendBody["messageTypeCode"] != "CODE1" {
 		t.Fatalf("unexpected body: %+v", sendBody)
+	}
+}
+
+func TestWeComAndDingTalkSendersFormatPayloadsAndSign(t *testing.T) {
+	var gotWeCom map[string]any
+	wecomSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotWeCom)
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"errcode":0,"errmsg":"ok"}`))
+	}))
+	defer wecomSrv.Close()
+
+	wecomCh := Channel{ChannelID: "wc1", Name: "企微", ChannelType: ChannelTypeWeCom, EndpointURL: wecomSrv.URL, AuthType: AuthNone, Enabled: true}
+	if err := ValidateChannel(&wecomCh); err != nil {
+		t.Fatalf("validate wecom: %v", err)
+	}
+	sender, err := NewSender(wecomCh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sender.Send(context.Background(), Request{Channel: wecomCh, Subject: "共享提醒", Body: "检测到共享上网"}); err != nil {
+		t.Fatalf("wecom send: %v", err)
+	}
+	if gotWeCom["msgtype"] != "markdown" {
+		t.Fatalf("unexpected wecom payload: %+v", gotWeCom)
+	}
+
+	var gotDingQuery url.Values
+	var gotDing map[string]any
+	dingSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotDingQuery = r.URL.Query()
+		_ = json.NewDecoder(r.Body).Decode(&gotDing)
+		w.WriteHeader(200)
+		_, _ = w.Write([]byte(`{"errcode":310000,"errmsg":"sign not match"}`))
+	}))
+	defer dingSrv.Close()
+
+	dingCh := Channel{ChannelID: "dt1", Name: "钉钉", ChannelType: ChannelTypeDingTalk, EndpointURL: dingSrv.URL + "?access_token=tok", AuthType: AuthNone, Enabled: true}
+	if err := ValidateChannel(&dingCh); err != nil {
+		t.Fatalf("validate dingtalk: %v", err)
+	}
+	dingSender, err := NewSender(dingCh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = dingSender.Send(context.Background(), Request{Channel: dingCh, Secret: "SECtest", Subject: "共享提醒", Body: "检测到共享上网"})
+	if err == nil || !IsPermanent(err) {
+		t.Fatalf("expected permanent error for non-zero errcode, got %v", err)
+	}
+	if gotDingQuery.Get("timestamp") == "" || gotDingQuery.Get("sign") == "" {
+		t.Fatalf("expected signed query params, got %v", gotDingQuery)
+	}
+	if gotDing["msgtype"] != "markdown" {
+		t.Fatalf("unexpected dingtalk payload: %+v", gotDing)
 	}
 }

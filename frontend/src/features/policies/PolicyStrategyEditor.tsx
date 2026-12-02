@@ -274,11 +274,17 @@ function buildPolicy(original: Policy, values: StrategyForm): Policy {
     values.scope?.end_minute !== undefined && values.scope?.end_minute !== null
       ? values.scope.end_minute
       : null
+  const trigger = values.trigger || original.trigger || 'quota_exceeded'
+  const recordOnly = trigger === 'shared_access' ? Boolean(values.record_only) : false
   return {
     ...original,
     ...values,
-    trigger: 'quota_exceeded',
+    trigger,
+    record_only: recordOnly,
+    mode: recordOnly ? 'observe' : values.mode || original.mode || 'observe',
     action_model: 'dpi-strategy/v1',
+    sustain_seconds: Math.max(values.sustain_seconds ?? original.sustain_seconds ?? 0, 0),
+    recovery_seconds: Math.max(values.recovery_seconds ?? original.recovery_seconds ?? 0, 0),
     cooldown_seconds: Math.max(values.cooldown_seconds ?? original.cooldown_seconds ?? 0, 0),
     scope: {
       accounts: values.scope?.accounts || [],
@@ -290,13 +296,17 @@ function buildPolicy(original: Policy, values: StrategyForm): Policy {
       start_minute: startMinute,
       end_minute: endMinute,
     },
-    exempt: original.exempt || {},
+    exempt: {
+      ...(original.exempt || {}),
+      groups: values.exempt?.groups || [],
+      accounts: values.exempt?.accounts || [],
+    },
     limits: {
-      total: values.limits?.total ?? null,
-      mobile: values.limits?.mobile ?? null,
-      pc: values.limits?.pc ?? null,
-      router: values.limits?.router ?? null,
-      sessions: null,
+      total: trigger === 'quota_exceeded' ? (values.limits?.total ?? null) : null,
+      mobile: trigger === 'quota_exceeded' ? (values.limits?.mobile ?? null) : null,
+      pc: trigger === 'quota_exceeded' ? (values.limits?.pc ?? null) : null,
+      router: trigger === 'quota_exceeded' ? (values.limits?.router ?? null) : null,
+      sessions: trigger === 'session_quota_exceeded' ? (values.limits?.sessions ?? null) : null,
     },
     stages,
   }
@@ -424,13 +434,27 @@ function policySummary(
     ...(values?.scope?.vlans ?? []).map((vlan) => `VLAN ${vlan}`),
     ...(values?.scope?.accounts ?? []),
   ]
+  const trigger = values?.trigger || 'quota_exceeded'
   const limits = values?.limits
-  const conditions = [
-    limits?.total != null ? `全部设备数 > ${limits.total}` : '',
-    limits?.pc != null ? `电脑数量 > ${limits.pc}` : '',
-    limits?.mobile != null ? `移动设备数 > ${limits.mobile}` : '',
-    limits?.router != null ? `路由器数 > ${limits.router}` : '',
-  ].filter(Boolean)
+  const conditions =
+    trigger === 'quota_exceeded'
+      ? [
+          limits?.total != null ? `全部设备数 > ${limits.total}` : '',
+          limits?.pc != null ? `电脑数量 > ${limits.pc}` : '',
+          limits?.mobile != null ? `移动设备数 > ${limits.mobile}` : '',
+          limits?.router != null ? `路由器数 > ${limits.router}` : '',
+        ].filter(Boolean)
+      : trigger === 'session_quota_exceeded'
+        ? limits?.sessions != null
+          ? [`同时在线会话 > ${limits.sessions} 个`]
+          : []
+        : trigger === 'shared_access'
+          ? ['确认共享上网或私接路由器']
+          : trigger === 'blacklist_hit'
+            ? ['命中黑名单管控对象']
+            : trigger === 'explicit_proxy'
+              ? ['检测到明确代理协议']
+              : []
   const editor = values?.actions
   const actions = [
     editor?.notify_enabled ? '通知' : '',
@@ -441,7 +465,9 @@ function policySummary(
   return [
     scope.length ? scope.join('、') : '全部账号',
     conditions.length ? conditions.join(' 或 ') : '未设置认定条件',
-    actions.length ? actions.join('，') : '仅记录',
+    actions.length
+      ? `${actions.join('，')}${values?.record_only ? '（仅记录）' : ''}`
+      : '仅记录',
   ].join(' · ')
 }
 
@@ -561,17 +587,24 @@ export function PolicyStrategyEditor({
   }, [step])
 
   const next = async () => {
+    const activeTrigger = (form.getFieldValue('trigger') as string | undefined) || policy.trigger || 'quota_exceeded'
     const fields =
       step === 0
-        ? [['name'], ['scope', 'products'], ['scope', 'groups'], ['scope', 'vlans']]
-        : [
-            ['limits', 'total'],
-            ['limits', 'mobile'],
-            ['limits', 'pc'],
-            ['limits', 'router'],
-          ]
+        ? [['name'], ['trigger'], ['scope', 'products'], ['scope', 'groups'], ['scope', 'vlans']]
+        : activeTrigger === 'quota_exceeded'
+          ? [
+              ['limits', 'total'],
+              ['limits', 'mobile'],
+              ['limits', 'pc'],
+              ['limits', 'router'],
+            ]
+          : activeTrigger === 'session_quota_exceeded'
+            ? [['limits', 'sessions']]
+            : []
     try {
-      await form.validateFields(fields)
+      if (fields.length > 0) {
+        await form.validateFields(fields)
+      }
     } catch (err) {
       if (err && typeof err === 'object' && 'errorFields' in err) return
       throw err
@@ -586,7 +619,9 @@ export function PolicyStrategyEditor({
       if (err && typeof err === 'object' && 'errorFields' in err) return
       throw err
     }
+    const activeTrigger = values.trigger || policy.trigger || 'quota_exceeded'
     if (
+      activeTrigger === 'quota_exceeded' &&
       values.limits?.total == null &&
       values.limits?.mobile == null &&
       values.limits?.pc == null &&
@@ -596,8 +631,14 @@ export function PolicyStrategyEditor({
       form.setFields([{ name: ['limits', 'total'], errors: ['至少填写一项认定条件'] }])
       return
     }
+    if (activeTrigger === 'session_quota_exceeded' && values.limits?.sessions == null) {
+      setStep(1)
+      form.setFields([{ name: ['limits', 'sessions'], errors: ['请填写同时在线会话上限'] }])
+      return
+    }
     if (
       !values.actions?.notify_enabled &&
+      !values.actions?.rate_limit_enabled &&
       !values.actions?.disconnect_enabled &&
       !values.actions?.disable_enabled
     ) {
@@ -607,10 +648,13 @@ export function PolicyStrategyEditor({
     onSave(buildPolicy(policy, values))
   }
 
+  const currentTrigger = watched?.trigger || policy.trigger || 'quota_exceeded'
+  const isRecordOnly = currentTrigger === 'shared_access' && Boolean(watched?.record_only)
+
   return (
     <AppFormModal
       className="policy-strategy-modal"
-      title={creating ? '新增终端配额策略' : '编辑终端配额策略'}
+      title={creating ? '新增防代理策略' : '编辑防代理策略'}
       open
       width={900}
       destroyOnHidden
@@ -665,13 +709,42 @@ export function PolicyStrategyEditor({
                 '命中条件和分级打击步骤均由本策略控制',
               ]}
             />
+            <Form.Item name="trigger" label="触发方式" rules={[{ required: true }]}>
+              <Select
+                disabled={!creating}
+                options={[
+                  { value: 'shared_access', label: '共享上网风险（确认路由器 / 多终端共享）' },
+                  { value: 'quota_exceeded', label: '终端配额超限（设备数上限）' },
+                  { value: 'session_quota_exceeded', label: '认证会话配额超限（同时在线数上限）' },
+                  { value: 'blacklist_hit', label: '黑名单命中（账号 / IP / MAC / 网段 / 组）' },
+                  { value: 'explicit_proxy', label: '明确代理风险' },
+                ]}
+              />
+            </Form.Item>
+            {currentTrigger === 'shared_access' && (
+              <Form.Item
+                name="record_only"
+                label="仅记录模式（观察期分级记账，不触发外部下发）"
+                valuePropName="checked"
+              >
+                <Switch aria-label="仅记录模式" />
+              </Form.Item>
+            )}
             <Form.Item name="mode" label="执行模式" rules={[{ required: true }]}>
               <Select
-                options={[
-                  { value: 'observe', label: '观察模式（只记录、不实际执行）' },
-                  { value: 'manual', label: '人工确认后执行' },
-                  { value: 'automatic', label: '自动执行' },
-                ]}
+                disabled={isRecordOnly}
+                options={
+                  currentTrigger === 'shared_access' || currentTrigger === 'explicit_proxy'
+                    ? [
+                        { value: 'observe', label: '观察模式（只记录、不实际执行）' },
+                        { value: 'manual', label: '人工确认后执行' },
+                      ]
+                    : [
+                        { value: 'observe', label: '观察模式（只记录、不实际执行）' },
+                        { value: 'manual', label: '人工确认后执行' },
+                        { value: 'automatic', label: '自动执行' },
+                      ]
+                }
               />
             </Form.Item>
             <Typography.Title level={5}>适用人群与范围</Typography.Title>
@@ -721,7 +794,7 @@ export function PolicyStrategyEditor({
               </div>
             ) : null}
             <details className="policy-advanced-scope">
-              <summary>按 VLAN 或指定账号限定（可选）</summary>
+              <summary>按 VLAN、指定账号限定或配置豁免范围（可选）</summary>
               <div className="policy-form-grid">
                 <Form.Item name={['scope', 'vlans']} label="指定 VLAN">
                   <Select
@@ -739,6 +812,26 @@ export function PolicyStrategyEditor({
                     placeholder="选择或输入账号"
                   />
                 </Form.Item>
+                <Form.Item name={['exempt', 'groups']} label="豁免用户组">
+                  <TreeSelect
+                    multiple
+                    loading={directoryLoading}
+                    treeData={groupTree}
+                    treeDefaultExpandAll
+                    showSearch
+                    allowClear
+                    treeNodeFilterProp="title"
+                    placeholder="命中这些用户组时不触发本策略"
+                  />
+                </Form.Item>
+                <Form.Item name={['exempt', 'accounts']} label="豁免账号">
+                  <Select
+                    mode="tags"
+                    options={accounts}
+                    tokenSeparators={[',']}
+                    placeholder="输入不参与本策略的账号"
+                  />
+                </Form.Item>
               </div>
             </details>
           </section>
@@ -746,33 +839,72 @@ export function PolicyStrategyEditor({
             className={step === 1 ? 'policy-editor-step is-active' : 'policy-editor-step'}
             aria-hidden={step !== 1}
           >
-            <Typography.Title level={5}>共享超限认定条件</Typography.Title>
-            <Typography.Paragraph type="secondary">
-              同一账号下同时在线的设备数量或识别到的路由器数量，满足任意一项即判定为共享上网
-            </Typography.Paragraph>
-            <div className="policy-condition-grid">
-              <Form.Item name={['limits', 'total']} label="总设备数超过（台）">
-                <InputNumber min={0} precision={0} />
-              </Form.Item>
-              <span className="policy-condition-or">或者</span>
-              <Form.Item name={['limits', 'pc']} label="电脑数超过（台）">
-                <InputNumber min={0} precision={0} />
-              </Form.Item>
-              <span className="policy-condition-or">或者</span>
-              <Form.Item name={['limits', 'mobile']} label="手机/平板超过（台）">
-                <InputNumber min={0} precision={0} />
-              </Form.Item>
-              <span className="policy-condition-or">或者</span>
-              <Form.Item name={['limits', 'router']} label="发现路由器超过（台）">
-                <InputNumber min={0} precision={0} />
-              </Form.Item>
-            </div>
-            <Alert
-              type="info"
-              showIcon
-              title="至少填写一项条件"
-              description="系统会自动去重同一设备的 IPv4/IPv6 地址，只统计有明确证据的在线终端和路由器。"
-            />
+            <Typography.Title level={5}>触发认定条件</Typography.Title>
+            {currentTrigger === 'quota_exceeded' && (
+              <>
+                <Typography.Paragraph type="secondary">
+                  同一账号下同时在线的设备数量或识别到的路由器数量，满足任意一项即判定超限
+                </Typography.Paragraph>
+                <div className="policy-condition-grid">
+                  <Form.Item name={['limits', 'total']} label="总设备数超过（台）">
+                    <InputNumber min={0} precision={0} />
+                  </Form.Item>
+                  <span className="policy-condition-or">或者</span>
+                  <Form.Item name={['limits', 'pc']} label="电脑数超过（台）">
+                    <InputNumber min={0} precision={0} />
+                  </Form.Item>
+                  <span className="policy-condition-or">或者</span>
+                  <Form.Item name={['limits', 'mobile']} label="手机/平板超过（台）">
+                    <InputNumber min={0} precision={0} />
+                  </Form.Item>
+                  <span className="policy-condition-or">或者</span>
+                  <Form.Item name={['limits', 'router']} label="发现路由器超过（台）">
+                    <InputNumber min={0} precision={0} />
+                  </Form.Item>
+                </div>
+                <Alert
+                  type="info"
+                  showIcon
+                  title="至少填写一项条件"
+                  description="系统会自动去重同一设备的 IPv4/IPv6 地址，只统计有明确证据的在线终端和路由器。"
+                />
+              </>
+            )}
+            {currentTrigger === 'session_quota_exceeded' && (
+              <div className="policy-form-grid">
+                <Form.Item
+                  name={['limits', 'sessions']}
+                  label="同时在线认证会话数超过（个）"
+                  rules={[{ required: true, message: '请填写同时在线会话上限' }]}
+                >
+                  <InputNumber min={1} precision={0} />
+                </Form.Item>
+              </div>
+            )}
+            {currentTrigger === 'shared_access' && (
+              <Alert
+                type="info"
+                showIcon
+                title="共享上网硬证据触发"
+                description="仅当账号精确关联确认私接路由器或已核验多终端共享（IEEE 1905）且未命中白名单豁免时触发；勾选「仅记录模式」后按分级延时写入观察期记账流水，不实际外发处置。"
+              />
+            )}
+            {currentTrigger === 'blacklist_hit' && (
+              <Alert
+                type="info"
+                showIcon
+                title="黑名单命中触发"
+                description="当在线账号命中「黑名单」中处于生效状态的账号、IP、MAC、网段或用户组规则时触发本策略。"
+              />
+            )}
+            {currentTrigger === 'explicit_proxy' && (
+              <Alert
+                type="info"
+                showIcon
+                title="明确代理协议触发"
+                description="当旁路检测到可信签名的明确代理协议事务并精确归属至在线账号时触发本策略（仅支持观察或人工确认模式）。"
+              />
+            )}
           </section>
           <section
             className={step === 2 ? 'policy-editor-step is-active' : 'policy-editor-step'}
@@ -940,9 +1072,9 @@ export function PolicyStrategyEditor({
               )}
             </article>
             <article className="policy-action-card">
-              <Typography.Title level={5}>允许执行时段与恢复冷却</Typography.Title>
+              <Typography.Title level={5}>允许执行时段与持续/恢复冷却</Typography.Title>
               <Typography.Paragraph type="secondary">
-                留空表示全天可执行。设置时段后，非执行时段内仍正常检测并累计共享时长，但不会触发提醒、降速、下线或封禁。
+                留空表示全天生效。设置星期或时段后，仅在允许时段内参与策略评估与触发。
               </Typography.Paragraph>
               <div className="policy-action-fields">
                 <Form.Item name={['scope', 'weekdays']} label="允许执行星期">
@@ -958,6 +1090,20 @@ export function PolicyStrategyEditor({
                 </Form.Item>
                 <Form.Item name={['scope', 'end_minute']} label="结束时间">
                   <Select allowClear placeholder="全天（不限）" options={timeSlotOptions} />
+                </Form.Item>
+                <Form.Item
+                  name="sustain_seconds"
+                  label="持续观察时长"
+                  extra="违规持续达到该时长后才进入策略触发"
+                >
+                  <DurationInput min={0} />
+                </Form.Item>
+                <Form.Item
+                  name="recovery_seconds"
+                  label="恢复观察时长"
+                  extra="违规消失持续达到该时长后判定已恢复"
+                >
+                  <DurationInput min={0} />
                 </Form.Item>
                 <Form.Item
                   name="cooldown_seconds"

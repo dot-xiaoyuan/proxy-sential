@@ -185,3 +185,18 @@ func TestSharedBehaviorWhereIncludesLastSeenForCurrentAndTrafficViews(t *testing
 		t.Fatalf("period view unexpectedly included current last_seen filter: %s", periodWhere)
 	}
 }
+
+func TestSharedBehaviorWhereSupportsRouterOnlyAndCursorScope(t *testing.T) {
+	where, _, err := sharedBehaviorWhere(SharedBehaviorQuery{View: "traffic", RouterOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(where, "confirmation_basis='authenticated_router'") || !strings.Contains(where, "router_assessment_id") {
+		t.Fatalf("router_only SQL clause missing: %s", where)
+	}
+	scopeAll := sharedBehaviorCursorScope(SharedBehaviorQuery{View: "traffic", RouterOnly: false})
+	scopeRouter := sharedBehaviorCursorScope(SharedBehaviorQuery{View: "traffic", RouterOnly: true})
+	if scopeAll == scopeRouter {
+		t.Fatal("router_only must alter cursor scope to avoid cross-filter pagination")
+	}
+}

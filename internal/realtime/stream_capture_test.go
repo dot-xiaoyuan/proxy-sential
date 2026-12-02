@@ -994,6 +994,40 @@ func TestControlledFlowSYNStreamRetainsRawWithoutProjectionOrRisk(t *testing.T) 
 	}
 }
 
+func TestAssignStreamPositionKeysMonotonicForDHCPBinding(t *testing.T) {
+	source := Source{Kind: "zeek-dhcp-binding", Path: "/logs/device_dhcp_message.log"}
+	chunk := []byte("line-one\nline-two\nline-three\n")
+	eventsA := []normalized.Event{{EventID: "p1"}, {EventID: "p2"}, {EventID: "p3"}}
+	eventsB := []normalized.Event{{EventID: "p1"}, {EventID: "p2"}, {EventID: "p3"}}
+	if err := assignStreamPositionKeys(eventsA, source, "epoch-1", "file-1", 100, chunk, 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := assignStreamPositionKeys(eventsB, source, "epoch-1", "file-1", 100, chunk, 7); err != nil {
+		t.Fatal(err)
+	}
+	for i := range eventsA {
+		if !strings.HasPrefix(eventsA[i].EventID, "stream-g") {
+			t.Fatalf("expected monotonic stream-g prefix, got %s", eventsA[i].EventID)
+		}
+		if eventsA[i].EventID != eventsB[i].EventID {
+			t.Fatalf("replay key mismatch at %d: %s vs %s", i, eventsA[i].EventID, eventsB[i].EventID)
+		}
+		if i > 0 && !(eventsA[i-1].EventID < eventsA[i].EventID) {
+			t.Fatalf("keys not strictly monotonic: %s >= %s", eventsA[i-1].EventID, eventsA[i].EventID)
+		}
+		if !(eventsA[i].EventID > "stream-ffffffffffffffffffffffffffffffff") {
+			t.Fatalf("key should sort after legacy hex keys: %s", eventsA[i].EventID)
+		}
+	}
+	nextGen := []normalized.Event{{EventID: "p1"}}
+	if err := assignStreamPositionKeys(nextGen, source, "epoch-1", "file-2", 0, []byte("line-one\n"), 8); err != nil {
+		t.Fatal(err)
+	}
+	if !(eventsA[len(eventsA)-1].EventID < nextGen[0].EventID) {
+		t.Fatalf("next generation key should sort after previous generation: %s vs %s", eventsA[len(eventsA)-1].EventID, nextGen[0].EventID)
+	}
+}
+
 func (*captureNoopWriter) WriteBody(context.Context, string, streamlog.Segment) error     { return nil }
 func (*captureNoopWriter) ReconcileBody(context.Context, string, streamlog.Segment) error { return nil }
 func (*captureNoopWriter) WriteSearch(context.Context, string, streamlog.Segment) error   { return nil }

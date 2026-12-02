@@ -105,6 +105,27 @@ func TestPassiveStreamCaptureHealthDoesNotCallOldProjectionReady(t *testing.T) {
 	}
 }
 
+func TestPassiveStreamCaptureHealthDisabledWhenUnconfiguredAndNoCutover(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectQuery(`FROM discovery_protocol_runtime`).WithArgs("ncu-184-router-pilot").WillReturnRows(
+		sqlmock.NewRows([]string{"enabled", "updated_at", "error"}).AddRow(0, nil, nil),
+	)
+	mock.ExpectQuery(`WITH latest_cutover AS MATERIALIZED`).WithArgs("ncu-184-router-pilot").WillReturnRows(
+		sqlmock.NewRows([]string{"epoch", "accepted_at", "projected_at"}),
+	)
+	got := passiveStreamCaptureHealth(context.Background(), db, "ncu-184-router-pilot")
+	if got.Status != "disabled" || got.Error != "" {
+		t.Fatalf("unconfigured sensor without passive cutover should be disabled: %+v", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPassiveStreamHealthIncludesRouterAssetReadSource(t *testing.T) {
 	for _, c := range []struct {
 		discovery, router string

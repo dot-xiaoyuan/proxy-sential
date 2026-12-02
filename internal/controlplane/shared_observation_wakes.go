@@ -56,6 +56,47 @@ func (s *Server) processSharedObservationWake(ctx context.Context) (bool, error)
 			interval, registered = authority.interval, authority.registered
 		}
 	}
+	if kind == "identity_ip" && cursor == "" {
+		// 认证实时变更会产生大量单 IP 唤醒，其中绝大多数 IP 当前没有活跃共享观测任务。
+		// 与 snapshot_ip 保持一致，在单短事务内按 wake_id 顺序批量认领最多 1,000 条同模式
+		// identity_ip 唤醒，聚合去重后唤醒命中的活跃共享任务并一次性确认这些唤醒记录。
+		var confirmed int64
+		err = tx.QueryRowContext(ctx, `WITH picked AS (
+ SELECT ip.wake_id,ip.source,ip.sensor_id,ip.campus_id,ip.access_domain,ip.ip,ip.received_at
+ FROM shared_observation_wakes ip
+ WHERE ip.processed_at IS NULL AND ip.kind='identity_ip' AND ip.producer_mode=$1 AND ip.cursor_job_id=''
+ ORDER BY ip.wake_id LIMIT 1000 FOR UPDATE SKIP LOCKED
+), matched AS (
+ SELECT p.wake_id,j.job_id,p.received_at FROM picked p JOIN shared_observation_jobs j ON j.ip=p.ip
+ WHERE NOT j.expired AND j.canceled_epoch='' AND j.generation_id=COALESCE((SELECT min(cancel_id) FROM stream_shared_source_cutovers c WHERE c.sensor_id=j.sensor_id AND c.state='active'),'')
+ AND j.last_event_at+($2::integer*interval '1 second')>now()
+ AND EXISTS (SELECT 1 FROM shared_observation_mappings m WHERE m.active
+  AND m.sensor_id=j.sensor_id AND m.campus_id=j.campus_id AND m.access_domain=j.access_domain
+  AND m.identity_source=p.source AND m.identity_sensor_id=p.sensor_id AND m.identity_campus_id=p.campus_id
+  AND m.identity_access_domain=p.access_domain AND m.valid_from<=j.last_event_at AND m.valid_until>j.last_event_at)
+), impacted AS (
+ SELECT job_id,max(received_at) AS received_at FROM matched GROUP BY job_id ORDER BY job_id
+), applied AS (
+ UPDATE shared_observation_jobs j SET revision=j.revision+1,next_attempt_at=now(),
+ last_dependency_at=GREATEST(j.last_dependency_at,i.received_at),
+ dirty_since=CASE WHEN j.revision=j.completed_revision THEN i.received_at ELSE j.dirty_since END,
+ lease_token='',lease_until=NULL
+ FROM impacted i WHERE $1='async' AND j.job_id=i.job_id AND j.canceled_epoch=''
+ AND j.generation_id=COALESCE((SELECT min(cancel_id) FROM stream_shared_source_cutovers c WHERE c.sensor_id=j.sensor_id AND c.state='active'),'') RETURNING j.job_id
+), confirmed AS (
+ UPDATE shared_observation_wakes w SET processed_at=clock_timestamp(),
+ matched_jobs=(SELECT count(*) FROM matched m WHERE m.wake_id=w.wake_id),
+ applied_jobs=CASE WHEN $1='async' THEN (SELECT count(*) FROM matched m WHERE m.wake_id=w.wake_id) ELSE 0 END
+ FROM picked p WHERE w.wake_id=p.wake_id RETURNING w.wake_id
+)
+ SELECT count(*) FROM confirmed`, producerMode, s.sharedConfig.FreshnessSeconds).Scan(&confirmed)
+		if err != nil {
+			return true, err
+		}
+		if confirmed > 0 {
+			return true, tx.Commit()
+		}
+	}
 	if kind == "snapshot_ip" {
 		// Snapshot rows may be rewritten for provenance even when almost none
 		// of their IPs have a current shared observation. Match 1,000 changed

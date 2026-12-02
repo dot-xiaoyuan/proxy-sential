@@ -136,7 +136,7 @@ func (s *Server) startSharedObservationWorker(parentCtx context.Context) error {
 	}
 	go func() {
 		for parentCtx.Err() == nil {
-			ctx, cancel := context.WithTimeout(parentCtx, 5*time.Second)
+			ctx, cancel := context.WithTimeout(parentCtx, 15*time.Second)
 			did, err := s.processSharedObservationWake(ctx)
 			cancel()
 			if err != nil && parentCtx.Err() == nil {
@@ -1030,6 +1030,9 @@ func (s *Server) persistRecordOnlySharedStageDecisions(ctx context.Context, tx *
 		sustained = 0
 	}
 	for _, p := range selected {
+		if p.SustainSeconds > 0 && sustained < time.Duration(p.SustainSeconds)*time.Second {
+			continue
+		}
 		for idx, st := range p.Stages {
 			after := time.Duration(max(0, st.AfterSeconds)) * time.Second
 			if sustained < after {
@@ -1083,6 +1086,7 @@ func (s *Server) persistRecordOnlySharedStageDecisions(ctx context.Context, tx *
 				"rate_kbps":        st.RateKbps,
 				"duration_seconds": st.DurationSeconds,
 				"template":         st.Template,
+				"sync_notify":      st.SyncNotify,
 			})
 			if err != nil {
 				return err
@@ -1092,6 +1096,34 @@ func (s *Server) persistRecordOnlySharedStageDecisions(ctx context.Context, tx *
 				actionID, st.Action, stageDecision.AccountID, stageDecision.IP, stageDecision.CampusID,
 				stageDecision.ObservationID, stageDecision.EvidenceVersion, string(paramsJSON), actionAt); err != nil {
 				return err
+			}
+			// 若阶梯动作勾选了“同时发送消息提醒”，在仅记录模式下同步生成一条终态 recorded/record_only 的提醒动作记录。
+			if st.SyncNotify && st.Action != "notify" {
+				syncNotifyActionID := actionID + ":sync-notify"
+				syncParamsJSON, err := json.Marshal(map[string]any{
+					"execution_id":      stageDecision.ExecutionID,
+					"episode_id":        stageDecision.ExecutionID,
+					"policy_id":         stageDecision.PolicyID,
+					"decision_id":       stageDecision.DecisionID,
+					"policy_revision":   stageDecision.PolicyRevision,
+					"evidence_version":  stageDecision.EvidenceVersion,
+					"observation_id":    stageDecision.ObservationID,
+					"stage_index":       idx,
+					"after_seconds":     st.AfterSeconds,
+					"template":          st.Template,
+					"sync_notify":       true,
+					"parent_action_id":  actionID,
+					"triggered_by_type": st.Action,
+				})
+				if err != nil {
+					return err
+				}
+				if _, err = tx.ExecContext(ctx, `INSERT INTO enforcement_actions(action_id,idempotency_key,action_type,subject_type,subject_id,account_id,ip,campus_id,status,mode,evidence_ids,ruleset_version,policy_parameters,created_by,created_at)
+ VALUES($1,$1,'notify','account',$2,$2,$3::inet,NULLIF($4,''),'recorded','record_only',jsonb_build_array($5::text),$6,$7::jsonb,'shared_observation_policy',$8) ON CONFLICT(idempotency_key) DO NOTHING`,
+					syncNotifyActionID, stageDecision.AccountID, stageDecision.IP, stageDecision.CampusID,
+					stageDecision.ObservationID, stageDecision.EvidenceVersion, string(syncParamsJSON), actionAt); err != nil {
+					return err
+				}
 			}
 		}
 	}

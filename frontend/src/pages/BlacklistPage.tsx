@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { App as AntApp, Button, Form, Input, Select, Space, Switch, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { request } from '../shared/api/client'
-import { useSession } from '../shared/api/queries'
+import { useGlobalReadOnly, useSession } from '../shared/api/queries'
 import { can } from '../shared/auth/permissions'
 import {
   AppFactBar,
@@ -51,7 +51,8 @@ const local = (value?: string) =>
 export function BlacklistPage() {
   const { message } = AntApp.useApp()
   const session = useSession(),
-    writable = can(session.data, 'policies:manage'),
+    globalReadOnly = useGlobalReadOnly(),
+    writable = can(session.data, 'policies:manage') && !globalReadOnly,
     cache = useQueryClient()
   const pagination = useServerPagination('blacklist_')
   const [keyword, setKeyword] = useUrlState('keyword', '', undefined, ['blacklist_page'])

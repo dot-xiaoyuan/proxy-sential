@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { App as AntApp, Button, Card, Input, Switch, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { policiesAPI, type Policy, type Simulation } from '../features/policies/api'
-import { useActionConnectors, useSession } from '../shared/api/queries'
+import { useActionConnectors, useGlobalReadOnly, useSession } from '../shared/api/queries'
 import type { ActionConnector } from '../shared/api/types'
 import { can } from '../shared/auth/permissions'
 import {
@@ -27,6 +27,7 @@ const triggerNames: Record<string, string> = {
   quota_exceeded: '终端配额',
   session_quota_exceeded: '认证会话配额',
   shared_access: '共享上网风险',
+  blacklist_hit: '黑名单命中',
   explicit_proxy: '明确代理风险',
 }
 const modeNames: Record<string, string> = {
@@ -58,7 +59,8 @@ export function PoliciesPage() {
   const executions = useQuery({ queryKey: ['policy-executions'], queryFn: policiesAPI.executions })
   const cache = useQueryClient()
   const session = useSession()
-  const writable = can(session.data, 'policies:manage')
+  const globalReadOnly = useGlobalReadOnly()
+  const writable = can(session.data, 'policies:manage') && !globalReadOnly
   const [editing, setEditing] = useState<Policy | null>(null)
   const [creating, setCreating] = useState(false)
   const [showExecutions, setShowExecutions] = useState(false)
@@ -142,8 +144,11 @@ export function PoliciesPage() {
       return parts.length ? parts.join(' 或 ') : '未设置超限条件'
     }
     if (p.trigger === 'shared_access') return '确认共享上网或私接路由器'
+    if (p.trigger === 'blacklist_hit') return '命中生效黑名单管控对象'
+    if (p.trigger === 'explicit_proxy') return '检测到可信明确代理协议'
     return p.record_only ? '观察模式（只记录、不实际执行）' : '按系统规则自动评估'
   }
+  const isBuiltinObservePolicy = (p: Policy) => p.policy_id === 'builtin:shared-access-observe'
   const policyColumns: ColumnsType<Policy> = [
     {
       title: '策略名称',
@@ -177,7 +182,7 @@ export function PoliciesPage() {
           <Switch
             aria-label={`${p.name}策略开关`}
             checked={p.enabled}
-            disabled={!writable || toggle.isPending || Boolean(p.origin) || p.record_only}
+            disabled={!writable || toggle.isPending || Boolean(p.origin) || isBuiltinObservePolicy(p)}
             onChange={(enabled) => toggle.mutate({ ...p, enabled })}
           />
           <Tag color={statusColor(p.enabled ? 'enabled' : 'disabled')}>
@@ -228,25 +233,29 @@ export function PoliciesPage() {
       key: 'actions',
       width: 180,
       render: (_, p) =>
-        p.record_only ? (
+        isBuiltinObservePolicy(p) ? (
           <Link to="/shared-access">查看共享与打击记录</Link>
         ) : (
           <div className="policy-toolbar">
             <Button
               size="small"
-              disabled={!writable || p.trigger !== 'quota_exceeded' || Boolean(p.origin)}
+              disabled={!writable || Boolean(p.origin)}
               onClick={() => edit(p)}
             >
               编辑策略
             </Button>
-            <Button
-              size="small"
-              disabled={!account.trim()}
-              loading={simulate.isPending}
-              onClick={() => simulate.mutate(p.policy_id)}
-            >
-              试算账号
-            </Button>
+            {p.record_only ? (
+              <Link to="/shared-access">查看记录</Link>
+            ) : (
+              <Button
+                size="small"
+                disabled={!account.trim()}
+                loading={simulate.isPending}
+                onClick={() => simulate.mutate(p.policy_id)}
+              >
+                试算账号
+              </Button>
+            )}
           </div>
         ),
     },

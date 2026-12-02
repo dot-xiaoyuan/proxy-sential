@@ -44,6 +44,7 @@ const SharedTrendChart = lazy(() =>
 
 type RouterObservationReport = components['schemas']['RouterObservationReport']
 type SharedDecisionTrend = components['schemas']['SharedDecisionTrend']
+type SharedBehaviorReport = components['schemas']['SharedBehaviorReport']
 
 const levelOrder: RiskLevel[] = ['confirmed', 'high', 'suspicious', 'normal']
 
@@ -93,7 +94,8 @@ export function OverviewPage() {
     sensor_id: sensorId || undefined,
   })
   const system = useSystemStatus()
-  const recognitionSummary = useDeviceRecognitionSummary(canReadIdentity)
+  const recognitionWindow = quickWindow === '10m' ? '15m' : quickWindow
+  const recognitionSummary = useDeviceRecognitionSummary(canReadIdentity, recognitionWindow)
 
   const routerSummary = useQuery({
     queryKey: ['overview-router-summary'],
@@ -104,10 +106,26 @@ export function OverviewPage() {
     retry: 0,
   })
 
-  const sharedTrend = useQuery({
-    queryKey: ['overview-shared-trend', '1h'],
+  const sharedSummaryWindow = quickWindow === '10m' ? '15m' : quickWindow === '1h' ? '1h' : 'today'
+  const sharedSummary = useQuery({
+    queryKey: ['overview-shared-summary', sharedSummaryWindow],
     queryFn: ({ signal }) =>
-      request<SharedDecisionTrend>('/policy-decisions/shared-trend?window=1h', { signal }),
+      request<SharedBehaviorReport>(
+        `/shared-access/observations/summary?window=${sharedSummaryWindow}`,
+        { signal },
+      ),
+    enabled: canReadCases,
+    staleTime: 60_000,
+    retry: 0,
+  })
+
+  const trendWindow = quickWindow === '10m' ? '15m' : '1h'
+  const sharedTrend = useQuery({
+    queryKey: ['overview-shared-trend', trendWindow],
+    queryFn: ({ signal }) =>
+      request<SharedDecisionTrend>(`/policy-decisions/shared-trend?window=${trendWindow}`, {
+        signal,
+      }),
     enabled: canReadPolicies,
     staleTime: 60_000,
     retry: 0,
@@ -222,9 +240,15 @@ export function OverviewPage() {
           <AppMetricCard
             icon={<AlertOutlined className="text-danger-color" />}
             statusColor={overdueCases > 0 ? 'red' : 'blue'}
-            statusText={overdueCases > 0 ? `超时 ${overdueCases} 条` : '进入排查'}
-            title="当前共享上网账号"
-            value={openCases}
+            statusText={
+              sharedSummary.data
+                ? `待核案件 ${openCases} 条`
+                : overdueCases > 0
+                  ? `超时 ${overdueCases} 条`
+                  : '进入排查'
+            }
+            title={sharedSummary.data ? '确认共享上网账号' : '未关闭共享案件'}
+            value={sharedSummary.data ? (sharedSummary.data.confirmed ?? 0) : openCases}
           />
         </Link>
         {canReadIdentity ? (
@@ -253,7 +277,7 @@ export function OverviewPage() {
             <AppMetricCard
               icon={<SafetyCertificateOutlined className="text-primary-color" />}
               statusColor="blue"
-              statusText="近 1 小时 · 仅记录"
+              statusText={trendWindow === '15m' ? '近 15 分钟 · 仅记录' : '近 1 小时 · 仅记录'}
               title="策略命中记录"
               value={trendTotals.matched}
             />

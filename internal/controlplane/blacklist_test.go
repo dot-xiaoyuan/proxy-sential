@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"proxy-sentinel/internal/policy"
+	"proxy-sentinel/internal/store"
 )
 
 func blacklistFixture() policy.BlacklistEntry {
@@ -124,4 +125,89 @@ func TestBlacklistCodesDoNotCollideWithWhitelistCodes(t *testing.T) {
 		t.Fatal("blacklist and whitelist error codes must stay distinguishable")
 	}
 	_ = os.Getenv("PROXY_SENTINEL_TEST_POSTGRES_DSN")
+}
+
+type blacklistDeliveryReaderStub struct {
+	store.Reader
+	sessions []policy.Session
+}
+
+func (r blacklistDeliveryReaderStub) ListPolicySessions(context.Context, time.Time) ([]policy.Session, error) {
+	return r.sessions, nil
+}
+
+func TestValidatePolicyDeliveryContextSupportsBlacklistHit(t *testing.T) {
+	now := time.Now().UTC()
+	bl := &whitelistManager{
+		doc:       whitelistDocument{Entries: []policy.WhitelistEntry{}},
+		label:     "黑名单",
+		idPrefix:  "blacklist-",
+		normalize: policy.NormalizeBlacklist,
+	}
+	if _, err := bl.save(context.Background(), policy.BlacklistEntry{
+		Type:      "account",
+		Value:     "bad-user",
+		Reason:    "测试黑名单",
+		Enabled:   true,
+		ValidFrom: now.Add(-time.Hour),
+	}, "", "create", "tester"); err != nil {
+		t.Fatalf("create blacklist entry: %v", err)
+	}
+	def := policy.Definition{
+		ID:       "p-bl",
+		Name:     "黑名单处置",
+		Enabled:  true,
+		Mode:     "automatic",
+		Trigger:  "blacklist_hit",
+		Revision: 1,
+		Stages:   []policy.Stage{{Action: "disconnect", ConnectorID: "conn-1"}},
+	}
+	execID := policy.StableID(def.ID, "bad-user")
+	ex := policy.Execution{
+		ID:         execID,
+		PolicyID:   def.ID,
+		AccountID:  "bad-user",
+		State:      "active",
+		Definition: def,
+		Stages:     []policy.StageState{{Key: "stage-0", ActionIDs: []string{"act-1"}}},
+	}
+	s := &Server{
+		reader: blacklistDeliveryReaderStub{sessions: []policy.Session{{
+			ID:               "sess-1",
+			AccountID:        "bad-user",
+			IP:               "10.0.0.8",
+			Source:           "ncu-srun4k",
+			StartedAt:        now.Add(-5 * time.Minute),
+			ConfirmedAt:      now.Add(-time.Second),
+			HeartbeatSeconds: 300,
+		}}},
+		identitySources: []identitySourceRegistration{{
+			IdentityScope:   store.IdentityScope{Source: "ncu-srun4k"},
+			IntervalSeconds: 300,
+		}},
+		blacklist: bl,
+		operations: &operationsState{
+			doc: operationsDocument{
+				Connectors:       map[string]ActionConnector{"conn-1": {ConnectorID: "conn-1", Enabled: true, ShadowReady: true, Mode: "active"}},
+				Policies:         map[string]policy.Definition{def.ID: def},
+				PolicyExecutions: map[string]policy.Execution{execID: ex},
+			},
+		},
+	}
+	action := EnforcementAction{
+		ActionID:         "act-1",
+		ConnectorID:      "conn-1",
+		AccountID:        "bad-user",
+		IP:               "10.0.0.8",
+		SessionID:        "sess-1",
+		ActionType:       "disconnect",
+		PolicyParameters: PolicyActionParameters{ExecutionID: execID, LeaseID: "stage-0", Operation: "disconnect"},
+	}
+	if err := s.validatePolicyDeliveryContext(context.Background(), action); err != nil {
+		t.Fatalf("matched blacklist action should pass delivery validation, got: %v", err)
+	}
+	bl.doc.Entries = []policy.WhitelistEntry{}
+	if err := s.validatePolicyDeliveryContext(context.Background(), action); err == nil || err.Error() != "blacklist entry no longer matched" {
+		t.Fatalf("removed blacklist entry should fail with blacklist mismatch, got: %v", err)
+	}
 }

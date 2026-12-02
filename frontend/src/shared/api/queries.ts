@@ -112,6 +112,12 @@ export function useSystemStatus() {
   })
 }
 
+/** 查询当前控制面是否处于全局只读模式，用于禁用各配置页写操作按钮。 */
+export function useGlobalReadOnly() {
+  const status = useSystemStatus()
+  return Boolean(status.data?.global_read_only)
+}
+
 export function useLogin() {
   const client = useQueryClient()
   return useMutation({

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"sort"
@@ -56,8 +57,9 @@ type sharedBehaviorKnownDeviceRow struct {
 }
 
 type sharedBehaviorCheckpoint struct {
-	eventAt   sql.NullTime
-	updatedAt time.Time
+	eventAt    sql.NullTime
+	updatedAt  time.Time
+	incomplete bool
 }
 
 func stableSharedBehaviorID(parts ...string) string {
@@ -237,6 +239,28 @@ FROM ingest_checkpoints WHERE sensor_id=$1 AND source_kind IN ('zeek-http','suri
 	if err = rows.Err(); err != nil {
 		return false, nil, err
 	}
+	// 流式报文采集（packet-sidecar）已替代旧 device-signals 检查点时，读取 shared_capture_progress
+	// 中该节点的流式覆盖进度作为等效传输层覆盖依据，不放宽真实丢包或滞后校验。
+	if _, hasDevice := checkpoints["device-signals"]; !hasDevice {
+		if _, hasShared := checkpoints["shared-device-signals"]; !hasShared {
+			var coveredTo, receivedAt sql.NullTime
+			var complete sql.NullBool
+			err := s.pg.db.QueryRowContext(ctx, `SELECT covered_to, received_at, complete
+FROM shared_capture_progress
+WHERE sensor_id=$1 AND source='packet-sidecar'
+ORDER BY received_at DESC LIMIT 1`, sensorID).Scan(&coveredTo, &receivedAt, &complete)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return false, nil, err
+			}
+			if err == nil && receivedAt.Valid {
+				checkpoints["packet-sidecar"] = sharedBehaviorCheckpoint{
+					eventAt:    coveredTo,
+					updatedAt:  receivedAt.Time,
+					incomplete: !complete.Valid || !complete.Bool,
+				}
+			}
+		}
+	}
 	reasons := sharedBehaviorCoverageReasons(checkpoints, windowEnd, time.Now().UTC())
 	return len(reasons) == 0, reasons, nil
 }
@@ -248,6 +272,9 @@ func sharedBehaviorCoverageReasons(checkpoints map[string]sharedBehaviorCheckpoi
 			return false, []string{kind + "_checkpoint_missing"}
 		}
 		reasons := []string{}
+		if checkpoint.incomplete {
+			reasons = append(reasons, kind+"_incomplete")
+		}
 		if !checkpoint.eventAt.Valid || checkpoint.eventAt.Time.Before(windowEnd.Add(-90*time.Second)) {
 			reasons = append(reasons, kind+"_event_lag")
 		}
@@ -265,7 +292,11 @@ func sharedBehaviorCoverageReasons(checkpoints map[string]sharedBehaviorCheckpoi
 		return []string{}
 	}
 	reasons := []string{}
-	if healthy, deviceReasons := health("device-signals"); !healthy {
+	if _, hasPacketSidecar := checkpoints["packet-sidecar"]; hasPacketSidecar {
+		if healthy, packetReasons := health("packet-sidecar"); !healthy {
+			reasons = append(reasons, packetReasons...)
+		}
+	} else if healthy, deviceReasons := health("device-signals"); !healthy {
 		reasons = append(reasons, deviceReasons...)
 	}
 	// HTTP/TLS identity signals may come from either Suricata EVE or Zeek HTTP.

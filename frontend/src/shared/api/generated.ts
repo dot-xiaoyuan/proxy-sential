@@ -6945,7 +6945,7 @@ export interface components {
             channel_id?: string;
             name: string;
             /** @enum {string} */
-            channel_type: "http" | "srun_sms";
+            channel_type: "http" | "srun_sms" | "wecom" | "dingtalk";
             endpoint_url: string;
             token_endpoint?: string;
             token_scope?: string;
@@ -11215,6 +11215,8 @@ export interface operations {
                 keyword?: string;
                 ip?: string;
                 status?: "candidate" | "likely" | "confirmed";
+                /** @description Restrict observations to router-associated outlets. */
+                router_only?: boolean;
                 coverage_state?: "unknown" | "partial" | "verified";
                 confidence_min?: number;
                 confidence_max?: number;

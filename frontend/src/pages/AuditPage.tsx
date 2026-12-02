@@ -15,6 +15,7 @@ import {
   AppLoadingState,
   AppTable,
   AppTableBar,
+  CsvExportButton,
   RecordCursorPagination,
   formatDateTime,
   useRecordCursorPagination,
@@ -103,7 +104,11 @@ export function AuditPage() {
         searchValue={query}
       />
       <section className="surface">
-        <AppListHeader title="审计日志" count={`${logs.data?.logs.length ?? 0} 条`} />
+        <AppListHeader
+          title="审计日志"
+          count={`${logs.data?.logs.length ?? 0} 条`}
+          actions={<CsvExportButton kind="audit" label="导出审计 CSV" />}
+        />
         <AppTable
           columns={columns}
           dataSource={logs.data?.logs ?? []}

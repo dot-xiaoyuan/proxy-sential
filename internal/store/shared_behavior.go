@@ -27,6 +27,7 @@ type SharedBehaviorQuery struct {
 	CoverageState string
 	ConfidenceMin *int
 	ConfidenceMax *int
+	RouterOnly    bool `json:",omitempty"`
 	Sort          string
 	SearchAccount bool `json:",omitempty"`
 	Limit         int
@@ -203,6 +204,10 @@ func sharedBehaviorWhere(query SharedBehaviorQuery) (string, []any, error) {
 			return "", nil, fmt.Errorf("invalid maximum confidence")
 		}
 		add(`confidence<=$%d`, *query.ConfidenceMax)
+	}
+	if query.RouterOnly {
+		// 在服务端精确筛选路由器相关共享观测，避免前端仅过滤当前页导致的分页不准或假空页。
+		clauses = append(clauses, `(confirmation_basis='authenticated_router' OR coalesce(router_assessment_id,'')<>'' OR coalesce(observation->'router'->>'status','')<>'' OR coalesce(observation->'router'->>'brand','')<>'' OR coalesce(observation->'router'->>'model','')<>'')`)
 	}
 	if query.Sort != "" && query.Sort != "last_seen" && query.Sort != "confidence" {
 		return "", nil, fmt.Errorf("invalid shared behavior sort")

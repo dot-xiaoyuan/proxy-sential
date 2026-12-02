@@ -22,6 +22,30 @@ func TestSharedWakeShadowRecordsProgressWithoutRequeue(t *testing.T) {
 			s := &Server{sharedConfig: sharedaccess.Config{FreshnessSeconds: 180}, operations: &operationsState{db: db}}
 			mock.ExpectBegin()
 			mock.ExpectQuery("SELECT wake_id,cursor_job_id").WillReturnRows(sqlmock.NewRows([]string{"wake_id", "cursor_job_id", "producer_mode", "kind", "origin_xid"}).AddRow(7, "", mode, "identity_ip", 1))
+			mock.ExpectQuery("(?s)WITH picked AS.*ip.kind='identity_ip'.*lease_token=''").WithArgs(mode, 180).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1000))
+			mock.ExpectCommit()
+			did, err := s.processSharedObservationWake(context.Background())
+			if err != nil || !did {
+				t.Fatalf("did=%v err=%v", did, err)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestSharedWakeResumedIdentityCursorContinuesKeysetScan(t *testing.T) {
+	for _, mode := range []string{"shadow", "async"} {
+		t.Run(mode, func(t *testing.T) {
+			db, mock, err := sqlmock.New(sqlmock.ValueConverterOption(sharedTestConverter{}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			s := &Server{sharedConfig: sharedaccess.Config{FreshnessSeconds: 180}, operations: &operationsState{db: db}}
+			mock.ExpectBegin()
+			mock.ExpectQuery("SELECT wake_id,cursor_job_id").WillReturnRows(sqlmock.NewRows([]string{"wake_id", "cursor_job_id", "producer_mode", "kind", "origin_xid"}).AddRow(7, "job-0", mode, "identity_ip", 1))
 			mock.ExpectQuery("SELECT j.job_id FROM shared_observation_jobs").WillReturnRows(sqlmock.NewRows([]string{"job_id"}).AddRow("job-1"))
 			if mode == "async" {
 				mock.ExpectExec("(?s)UPDATE shared_observation_jobs j SET revision=revision\\+1.*lease_token=''").WillReturnResult(sqlmock.NewResult(0, 1))

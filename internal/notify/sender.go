@@ -3,12 +3,15 @@ package notify
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,6 +48,10 @@ func NewSender(channel Channel) (Sender, error) {
 		return &httpSender{client: client}, nil
 	case ChannelTypeSRunSMS:
 		return &srunSMSSender{client: client}, nil
+	case ChannelTypeWeCom:
+		return &wecomSender{client: client}, nil
+	case ChannelTypeDingTalk:
+		return &dingtalkSender{client: client}, nil
 	default:
 		return nil, fmt.Errorf("unsupported notification channel type %q", channel.ChannelType)
 	}
@@ -98,6 +105,107 @@ func (s *httpSender) Send(ctx context.Context, request Request) (Result, error) 
 		return Result{}, err
 	}
 	return doRequest(s.client, httpRequest)
+}
+
+// wecomSender 适配企业微信群机器人 Webhook 标准 Markdown 消息体。
+type wecomSender struct{ client *http.Client }
+
+func (s *wecomSender) Send(ctx context.Context, request Request) (Result, error) {
+	content := strings.TrimSpace(request.Body)
+	if title := strings.TrimSpace(request.Subject); title != "" {
+		content = fmt.Sprintf("### %s\n%s", title, content)
+	}
+	payload := map[string]any{
+		"msgtype": "markdown",
+		"markdown": map[string]any{
+			"content": content,
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return Result{}, err
+	}
+	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, request.Channel.EndpointURL, bytes.NewReader(body))
+	if err != nil {
+		return Result{}, err
+	}
+	httpRequest.Header.Set("Content-Type", "application/json")
+	for key, value := range request.Channel.Config.Headers {
+		httpRequest.Header.Set(key, value)
+	}
+	if err := applyAuth(httpRequest, request.Channel, request.Secret); err != nil {
+		return Result{}, err
+	}
+	return checkRobotResult(doRequest(s.client, httpRequest))
+}
+
+// dingtalkSender 适配钉钉群机器人 Webhook 标准 Markdown 消息体，并在配置加签密钥时自动附加 timestamp 与 sign。
+type dingtalkSender struct{ client *http.Client }
+
+func (s *dingtalkSender) Send(ctx context.Context, request Request) (Result, error) {
+	endpoint := request.Channel.EndpointURL
+	if secret := strings.TrimSpace(request.Secret); secret != "" && request.Channel.AuthType == AuthNone {
+		parsed, err := url.Parse(endpoint)
+		if err != nil {
+			return Result{}, err
+		}
+		ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(ts + "\n" + secret))
+		sign := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+		q := parsed.Query()
+		q.Set("timestamp", ts)
+		q.Set("sign", sign)
+		parsed.RawQuery = q.Encode()
+		endpoint = parsed.String()
+	}
+	title := strings.TrimSpace(request.Subject)
+	if title == "" {
+		title = "网络使用提醒"
+	}
+	text := strings.TrimSpace(request.Body)
+	if title != "" && !strings.HasPrefix(text, "#") {
+		text = fmt.Sprintf("### %s\n%s", title, text)
+	}
+	payload := map[string]any{
+		"msgtype": "markdown",
+		"markdown": map[string]any{
+			"title": title,
+			"text":  text,
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return Result{}, err
+	}
+	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return Result{}, err
+	}
+	httpRequest.Header.Set("Content-Type", "application/json")
+	for key, value := range request.Channel.Config.Headers {
+		httpRequest.Header.Set(key, value)
+	}
+	if request.Channel.AuthType != AuthNone {
+		if err := applyAuth(httpRequest, request.Channel, request.Secret); err != nil {
+			return Result{}, err
+		}
+	}
+	return checkRobotResult(doRequest(s.client, httpRequest))
+}
+
+func checkRobotResult(result Result, err error) (Result, error) {
+	if err != nil {
+		return result, err
+	}
+	var decoded map[string]any
+	if json.Unmarshal([]byte(result.Response), &decoded) == nil {
+		if code, ok := decoded["errcode"].(float64); ok && int(code) != 0 {
+			msg, _ := decoded["errmsg"].(string)
+			return result, PermanentError{Err: fmt.Errorf("机器人通道返回错误 errcode=%d: %s", int(code), truncate(msg, 200))}
+		}
+	}
+	return result, nil
 }
 
 // srunSMSSender mirrors the legacy Supwisdom message-centre flow: an OAuth2

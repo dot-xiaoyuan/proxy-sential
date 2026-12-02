@@ -181,6 +181,24 @@ func TestSharedBehaviorCoverageRequiresTransportAndApplicationCollectors(t *test
 	}
 }
 
+func TestSharedBehaviorCoverageAcceptsCompleteStreamPacketSidecar(t *testing.T) {
+	now := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	checkpoints := map[string]sharedBehaviorCheckpoint{
+		"suricata":       {eventAt: sql.NullTime{Time: now, Valid: true}, updatedAt: now},
+		"packet-sidecar": {eventAt: sql.NullTime{Time: now, Valid: true}, updatedAt: now, incomplete: false},
+	}
+	if reasons := sharedBehaviorCoverageReasons(checkpoints, now, now); len(reasons) != 0 {
+		t.Fatalf("complete stream packet-sidecar should satisfy coverage: %v", reasons)
+	}
+	checkpoints["packet-sidecar"] = sharedBehaviorCheckpoint{
+		eventAt: sql.NullTime{Time: now, Valid: true}, updatedAt: now, incomplete: true,
+	}
+	reasons := sharedBehaviorCoverageReasons(checkpoints, now, now)
+	if !slices.Contains(reasons, "packet-sidecar_incomplete") {
+		t.Fatalf("incomplete stream packet-sidecar must remain partial: %v", reasons)
+	}
+}
+
 func TestSharedBehaviorKnownDevicesKeepsOnlyRepeatedExplicitModels(t *testing.T) {
 	from := time.Date(2026, 9, 29, 1, 0, 0, 0, time.UTC)
 	rows := []sharedBehaviorKnownDeviceRow{
