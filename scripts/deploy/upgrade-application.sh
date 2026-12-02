@@ -213,7 +213,7 @@ check_ncu_sync_ready() {
   curl -fsS --max-time 5 "${PROXY_SENTINEL_NCU_SYNC_HEALTH_URL:-http://127.0.0.1:18082/readyz}" >/dev/null
 }
 ready() {
-  for _ in $(seq 1 30); do
+  for _ in $(seq 1 "${PROXY_SENTINEL_READY_ATTEMPTS:-90}"); do
     if curl -fsS --max-time 5 "$health_url" >/dev/null && check_ncu_sync_ready; then
       for unit in "${units[@]}"; do systemctl is-active --quiet "$unit" || return 1; done
       if python3 "$(dirname "$0")/verify-application-runtime.py" --root "$root" --release "$(readlink -f "$root/current")" --units "${units[@]}"; then
