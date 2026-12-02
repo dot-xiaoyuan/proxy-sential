@@ -229,6 +229,8 @@ func NormalizeActivityWindow(raw string) (string, time.Duration, error) {
 		return "1h", time.Hour, nil
 	case "10m":
 		return "10m", 10 * time.Minute, nil
+	case "15m":
+		return "15m", 15 * time.Minute, nil
 	case "24h":
 		return "24h", 24 * time.Hour, nil
 	case "7d":
@@ -236,7 +238,7 @@ func NormalizeActivityWindow(raw string) (string, time.Duration, error) {
 	case "30d":
 		return "30d", 30 * 24 * time.Hour, nil
 	default:
-		return "", 0, fmt.Errorf("window must be one of 10m, 1h, 24h, 7d, 30d")
+		return "", 0, fmt.Errorf("window must be one of 10m, 15m, 1h, 24h, 7d, 30d")
 	}
 }
 

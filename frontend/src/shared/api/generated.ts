@@ -4635,7 +4635,7 @@ export interface paths {
                     search_type?: "all" | "account" | "ip" | "mac" | "name";
                     view?: "recent" | "history";
                     sensor_id?: string;
-                    window?: "10m" | "1h" | "24h" | "7d" | "30d";
+                    window?: "10m" | "15m" | "1h" | "24h" | "7d" | "30d";
                     ip?: string;
                     q?: string;
                     brand?: string;
@@ -15945,7 +15945,7 @@ export interface operations {
                 refresh?: boolean;
                 view?: "recent" | "history";
                 sensor_id?: string;
-                window?: "10m" | "1h" | "24h" | "7d" | "30d";
+                window?: "10m" | "15m" | "1h" | "24h" | "7d" | "30d";
                 ip?: string;
                 q?: string;
                 brand?: string;
@@ -15995,7 +15995,7 @@ export interface operations {
                 refresh?: boolean;
                 view?: "recent" | "history";
                 sensor_id?: string;
-                window?: "10m" | "1h" | "24h" | "7d" | "30d";
+                window?: "10m" | "15m" | "1h" | "24h" | "7d" | "30d";
                 ip?: string;
                 q?: string;
                 brand?: string;
@@ -16173,7 +16173,9 @@ export interface operations {
     };
     getDeviceRecognitionSummary: {
         parameters: {
-            query?: never;
+            query?: {
+                window?: "10m" | "15m" | "1h" | "24h" | "7d" | "30d" | "all";
+            };
             header?: never;
             path?: never;
             cookie?: never;

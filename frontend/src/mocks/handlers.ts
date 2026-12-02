@@ -1078,19 +1078,22 @@ export const handlers = [
     }),
   ),
   ...inventoryTraceHandlers,
-  http.get('/api/v1/device-recognition/summary', () =>
-    HttpResponse.json({
-      total_endpoints: 121,
+  http.get('/api/v1/device-recognition/summary', ({ request }) => {
+    const window = new URL(request.url).searchParams.get('window') || '15m'
+    const factor = window === 'all' ? 3 : window === '7d' ? 2 : window === '24h' ? 1.5 : 1
+    const total = Math.round(121 * factor)
+    return HttpResponse.json({
+      total_endpoints: total,
       brand_inference_conflicts: 0,
       brand_inference_enabled: true,
       domain_window: '7d',
       coverage: {
-        brand_inferred: { known: 1, rate: 1 / 121 },
-        vendor: { known: 52, rate: 52 / 121 },
-        brand: { known: 1, rate: 1 / 121 },
-        model: { known: 1, rate: 1 / 121 },
-        device_type: { known: 15, rate: 15 / 121 },
-        os_family: { known: 15, rate: 15 / 121 },
+        brand_inferred: { known: 1, rate: 1 / total },
+        vendor: { known: 52, rate: 52 / total },
+        brand: { known: 1, rate: 1 / total },
+        model: { known: 1, rate: 1 / total },
+        device_type: { known: Math.round(15 * factor), rate: (15 * factor) / total },
+        os_family: { known: 15, rate: 15 / total },
         ecosystem: { known: 0, rate: 0 },
       },
       event_count: 3_795_418,
@@ -1099,12 +1102,12 @@ export const handlers = [
       mac_attributed_event_count: 285_518,
       mac_attribution_rate: 285_518 / 3_795_418,
       top_brands: [
-        { brand: '华为', count: 3 },
-        { brand: 'Hikvision', count: 2 },
+        { brand: '华为', count: Math.round(3 * factor) },
+        { brand: 'Hikvision', count: Math.round(2 * factor) },
       ],
       top_type_brands: [
-        { device_type: 'camera', brand: 'Hikvision', count: 2 },
-        { device_type: 'access_point', brand: 'H3C', count: 1 },
+        { device_type: 'camera', brand: 'Hikvision', count: Math.round(2 * factor) },
+        { device_type: 'access_point', brand: 'H3C', count: Math.round(1 * factor) },
       ],
       untyped_reasons: [
         { reason: 'Apple 系统线索', count: 2 },
@@ -1139,8 +1142,8 @@ export const handlers = [
       backfill_processed: 10_039_092,
       as_of: new Date().toISOString(),
       window: '24h',
-    }),
-  ),
+    })
+  }),
   http.get('/api/v1/endpoints/:endpointId/name-evidence', () =>
     HttpResponse.json({
       items: [

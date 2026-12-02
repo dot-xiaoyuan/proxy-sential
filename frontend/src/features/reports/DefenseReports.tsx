@@ -267,13 +267,13 @@ export function EndpointCoverageReport() {
   if (!canReadIdentity) return null
 
   return (
-    <ReportPanel icon={<LaptopOutlined />} title="终端类型分布与识别覆盖率" query={query}>
+    <ReportPanel icon={<LaptopOutlined />} title="当前在线终端类型分布与识别覆盖率" query={query}>
       {(summary) => (
         <>
           <DeviceTypeDistributionChart summary={summary} />
           <footer className="report-panel-footer">
             <span className="report-meta">
-              统计时间 {formatDateTime(summary.as_of)} · 按独立 MAC 累计统计（含随机 MAC 与近期离线设备）
+              统计时间 {formatDateTime(summary.as_of)} · 近 15 分钟实时活跃终端（与认证实时在线口径一致）
             </span>
             <Link className="report-link" to="/devices?tab=terminal">
               查看终端列表

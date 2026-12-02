@@ -84,7 +84,7 @@ export const queryKeys = {
   event: (eventId: string) => ['event', eventId] as const,
   ingestDiagnostic: (diagnosticId: string) => ['ingest-diagnostic', diagnosticId] as const,
   deviceFingerprintLibrary: ['device-fingerprint-library'] as const,
-  deviceRecognitionSummary: ['device-recognition-summary'] as const,
+  deviceRecognitionSummary: (window = '15m') => ['device-recognition-summary', window] as const,
   cases: (query: object) => ['cases', query] as const,
   caseDetail: (caseId: string) => ['case', caseId] as const,
   organization: ['organization'] as const,
@@ -525,10 +525,10 @@ export function useDeviceFingerprintLibrary(enabled = true) {
   })
 }
 
-export function useDeviceRecognitionSummary(enabled = true) {
+export function useDeviceRecognitionSummary(enabled = true, window = '15m') {
   return useQuery({
-    queryKey: queryKeys.deviceRecognitionSummary,
-    queryFn: api.deviceRecognitionSummary,
+    queryKey: queryKeys.deviceRecognitionSummary(window),
+    queryFn: () => api.deviceRecognitionSummary(window),
     enabled,
     staleTime: 60_000,
     refetchOnWindowFocus: false,

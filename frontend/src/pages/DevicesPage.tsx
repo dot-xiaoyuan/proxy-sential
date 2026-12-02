@@ -39,15 +39,16 @@ import {
 import { observedTimeLabel } from '../shared/ui/observedTime'
 
 const WINDOW_OPTIONS = [
-  { label: '近 10 分钟', value: '10m' },
+  { label: '实时在线', value: '15m' },
   { label: '近 24 小时', value: '24h' },
   { label: '近 7 天', value: '7d' },
-  { label: '全部', value: 'all' },
+  { label: '历史全部', value: 'all' },
 ]
 
 const TOTAL_SCOPE_LABELS: Record<string, string> = {
-  all: '累计台账 ',
+  all: '历史累计台账 ',
   '10m': '近 10 分钟活跃 ',
+  '15m': '当前在线 ',
   '24h': '近 24 小时活跃 ',
   '7d': '近 7 天活跃 ',
 }
@@ -93,9 +94,9 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
 
   const view = params.get('view') === 'history' ? 'history' : 'recent'
   const quickWindow = (
-    ['10m', '1h', '24h', '7d', '30d'].includes(params.get('window') || '')
+    ['10m', '15m', '1h', '24h', '7d', '30d'].includes(params.get('window') || '')
       ? params.get('window')
-      : '24h'
+      : '15m'
   ) as ReportWindow
   const query = params.get('q') || ''
   const searchType = (params.get('search_type') || 'all') as NonNullable<DeviceQuery['search_type']>
@@ -145,14 +146,21 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
         (current) => {
           const next = new URLSearchParams(current)
           if (!next.has('view')) next.set('view', 'recent')
-          if (next.get('view') === 'recent' && !next.has('window')) next.set('window', '24h')
+          if (next.get('view') === 'recent' && !next.has('window')) next.set('window', '15m')
           return next
         },
         { replace: true },
       )
   }, [params, view, setParams])
 
-  const recognitionSummary = useDeviceRecognitionSummary(canReadIdentity)
+  const windowControlValue =
+    view === 'history'
+      ? 'all'
+      : ['10m', '15m', '24h', '7d'].includes(quickWindow)
+        ? quickWindow
+        : '15m'
+  const summaryWindow = view === 'history' ? 'all' : windowControlValue
+  const recognitionSummary = useDeviceRecognitionSummary(canReadIdentity, summaryWindow)
 
   const listQuery: DeviceQuery = {
     search_type: searchType,
@@ -256,13 +264,6 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     searchType === 'account'
       ? '输入完整上网账号'
       : '搜索 IP、MAC、品牌、型号、主机名或账号'
-
-  const windowControlValue =
-    view === 'history'
-      ? 'all'
-      : ['10m', '24h', '7d'].includes(quickWindow)
-        ? quickWindow
-        : '24h'
 
   const deviceColumns: ColumnsType<DeviceInventoryListItem> = [
     {

@@ -335,7 +335,12 @@ export const api = {
     request<DeviceInventoryMetadataResponse>(`/device-inventory/metadata${search(query)}`, {
       signal,
     }),
-  deviceRecognitionSummary: () => request<DeviceRecognitionSummary>('/device-recognition/summary'),
+  deviceRecognitionSummary: (window?: string) =>
+    request<DeviceRecognitionSummary>(
+      window
+        ? `/device-recognition/summary?window=${encodeURIComponent(window)}`
+        : '/device-recognition/summary',
+    ),
   routerObservations: (query: RouterObservationQuery = {}) =>
     request<RouterAssessmentPage>(`/router-observations${search(query)}`),
   routerObservation: (assessmentId: string) =>

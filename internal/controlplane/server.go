@@ -873,16 +873,27 @@ func (s *Server) dispatchAPI(w http.ResponseWriter, r *http.Request, path string
 }
 
 func (s *Server) handleDeviceRecognitionSummary(w http.ResponseWriter, r *http.Request) {
+	window, _, err := store.NormalizeRecognitionSummaryWindow(r.URL.Query().Get("window"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_window", err.Error())
+		return
+	}
+	windowReader, hasWindowReader := s.reader.(store.DeviceRecognitionSummaryWindowReader)
 	reader, ok := s.reader.(store.DeviceRecognitionSummaryReader)
-	if !ok {
+	if !hasWindowReader && !ok {
 		writeJSON(w, http.StatusOK, store.DeviceRecognitionSummary{Coverage: map[string]store.RecognitionCoverage{}, DomainRuleVersion: s.fingerprints.Status().Version, Window: "24h", AsOf: time.Now().UTC().Format(time.RFC3339Nano)})
 		return
 	}
 	ctx, cancel := contextWithRequestTimeout(r.Context())
 	defer cancel()
-	result, err := reader.GetDeviceRecognitionSummary(ctx, s.fingerprints.Status().Version)
+	var result store.DeviceRecognitionSummary
+	if hasWindowReader {
+		result, err = windowReader.GetDeviceRecognitionSummaryWindow(ctx, s.fingerprints.Status().Version, window)
+	} else {
+		result, err = reader.GetDeviceRecognitionSummary(ctx, s.fingerprints.Status().Version)
+	}
 	if err != nil {
-		log.Printf("device_recognition_summary_failed err=%v", err)
+		log.Printf("device_recognition_summary_failed window=%s err=%v", window, err)
 		writeError(w, http.StatusInternalServerError, "read_device_recognition_summary_failed", err.Error())
 		return
 	}

@@ -360,7 +360,7 @@ export type EventQuery = {
   nas_ip?: string
   from?: string
   to?: string
-  window?: '10m' | '1h' | '24h' | '7d' | '30d'
+  window?: '10m' | '15m' | '1h' | '24h' | '7d' | '30d'
   src_ip?: string
   dst_ip?: string
   domain?: string
@@ -377,7 +377,7 @@ export type ActivityOverviewQuery = {
   sensor_id?: string
   campus_id?: string
   as_of?: string
-  window?: '10m' | '1h' | '24h' | '7d' | '30d'
+  window?: '10m' | '15m' | '1h' | '24h' | '7d' | '30d'
 }
 
 export type ProxyReviewQuery = {
@@ -416,7 +416,7 @@ export type DeviceQuery = {
   vlan?: string
   ap?: string
   nas_ip?: string
-  window?: '10m' | '1h' | '24h' | '7d' | '30d'
+  window?: '10m' | '15m' | '1h' | '24h' | '7d' | '30d'
   ip?: string
   q?: string
   limit?: number

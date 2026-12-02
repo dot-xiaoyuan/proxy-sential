@@ -105,30 +105,34 @@ func TestLoadEndpointRecognitionSummarySQL(t *testing.T) {
 	}
 	defer db.Close()
 
-	mock.ExpectQuery(`SELECT\s+count\(\*\)`).
+	mock.ExpectQuery(`SELECT\s+count\(\*\)[\s\S]*AND i\.last_seen >= \$1`).
+		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco"}).
-			AddRow(43565, 6200, 1100, 1800, 8705, 5900, 3200))
-	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(lower\(role\)`).
+			AddRow(20097, 6200, 1100, 1800, 4092, 5900, 3200))
+	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(lower\(r\.role\)`).
+		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"device_type", "brand", "cnt"}).
-			AddRow("desktop", "unknown", 6500).
-			AddRow("printer", "HP", 565).
-			AddRow("router", "TP-Link", 513).
-			AddRow("mobile", "Apple", 464))
-	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(filter_brand`).
+			AddRow("desktop", "unknown", 2736).
+			AddRow("printer", "HP", 332).
+			AddRow("router", "TP-Link", 457).
+			AddRow("mobile", "Apple", 120))
+	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(r\.filter_brand`).
+		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"brand", "cnt"}).
 			AddRow("Apple", 1200).
-			AddRow("HP", 565))
-	mock.ExpectQuery(`SELECT\s+coalesce\(os_family`).
+			AddRow("HP", 332))
+	mock.ExpectQuery(`SELECT\s+coalesce\(r\.os_family`).
+		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"os_family", "cnt"}).
 			AddRow("Windows", 4100).
 			AddRow("iOS", 464))
 
 	s := &PostgresStore{db: db}
-	summary, err := s.loadEndpointRecognitionSummarySQL(context.Background())
+	summary, err := s.loadEndpointRecognitionSummarySQL(context.Background(), "15m")
 	if err != nil {
 		t.Fatalf("loadEndpointRecognitionSummarySQL failed: %v", err)
 	}
-	if summary.TotalEndpoints != 43565 || summary.Coverage["device_type"].Known != 8705 ||
+	if summary.TotalEndpoints != 20097 || summary.Coverage["device_type"].Known != 4092 ||
 		summary.Coverage["os_family"].Known != 5900 || len(summary.TopTypeBrands) != 4 ||
 		len(summary.TopBrands) != 2 || len(summary.TopOS) != 2 {
 		t.Fatalf("unexpected sql summary: %+v", summary)
@@ -148,17 +152,21 @@ func TestWarmEndpointRecognitionCatalogUsesSQLWithoutV1Flag(t *testing.T) {
 
 	mock.ExpectQuery(`SELECT active_version,enabled FROM domain_recognition_state WHERE singleton`).
 		WillReturnRows(sqlmock.NewRows([]string{"active_version", "enabled"}).AddRow("v-live", true))
-	mock.ExpectQuery(`SELECT\s+count\(\*\)`).
+	mock.ExpectQuery(`SELECT\s+count\(\*\)[\s\S]*AND i\.last_seen >= \$1`).
+		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco"}).
-			AddRow(45865, 111, 3119, 103, 8696, 356, 0))
-	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(lower\(role\)`).
+			AddRow(20034, 111, 3119, 103, 4084, 356, 0))
+	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(lower\(r\.role\)`).
+		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"device_type", "brand", "cnt"}).
-			AddRow("desktop", "unknown", 7024).
-			AddRow("printer", "HP", 565))
-	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(filter_brand`).
+			AddRow("desktop", "unknown", 2736).
+			AddRow("printer", "HP", 332))
+	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(r\.filter_brand`).
+		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"brand", "cnt"}).
-			AddRow("HP", 565))
-	mock.ExpectQuery(`SELECT\s+coalesce\(os_family`).
+			AddRow("HP", 332))
+	mock.ExpectQuery(`SELECT\s+coalesce\(r\.os_family`).
+		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"os_family", "cnt"}).
 			AddRow("Windows", 300))
 
@@ -171,8 +179,48 @@ func TestWarmEndpointRecognitionCatalogUsesSQLWithoutV1Flag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("endpointRecognitionSummarySnapshot failed after warm: %v", err)
 	}
-	if summary.TotalEndpoints != 45865 || summary.Coverage["device_type"].Known != 8696 || len(summary.TopTypeBrands) != 2 {
+	if summary.TotalEndpoints != 20034 || summary.Coverage["device_type"].Known != 4084 || len(summary.TopTypeBrands) != 2 {
 		t.Fatalf("unexpected warmed summary: %+v", summary)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNormalizeAndLoadRecognitionSummaryAllWindow(t *testing.T) {
+	for _, valid := range []string{"", "10m", "15m", "1h", "24h", "7d", "30d", "all"} {
+		if _, _, err := NormalizeRecognitionSummaryWindow(valid); err != nil {
+			t.Fatalf("expected valid window %q, got err=%v", valid, err)
+		}
+	}
+	if _, _, err := NormalizeRecognitionSummaryWindow("99d"); err == nil {
+		t.Fatal("expected error for invalid window")
+	}
+
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// all 窗口不限制 i.last_seen，无时间绑定参数
+	mock.ExpectQuery(`SELECT\s+count\(\*\)[\s\S]*WHERE e\.entity_role = 'endpoint'`).
+		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco"}).
+			AddRow(47425, 111, 3119, 103, 8696, 356, 0))
+	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(lower\(r\.role\)`).
+		WillReturnRows(sqlmock.NewRows([]string{"device_type", "brand", "cnt"}))
+	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(r\.filter_brand`).
+		WillReturnRows(sqlmock.NewRows([]string{"brand", "cnt"}))
+	mock.ExpectQuery(`SELECT\s+coalesce\(r\.os_family`).
+		WillReturnRows(sqlmock.NewRows([]string{"os_family", "cnt"}))
+
+	s := &PostgresStore{db: db}
+	summary, err := s.loadEndpointRecognitionSummarySQL(context.Background(), "all")
+	if err != nil {
+		t.Fatalf("all window SQL summary failed: %v", err)
+	}
+	if summary.TotalEndpoints != 47425 || summary.Coverage["device_type"].Known != 8696 {
+		t.Fatalf("unexpected all window summary: %+v", summary)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

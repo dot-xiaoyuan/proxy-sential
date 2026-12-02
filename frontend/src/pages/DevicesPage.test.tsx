@@ -58,7 +58,7 @@ const fixture = vi.hoisted(() => ({
   metadataRefresh: vi.fn(),
   organization: vi.fn(() => ({ data: undefined })),
   diagnosticsData: undefined as unknown,
-  diagnostics: vi.fn((_enabled?: boolean) => ({ data: undefined as unknown })),
+  diagnostics: vi.fn((_enabled?: boolean, _window?: string) => ({ data: undefined as unknown })),
 }))
 vi.mock('../shared/api/queries', () => ({
   useOrganization: fixture.organization,
@@ -68,8 +68,8 @@ vi.mock('../shared/api/queries', () => ({
       permissions: fixture.eventsRead ? ['identity:read', 'events:read'] : ['identity:read'],
     },
   }),
-  useDeviceRecognitionSummary: (enabled?: boolean) => {
-    fixture.diagnostics(enabled)
+  useDeviceRecognitionSummary: (enabled?: boolean, window?: string) => {
+    fixture.diagnostics(enabled, window)
     return { data: fixture.diagnosticsData }
   },
   useDevices: () => ({
@@ -248,7 +248,7 @@ it('retains independent identity counts and access conflicts with the unified vi
     },
   ]
   setup('/devices?view=history&search_type=ip&q=192.0.2.9')
-  expect(document.querySelector('.asset-result-total')).toHaveTextContent('累计台账 123 台终端')
+  expect(document.querySelector('.asset-result-total')).toHaveTextContent('历史累计台账 123 台终端')
   expect(screen.getByRole('img', { name: '打印机' })).toBeVisible()
   expect(screen.getByText('Linux')).toBeVisible()
   expect(screen.getByText('95%')).toBeVisible()
@@ -318,6 +318,15 @@ it('uses numeric page positioning even when the prior response has no next curso
   )
   expect(screen.getByTestId('location')).toHaveTextContent('page=6')
 })
+it('defaults terminal ledger to realtime 15m window and synchronizes recognition summary window', () => {
+  fixture.total = 20034
+  fixture.nextCursor = null
+  fixture.items = [{ endpoint_id: 'online-15m', current_ip: '192.0.2.15' }]
+  setup('/devices?tab=terminal')
+  expect(document.querySelector('.asset-result-total')).toHaveTextContent('当前在线 20,034 台终端')
+  expect(screen.getByTestId('location')).toHaveTextContent('window=15m')
+  expect(fixture.diagnostics).toHaveBeenCalledWith(true, '15m')
+})
 it('supports quick device_type pills without mounting deprecated campus filters', async () => {
   fixture.diagnosticsData = {
     total_endpoints: 50,
@@ -329,7 +338,7 @@ it('supports quick device_type pills without mounting deprecated campus filters'
   }
   setup('/devices?view=recent&window=24h')
   expect(fixture.organization).not.toHaveBeenCalled()
-  expect(fixture.diagnostics).toHaveBeenCalledWith(true)
+  expect(fixture.diagnostics).toHaveBeenCalledWith(true, '24h')
   expect(screen.queryByText('识别质量与接入诊断')).not.toBeInTheDocument()
   const pill = screen.getByRole('button', { name: /手机与平板/ })
   fireEvent.click(pill)

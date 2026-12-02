@@ -1,7 +1,7 @@
 import { ClockCircleOutlined } from '@ant-design/icons'
 import { Segmented, Space, Tag } from 'antd'
 
-export type QuickWindow = '10m' | '1h' | '24h'
+export type QuickWindow = '10m' | '15m' | '1h' | '24h'
 export type ReportWindow = QuickWindow | '7d' | '30d'
 
 interface AppTimePickerProps<T extends ReportWindow> {
@@ -12,6 +12,7 @@ interface AppTimePickerProps<T extends ReportWindow> {
 
 const allWindowOptions = [
   { label: '10 分钟', value: '10m' },
+  { label: '15 分钟', value: '15m' },
   { label: '1 小时', value: '1h' },
   { label: '24 小时', value: '24h' },
   { label: '7 天', value: '7d' },

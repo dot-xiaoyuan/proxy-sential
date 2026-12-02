@@ -84,6 +84,12 @@ type DeviceRecognitionSummaryReader interface {
 	GetDeviceRecognitionSummary(ctx context.Context, version string) (DeviceRecognitionSummary, error)
 }
 
+// DeviceRecognitionSummaryWindowReader 支持按指定活跃时间窗口读取设备识别汇总，
+// 使总览（15m 实时在线）与终端台账顶部统计胶囊保持完全同源口径。
+type DeviceRecognitionSummaryWindowReader interface {
+	GetDeviceRecognitionSummaryWindow(ctx context.Context, version, window string) (DeviceRecognitionSummary, error)
+}
+
 func coverage(known, total int) RecognitionCoverage {
 	rate := 0.0
 	if total > 0 {
@@ -93,6 +99,14 @@ func coverage(known, total int) RecognitionCoverage {
 }
 
 func (s *DBStore) GetDeviceRecognitionSummary(ctx context.Context, version string) (DeviceRecognitionSummary, error) {
+	return s.GetDeviceRecognitionSummaryWindow(ctx, version, defaultRecognitionSummaryWindow)
+}
+
+func (s *DBStore) GetDeviceRecognitionSummaryWindow(ctx context.Context, version, window string) (DeviceRecognitionSummary, error) {
+	normalizedWindow, _, err := NormalizeRecognitionSummaryWindow(window)
+	if err != nil {
+		return DeviceRecognitionSummary{}, err
+	}
 	var snapshotErr error
 	ctx, snapshotErr = s.pg.domainSnapshot(ctx)
 	if snapshotErr != nil {
@@ -113,7 +127,7 @@ func (s *DBStore) GetDeviceRecognitionSummary(ctx context.Context, version strin
 	result.BrandInferenceEnabled = enabled
 	var processingError string
 	_ = s.pg.db.QueryRowContext(ctx, `SELECT last_error FROM domain_recognition_state WHERE singleton`).Scan(&processingError)
-	prepared, catalogAsOf, err := s.pg.endpointRecognitionSummarySnapshot(ctx)
+	prepared, catalogAsOf, err := s.pg.endpointRecognitionSummarySnapshotForWindow(ctx, normalizedWindow)
 	if err != nil {
 		return result, err
 	}
