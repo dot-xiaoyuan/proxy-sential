@@ -37,7 +37,7 @@ const (
 	recognitionStatisticsRefreshAfter = 2 * time.Minute
 	recognitionStatisticsMaxAge       = 5 * time.Minute
 	recognitionStatisticsRetryDelay   = 15 * time.Second
-	recognitionCatalogRetryDelay      = 3 * time.Second
+	recognitionCatalogRetryDelay      = 500 * time.Millisecond
 	recognitionCatalogRetryAttempts   = 4
 )
 

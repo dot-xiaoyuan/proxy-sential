@@ -142,19 +142,23 @@ func (s *PostgresStore) fillRecognitionCatalog(ctx context.Context, snapshot dom
 }
 
 func (s *PostgresStore) fillRecognitionSummary(ctx context.Context, snapshot domainReadSnapshot, e *recognitionCatalogEntry) (summary DeviceRecognitionSummary, asOf time.Time, err error) {
-	if !LoadRuntimeFlags().RecognitionSummaryV1 || s.db == nil {
+	if s.db == nil {
 		_, asOf, err = s.fillRecognitionCatalog(ctx, snapshot, e)
 		return e.summary, asOf, err
 	}
 	cache := &s.recognitionCatalog
 	started := time.Now()
 	fingerprintVersion := fingerprint.Default().Version()
+	var items []EndpointDeviceInventory
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = fmt.Errorf("recognition statistics refresh failed")
 		}
 		cache.mu.Lock()
 		if err == nil {
+			if items != nil {
+				e.items = items
+			}
 			e.summary = summary
 			e.summaryReady = true
 			e.asOf = started
@@ -169,7 +173,20 @@ func (s *PostgresStore) fillRecognitionSummary(ctx context.Context, snapshot dom
 	}()
 	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recognitionCatalogLoadLimit)
 	defer cancel()
+	snapshot.now = started.UTC()
+	loadCtx = context.WithValue(loadCtx, domainReadKey{}, snapshot)
 	summary, err = s.loadEndpointRecognitionSummarySQL(loadCtx)
+	// 当测试库或未物化场景下 SQL 汇总失败或返回空且未显式启用 V1 标志时，
+	// 直接在同一次加载内回退到明细目录扫描，避免重复关闭 loading 通道。
+	if (err != nil || (summary.TotalEndpoints == 0 && !LoadRuntimeFlags().RecognitionSummaryV1)) && loadCtx.Err() == nil {
+		if fallbackItems, fallbackErr := s.loadEndpointRecognitionCatalog(loadCtx); fallbackErr == nil {
+			items = fallbackItems
+			summary = summarizeRecognitionCatalog(fallbackItems)
+			err = nil
+		} else if err == nil {
+			err = fallbackErr
+		}
+	}
 	if err == nil && time.Since(started) >= recognitionCatalogFreshness {
 		err = fmt.Errorf("recognition statistics exceeded the freshness budget")
 	}
@@ -254,7 +271,7 @@ LIMIT 24`)
 	}
 
 	oRows, err := s.db.QueryContext(ctx, `SELECT
- os_family,
+ coalesce(os_family, '') AS os_family,
  count(*) AS cnt
 FROM endpoint_recognition_summary
 WHERE coalesce(nullif(lower(os_family),''),'unknown') <> 'unknown'
@@ -337,7 +354,7 @@ func (s *PostgresStore) WarmEndpointRecognitionCatalog(ctx context.Context) erro
 	if err != nil {
 		return err
 	}
-	if LoadRuntimeFlags().RecognitionSummaryV1 && s.db != nil {
+	if s.db != nil {
 		snapshot := snapshotCtx.Value(domainReadKey{}).(domainReadSnapshot)
 		key := snapshot.version + ":" + strconv.FormatBool(snapshot.enabled) + ":" + fingerprint.Default().Version()
 		cache := &s.recognitionCatalog
@@ -371,6 +388,11 @@ func (s *PostgresStore) WarmEndpointRecognitionCatalog(ctx context.Context) erro
 	}
 	_, _, err = s.endpointRecognitionCatalog(snapshotCtx)
 	return err
+}
+
+// WarmEndpointRecognitionCatalog 为控制面预热终端识别目录汇总缓存。
+func (s *DBStore) WarmEndpointRecognitionCatalog(ctx context.Context) error {
+	return s.pg.WarmEndpointRecognitionCatalog(ctx)
 }
 
 func (s *PostgresStore) recognitionCatalogHealth(ctx context.Context) error {

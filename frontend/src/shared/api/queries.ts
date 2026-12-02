@@ -533,8 +533,8 @@ export function useDeviceRecognitionSummary(enabled = true) {
     staleTime: 60_000,
     refetchOnWindowFocus: false,
     retry: (failureCount, error) =>
-      error instanceof ApiError && error.status === 503 && failureCount < 4,
-    retryDelay: 1000,
+      error instanceof ApiError && error.status === 503 && failureCount < 6,
+    retryDelay: 800,
   })
 }
 

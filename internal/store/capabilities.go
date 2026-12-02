@@ -28,6 +28,11 @@ type ApplicationReadModelRunner interface {
 	RunApplicationReadModels(ctx context.Context)
 }
 
+// EndpointRecognitionCatalogWarmer 用于在控制面启动及后台周期内预热终端识别目录汇总快照。
+type EndpointRecognitionCatalogWarmer interface {
+	WarmEndpointRecognitionCatalog(ctx context.Context) error
+}
+
 type DomainRecognitionStarter interface {
 	StartDomainRecognition()
 }

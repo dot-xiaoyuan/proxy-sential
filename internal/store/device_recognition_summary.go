@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -123,64 +124,92 @@ func (s *DBStore) GetDeviceRecognitionSummary(ctx context.Context, version strin
 	result.DomainProcessingError = processingError
 	result.Window = "24h"
 	result.AsOf = catalogAsOf.UTC().Format(time.RFC3339Nano)
-	// ClickHouse 24 小时事件归因统计仅作补充观测指标；若高负载或超时则降级返回
-	// PostgreSQL 已准备好的设备识别快照，避免整页分布图读取失败。
-	chEventCtx, cancelEvent := context.WithTimeout(ctx, 3*time.Second)
-	data, err := s.ch.query(chEventCtx, fmt.Sprintf(`SELECT count() AS event_count,countIf(endpoint_id!='') AS attributed_event_count FROM normalized_events PREWHERE timestamp>=now()-INTERVAL 24 HOUR FORMAT JSONEachRow`))
-	cancelEvent()
-	if err == nil {
-		var eventRows []struct {
-			EventCount int `json:"event_count"`
-			Attributed int `json:"attributed_event_count"`
+	// ClickHouse 24 小时事件归因、按源可观测性与 7 天域名生态匹配仅作补充指标；
+	// 合并 normalized_events 扫描并与域名查询并发执行（共享 2 秒硬上限），任一失败均静默降级，
+	// 避免串行阻塞拖垮 PostgreSQL 已准备好的设备识别快照响应。
+	chCtx, cancelCH := context.WithTimeout(ctx, 2*time.Second)
+	defer cancelCH()
+	var (
+		wg                     sync.WaitGroup
+		chEventCount           int
+		chAttributedCount      int
+		chMACAttributedCount   int
+		chObservability        []SourceObservability
+		chObsOK                bool
+		chEcosystemMatched     int
+		chEcosystemAttributed  int
+		chDomainOK             bool
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		obsData, obsErr := s.ch.query(chCtx, `SELECT source_event_type,count() AS event_count,countIf(endpoint_id!='') AS attributed_event_count,countIf(subject_mac!='') AS mac_attributed_count FROM normalized_events PREWHERE timestamp>=now()-INTERVAL 24 HOUR GROUP BY source_event_type ORDER BY event_count DESC FORMAT JSONEachRow`)
+		if obsErr != nil {
+			return
 		}
-		if decodeJSONEachRow(data, &eventRows) == nil && len(eventRows) > 0 {
-			result.EventCount, result.AttributedEventCount = eventRows[0].EventCount, eventRows[0].Attributed
-			if result.EventCount > 0 {
-				result.EventAttributionRate = float64(result.AttributedEventCount) / float64(result.EventCount)
-			}
-		}
-	}
-	// Per-source observability answers "how much of the mirror can identify a
-	// device at all": a device identification rate is only meaningful once
-	// link-layer attribution and self-report visibility are known separately.
-	// A failed breakdown degrades to an empty list instead of failing the page.
-	chObsCtx, cancelObs := context.WithTimeout(ctx, 2*time.Second)
-	data, err = s.ch.query(chObsCtx, `SELECT source_event_type,count() AS event_count,countIf(subject_mac!='') AS mac_attributed_count FROM normalized_events PREWHERE timestamp>=now()-INTERVAL 24 HOUR GROUP BY source_event_type ORDER BY event_count DESC LIMIT 32 FORMAT JSONEachRow`)
-	cancelObs()
-	if err == nil {
 		var rows []struct {
 			SourceEventType    string `json:"source_event_type"`
 			EventCount         int    `json:"event_count"`
+			AttributedCount    int    `json:"attributed_event_count"`
 			MACAttributedCount int    `json:"mac_attributed_count"`
 		}
-		if decodeJSONEachRow(data, &rows) == nil {
-			result.Observability = make([]SourceObservability, 0, len(rows))
-			for _, row := range rows {
-				result.Observability = append(result.Observability, SourceObservability{
+		if decodeJSONEachRow(obsData, &rows) != nil {
+			return
+		}
+		chObsOK = true
+		capLen := len(rows)
+		if capLen > 32 {
+			capLen = 32
+		}
+		chObservability = make([]SourceObservability, 0, capLen)
+		for i, row := range rows {
+			chEventCount += row.EventCount
+			chAttributedCount += row.AttributedCount
+			chMACAttributedCount += row.MACAttributedCount
+			if i < 32 {
+				chObservability = append(chObservability, SourceObservability{
 					SourceEventType:    row.SourceEventType,
 					EventCount:         row.EventCount,
 					MACAttributedCount: row.MACAttributedCount,
 				})
-				result.MACAttributedEventCount += row.MACAttributedCount
-			}
-			if result.EventCount > 0 {
-				result.MACAttributionRate = float64(result.MACAttributedEventCount) / float64(result.EventCount)
 			}
 		}
-	}
+	}()
 	if version != "" {
-		chDomCtx, cancelDom := context.WithTimeout(ctx, 2*time.Second)
-		data, err = s.ch.query(chDomCtx, fmt.Sprintf(`SELECT count() AS matched,countIf(attributed=1) AS attributed FROM domain_ecosystem_observations FINAL WHERE rule_version=%s AND observed_at>=now()-INTERVAL 7 DAY FORMAT JSONEachRow`, chQuote(version)))
-		cancelDom()
-		if err == nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			domData, domErr := s.ch.query(chCtx, fmt.Sprintf(`SELECT count() AS matched,countIf(attributed=1) AS attributed FROM domain_ecosystem_observations FINAL WHERE rule_version=%s AND observed_at>=now()-INTERVAL 7 DAY FORMAT JSONEachRow`, chQuote(version)))
+			if domErr != nil {
+				return
+			}
 			var domainRows []struct {
 				Matched    int `json:"matched"`
 				Attributed int `json:"attributed"`
 			}
-			if decodeJSONEachRow(data, &domainRows) == nil && len(domainRows) > 0 {
-				result.EcosystemMatched, result.EcosystemAttributed = domainRows[0].Matched, domainRows[0].Attributed
+			if decodeJSONEachRow(domData, &domainRows) == nil && len(domainRows) > 0 {
+				chDomainOK = true
+				chEcosystemMatched = domainRows[0].Matched
+				chEcosystemAttributed = domainRows[0].Attributed
 			}
+		}()
+	}
+	wg.Wait()
+	if chObsOK {
+		result.EventCount = chEventCount
+		result.AttributedEventCount = chAttributedCount
+		result.MACAttributedEventCount = chMACAttributedCount
+		result.Observability = chObservability
+		if result.EventCount > 0 {
+			result.EventAttributionRate = float64(result.AttributedEventCount) / float64(result.EventCount)
+			result.MACAttributionRate = float64(result.MACAttributedEventCount) / float64(result.EventCount)
 		}
+	}
+	if chDomainOK {
+		result.EcosystemMatched = chEcosystemMatched
+		result.EcosystemAttributed = chEcosystemAttributed
+	}
+	if version != "" {
 		if progress, progressErr := s.pg.loadDomainBackfillProgress(ctx, version); progressErr == nil {
 			result.BackfillStatus, result.BackfillProcessed = progress.Status, progress.Processed
 			if result.EcosystemMatched == 0 {

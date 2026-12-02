@@ -320,6 +320,9 @@ func Serve(opts Options) error {
 			go models.RunApplicationReadModels(ctx)
 		}
 	}
+	if warmer, ok := server.reader.(store.EndpointRecognitionCatalogWarmer); ok {
+		go runRecognitionCatalogWarmer(ctx, warmer)
+	}
 	if !opts.ReadOnly {
 		go server.runProxyProtocol(ctx)
 		if embeddedSRun4KPollDisabled() {
@@ -879,10 +882,37 @@ func (s *Server) handleDeviceRecognitionSummary(w http.ResponseWriter, r *http.R
 	defer cancel()
 	result, err := reader.GetDeviceRecognitionSummary(ctx, s.fingerprints.Status().Version)
 	if err != nil {
+		log.Printf("device_recognition_summary_failed err=%v", err)
 		writeError(w, http.StatusInternalServerError, "read_device_recognition_summary_failed", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func runRecognitionCatalogWarmer(ctx context.Context, warmer store.EndpointRecognitionCatalogWarmer) {
+	warmOnce := func(logSuccess bool) {
+		started := time.Now()
+		warmCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if err := warmer.WarmEndpointRecognitionCatalog(warmCtx); err != nil {
+			log.Printf("endpoint_recognition_catalog_warm_failed duration_ms=%d err=%v", time.Since(started).Milliseconds(), err)
+			return
+		}
+		if logSuccess {
+			log.Printf("endpoint_recognition_catalog_warmed duration_ms=%d", time.Since(started).Milliseconds())
+		}
+	}
+	warmOnce(true)
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			warmOnce(false)
+		}
+	}
 }
 
 func (s *Server) handleActivityReport(w http.ResponseWriter, r *http.Request) {
