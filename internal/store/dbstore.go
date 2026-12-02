@@ -35,6 +35,7 @@ type DBStore struct {
 	identityDerivedGateErrorAt atomic.Int64
 	skipCaptureVerification    bool
 	minDeviceBound             int
+	confirmedShared            confirmedSharedCache
 	domainCancel               context.CancelFunc
 	domainDone                 chan struct{}
 }

@@ -48,10 +48,9 @@ func (s *Server) processAccountPolicies(now time.Time) {
 	defer cancel()
 	if s.operations.db != nil {
 		var hasWork bool
-		// The shared observation policy has its own worker. With no other enabled
-		// policy or existing execution, scanning seven days of identity facts cannot
-		// produce a decision. On a read error, retain the conservative old path.
-		err := s.operations.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM account_policy_definitions WHERE id<>$1 AND document->>'enabled'='true') OR EXISTS(SELECT 1 FROM account_policy_executions)`, sharedaccess.ObservationPolicyID).Scan(&hasWork)
+		// 仅记录共享策略与内置共享观察策略均由 shared_observation_worker 独立消费，
+		// 若无其他启用策略或既有执行记录，跳过全量 7 天身份事实扫描，避免空扫大表。
+		err := s.operations.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM account_policy_definitions WHERE id<>$1 AND document->>'enabled'='true' AND NOT (document->>'trigger'='shared_access' AND coalesce(document->>'record_only','false')='true')) OR EXISTS(SELECT 1 FROM account_policy_executions)`, sharedaccess.ObservationPolicyID).Scan(&hasWork)
 		if err == nil && !hasWork {
 			return
 		}
@@ -85,7 +84,7 @@ func (s *Server) processAccountPolicies(now time.Time) {
 	decisions := []pendingDecision{}
 	defs := []policy.Definition{}
 	for _, p := range s.operations.doc.Policies {
-		if p.ID == sharedaccess.ObservationPolicyID {
+		if p.ID == sharedaccess.ObservationPolicyID || (p.Trigger == "shared_access" && p.RecordOnly) {
 			continue
 		}
 		defs = append(defs, p)

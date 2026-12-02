@@ -453,14 +453,31 @@ export function ChannelsPanel({
                     </Form.Item>
                   </>
                 )}
+                <Form.Item
+                  name="secret"
+                  label={
+                    getFieldValue('channel_type') === 'dingtalk'
+                      ? '加签密钥（可选）'
+                      : getFieldValue('channel_type') === 'wecom'
+                        ? '密钥（可选）'
+                        : '密钥'
+                  }
+                >
+                  <Input.Password
+                    placeholder={
+                      editing
+                        ? '留空保持不变'
+                        : getFieldValue('channel_type') === 'dingtalk'
+                          ? 'SEC 开头的加签密钥（选填，填写后自动附加 timestamp 与 sign）'
+                          : getFieldValue('channel_type') === 'wecom'
+                            ? '企微机器人无需填写，鉴权已包含在地址 key 中'
+                            : ''
+                    }
+                    autoComplete="new-password"
+                  />
+                </Form.Item>
               </>
             )}
-          </Form.Item>
-          <Form.Item name="secret" label="密钥">
-            <Input.Password
-              placeholder={editing ? '留空保持不变' : ''}
-              autoComplete="new-password"
-            />
           </Form.Item>
           <Form.Item name={['config', 'timeout_seconds']} label="超时（秒）">
             <InputNumber min={0} max={120} />

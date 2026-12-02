@@ -27,18 +27,18 @@ func passiveStreamCaptureHealth(ctx context.Context, db *sql.DB, sensor string) 
 	now := time.Now()
 	item := classifyPassiveStreamCapture(enabled, captured, captureError, now)
 	var epoch string
-	var acceptedAt, projectedAt time.Time
-	// 先物化最新 active passive-discovery cutover，避免无 passive-discovery 节点时
-	// 优化器误扫 stream_projection_segments 大表导致 /readyz 超时。
-	err = db.QueryRowContext(ctx, `WITH latest_cutover AS MATERIALIZED (
- SELECT epoch FROM stream_source_cutovers
+	// 先查当前传感器最新 active passive-discovery cutover，再用范围等值(>= AND <=)
+	// 配合 ORDER BY epoch ASC, projected_at DESC 强制命中 stream_projection_segments_epoch
+	// 索引，避免通用执行计划误走 projected_cursor 倒扫全表导致 /readyz 超时。
+	err = db.QueryRowContext(ctx, `SELECT epoch FROM stream_source_cutovers
  WHERE sensor_id=$1 AND source_kind='passive-discovery' AND state='active'
- ORDER BY cutover_at DESC LIMIT 1
-)
-SELECT c.epoch,p.accepted_at,p.projected_at
- FROM latest_cutover c
- JOIN LATERAL (SELECT accepted_at,projected_at FROM stream_projection_segments
-  WHERE epoch=c.epoch ORDER BY projected_at DESC LIMIT 1) p ON true`, sensor).Scan(&epoch, &acceptedAt, &projectedAt)
+ ORDER BY cutover_at DESC LIMIT 1`, sensor).Scan(&epoch)
+	var acceptedAt, projectedAt time.Time
+	if err == nil {
+		err = db.QueryRowContext(ctx, `SELECT accepted_at,projected_at FROM stream_projection_segments
+ WHERE epoch>=$1 AND epoch<=$1
+ ORDER BY epoch ASC,projected_at DESC LIMIT 1`, epoch).Scan(&acceptedAt, &projectedAt)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		if enabled == 0 && !captureError.Valid {
 			return componentHealth{Status: "disabled"}

@@ -40,6 +40,7 @@ type PostgresStore struct {
 	profileBeacon            sharedProfileBeacon
 	authPressure             authenticationPressureCache
 	recognitionCatalog       recognitionCatalogCache
+	networkZones             networkZoneCache
 	db                       *sql.DB
 	dsn                      string
 	sensorID                 string
@@ -563,13 +564,18 @@ func (s *PostgresStore) ResolveIdentityAt(ctx context.Context, ip, at string) (I
 		return IdentityAttribution{}, false, err
 	}
 	if len(items) == 0 {
-		return s.resolveIdentityHistoryAt(ctx, ip, when)
+		result, ok, histErr := s.resolveIdentityHistoryAt(ctx, ip, when)
+		if ok && histErr == nil {
+			s.enrichIdentityAttributionFromZones(ctx, &result, ip)
+		}
+		return result, ok, histErr
 	}
 	result := items[0]
 	if len(items) > 1 && (items[1].AccountID != result.AccountID || items[1].EndpointID != result.EndpointID) {
 		result.Conflict = true
 		result.ConflictReason = "同一时间窗口存在多个账号或终端会话"
 	}
+	s.enrichIdentityAttributionFromZones(ctx, &result, ip)
 	return result, true, nil
 }
 

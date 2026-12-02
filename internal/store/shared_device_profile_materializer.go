@@ -35,6 +35,95 @@ type sharedProfileSource struct {
 
 const sharedDeviceProfileWorkerCount = 8
 
+const confirmedSharedCacheTTL = 30 * time.Second
+
+// confirmedSharedCache 缓存已确认共享行为（status='confirmed' 且满足资格条件）的
+// endpoint_id 与 IP 集合，避免 8 个画像 worker 对占 99.9%+ 的普通设备反复扫描
+// 百万级 shared_behavior_observations 表。
+type confirmedSharedCache struct {
+	mu        sync.RWMutex
+	refreshMu sync.Mutex
+	loadedAt  time.Time
+	endpoints map[string]struct{}
+	ips       map[string]struct{}
+}
+
+func (s *DBStore) invalidateConfirmedSharedCache() {
+	if s == nil {
+		return
+	}
+	s.confirmedShared.mu.Lock()
+	s.confirmedShared.loadedAt = time.Time{}
+	s.confirmedShared.mu.Unlock()
+}
+
+// mayHaveConfirmedSharedObservation 判断给定终端或 IP 是否可能存在已确认共享记录。
+// 返回 (mayHave, usedCache)：缓存刷新失败时降级返回 (true, false)，确保不漏检。
+func (s *DBStore) mayHaveConfirmedSharedObservation(ctx context.Context, endpointID, ip string) (bool, bool) {
+	if s == nil || s.pg == nil || s.pg.db == nil {
+		return true, false
+	}
+	lookup := func() (bool, bool) {
+		s.confirmedShared.mu.RLock()
+		defer s.confirmedShared.mu.RUnlock()
+		if s.confirmedShared.loadedAt.IsZero() || time.Since(s.confirmedShared.loadedAt) >= confirmedSharedCacheTTL {
+			return false, false
+		}
+		if endpointID != "" {
+			_, ok := s.confirmedShared.endpoints[endpointID]
+			return ok, true
+		}
+		if ip != "" {
+			_, ok := s.confirmedShared.ips[ip]
+			return ok, true
+		}
+		return false, true
+	}
+	if hit, fresh := lookup(); fresh {
+		return hit, true
+	}
+	s.confirmedShared.refreshMu.Lock()
+	defer s.confirmedShared.refreshMu.Unlock()
+	if hit, fresh := lookup(); fresh {
+		return hit, true
+	}
+	rows, err := s.pg.db.QueryContext(ctx, `SELECT DISTINCT coalesce(endpoint_id,''),coalesce(host(ip),'')
+FROM shared_behavior_observations
+WHERE status='confirmed' AND (confirmation_basis='authenticated_router' OR (coverage_state='verified'
+ AND strong_anchor IN('ieee1905_association','coexisting_device_models')
+ AND device_lower_bound>=2))`)
+	if err != nil {
+		return true, false
+	}
+	endpoints := make(map[string]struct{})
+	ips := make(map[string]struct{})
+	for rows.Next() {
+		var ep, addr string
+		if scanErr := rows.Scan(&ep, &addr); scanErr != nil {
+			rows.Close()
+			return true, false
+		}
+		if ep != "" {
+			endpoints[ep] = struct{}{}
+		}
+		if addr != "" {
+			ips[addr] = struct{}{}
+		}
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return true, false
+	}
+	rows.Close()
+	s.confirmedShared.mu.Lock()
+	s.confirmedShared.endpoints = endpoints
+	s.confirmedShared.ips = ips
+	s.confirmedShared.loadedAt = time.Now()
+	s.confirmedShared.mu.Unlock()
+	hit, _ := lookup()
+	return hit, true
+}
+
 func normalizedSharedProfileMAC(value string) string {
 	parsed, err := net.ParseMAC(strings.TrimSpace(value))
 	if err != nil || len(parsed) != 6 || parsed[0]&1 != 0 {
@@ -322,7 +411,11 @@ ORDER BY last_seen DESC,observation_id DESC LIMIT 1`
 		sharedArg = job.IP
 	}
 	if sharedQuery != "" {
-		err = s.pg.db.QueryRowContext(ctx, sharedQuery, sharedArg).Scan(&raw, &first, &last, &expires, &currentShared)
+		if mayHave, _ := s.mayHaveConfirmedSharedObservation(ctx, job.EndpointID, job.IP); mayHave {
+			err = s.pg.db.QueryRowContext(ctx, sharedQuery, sharedArg).Scan(&raw, &first, &last, &expires, &currentShared)
+		} else {
+			err = sql.ErrNoRows
+		}
 	} else {
 		err = sql.ErrNoRows
 	}

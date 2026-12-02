@@ -2,7 +2,7 @@ import '../styles/pages/shared-access.css'
 import '../styles/pages/devices.css'
 import { Notice as Alert } from '../shared/ui/Notice'
 import { safeReturnTo, detailPath } from '../shared/routing/returnTo'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { CaseHistoryList } from './CaseHistoryList'
 import { Link, useParams, useSearchParams, useLocation } from 'react-router-dom'
 import {
@@ -35,6 +35,11 @@ export function CaseDetailsPage() {
   const session = useSession()
   const globalReadOnly = useGlobalReadOnly()
   const [comment, setComment] = useState('')
+  const [assignee, setAssignee] = useState('')
+  const serverAssignee = item.data?.assignee_id ?? ''
+  useEffect(() => {
+    setAssignee(serverAssignee)
+  }, [caseId, serverAssignee])
   if (item.isLoading) return <AppLoadingState rows={8} />
   if (item.isError || !item.data) return <AppErrorAlert title="案件不存在或已超过保留期" />
   const data = item.data
@@ -135,13 +140,24 @@ export function CaseDetailsPage() {
               children: (
                 <>
                   <Space wrap>
-                    <Input
-                      aria-label="负责人"
-                      className="case-assignee-input"
-                      disabled={!writable}
-                      placeholder="负责人账号"
-                      onPressEnter={(event) => mutate('assign', event.currentTarget.value)}
-                    />
+                    <Space.Compact>
+                      <Input
+                        aria-label="负责人"
+                        className="case-assignee-input"
+                        disabled={!writable}
+                        placeholder="负责人账号"
+                        value={assignee}
+                        onChange={(event) => setAssignee(event.target.value)}
+                        onPressEnter={() => mutate('assign', assignee.trim())}
+                      />
+                      <Button
+                        loading={mutation.isPending}
+                        disabled={!writable || mutation.isPending || assignee.trim() === serverAssignee}
+                        onClick={() => mutate('assign', assignee.trim())}
+                      >
+                        分派
+                      </Button>
+                    </Space.Compact>
                     <Select
                       aria-label="案件状态"
                       disabled={!writable}

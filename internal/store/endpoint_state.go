@@ -320,7 +320,7 @@ const endpointStateSQL = `WITH ids AS (SELECT DISTINCT unnest($1::text[]) AS id)
 sess_agg AS (
  SELECT s.endpoint_id, jsonb_agg(jsonb_build_object('account',s.account_id,'access',coalesce(s.access_id,''),'ip',coalesce(host(s.ip),''),
    'at',greatest(s.started_at,coalesce(nullif(s.policy_metadata->>'last_confirmed_at','')::timestamptz,s.started_at)),
-   'dims',jsonb_strip_nulls(jsonb_build_object('campus_id',nullif(s.campus_id::text,''),'department',nullif(s.department::text,''),'person_type',nullif(s.person_type::text,''),
+   'dims',jsonb_strip_nulls(jsonb_build_object('campus_id',nullif(s.campus_id::text,''),'building_id',nullif(s.building_id::text,''),'network_zone_id',nullif(s.network_zone_id::text,''),'department',nullif(s.department::text,''),'person_type',nullif(s.person_type::text,''),
      'ssid',nullif(s.ssid::text,''),'vlan',nullif(s.vlan::text,''),'ap',nullif(s.ap::text,''),'nas_ip',host(s.nas_ip))))) AS sessions
  FROM account_sessions s JOIN ids ON s.endpoint_id=ids.id
  WHERE s.ended_at IS NULL AND (s.last_confirmed_at>now()-$2::interval OR (s.last_confirmed_at IS NULL AND s.updated_at>now()-$2::interval))
@@ -330,7 +330,7 @@ proj_agg AS (
  SELECT p.document->>'endpoint_id' AS endpoint_id,
   jsonb_agg(jsonb_build_object('account',p.account_id,'access',coalesce(p.document->>'access_id',''),'ip',p.ip,
    'at',` + projectionConfirmedSQL + `,
-   'dims',jsonb_strip_nulls(jsonb_build_object('campus_id',nullif(p.document->>'campus_id',''),'department',nullif(p.document->>'department',''),'person_type',nullif(p.document->>'person_type',''),
+   'dims',jsonb_strip_nulls(jsonb_build_object('campus_id',nullif(p.document->>'campus_id',''),'building_id',nullif(p.document->>'building_id',''),'network_zone_id',nullif(p.document->>'network_zone_id',''),'department',nullif(p.document->>'department',''),'person_type',nullif(p.document->>'person_type',''),
      'ssid',nullif(p.document->>'ssid',''),'vlan',nullif(p.document->>'vlan',''),'ap',nullif(p.document->>'ap',''),'nas_ip',nullif(p.document->>'nas_ip',''))))) AS sessions
  FROM account_identity_session_projection p JOIN account_identity_projection_sources src USING(source,sensor_id,campus_id,access_domain) JOIN ids ON p.document->>'endpoint_id'=ids.id
  WHERE COALESCE(p.document->>'endpoint_id','')<>'' AND COALESCE(p.document->>'ended_at','')='' AND ` + projectionCurrentSQL + `
@@ -365,6 +365,7 @@ func (s *PostgresStore) refreshEndpointStateChunk(ctx context.Context, ids []str
 		return err
 	}
 	now := time.Now().UTC()
+	zoneRules := s.loadNetworkZoneRules(ctx)
 	states := make([]endpointStateRow, 0, len(ids))
 	found := map[string]bool{}
 	for rows.Next() {
@@ -381,7 +382,7 @@ func (s *PostgresStore) refreshEndpointStateChunk(ctx context.Context, ids []str
 			rows.Close()
 			return err
 		}
-		state, buildErr := buildEndpointState(in, now)
+		state, buildErr := buildEndpointStateWithZones(in, now, zoneRules)
 		if buildErr != nil {
 			rows.Close()
 			return buildErr
@@ -456,6 +457,10 @@ type endpointStateInput struct {
 // buildEndpointState composes the list row exactly as the previous projection did:
 // recognition item, entity ownership, manual name, then the latest account/access/IP.
 func buildEndpointState(in endpointStateInput, now time.Time) (endpointStateRow, error) {
+	return buildEndpointStateWithZones(in, now, nil)
+}
+
+func buildEndpointStateWithZones(in endpointStateInput, now time.Time, zoneRules []networkZoneRule) (endpointStateRow, error) {
 	var item EndpointDeviceInventory
 	if err := json.Unmarshal(in.Item, &item); err != nil {
 		return endpointStateRow{}, err
@@ -534,7 +539,14 @@ func buildEndpointState(in endpointStateInput, now time.Time) (endpointStateRow,
 	row.Item = compact
 	if dimensions == nil {
 		dimensions = map[string]string{}
+	} else {
+		copied := make(map[string]string, len(dimensions)+3)
+		for k, v := range dimensions {
+			copied[k] = v
+		}
+		dimensions = copied
 	}
+	enrichDimensionsFromZones(zoneRules, dimensions, row.CurrentIP)
 	row.Dimensions, _ = json.Marshal(dimensions)
 	return row, nil
 }

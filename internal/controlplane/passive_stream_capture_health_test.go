@@ -48,7 +48,10 @@ func TestPassiveStreamCaptureHealthUsesScopedCaptureAndProjectionWatermarks(t *t
 		sqlmock.NewRows([]string{"enabled", "updated_at", "error"}).AddRow(4, now.Add(-time.Second), nil),
 	)
 	mock.ExpectQuery(`FROM stream_source_cutovers`).WithArgs("ncu-184-router-pilot").WillReturnRows(
-		sqlmock.NewRows([]string{"epoch", "accepted_at", "projected_at"}).AddRow("fixed-epoch", now.Add(-10*time.Minute), now.Add(-time.Second)),
+		sqlmock.NewRows([]string{"epoch"}).AddRow("fixed-epoch"),
+	)
+	mock.ExpectQuery(`FROM stream_projection_segments`).WithArgs("fixed-epoch").WillReturnRows(
+		sqlmock.NewRows([]string{"accepted_at", "projected_at"}).AddRow(now.Add(-10*time.Minute), now.Add(-time.Second)),
 	)
 	got := passiveStreamCaptureHealth(context.Background(), db, "ncu-184-router-pilot")
 	if got.Status != "delayed" || got.ProcessingLagSeconds == nil || *got.ProcessingLagSeconds < 8*60 {
@@ -72,7 +75,10 @@ func TestPassiveStreamCaptureHealthShowsProjectionWhileCaptureStale(t *testing.T
 		sqlmock.NewRows([]string{"enabled", "updated_at", "error"}).AddRow(4, time.Now().Add(-time.Hour), nil),
 	)
 	mock.ExpectQuery(`FROM stream_source_cutovers`).WithArgs("ncu-184-router-pilot").WillReturnRows(
-		sqlmock.NewRows([]string{"epoch", "accepted_at", "projected_at"}).AddRow("fixed-epoch", time.Now().Add(-10*time.Minute), time.Now().Add(-time.Second)),
+		sqlmock.NewRows([]string{"epoch"}).AddRow("fixed-epoch"),
+	)
+	mock.ExpectQuery(`FROM stream_projection_segments`).WithArgs("fixed-epoch").WillReturnRows(
+		sqlmock.NewRows([]string{"accepted_at", "projected_at"}).AddRow(time.Now().Add(-10*time.Minute), time.Now().Add(-time.Second)),
 	)
 	got := passiveStreamCaptureHealth(context.Background(), db, "ncu-184-router-pilot")
 	if got.Status != "stale" || got.Error == "" || got.ProcessedAt == "" || got.ProcessingLagSeconds == nil {
@@ -94,7 +100,10 @@ func TestPassiveStreamCaptureHealthDoesNotCallOldProjectionReady(t *testing.T) {
 		sqlmock.NewRows([]string{"enabled", "updated_at", "error"}).AddRow(4, now.Add(-time.Second), nil),
 	)
 	mock.ExpectQuery(`FROM stream_source_cutovers`).WithArgs("ncu-184-router-pilot").WillReturnRows(
-		sqlmock.NewRows([]string{"epoch", "accepted_at", "projected_at"}).AddRow("fixed-epoch", now.Add(-time.Hour-time.Second), now.Add(-time.Hour)),
+		sqlmock.NewRows([]string{"epoch"}).AddRow("fixed-epoch"),
+	)
+	mock.ExpectQuery(`FROM stream_projection_segments`).WithArgs("fixed-epoch").WillReturnRows(
+		sqlmock.NewRows([]string{"accepted_at", "projected_at"}).AddRow(now.Add(-time.Hour-time.Second), now.Add(-time.Hour)),
 	)
 	got := passiveStreamCaptureHealth(context.Background(), db, "ncu-184-router-pilot")
 	if got.Status != "unknown" || got.SourceProgressStatus != "unverified" || got.ProcessingLagSeconds == nil || *got.ProcessingLagSeconds > 5 {
@@ -114,12 +123,36 @@ func TestPassiveStreamCaptureHealthDisabledWhenUnconfiguredAndNoCutover(t *testi
 	mock.ExpectQuery(`FROM discovery_protocol_runtime`).WithArgs("ncu-184-router-pilot").WillReturnRows(
 		sqlmock.NewRows([]string{"enabled", "updated_at", "error"}).AddRow(0, nil, nil),
 	)
-	mock.ExpectQuery(`WITH latest_cutover AS MATERIALIZED`).WithArgs("ncu-184-router-pilot").WillReturnRows(
-		sqlmock.NewRows([]string{"epoch", "accepted_at", "projected_at"}),
+	mock.ExpectQuery(`FROM stream_source_cutovers`).WithArgs("ncu-184-router-pilot").WillReturnRows(
+		sqlmock.NewRows([]string{"epoch"}),
 	)
 	got := passiveStreamCaptureHealth(context.Background(), db, "ncu-184-router-pilot")
 	if got.Status != "disabled" || got.Error != "" {
 		t.Fatalf("unconfigured sensor without passive cutover should be disabled: %+v", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPassiveStreamCaptureHealthDisabledWhenUnconfiguredAndEmptyCutover(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectQuery(`FROM discovery_protocol_runtime`).WithArgs("ncu-184-router-pilot").WillReturnRows(
+		sqlmock.NewRows([]string{"enabled", "updated_at", "error"}).AddRow(0, nil, nil),
+	)
+	mock.ExpectQuery(`FROM stream_source_cutovers`).WithArgs("ncu-184-router-pilot").WillReturnRows(
+		sqlmock.NewRows([]string{"epoch"}).AddRow("discovery-fresh-empty"),
+	)
+	mock.ExpectQuery(`FROM stream_projection_segments`).WithArgs("discovery-fresh-empty").WillReturnRows(
+		sqlmock.NewRows([]string{"accepted_at", "projected_at"}),
+	)
+	got := passiveStreamCaptureHealth(context.Background(), db, "ncu-184-router-pilot")
+	if got.Status != "disabled" || got.Error != "" {
+		t.Fatalf("unconfigured sensor with empty passive cutover should be disabled: %+v", got)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

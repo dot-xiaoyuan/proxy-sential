@@ -581,7 +581,13 @@ SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE NOT EXISTS(
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if item.Status == "confirmed" {
+		s.invalidateConfirmedSharedCache()
+	}
+	return nil
 }
 
 func (s *DBStore) materializeSharedBehavior(ctx context.Context, sensorID string, now time.Time) (int, error) {

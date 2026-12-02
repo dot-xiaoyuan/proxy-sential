@@ -989,6 +989,17 @@ export function PolicyStrategyEditor({
               </Form.Item>
               {actions?.rate_limit_enabled && (
                 <>
+                  {!connectors.some((connector) => connectorSupports(connector, 'rate_limit')) &&
+                    connectors.some(
+                      (connector) => connector.connector_type === 'srun4k' && connector.enabled,
+                    ) && (
+                      <Alert
+                        type="info"
+                        showIcon
+                        title="深澜 4K 原生连接器暂不支持带宽降速"
+                        description="仅记录模式下会正常写入降速记账流水；实际下发限速需配置支持限速动作的通用连接器。"
+                      />
+                    )}
                   <BasisFields prefix="rate_limit" />
                   <div className="policy-action-fields">
                     <Form.Item
