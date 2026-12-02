@@ -2,6 +2,30 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 184 慢查询探针根治、策略/画像缓存与组织拓扑自动补全发布（12 月 2 日）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `4385cb73`，基于干净隔离 worktree 构建单一标准包 `2026.12.02-4385cb73`（SHA256 `f6466476d2f39e8f8dc2919a911b9e58a7a9144b4ed0f1213132252b16baf81f`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.02-4385cb73`）。
+
+**根因排查与核心改动。**
+1. **根治 `passiveStreamCaptureHealth` 814 秒倒扫全表探针超时**（[passive_stream_capture_health.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/passive_stream_capture_health.go)）：
+   - 184 现场 `EXPLAIN (ANALYZE, BUFFERS)`（含 `force_generic_plan`）查明：184 存在 1 条 `passive-discovery` 的 `active` cutover（`discovery-fresh-20261031T092000Z`）但 `stream_projection_segments` 中对应 0 行，原 `LATERAL` 及常规 `epoch=$1 ORDER BY projected_at DESC LIMIT 1` 在通用执行计划下均误走 `stream_projection_segments_projected_cursor` 倒扫全部 31.7 万行（冷态 814 秒、读取 18 万页）。现拆分为两次直查，并使用 `WHERE epoch>=$1 AND epoch<=$1 ORDER BY epoch ASC, projected_at DESC LIMIT 1` 强制命中 `stream_projection_segments_epoch` 索引（实测 0.144 ms、仅读 3 页）。
+2. **消除 `processAccountPolicies` 每 15 秒空扫 633 万行 `identity_stream_policy_facts`**（[policy_actions.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/policy_actions.go)）：
+   - 184 仅启用 `shared-4stage-record-only` 与内置观察策略（均由 `shared_observation_worker` 独立消费），原门控仅排除 `builtin:shared-access-observe`，导致 `processAccountPolicies` 周期性全量扫描 7 天 633 万行策略身份事实。现排除 `trigger='shared_access' AND record_only=true`，无其他启用策略或执行记录时直接 0.1 ms 短路返回。
+3. **消除 `shared_device_profile_materializer` 并发扫描 246 万行 `shared_behavior_observations`**（[dbstore.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/dbstore.go)、[shared_device_profile_materializer.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/shared_device_profile_materializer.go)、[shared_behavior_materializer.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/shared_behavior_materializer.go)）：
+   - 查明 184 全表 246 万行中满足已确认共享资格的仅 13 个终端/IP，8 路画像 worker 对普通设备反复触发 4–9 秒 `Bitmap Heap Scan`。现新增 30 秒 TTL 的内存已确认共享索引缓存（写入新 `confirmed` 记录时即时失效，刷新失败时自动降级直查），占 99.9%+ 的普通设备直接零查库跳过。
+4. **组织拓扑（`network_zones`）自动补全与前端交互细节打磨**：
+   - 新增 [network_zone_matcher.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/network_zone_matcher.go)（60 秒缓存，优先级：最长 CIDR 前缀 > VLAN > SSID，不覆盖上游认证定位），接入 [endpoint_state.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/endpoint_state.go)（含 `building_id`/`network_zone_id` 维度输出）与 [postgresstore.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/postgresstore.go) `ResolveIdentityAt`。
+   - 前端 [CaseDetailsPage.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/pages/CaseDetailsPage.tsx) 补齐负责人回显与显式「分派」按钮；[PolicyStrategyEditor.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/policies/PolicyStrategyEditor.tsx) 为深澜 4K 带宽降速补充清晰不支持说明；[notificationsPanels.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/pages/notificationsPanels.tsx) 区分钉钉加签密钥（`SEC...`）与企微机器人密钥提示。
+
+**验证、现场验收与清理。**
+- **代码测试**：`go test -race -count=1 ./internal/controlplane/... ./internal/store/...`、`go vet ./...`、`go build ./...` 全部通过；前端 `pnpm lint`（0 error）、`pnpm typecheck`（OpenAPI 契约一致 + `tsc -b`）、Vitest 全量、`pnpm build` 与 Playwright 三视口 UI 探针审查（6/6）全部通过。
+- **现场验收**：
+  - `18080/readyz` 响应稳定 `0.032–0.044s`，返回 `status: "ready"`，其中 `passive_stream_capture` 恢复为 `{"status":"disabled"}`（彻底消除 `projection_watermark_read_failed` 报错）；
+  - `shared_observation_wakes`（`processed_at IS NULL`）归零（**`0`**），`shared-behavior` 为 `coverage_verified: true, coverage_blockers: []`；
+  - `pg_stat_activity` 实测已无 `shared_behavior_observations` 并发慢查，且新版进程未再触发任何新的 `identity_stream_policy_facts` 全表扫描；
+  - `18082/readyz` 保持 `ready: true`（`online_members=15565`，进程仍保留现场运行参数）；外网 `http://222.204.3.184:8088/overview` 返回最新前端入口 `assets/index-CL2_pDEh.js` 与 `assets/index-r5t_7MkY.css`。
+- **清理与剩余事项**：核对无进程/systemd/挂载引用旧版后，清理 `2026.12.02-27e2fb38`、`previous`、`frontend-previous` 与 `/tmp/ps-upgrade`，更新 `/opt/proxy-sentinel/proxy-sentinel-current.tar.gz(.sha256)` 校验一致，`/opt/proxy-sentinel/releases` 仅保留唯一版本 `2026.12.02-4385cb73`。剩余待校方/专项推进项：184 `ncu-identity-sync` 产品目录接口 `remote_http_409`（需校方核对深澜接口权限/路径）、AI 中转站域名库动态维护（需独立 ClickHouse/PG 方案与迁移设计）、DHCP 历史积压持续追平观察、以及 T4/T5/T6/T7/T10/T12/T13 校方联调验收项。
+
 ## 184 共享唤醒积压与 DHCP 滞后治理及策略/黑名单/导出/通知闭环发布（12 月 2 日）
 
 **现场版本与提交。** `codex/proxy-184` 提交 `27e2fb38`，基于干净隔离 worktree 构建单一标准包 `2026.12.02-27e2fb38`（SHA256 `7429dac5252913fea2aac4f749a5c74a1b05f0d1105bc2a88229bd89aa9803a1`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.02-27e2fb38`，`18080/readyz` 为 `ready`，`18082/readyz` 为 `healthy`）。
