@@ -2,6 +2,32 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 184 终端识别链路覆盖率提升与识别物化批量化发布（12 月 2 日）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `0308824e`、`732e3cb5`，构建单一标准包 `2026.12.02-732e3cb5`（SHA256 `9dfc41e3fcaa101ccb0ca3a63d39fde0544f83c75d82c8a4a046497b25969433`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.02-732e3cb5`，`18080/readyz` 为 `ready`，`18082/readyz` 为 `healthy`）。
+
+**根因排查与核心改动。**
+1. **修复 DHCP 识别线索 10 分钟过短有效期（写入侧 + 读取侧）**（[standard_event.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/discovery/standard_event.go)、[stream_recognition_postgres.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/stream_recognition_postgres.go)）：
+   - 查明 184 库内 `110,879` 条带有 `recognition_fields` 的 DHCP `request_only` 记录全部使用默认 600 秒 TTL，在 DHCP 流式投影滞后下 `valid_until > now()` 实际生效 `0` 条；现写入侧将纯 MAC 维度 DHCP 识别线索 TTL 设为 `24*3600` 秒（`address_binding=false`，不影响 IP-MAC 租约语义），读取侧对 MAC 维度 `dhcp/dhcpv6` 兼容扩展至 `observed_at + 24 hours`。
+2. **批量化 `endpoint_recognition_jobs` 识别物化**（[recognition_materializer.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/recognition_materializer.go)）：
+   - 新增 `claimRecognitionJobs`、`prepareRecognitionResult` 与 `commitRecognitionBatch`，按 6 个 worker 每批认领最多 16 台终端并发预计算后，在单事务内完成租约复核、批量删除/插入 `endpoint_recognition_summary` 与批量更新 `endpoint_recognition_jobs`（184 实测单批 16 台提交耗时 `~49.7 ms`，每分钟完成数从 `133` 升至 `2,224`）。
+3. **DHCP 流摄入调优与路由器写入死锁修复**（[stream_capture.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/realtime/stream_capture.go)、[stream_projection_db.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/discovery/stream_projection_db.go)、[router_observations.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/router_observations.go)、[upgrade-application.sh](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/scripts/deploy/upgrade-application.sh)）：
+   - 将 `dhcpBindingStreamLineLimit` 调为 `300` 并在 `reserveStreamDiscoveryKeys` 中按 `(scope_id, event_key)` 升序探测唯一键；`WriteRouterObservations` 的 `router_rule_versions` 改为 `IS DISTINCT FROM` 条件更新并对重复 `evidence_id` 分支按主键升序稳定排序；`upgrade-application.sh` 就绪轮询默认上限扩至 90 次（180 秒，兼容 184 高峰期 `ncu-identity-sync` 约 75–85 秒首轮快照启动耗时）。
+
+**184 现场实测对比与清理。**
+- **15 分钟实时在线终端识别率（优化前 14,642 台 → 现 12,874 台）**：
+  - **类型识别率**：`26.3%`（`3,847` 台）→ **`64.9%`**（`8,356` 台，`desktop` `3,692`、`mobile` `3,374`、`tablet` `727`、`router` `255`、`printer` `245` 等）；
+  - **手机与平板合计**：`10` 台（6 + 4）→ **`4,101` 台**（`3,374 + 727`）；
+  - **操作系统 / 品牌识别**：OS `0.20%`（29 台）→ **`65.5%`**（`8,429` 台），品牌 `0.04%`（6 台）→ **`17.7%`**（`2,283` 台）；
+  - **随机 MAC 终端识别率**：`0.15%`（10 / 6,632）→ **`60.0%`**（`3,957 / 6,590`）；
+  - **缺失 summary 行 / 报错 / 死锁**：缺失 summary 行 `447` → **`2`**，`stream_discovery_facts` 有效带识别字段 DHCP 记录 `0` → **`2,322`**，近 20 分钟 `recognition-materializer` 死锁与 `dhcp-message-r1` 报错均为 **0**（说明：剩余 4,518 台空值中包含 1,632 台已识别为 `Apple OS` 但未携带主机名、无法唯一区分 iPhone/Mac 的隐私随机 MAC 终端，以及未开通 HTTP/TLS/mDNS 采集的通用厂商终端）。
+- **验证与清理**：`go test -race -count=1 ./internal/discovery/... ./internal/realtime/... ./internal/store/... ./internal/controlplane/...`、`go vet ./...`、`go build ./...` 全部通过；核对 `2026.12.02-6894f419` 零运行进程/systemd/挂载引用后，清理 `previous`、`frontend-previous`、`releases/2026.12.02-6894f419` 与 `/tmp/ps-upgrade`，`/opt/proxy-sentinel/proxy-sentinel-current.tar.gz(.sha256)` 与 `/opt/proxy-sentinel/releases` 仅保留唯一版本 `2026.12.02-732e3cb5`（主机负载 `26.20`，根盘可用 `622G` / 64%）。
+
+## 内网开发节点 192.168.0.30 磁盘满故障恢复（12 月 2 日）
+
+- **故障与清理。** 根分区可用空间耗尽，PostgreSQL 检查点无法写入，控制面和采集服务反复重启。清理 DNF 缓存，无损压缩并逐文件比对 15 份已轮转的系统日志。按现行 7 天 TTL 核对并清理 ClickHouse 六张内部诊断表的 11 个完全过期分区，复查同范围可清理分区为 0。恢复原 ext4 保留块设置，根盘可用约 20 GiB。业务库、采集证据和备份保留。现场审计记录在 `/opt/proxy-sentinel/data/incident-audit/20261202-office-30-disk-recovery.log`。
+- **现场验收。** 14:11 核实 PostgreSQL 已退出恢复模式，控制面和采集服务持续运行，ClickHouse 有新入库事件。内网入口 `http://192.168.0.30:18080/`、前端资源和 `/readyz` 均返回 200。统计工作进程已恢复处理任务，复测仍报告统计延迟。两项日志轮转和设备保留任务将在各自定时器下次触发后复核。
+
 ## 184 在线终端 15 分钟实时口径统一与资产台账窗口联动发布（12 月 2 日）
 
 **现场版本与提交。** `codex/proxy-184` 提交 `6894f419`，构建单一标准包 `2026.12.02-6894f419`（SHA256 `5678fbd35171384bf15a73315eabd4e91a4c1f6bdfe58107db2b58e2e23c09ea`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.02-6894f419`，`18080/readyz` 为 `ready`，`18082/readyz` 为 `healthy`）。
