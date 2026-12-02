@@ -2,6 +2,19 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 184 共享上网监测 504 根治与终端口径精确标示发布（12 月 2 日）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `47b52b3c`（紧接 `2252e82c` / `74960977`），构建单一标准包 `2026.12.02-47b52b3c`（SHA256 `5d06f910d28dd91445061c3f4b644cdd4b87662a1a90bd237844bafd2688e86a`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.02-47b52b3c`，`18080/readyz` 为 `ready`，`18082/readyz` 为 `healthy`）。
+
+**根因排查与核心修复。**
+1. **根治 `/shared-access/observations` 10 秒 504 超时**（[shared_behavior.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/shared_behavior.go)、[postgresstore.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/postgresstore.go)、[shared_behavior.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/shared_behavior.go)）：
+   - 184 现场 `EXPLAIN (ANALYZE, BUFFERS)` 查明 `view=traffic`/`current` 原 SQL 仅约束 `window_end > now()-interval '20 minutes'` 未带 `last_seen` 索引条件（实测全部当前行 `window_end - last_seen = 00:00:00`），导致全扫 3,300+ 条 current 行及其 JSONB 并触发 10s 504；新增 `last_seen>now()-interval '25 minutes'` 后直接命中 `shared_behavior_structured_current_v2_idx` 部分索引（实测读取页从 4,145 降至 253，耗时从 50ms+/高 I/O 超时降至 `2.16ms`）。
+   - 将 `enrichSharedBehaviorKnownDevices` 与 `loadLatestEnforcementByObservationIDs` 改为 2 秒硬上限并发执行；默认控制面 PostgreSQL 连接池由 8/4 提升至 16/8，并补充 `shared_behavior_list_failed` 诊断日志。
+2. **准确区分「实时认证在线」与「累计/活跃终端台账」口径**（[OverviewPage.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/pages/OverviewPage.tsx)、[DeviceTypeDistributionChart.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/reports/DeviceTypeDistributionChart.tsx)、[DefenseReports.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/reports/DefenseReports.tsx)、[DevicesPage.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/pages/DevicesPage.tsx)）：
+   - 核实 184 `endpoint_recognition_summary` 为近 7 天累计 45,952 个独立 MAC（含 27,998 条私有随机 MAC 及近日离线终端），并非重复统计，而认证实时在线会话为 ~19,884。前端将总览与报表文案规范为「累计发现终端数」「累计终端类型分布」「台账终端总数」「累计终端(台)」及页脚「按独立 MAC 累计统计（含随机 MAC 与近期离线设备）」，终端列表左下角按所选窗口动态显示「近 10 分钟活跃 / 近 24 小时活跃 / 近 7 天活跃 / 累计台账」。
+
+**验证与清理。** Go `-race` 全量单测（含新增 `TestSharedBehaviorWhereIncludesLastSeenForCurrentAndTrafficViews`）、`go vet`、`go build` 及前端 `pnpm lint`、57/57 Vitest、`pnpm typecheck`、`pnpm build`、Mock 三视口浏览器验收全部通过；184 `18080/overview` 返回新入口 `index-DAfuYR7T.js`，已清理 `2026.12.02-2252e82c`、`previous`、`frontend-previous` 与 `/tmp/ps-upgrade`，`/opt/proxy-sentinel/releases` 仅保留 `2026.12.02-47b52b3c`。
+
 ## 184 防代理总览与统计报表图表浮层及布局节奏优化发布（12 月 2 日）
 
 **现场版本与提交。** `codex/proxy-184` 提交 `2252e82c`（紧接 `5d46e900` / `780e7fd9`），构建单一标准包 `2026.12.02-2252e82c`（SHA256 `09b44a07eabf276d80bce135d37151f44f23ad71249d4d27b237da67f71d7e12`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.02-2252e82c`，`18080/readyz` 为 `ready`，`18082/readyz` 为 `healthy`）。
