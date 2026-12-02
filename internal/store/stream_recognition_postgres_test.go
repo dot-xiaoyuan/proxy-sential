@@ -2,11 +2,19 @@ package store
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 )
+
+func TestStreamRecognitionSQLUses24HourDHCPClueWindow(t *testing.T) {
+	if !strings.Contains(streamRecognitionHintsSQL, "f.observed_at + interval '24 hours'") ||
+		!strings.Contains(streamRecognitionHintsSQL, "f.protocol IN ('dhcp','dhcpv6') AND NOT f.address_binding") {
+		t.Fatalf("expected 24h MAC-scoped DHCP window in streamRecognitionHintsSQL: %s", streamRecognitionHintsSQL)
+	}
+}
 
 func TestStreamRecognitionHintKeepsBindingAndExpiry(t *testing.T) {
 	db, mock, err := sqlmock.New(sqlmock.ValueConverterOption(passthroughConverter{}))

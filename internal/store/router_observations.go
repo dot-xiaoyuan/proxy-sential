@@ -143,7 +143,9 @@ func (s *PostgresStore) WriteRouterObservations(ctx context.Context, result evid
 	if _, err = tx.ExecContext(ctx, `UPDATE router_rule_versions SET active=false WHERE active AND version<>$1`, result.RuleVersion); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO router_rule_versions(version,active,config) VALUES($1,true,$2) ON CONFLICT(version) DO UPDATE SET active=true,config=EXCLUDED.config`, result.RuleVersion, config); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO router_rule_versions(version,active,config) VALUES($1,true,$2)
+ON CONFLICT(version) DO UPDATE SET active=true,config=EXCLUDED.config
+WHERE NOT router_rule_versions.active OR router_rule_versions.config IS DISTINCT FROM EXCLUDED.config`, result.RuleVersion, config); err != nil {
 		return err
 	}
 	touched := map[string]bool{}
@@ -157,10 +159,12 @@ func (s *PostgresStore) WriteRouterObservations(ctx context.Context, result evid
 		return err
 	}
 	if repeated {
-		// PostgreSQL cannot upsert the same key twice in one statement. Retain
-		// the original ordered writes for this unusual case, including the
-		// expiry calculation against an existing persisted row.
-		for _, item := range result.Evidence {
+		// 存在重复 evidence_id 时仍需顺序写入，但必须按 evidence_id 固定升序加锁，避免并发写入死锁。
+		orderedEvidence := append([]evidence.RouterEvidence(nil), result.Evidence...)
+		sort.SliceStable(orderedEvidence, func(i, j int) bool {
+			return orderedEvidence[i].EvidenceID < orderedEvidence[j].EvidenceID
+		})
+		for _, item := range orderedEvidence {
 			data, marshalErr := json.Marshal(item)
 			if marshalErr != nil {
 				return marshalErr

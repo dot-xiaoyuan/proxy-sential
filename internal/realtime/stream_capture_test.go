@@ -211,7 +211,7 @@ func TestStreamCaptureBoundsDHCPProjectionToFiftyRecords(t *testing.T) {
 func TestStreamCaptureDHCPBindingKeepsVerifiedPositionAndBound(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "device_dhcp_binding.log")
 	line := `{"ts":1792890000,"uid":"C1","xid":707,"capture_vlan":"42","mac":"02:00:00:00:00:10","assigned_addr":"192.0.2.82","msg_types":"ACK"}` + "\n"
-	if err := os.WriteFile(path, []byte(strings.Repeat(line, 120)), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(strings.Repeat(line, dhcpBindingStreamLineLimit+20)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(path)
@@ -231,7 +231,7 @@ func TestStreamCaptureDHCPBindingKeepsVerifiedPositionAndBound(t *testing.T) {
 		t.Fatalf("verified DHCP binding capture failed: %s %t %v", id, captured, err)
 	}
 	state, err := j.Load(id)
-	if err != nil || len(state.Segment.Events) != 100 || state.Segment.EndOffset != int64(100*len(line)) {
+	if err != nil || len(state.Segment.Events) != dhcpBindingStreamLineLimit || state.Segment.EndOffset != int64(dhcpBindingStreamLineLimit*len(line)) {
 		t.Fatalf("verified DHCP binding bound failed: events=%d end=%d err=%v", len(state.Segment.Events), state.Segment.EndOffset, err)
 	}
 	if got := state.Segment.Events[0].Payload["msg_types"]; got != "ACK" {

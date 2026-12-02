@@ -90,6 +90,8 @@ func AdaptDiscoveryEvent(event normalized.Event) (normalized.Event, error) {
 		if action == "request" && e.Payload["request_only"] == true && str(e.Subject, "mac") != "" {
 			delete(e.Subject, "ip")
 			e.Payload["address_binding"] = false
+			// 纯 MAC 维度的 DHCP 指纹线索不承载地址租约，保留 24 小时识别窗口以覆盖校园终端在线周期
+			e.Payload["ttl"] = 24 * 3600
 			e.Payload["name"] = firstText(str(e.Payload, "hostname"), str(e.Payload, "device_name"))
 			return e, nil
 		}

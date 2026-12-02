@@ -45,10 +45,16 @@ const streamRecognitionHintsSQL = `WITH candidates AS (
  JOIN LATERAL (
   WITH source_candidates AS MATERIALIZED (
    (SELECT f.protocol,f.mac,f.ip,f.sensor_id,f.site,f.domain,f.vlan,f.vrf,f.interface_name,
-     f.observed_at,f.valid_until,f.visible_event_key,f.recognition_fields FROM stream_discovery_facts f
+     f.observed_at,
+     -- 纯 MAC 维度 DHCP 识别线索保留 24 小时有效窗口，兼容已落库且原 TTL 为 10 分钟的事实
+     CASE WHEN f.protocol IN ('dhcp','dhcpv6') AND NOT f.address_binding
+       THEN GREATEST(f.valid_until, f.observed_at + interval '24 hours')
+       ELSE f.valid_until END AS valid_until,
+     f.visible_event_key,f.recognition_fields FROM stream_discovery_facts f
     JOIN stream_source_cutovers c ON c.epoch=f.epoch AND c.state='active'
     WHERE lower(f.mac)=e.primary_mac AND f.mac<>''
-     AND NOT f.withdrawn AND f.observed_at<=$2 AND f.valid_until>$2
+     AND NOT f.withdrawn AND f.observed_at<=$2
+     AND (f.valid_until>$2 OR (f.protocol IN ('dhcp','dhcpv6') AND NOT f.address_binding AND f.observed_at + interval '24 hours' > $2))
      AND f.recognition_fields<>'{}'::jsonb
     ORDER BY f.observed_at DESC,f.visible_event_key DESC LIMIT 40)
    UNION

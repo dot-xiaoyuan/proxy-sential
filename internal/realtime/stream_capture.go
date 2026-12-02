@@ -26,7 +26,7 @@ var ErrStreamArchivePending = errors.New("Zeek rotated archive is not yet availa
 const streamReadLimit = 1 << 20
 const streamLineLimit = streamlog.MaxSegmentEvents
 const discoveryStreamLineLimit = 50
-const dhcpBindingStreamLineLimit = 100
+const dhcpBindingStreamLineLimit = 300
 
 // DeviceSignalMaxBatchBytes bounds reads from the file-backed device signal source.
 // Packet jsonl on the 184 mechanical disk was fsync-bound at 1000 events:

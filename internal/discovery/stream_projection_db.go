@@ -1290,7 +1290,7 @@ func reserveStreamDiscoveryCompactKeys(ctx context.Context, tx *sql.Tx, epoch st
 // RETURNING removes the extra 1,000 random index lookups on the normal path.
 // Only actual conflicts need the prior hash read and can be skipped as replay.
 func reserveStreamDiscoveryKeys(ctx context.Context, tx *sql.Tx, epoch string, month time.Time, items []streamPreparedDiscovery, receiptSegmentID ...string) (map[string]bool, error) {
-	var input any = streamReceiptList(items)
+	var input any
 	query := `INSERT INTO stream_discovery_event_keys(epoch,scope_id,event_key,content_sha256,accepted_month,first_accepted_at)
  SELECT $1,v.scope_id,v.event_key,v.content_sha256,$2,v.accepted_at
  FROM jsonb_to_recordset($3::jsonb) AS v(scope_id text,event_key text,content_sha256 text,accepted_at timestamptz)
@@ -1311,11 +1311,27 @@ func reserveStreamDiscoveryKeys(ctx context.Context, tx *sql.Tx, epoch string, m
 		for ordinal, item := range items {
 			keys = append(keys, inputKey{item.Receipt.Scope, item.Receipt.Key, item.Receipt.Hash, item.Receipt.Accepted, ordinal})
 		}
+		// 按主编排索引 (scope_id, event_key) 升序探测唯一键，减少机械盘随机寻道
+		sort.Slice(keys, func(i, j int) bool {
+			if keys[i].Scope != keys[j].Scope {
+				return keys[i].Scope < keys[j].Scope
+			}
+			return keys[i].Key < keys[j].Key
+		})
 		input = keys
 		query = `INSERT INTO stream_discovery_event_keys(epoch,scope_id,event_key,content_sha256,accepted_month,first_accepted_at,receipt_segment_id,receipt_ordinal)
  SELECT $1,v.scope_id,v.event_key,v.content_sha256,$2,v.accepted_at,$4,v.ordinal
  FROM jsonb_to_recordset($3::jsonb) AS v(scope_id text,event_key text,content_sha256 text,accepted_at timestamptz,ordinal integer)
  ON CONFLICT DO NOTHING RETURNING scope_id,event_key,content_sha256`
+	} else {
+		receipts := streamReceiptList(items)
+		sort.Slice(receipts, func(i, j int) bool {
+			if receipts[i].Scope != receipts[j].Scope {
+				return receipts[i].Scope < receipts[j].Scope
+			}
+			return receipts[i].Key < receipts[j].Key
+		})
+		input = receipts
 	}
 	raw, err := json.Marshal(input)
 	if err != nil {

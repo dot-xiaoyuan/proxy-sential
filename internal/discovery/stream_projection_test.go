@@ -97,7 +97,7 @@ func TestDHCPRequestProjectsMACCluesWithoutLeaseOrStrongClassification(t *testin
 		t.Fatalf("request did not project: %+v, %v", prepared, err)
 	}
 	fact := prepared[0].Fact
-	if fact.IP != "" || fact.AddressBinding || fact.MAC != "02:00:00:00:00:10" || fact.RecognitionFields["dhcp_vendor_class"] != "MSFT 5.0" || fact.RecognitionFields["dhcp_requested_options"] != "1,3,6,15" || fact.CandidateType != "" {
+	if fact.IP != "" || fact.AddressBinding || fact.MAC != "02:00:00:00:00:10" || fact.RecognitionFields["dhcp_vendor_class"] != "MSFT 5.0" || fact.RecognitionFields["dhcp_requested_options"] != "1,3,6,15" || fact.CandidateType != "" || !fact.ValidUntil.Equal(fact.Observed.Add(24*time.Hour)) {
 		t.Fatalf("request gained a lease or lost clues: %+v", fact)
 	}
 }
