@@ -2,6 +2,21 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 184 与 219.229.251.109 移除未使用的应用域名特征库入口并双机同步发布 `2026.12.03-f2b2ed59`（12 月 3 日）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `f2b2ed59`（整合 `da7f4673` 4K 弹窗优化、`a48ae167` 安装脚本补齐、`a2524c74` 轻量过滤 Zeek DHCP 默认启用与 `f2b2ed59` 规则页精简），基于干净隔离 worktree 构建唯一标准包 `2026.12.03-f2b2ed59`（`git_worktree_modified: false`，SHA256 `7f2a822e1a05bce1ac8679b3d7e21e771ae2e7c78c7df1577bce859642dd9cd5`）平滑升级 184 与 109（零 SQL 迁移，双机 PG `265/265`、CH `78/78` 一致）。
+
+**核查与改动。**
+- 现场核实 184 `/opt/proxy-sentinel/data/applications/library/` 仍为 2026-10-08 初始测试占位包 `contract-fixture-v1.tar.gz`（1,052 B），应用域名特征库未实际投入使用。
+- 移除「规则与特征库（`/settings/rules`）」中的「应用域名特征库」Tab 及导航跳转配置（[RulesPage.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/pages/RulesPage.tsx)、[RulesPage.test.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/pages/RulesPage.test.tsx)、[navigation.ts](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/app/navigation.ts)），仅保留「设备特征库」（默认激活）与「AI 中转站域名库」；旧链接 `?tab=application-domains` 自动回退至设备特征库。
+
+**验证、双机现场验收与清理。**
+- **代码测试与三视口自查**：前端 `pnpm test`（59 文件全通过，含新增 `RulesPage.test.tsx` 2 条用例）、`pnpm typecheck`、`pnpm build`、`pnpm lint`（0 error）及 Playwright 390×844 / 1280×800 / 1440×900 三视口截图与 DOM 探针确认零溢出、零报错、页面仅展示 2 个主 Tab。
+- **双机现场验收**：
+  - 184：17/17 活动应用进程切换至 `2026.12.03-f2b2ed59`，`18080/readyz` 全活动组件 `ready`，`18082/readyz` 为 `healthy`（`catalog_products=29, catalog_controls=24`），外网 `http://222.204.3.184:8088/settings/rules` 加载新入口 `assets/index-AsHB1sf6.js` 三视口零溢出；
+  - 109：13/13 活动应用进程切换至 `2026.12.03-f2b2ed59`，`127.0.0.1:80/readyz` 全组件 `ready`，`18082/readyz` 为 `healthy`（`catalog_products=24, catalog_controls=24`），外网 `http://219.229.251.109/settings/rules` 加载新入口 `assets/index-AsHB1sf6.js` 三视口零溢出。
+- **单版本清理**：核对零旧版进程/systemd/挂载引用后，184 已清理 `2026.12.03-5c9e3b6f`，109 已清理 `2026.12.03-da7f4673` 及各自 `previous`、`frontend-previous`、`/tmp/ps-upgrade`，双机 `/opt/proxy-sentinel/proxy-sentinel-current.tar.gz(.sha256)` 校验一致且 `releases/` 均仅保留唯一版本 `2026.12.03-f2b2ed59`。
+
 ## 219.229.251.109 补齐轻量过滤 Zeek DHCP 识别及安装脚本默认启用 Zeek（12 月 3 日）
 
 **背景与排查结论。**
