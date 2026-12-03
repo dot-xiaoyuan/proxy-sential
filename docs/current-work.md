@@ -2,6 +2,13 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 184 与 219.229.251.109 双节点版本对齐至 `2026.12.03-5c9e3b6f` 及 109 RADIUS 配置同步（12 月 3 日）
+
+**版本与一致性。** 184 与 109 均已同步至同一不可变发布版本 `2026.12.03-5c9e3b6f`（`codex/proxy-184` 提交 `5c9e3b6f`，`git_worktree_modified: false`，SHA256 `2970b5e36a1e68f2d4e6bc69f4fad87eb385cfd29b628cb6cda4e7b8747c6964`），双节点数据库迁移账本均为 PG `265/265`、CH `78/78`，外网统一加载前端入口 `assets/index-5Ob7qpBm.js`。
+
+- **184 同步升级与清理**：从 `2026.12.03-5858c4b8` 经 `upgrade-application.sh` 平滑切换至 `2026.12.03-5c9e3b6f`（零 SQL 迁移，17/17 活动服务进程指向新不可变目录）。验收 `18080/readyz` 全活动组件 `ready`、`18082/readyz` 为 `healthy`（`online_members=17255, online_sessions=17217, processing_queue=0`），`legacy-4k-identity-bridge` 持续监听 `UDP *:1813`。核对零旧版引用后已清理 `2026.12.03-5858c4b8`、`previous`、`frontend-previous` 与 `/tmp/ps-upgrade`，`/opt/proxy-sentinel/releases` 仅保留唯一版本 `2026.12.03-5c9e3b6f`。
+- **109 RADIUS 流控审计配置对齐**：在 109 `/opt/proxy-sentinel/config/runtime.env` 补齐 `PROXY_SENTINEL_IDENTITY_EVENT_MODE='radius_audit'` 与 `PROXY_SENTINEL_RADIUS_ACCT_LISTEN='0.0.0.0:1813'` 并重启 `proxy-sentinel-control-plane.service`，进程环境变量与 `/readyz`（`200 OK`，`status: "ready"`）核验通过；控制面与「深澜 4K 认证同步 / 接入配置」界面已切换为 RADIUS 流控审计模式（UDP 1813）。实际接收 UDP 1813 审计报文需待 109 获准使用 4K 在线 Redis 凭据后安装并启动独立认证桥 `legacy-4k-identity-bridge`（启用 `NCU_EVENT_MODE=radius`）。
+
 ## 219.229.251.109 升级至 `2026.12.03-5c9e3b6f`（12 月 3 日）
 
 **现场版本与提交。** `codex/proxy-184` 提交 `5c9e3b6f`（含 `138683b1` 统计报表去重、`5858c4b8` 识别冷窗 503 根治与 WALWrite 优化、`5c9e3b6f` 原生多网卡监听支持），基于干净隔离 worktree 构建单一 Linux amd64 标准包 `2026.12.03-5c9e3b6f`（`git_worktree_modified: false`，SHA256 `2970b5e36a1e68f2d4e6bc69f4fad87eb385cfd29b628cb6cda4e7b8747c6964`），从 `2026.11.27-af50aed9` 平滑升级 109。
