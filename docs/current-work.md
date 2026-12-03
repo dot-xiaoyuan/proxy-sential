@@ -1,6 +1,26 @@
-# 当前工作（2026-12-02，北京时间）
+# 当前工作（2026-12-03，北京时间）
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
+
+## 184 识别/衍生 WALWrite 热点消解、flow-syn 丢键修复与退役发现探针收敛发布（12 月 3 日）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `a544d672`，基于干净隔离 worktree 构建单一标准包 `2026.12.03-a544d672`（SHA256 `fa0fb66cdf8623415a96f95470fb9e76a0dd052c6f9d4ab7d929cbe7d0965783`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.03-a544d672`）。
+
+**过夜只读体检亮点与新发现根因。**
+- 184 经 `2026.12.02-4385cb73` 过夜运行 16 小时后，ClickHouse 全部实时流均已追平至 **< 1 分钟滞后**（`zeek/dhcp_message` 从 340 分钟降至 **0.2 分钟**，`packet-sidecar`/`handshake-sidecar`/`flow-syn-sidecar` 为 **0.2–0.7 分钟**，`ncu-srun4k` **0.0 分钟**），`shared_observation_wakes` 持续为 **0**，`shared-behavior` 为 `coverage_verified: true`，`18082/readyz` 恢复 `healthy`（`catalog_products=29, catalog_controls=24`），`endpoint_inventory_lookup` 已有 **192** 台终端自动补齐 `building_id`/`network_zone_id`，过去 24 小时生成 **1,590** 条仅记录处置与 **5,434** 条策略命中，主机负载降至 ~19–21。
+- 体检同时新定位 3 处可零迁移根治的剩余瓶颈：
+  1. **消除识别物化与衍生认领 `LWLock: WALWrite` 同步提交热点**（[recognition_materializer.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/recognition_materializer.go)、[dbstore.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/dbstore.go)、[identity_derived_ready_batch.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/identity_derived_ready_batch.go)、[activity_v3_read_model.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/activity_v3_read_model.go)）：184 实测 13/15 活跃连接阻塞在 `WALWrite`（`0.86–1.11s`），集中在 `endpoint_recognition_jobs` 认领、派生汇总提交与 6 路并发刷新 `read_model_runtime_state('endpoint-recognition')`；现为这些可重试临时租约与可重算派生提交启用 `SET LOCAL synchronous_commit = off`，并为 `endpoint-recognition` 心跳增加进程内 10 秒原子节流。
+  2. **消除 `flow-syn-signal` 每 30 秒持续丢键**（[flow_syn_linux.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/devicesignal/flow_syn_linux.go)）：184 高峰期 1.6–1.9 万在线终端导致 `maxFlowSYNBucketKeys=10000` / `maxTrackedFlowSYNKeys=50000` 每 30 秒触发 `attempt_bucket_drops=1,109–4,235` 与 `attempt_tracker_drops=163–1,530`（`kernel_drops=0`）；现扩至 `50,000` / `200,000`（内存仍严格有界约 20–25 MB）。
+  3. **修复 `discovery_pipeline` 因已退役被动消费端长期误报 `delayed`**（[pipeline_runtime.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/discovery/pipeline_runtime.go)）：`pipelineConsumers` 此前未像 `lanes` 一样过滤超过 24 小时未续约的历史消费端（184 残留 `2026-11-27` 旧被动 DHCP 行）；现同步忽略超过 24 小时的退役行，全部退役时返回 `disabled`。
+
+**验证、现场验收与清理。**
+- **代码测试**：`go test -race -count=1 ./internal/discovery/... ./internal/devicesignal/... ./internal/store/... ./internal/controlplane/...`、`go vet ./...`、`GOOS=linux GOARCH=amd64 go vet ./internal/devicesignal/...` 与 `go build ./...` 全部通过。
+- **现场验收**：
+  - `18080/readyz` 返回 `status: "ready"`（`0.034–0.156s`），**`discovery_pipeline` 与 `passive_stream_capture` 均已正确收敛为 `disabled`**；
+  - `proxy-sentinel-flow-syn-signal.service` 升级后在 19,024 在线高峰（单窗 66.1 万 SYN 包）下 **`key_drops=0`、`attempt_bucket_drops=0`、`attempt_tracker_drops=0`**，连续窗口无 `flow SYN capture incomplete` 告警；
+  - PostgreSQL `LWLock: WALWrite` 等待耗时从 `0.86–1.11s` 降至 `0.14–0.30s`，`pg_stat_activity` 中 `endpoint_recognition_jobs` 与 `endpoint-recognition` 心跳锁等待均已消失；
+  - `18082/readyz` 为 `state: "healthy"`（`online_members=19024, catalog_state=healthy`），`shared_observation_wakes` 待处理为 `0`，外网 `http://222.204.3.184:8088/overview` 返回 `200 OK`。
+- **清理与剩余事项**：核对无进程/systemd/挂载引用旧版后，清理 `2026.12.02-4385cb73`、`previous`、`frontend-previous` 与 `/tmp/ps-upgrade`，更新 `/opt/proxy-sentinel/proxy-sentinel-current.tar.gz(.sha256)` 校验一致，`/opt/proxy-sentinel/releases` 仅保留唯一版本 `2026.12.03-a544d672`。后续可按需推进：AI 中转站域名库动态维护（需独立 schema/ClickHouse 物化视图迁移设计）、以及 T4/T5/T6/T7/T10/T12/T13 校方联调验收项。
 
 ## 184 慢查询探针根治、策略/画像缓存与组织拓扑自动补全发布（12 月 2 日）
 
