@@ -29,6 +29,7 @@ const (
 	recognitionCatalogFreshness     = 30 * time.Second
 	recognitionCatalogRefreshAfter  = 15 * time.Second
 	recognitionCatalogLoadLimit     = 8 * time.Second
+	recognitionCatalogColdWait      = 2500 * time.Millisecond
 	recognitionCatalogRetryDelay    = 5 * time.Second
 	recognitionCatalogStaleLimit    = 5 * time.Minute
 	recognitionSummaryCacheLimit    = 12
@@ -357,11 +358,11 @@ func (s *PostgresStore) endpointRecognitionSummarySnapshotForWindow(ctx context.
 	key := recognitionSummaryCacheKey(snapshot, normalizedWindow)
 	cache := &s.recognitionCatalog
 	cache.mu.Lock()
-	defer cache.mu.Unlock()
 	if cache.entries == nil {
 		cache.entries = map[string]*recognitionCatalogEntry{}
 	}
 	e := cache.entries[key]
+	var waitDone chan struct{}
 	if e == nil {
 		if len(cache.entries) >= recognitionSummaryCacheLimit {
 			for oldKey, old := range cache.entries {
@@ -374,17 +375,30 @@ func (s *PostgresStore) endpointRecognitionSummarySnapshotForWindow(ctx context.
 		if len(cache.entries) < recognitionSummaryCacheLimit {
 			e = &recognitionCatalogEntry{loading: make(chan struct{})}
 			cache.entries[key] = e
+			waitDone = e.loading
 			go s.fillRecognitionSummary(ctx, snapshot, normalizedWindow, e)
 		}
-		return DeviceRecognitionSummary{}, time.Time{}, fmt.Errorf("recognition statistics not prepared")
+		if s.db == nil || waitDone == nil {
+			cache.mu.Unlock()
+			return DeviceRecognitionSummary{}, time.Time{}, fmt.Errorf("recognition statistics not prepared")
+		}
+		cache.mu.Unlock()
+		return s.awaitRecognitionSummaryFill(ctx, cache, e, waitDone)
 	}
 	if !e.summaryReady {
 		if e.loading == nil && (e.err == nil || time.Since(e.failedAt) >= recognitionCatalogRetryDelay) {
 			e.loading = make(chan struct{})
 			go s.fillRecognitionSummary(ctx, snapshot, normalizedWindow, e)
 		}
-		return DeviceRecognitionSummary{}, time.Time{}, fmt.Errorf("recognition statistics not prepared")
+		waitDone = e.loading
+		if s.db == nil || waitDone == nil {
+			cache.mu.Unlock()
+			return DeviceRecognitionSummary{}, time.Time{}, fmt.Errorf("recognition statistics not prepared")
+		}
+		cache.mu.Unlock()
+		return s.awaitRecognitionSummaryFill(ctx, cache, e, waitDone)
 	}
+	defer cache.mu.Unlock()
 	age := time.Since(e.asOf)
 	if age >= recognitionCatalogStaleLimit {
 		if e.loading == nil && (e.err == nil || time.Since(e.failedAt) >= recognitionCatalogRetryDelay) {
@@ -401,6 +415,26 @@ func (s *PostgresStore) endpointRecognitionSummarySnapshotForWindow(ctx context.
 		go s.fillRecognitionSummary(ctx, snapshot, normalizedWindow, e)
 	}
 	return e.summary, e.asOf, nil
+}
+
+// awaitRecognitionSummaryFill 在冷缓存首次切换窗口（如 1h/24h/7d/all）时短时等待单飞 SQL 汇总完成，
+// 避免 ~200ms 即可返回的查询直接抛 503 迫使前端二次重试。
+func (s *PostgresStore) awaitRecognitionSummaryFill(ctx context.Context, cache *recognitionCatalogCache, e *recognitionCatalogEntry, done chan struct{}) (DeviceRecognitionSummary, time.Time, error) {
+	timer := time.NewTimer(recognitionCatalogColdWait)
+	defer timer.Stop()
+	select {
+	case <-done:
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		if e.summaryReady && time.Since(e.asOf) < recognitionCatalogStaleLimit {
+			return e.summary, e.asOf, nil
+		}
+		return DeviceRecognitionSummary{}, time.Time{}, fmt.Errorf("recognition statistics not prepared")
+	case <-timer.C:
+		return DeviceRecognitionSummary{}, time.Time{}, fmt.Errorf("recognition statistics not prepared")
+	case <-ctx.Done():
+		return DeviceRecognitionSummary{}, time.Time{}, ctx.Err()
+	}
 }
 
 func (s *PostgresStore) WarmEndpointRecognitionCatalog(ctx context.Context) error {

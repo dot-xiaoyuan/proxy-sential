@@ -772,6 +772,10 @@ func (s *DBStore) publishSharedDeviceProfile(ctx context.Context, job sharedDevi
 		return err
 	}
 	defer tx.Rollback()
+	// 共享设备画像为可由持久上游事实重建的派生投影；关闭本事务同步刷盘以消除 2 秒级 publish_ms WALWrite 毛刺。
+	if _, err = tx.ExecContext(ctx, `SET LOCAL synchronous_commit = off`); err != nil {
+		return err
+	}
 	var current bool
 	if err = tx.QueryRowContext(ctx, `SELECT lease_owner=$2 AND lease_until>clock_timestamp() FROM shared_device_profile_jobs WHERE subject_key=$1 FOR UPDATE`, job.SubjectKey, job.LeaseOwner).Scan(&current); err != nil || !current {
 		if err == nil {

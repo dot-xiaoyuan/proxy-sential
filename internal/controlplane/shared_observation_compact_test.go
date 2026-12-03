@@ -57,8 +57,12 @@ func TestSharedDecisionTrendBufferAggregatesAndFlushesBatch(t *testing.T) {
 	buf.add(&sharedaccess.ObservationDecision{Result: "expired", EvaluatedAt: ts.Add(20 * time.Second)})
 	buf.add(&sharedaccess.ObservationDecision{Result: "expired", EvaluatedAt: ts.Add(30 * time.Second)})
 
+	mock.ExpectBegin()
+	mock.ExpectExec("SET LOCAL synchronous_commit = off").
+		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("INSERT INTO shared_decision_trend_buckets").
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
 	if err := buf.flush(context.Background()); err != nil {
 		t.Fatalf("flush trend buffer: %v", err)
 	}

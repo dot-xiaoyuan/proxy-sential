@@ -20,8 +20,16 @@ const (
 )
 
 func (s *DBStore) flushRecognitionDirtyLog(ctx context.Context) (int64, error) {
+	tx, err := s.pg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SET LOCAL synchronous_commit = off`); err != nil {
+		return 0, err
+	}
 	var consumed, updated int64
-	err := s.pg.db.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 WITH batch AS (
  SELECT id FROM endpoint_recognition_dirty_log ORDER BY id LIMIT $1
 ), last AS (
@@ -46,12 +54,26 @@ WITH batch AS (
  RETURNING 1
 )
 SELECT (SELECT count(*) FROM agg),(SELECT count(*) FROM ins)`, dirtyLogFlushBatch).Scan(&consumed, &updated)
-	return consumed, err
+	if err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	return consumed, nil
 }
 
 func (s *DBStore) flushSharedProfileDirtyLog(ctx context.Context) (int64, error) {
+	tx, err := s.pg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SET LOCAL synchronous_commit = off`); err != nil {
+		return 0, err
+	}
 	var consumed, updated int64
-	err := s.pg.db.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 WITH batch AS (
  SELECT id FROM shared_device_profile_dirty_log ORDER BY id LIMIT $1
 ), last AS (
@@ -80,7 +102,13 @@ WITH batch AS (
  RETURNING 1
 )
 SELECT (SELECT count(*) FROM agg),(SELECT count(*) FROM ins)`, dirtyLogFlushBatch).Scan(&consumed, &updated)
-	return consumed, err
+	if err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	return consumed, nil
 }
 
 // pruneJobEnqueueLogs drops marks a dispatcher never consumed, for example

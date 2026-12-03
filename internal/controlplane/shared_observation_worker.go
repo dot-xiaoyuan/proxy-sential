@@ -821,7 +821,7 @@ func (b *sharedDecisionTrendBuffer) add(d *sharedaccess.ObservationDecision) {
 	b.buckets[bucketStart] = cur
 	total := cur.matched + cur.insufficient + cur.expired
 	b.mu.Unlock()
-	if total >= 200 {
+	if total >= 1000 {
 		select {
 		case b.notify <- struct{}{}:
 		default:
@@ -858,7 +858,18 @@ func (b *sharedDecisionTrendBuffer) flush(ctx context.Context) error {
 		b.requeue(snapshot)
 		return err
 	}
-	_, err = b.db.ExecContext(ctx, `INSERT INTO shared_decision_trend_buckets(bucket_start,matched_count,insufficient_count,expired_count,updated_at)
+	tx, err := b.db.BeginTx(ctx, nil)
+	if err != nil {
+		b.requeue(snapshot)
+		return err
+	}
+	defer tx.Rollback()
+	// 5 分钟趋势桶属于展示层派生统计，关闭本事务同步刷盘以消除单行热桶的 WALWrite 阻塞。
+	if _, err = tx.ExecContext(ctx, `SET LOCAL synchronous_commit = off`); err != nil {
+		b.requeue(snapshot)
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO shared_decision_trend_buckets(bucket_start,matched_count,insufficient_count,expired_count,updated_at)
  SELECT bucket_start,matched_count,insufficient_count,expired_count,now()
  FROM jsonb_to_recordset($1::jsonb) r(bucket_start timestamptz,matched_count bigint,insufficient_count bigint,expired_count bigint)
  ORDER BY bucket_start
@@ -868,6 +879,10 @@ func (b *sharedDecisionTrendBuffer) flush(ctx context.Context) error {
   expired_count=shared_decision_trend_buckets.expired_count+EXCLUDED.expired_count,
   updated_at=now()`, payload)
 	if err != nil {
+		b.requeue(snapshot)
+		return err
+	}
+	if err = tx.Commit(); err != nil {
 		b.requeue(snapshot)
 		return err
 	}
@@ -887,7 +902,8 @@ func (b *sharedDecisionTrendBuffer) requeue(snapshot map[time.Time]sharedDecisio
 }
 
 func (b *sharedDecisionTrendBuffer) run(ctx context.Context) {
-	ticker := time.NewTicker(time.Second)
+	// 趋势图按 5 分钟分桶且前端每 15–30 秒刷新，5 秒合批一次可将单行热桶写入频次降低 5 倍。
+	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {

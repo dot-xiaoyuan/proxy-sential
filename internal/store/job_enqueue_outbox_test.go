@@ -13,7 +13,10 @@ func TestFlushRecognitionDirtyLogFoldsBatchInOneStatement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	mock.ExpectBegin()
+	mock.ExpectExec(`SET LOCAL synchronous_commit = off`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(`WITH batch AS \(`).WithArgs(500).WillReturnRows(sqlmock.NewRows([]string{"consumed", "updated"}).AddRow(4, 3))
+	mock.ExpectCommit()
 	consumed, err := (&DBStore{pg: &PostgresStore{db: db}}).flushRecognitionDirtyLog(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +35,10 @@ func TestFlushSharedProfileDirtyLogFoldsBatchInOneStatement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	mock.ExpectBegin()
+	mock.ExpectExec(`SET LOCAL synchronous_commit = off`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(`WITH batch AS \(`).WithArgs(500).WillReturnRows(sqlmock.NewRows([]string{"consumed", "updated"}).AddRow(2, 2))
+	mock.ExpectCommit()
 	consumed, err := (&DBStore{pg: &PostgresStore{db: db}}).flushSharedProfileDirtyLog(context.Background())
 	if err != nil {
 		t.Fatal(err)

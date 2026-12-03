@@ -113,6 +113,7 @@ func TestUnchangedSharedProfileOnlyCompletesJobAndSchedulesExpiry(t *testing.T) 
 	expiry := time.Now().Add(time.Hour)
 	job := sharedDeviceProfileJob{SubjectKey: "subject-a", LeaseOwner: "worker-a", DirtyGeneration: 7}
 	mock.ExpectBegin()
+	mock.ExpectExec(`SET LOCAL synchronous_commit = off`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(`SELECT lease_owner`).WillReturnRows(sqlmock.NewRows([]string{"current"}).AddRow(true))
 	mock.ExpectQuery(`SELECT list_item`).WillReturnRows(sqlmock.NewRows([]string{"list_item"}).AddRow(previous))
 	mock.ExpectExec(`UPDATE shared_device_profile_jobs SET processed_generation`).WithArgs(job.SubjectKey, job.DirtyGeneration, expiry, job.LeaseOwner).WillReturnResult(sqlmock.NewResult(0, 1))

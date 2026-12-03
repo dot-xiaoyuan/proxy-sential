@@ -187,6 +187,44 @@ func TestWarmEndpointRecognitionCatalogUsesSQLWithoutV1Flag(t *testing.T) {
 	}
 }
 
+func TestRecognitionSummaryColdWindowWaitsForSQLFill(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery(`SELECT\s+count\(\*\)[\s\S]*AND i\.last_seen >= \$1`).
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco"}).
+			AddRow(8120, 420, 1200, 310, 5600, 4900, 0))
+	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(lower\(r\.role\)`).
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"device_type", "brand", "cnt"}).
+			AddRow("mobile", "Apple", 2100))
+	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(r\.filter_brand`).
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"brand", "cnt"}).
+			AddRow("Apple", 2100))
+	mock.ExpectQuery(`SELECT\s+coalesce\(r\.os_family`).
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"os_family", "cnt"}).
+			AddRow("iOS", 2100))
+
+	s := &PostgresStore{db: db}
+	ctx := context.WithValue(context.Background(), domainReadKey{}, domainReadSnapshot{version: "v-live", enabled: true})
+	summary, _, err := s.endpointRecognitionSummarySnapshotForWindow(ctx, "1h")
+	if err != nil {
+		t.Fatalf("cold 1h window should wait briefly and succeed on first request, got err=%v", err)
+	}
+	if summary.TotalEndpoints != 8120 || summary.Coverage["device_type"].Known != 5600 {
+		t.Fatalf("unexpected cold 1h summary: %+v", summary)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestNormalizeAndLoadRecognitionSummaryAllWindow(t *testing.T) {
 	for _, valid := range []string{"", "10m", "15m", "1h", "24h", "7d", "30d", "all"} {
 		if _, _, err := NormalizeRecognitionSummaryWindow(valid); err != nil {
