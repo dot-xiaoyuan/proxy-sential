@@ -23,7 +23,7 @@ type routerCaptureSnapshot struct {
 	coverage sharedaccess.CoverageV2
 }
 
-func runRouterCaptureLoop(ctx context.Context, opts Options, fd int, boundAt time.Time, previous sharedaccess.CoverageV2, previousKnown bool, priorErr error) (result error) {
+func runRouterCaptureLoop(ctx context.Context, opts Options, sockets *captureSocketSet, boundAt time.Time, previous sharedaccess.CoverageV2, previousKnown bool, priorErr error) (result error) {
 	state := newCaptureBucket()
 	tracker := newStateChangeTracker[packetBucketKey](opts.StateLiveness)
 	controlTracker := newStateChangeTracker[string](opts.StateLiveness)
@@ -36,7 +36,7 @@ func runRouterCaptureLoop(ctx context.Context, opts Options, fd int, boundAt tim
 		}
 		return saveCaptureCoverageCheckpoint(opts.Output, opts.SensorID, opts.CollectorInstanceID, coverage)
 	}
-	setupReceived, setupDropped, setupKnown := packetCaptureStats(fd)
+	setupReceived, setupDropped, setupKnown := sockets.stats()
 	coverageFrom := time.Now().UTC()
 	startup, continuityKnown := routerStartupCoverage(boundAt, coverageFrom, previous, previousKnown, priorErr, setupReceived, setupDropped)
 	firstCoverageUnknown := !continuityKnown
@@ -99,10 +99,10 @@ func runRouterCaptureLoop(ctx context.Context, opts Options, fd int, boundAt tim
 		// The socket remains live while already detached buckets are persisted.
 		// Account for that final interval instead of silently losing shutdown drops.
 		end := time.Now().UTC()
-		received, dropped, known := packetCaptureStats(fd)
+		received, dropped, known := sockets.stats()
 		return writeCoverage(sharedaccess.CoverageV2{
 			SchemaVersion: "capture-coverage/v2", From: coverageFrom, To: end,
-			KernelStatsKnown: known, Received: uint64(received), Dropped: uint64(dropped), Stopped: true,
+			KernelStatsKnown: known, Received: received, Dropped: dropped, Stopped: true,
 		}, nil)
 	}
 	writer := newBoundedCaptureWriter(routerCaptureQueuedBuckets, write, finish)
@@ -113,12 +113,12 @@ func runRouterCaptureLoop(ctx context.Context, opts Options, fd int, boundAt tim
 	}()
 	flush := func() error {
 		end := time.Now().UTC()
-		received, dropped, known := packetCaptureStats(fd)
+		received, dropped, known := sockets.stats()
 		item := routerCaptureSnapshot{
 			bucket: bucket, queuedAt: end, state: state,
 			coverage: sharedaccess.CoverageV2{
 				SchemaVersion: "capture-coverage/v2", From: coverageFrom, To: end,
-				KernelStatsKnown: known && !firstCoverageUnknown, Received: uint64(received), Dropped: uint64(dropped), Stopped: firstCoverageUnknown,
+				KernelStatsKnown: known && !firstCoverageUnknown, Received: received, Dropped: dropped, Stopped: firstCoverageUnknown,
 				ParseUnknown: state.controlParseFailures,
 				KeyDrops:     state.controlKeyDrops + state.droppedPacketKeys,
 			},
@@ -139,22 +139,23 @@ func runRouterCaptureLoop(ctx context.Context, opts Options, fd int, boundAt tim
 	ticker := time.NewTicker(opts.Bucket)
 	defer ticker.Stop()
 	buffer := make([]byte, 65536)
+	recvFrame := func(fd int) ([]byte, error) {
+		n, _, recvErr := syscall.Recvfrom(fd, buffer, 0)
+		if recvErr != nil {
+			return nil, recvErr
+		}
+		return buffer[:n], nil
+	}
 	for {
 		if err := writer.failed(); err != nil {
 			return fmt.Errorf("write router capture bucket: %w", err)
 		}
-		processed := 0
-		for processed < 4096 {
-			n, _, recvErr := syscall.Recvfrom(fd, buffer, 0)
-			if recvErr == syscall.EAGAIN || recvErr == syscall.EWOULDBLOCK {
-				break
-			}
-			if recvErr != nil {
-				_ = flush()
-				return recvErr
-			}
-			processed++
-			state.addFrame(buffer[:n], opts.CaptureScope)
+		processed, recvErr := sockets.drain(4096, recvFrame, func(frame []byte) {
+			state.addFrame(frame, opts.CaptureScope)
+		})
+		if recvErr != nil {
+			_ = flush()
+			return recvErr
 		}
 		select {
 		case <-ctx.Done():
@@ -174,7 +175,11 @@ func runRouterCaptureLoop(ctx context.Context, opts Options, fd int, boundAt tim
 					}
 				case <-writer.done:
 					return fmt.Errorf("write router capture bucket: %w", writer.err)
-				case <-time.After(20 * time.Millisecond):
+				default:
+					if err := sockets.wait(20); err != nil {
+						_ = flush()
+						return err
+					}
 				}
 			}
 		}

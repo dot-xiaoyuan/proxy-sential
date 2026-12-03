@@ -282,10 +282,10 @@ func captureCoverageGap(previous sharedaccess.CoverageV2, start time.Time) (shar
 // A failed lookup cannot identify the previous capture boundary. Persist the
 // measurable socket startup interval anyway, including its reset counters.
 // It remains incomplete and does not claim anything about time before bind.
-func routerStartupCoverage(boundAt, start time.Time, previous sharedaccess.CoverageV2, previousKnown bool, priorErr error, received, dropped uint32) (sharedaccess.CoverageV2, bool) {
+func routerStartupCoverage(boundAt, start time.Time, previous sharedaccess.CoverageV2, previousKnown bool, priorErr error, received, dropped uint64) (sharedaccess.CoverageV2, bool) {
 	if previousKnown && priorErr == nil {
 		if gap, ok := captureCoverageGap(previous, start); ok {
-			gap.Received, gap.Dropped = uint64(received), uint64(dropped)
+			gap.Received, gap.Dropped = received, dropped
 			return gap, true
 		}
 	}
@@ -294,6 +294,6 @@ func routerStartupCoverage(boundAt, start time.Time, previous sharedaccess.Cover
 	}
 	return sharedaccess.CoverageV2{
 		SchemaVersion: "capture-coverage/v2", From: boundAt, To: start,
-		KernelStatsKnown: false, Received: uint64(received), Dropped: uint64(dropped), Stopped: true,
+		KernelStatsKnown: false, Received: received, Dropped: dropped, Stopped: true,
 	}, false
 }

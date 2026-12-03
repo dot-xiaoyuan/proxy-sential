@@ -47,6 +47,11 @@ func Run(ctx context.Context, opts Options) error {
 	if opts.Interface == "" || (opts.Output == "" && opts.Sink == nil) || opts.SensorID == "" {
 		return fmt.Errorf("interface, output (or memory sink) and sensor id are required")
 	}
+	canonicalIface, ifaceNames, err := ResolveInterfaces(opts.Interface)
+	if err != nil {
+		return err
+	}
+	opts.Interface = canonicalIface
 	if opts.Bucket <= 0 {
 		opts.Bucket = 5 * time.Second
 	}
@@ -64,7 +69,7 @@ func Run(ctx context.Context, opts Options) error {
 			return fmt.Errorf("flow SYN capture requires a registered capture scope with explicit user CIDRs")
 		}
 		if opts.CaptureScope.SensorID != opts.SensorID || opts.CaptureScope.CollectorInstanceID != opts.CollectorInstanceID ||
-			(opts.CaptureScope.InterfaceName != "" && opts.CaptureScope.InterfaceName != opts.Interface) ||
+			!opts.CaptureScope.MatchesInterface(opts.Interface) ||
 			time.Now().Before(opts.CaptureScope.ValidFrom) || !time.Now().Before(opts.CaptureScope.ValidUntil) {
 			return fmt.Errorf("flow SYN capture scope does not match the collector or validity interval")
 		}
@@ -76,7 +81,7 @@ func Run(ctx context.Context, opts Options) error {
 			}
 			opts.SourceCIDRs = append(opts.SourceCIDRs, prefix)
 		}
-		return runFlowSYN(ctx, opts)
+		return runFlowSYN(ctx, opts, ifaceNames)
 	}
 	var priorityCIDRs []netip.Prefix
 	if opts.HandshakeOnly {
@@ -90,65 +95,21 @@ func Run(ctx context.Context, opts Options) error {
 	var routerPreviousKnown bool
 	var routerPriorErr error
 	if opts.RouterProtocolsOnly && opts.Output != "" {
-		// Complete the durable tail lookup before opening the packet socket,
-		// so a slow sync or an extended scan cannot fill the new socket.
+		// Complete the durable tail lookup before opening the packet sockets,
+		// so a slow sync or an extended scan cannot fill the new sockets.
 		routerPrevious, routerPreviousKnown, routerPriorErr = lastPersistedCaptureCoverage(opts.Output, opts.SensorID, opts.CollectorInstanceID)
 		if errors.Is(routerPriorErr, errCaptureOutputIncomplete) {
 			return routerPriorErr
 		}
 	}
-	iface, err := net.InterfaceByName(opts.Interface)
-	if err != nil {
-		return err
-	}
-	// A zero-protocol packet socket receives nothing until Bind activates the
-	// selected interface and ETH_P_ALL. Configure its buffer and BPF first.
-	fd, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_RAW, 0)
-	if err != nil {
-		return fmt.Errorf("open AF_PACKET socket: %w", err)
-	}
-	defer syscall.Close(fd)
-	// Router protocol buckets have a bounded asynchronous writer, but the
-	// socket still needs room for bursts and writer backpressure.
-	// Linux clamps this request to net.core.rmem_max on each host and reports a
-	// doubled effective size. Keep the other capture modes at the prior bound.
-	requestedBuffer := 32 << 20
-	if opts.RouterProtocolsOnly {
-		requestedBuffer = 128 << 20
-	}
-	effectiveBuffer, err := setCaptureReceiveBuffer(fd, requestedBuffer)
-	if err != nil {
-		return err
-	}
-	log.Printf("device signal receive buffer: requested=%d effective=%d router_protocols_only=%t", requestedBuffer, effectiveBuffer, opts.RouterProtocolsOnly)
 	handshakeCaptureV2 := opts.HandshakeOnly && os.Getenv("PROXY_SENTINEL_HANDSHAKE_CAPTURE_V2") == "true"
-	if handshakeCaptureV2 {
-		if err := unix.SetsockoptInt(fd, unix.SOL_PACKET, unix.PACKET_AUXDATA, 1); err != nil {
-			return fmt.Errorf("enable VLAN capture metadata: %w", err)
-		}
+	sockets, bindStarted, err := openCaptureSockets(ifaceNames, opts, handshakeCaptureV2)
+	if err != nil {
+		return err
 	}
-	if opts.HandshakeOnly {
-		if err := attachHandshakeFilter(fd, handshakeCaptureV2); err != nil {
-			return fmt.Errorf("attach handshake BPF: %w", err)
-		}
-	} else if opts.RouterProtocolsOnly {
-		if err := attachRouterProtocolFilter(fd); err != nil {
-			return fmt.Errorf("attach router protocol BPF: %w", err)
-		}
-	} else if opts.SharedSignalsOnly {
-		if err := attachSharedSignalFilter(fd); err != nil {
-			return fmt.Errorf("attach shared signal BPF: %w", err)
-		}
-	}
-	// Attach the filter before binding. Otherwise an unrestricted mirror burst
-	// can fill the socket during startup before the collector begins reading.
-	bindStarted := time.Now().UTC()
-	if err := syscall.Bind(fd, &syscall.SockaddrLinklayer{Protocol: htons(0x0003), Ifindex: iface.Index}); err != nil {
-		return fmt.Errorf("bind %s: %w", opts.Interface, err)
-	}
-	_ = syscall.SetNonblock(fd, true)
+	defer sockets.close()
 	if opts.RouterProtocolsOnly {
-		return runRouterCaptureLoop(ctx, opts, fd, bindStarted, routerPrevious, routerPreviousKnown, routerPriorErr)
+		return runRouterCaptureLoop(ctx, opts, sockets, bindStarted, routerPrevious, routerPreviousKnown, routerPriorErr)
 	}
 	state := newCaptureBucket()
 	state.handshakeEnabled = opts.HandshakeOnly
@@ -156,11 +117,12 @@ func Run(ctx context.Context, opts Options) error {
 	var routerSnapshot RouterSamplingSnapshot
 	var continuation continuationCapture
 	defer continuation.close()
+	ifindexes := sockets.ifindexes()
 	startHandshakeBucket := func() {
 		if opts.AuthenticatedRouters != nil {
 			routerSnapshot = opts.AuthenticatedRouters()
 			state.authenticatedRouters = routerSnapshot.Keys
-			continuation.refresh(iface.Index, routerSnapshot.Keys)
+			continuation.refresh(ifindexes, routerSnapshot.Keys)
 		}
 	}
 	startHandshakeBucket()
@@ -186,8 +148,8 @@ func Run(ctx context.Context, opts Options) error {
 	flushControls := func(at time.Time, controls map[string]controlSignal) error {
 		if opts.HandshakeOnly {
 			end := time.Now().UTC()
-			received, drops, known := packetCaptureStats(fd)
-			coverage := sharedaccess.CoverageV2{SchemaVersion: "capture-coverage/v2", From: coverageFrom, To: end, KernelStatsKnown: known, Received: uint64(received), Dropped: uint64(drops), KeyDrops: state.droppedPacketKeys, ParseUnknown: state.handshakeParseFailures, Stopped: ctx.Err() != nil}
+			received, drops, known := sockets.stats()
+			coverage := sharedaccess.CoverageV2{SchemaVersion: "capture-coverage/v2", From: coverageFrom, To: end, KernelStatsKnown: known, Received: received, Dropped: drops, KeyDrops: state.droppedPacketKeys, ParseUnknown: state.handshakeParseFailures, Stopped: ctx.Err() != nil}
 			coverage.ExcludedFrames = state.handshakeExcludedFrames
 			keys := state.selectHandshakes(handshakeBucketLimit(), at, priorityCIDRs)
 			for _, summary := range state.handshakes {
@@ -225,8 +187,8 @@ func Run(ctx context.Context, opts Options) error {
 		selected := selectControls(controlTracker, at, controls)
 		if !opts.HandshakeOnly && !opts.SharedSignalsOnly {
 			end := time.Now().UTC()
-			received, drops, known := packetCaptureStats(fd)
-			coverage := sharedaccess.CoverageV2{SchemaVersion: "capture-coverage/v2", From: coverageFrom, To: end, KernelStatsKnown: known, Received: uint64(received), Dropped: uint64(drops), ParseUnknown: state.controlParseFailures, KeyDrops: state.controlKeyDrops, Stopped: ctx.Err() != nil}
+			received, drops, known := sockets.stats()
+			coverage := sharedaccess.CoverageV2{SchemaVersion: "capture-coverage/v2", From: coverageFrom, To: end, KernelStatsKnown: known, Received: received, Dropped: drops, ParseUnknown: state.controlParseFailures, KeyDrops: state.controlKeyDrops, Stopped: ctx.Err() != nil}
 			for key, signal := range selected {
 				if signal.Kind == "ieee1905_client_snapshot" || signal.Kind == "ieee1905_client_association" {
 					// Copy: the liveness tracker must compare only protocol content.
@@ -263,31 +225,23 @@ func Run(ctx context.Context, opts Options) error {
 	defer ticker.Stop()
 	buffer := make([]byte, 65536+4)
 	control := make([]byte, syscall.CmsgSpace(20))
+	recvFrame := func(fd int) ([]byte, error) {
+		if handshakeCaptureV2 {
+			return receiveTaggedHandshake(fd, buffer, control)
+		}
+		n, _, recvErr := syscall.Recvfrom(fd, buffer[4:], 0)
+		if recvErr != nil {
+			return nil, recvErr
+		}
+		return buffer[4 : 4+n], nil
+	}
 	for {
-		processed := 0
-		// A saturated mirror interface may always have another frame ready.
-		// Bound each receive burst so the bucket ticker cannot be starved and
-		// observations do not grow in memory indefinitely.
-		for processed < 4096 {
-			var frame []byte
-			var recvErr error
-			if handshakeCaptureV2 {
-				frame, recvErr = receiveTaggedHandshake(fd, buffer, control)
-			} else {
-				var n int
-				n, _, recvErr = syscall.Recvfrom(fd, buffer[4:], 0)
-				if recvErr == nil {
-					frame = buffer[4 : 4+n]
-				}
-			}
-			if recvErr == syscall.EAGAIN || recvErr == syscall.EWOULDBLOCK {
-				break
-			}
-			if recvErr != nil {
-				return recvErr
-			}
-			processed++
+		// 饱和镜像口上可能始终有待读帧；通过单轮上限 + 跨网卡轮转保证每张网卡和定时刷盘均不被饿死。
+		processed, recvErr := sockets.drain(4096, recvFrame, func(frame []byte) {
 			state.addFrame(frame, opts.CaptureScope)
+		})
+		if recvErr != nil {
+			return recvErr
 		}
 		processed += continuation.drain(state, buffer, control)
 		select {
@@ -352,11 +306,203 @@ func Run(ctx context.Context, opts Options) error {
 					state.controlKeyDrops = 0
 					state.ieee1905 = ieee1905CaptureStats{}
 					bucket = now.UTC().Truncate(opts.Bucket)
-				case <-time.After(20 * time.Millisecond):
+				default:
+					if err := sockets.wait(20); err != nil {
+						return err
+					}
 				}
 			}
 		}
 	}
+}
+
+type captureSocket struct {
+	name    string
+	ifindex int
+	fd      int
+}
+
+// captureSocketSet 统一管理单网卡或多网卡的 AF_PACKET 套接字，支持跨网卡公平轮转收包与内核统计汇总。
+type captureSocketSet struct {
+	sockets []captureSocket
+	pollFds []unix.PollFd
+	next    int
+}
+
+func openCaptureSockets(ifaceNames []string, opts Options, handshakeCaptureV2 bool) (*captureSocketSet, time.Time, error) {
+	if len(ifaceNames) == 0 {
+		return nil, time.Time{}, fmt.Errorf("at least one capture interface is required")
+	}
+	requestedBuffer := captureReceiveBufferPerInterface(len(ifaceNames), opts.RouterProtocolsOnly)
+	set := &captureSocketSet{
+		sockets: make([]captureSocket, 0, len(ifaceNames)),
+		pollFds: make([]unix.PollFd, 0, len(ifaceNames)),
+	}
+	var bindStarted time.Time
+	for _, name := range ifaceNames {
+		iface, err := net.InterfaceByName(name)
+		if err != nil {
+			set.close()
+			return nil, time.Time{}, fmt.Errorf("resolve capture interface %s: %w", name, err)
+		}
+		// 零协议 AF_PACKET 套接字在 Bind 之前不会开始收包，先完成缓冲区与 BPF 挂载再绑定网卡。
+		fd, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_RAW, 0)
+		if err != nil {
+			set.close()
+			return nil, time.Time{}, fmt.Errorf("open AF_PACKET socket (%s): %w", name, err)
+		}
+		effectiveBuffer, err := setCaptureReceiveBuffer(fd, requestedBuffer)
+		if err != nil {
+			_ = syscall.Close(fd)
+			set.close()
+			return nil, time.Time{}, fmt.Errorf("configure receive buffer (%s): %w", name, err)
+		}
+		log.Printf("device signal receive buffer: interface=%s requested=%d effective=%d router_protocols_only=%t", name, requestedBuffer, effectiveBuffer, opts.RouterProtocolsOnly)
+		if handshakeCaptureV2 {
+			if err := unix.SetsockoptInt(fd, unix.SOL_PACKET, unix.PACKET_AUXDATA, 1); err != nil {
+				_ = syscall.Close(fd)
+				set.close()
+				return nil, time.Time{}, fmt.Errorf("enable VLAN capture metadata (%s): %w", name, err)
+			}
+		}
+		if opts.HandshakeOnly {
+			if err := attachHandshakeFilter(fd, handshakeCaptureV2); err != nil {
+				_ = syscall.Close(fd)
+				set.close()
+				return nil, time.Time{}, fmt.Errorf("attach handshake BPF (%s): %w", name, err)
+			}
+		} else if opts.RouterProtocolsOnly {
+			if err := attachRouterProtocolFilter(fd); err != nil {
+				_ = syscall.Close(fd)
+				set.close()
+				return nil, time.Time{}, fmt.Errorf("attach router protocol BPF (%s): %w", name, err)
+			}
+		} else if opts.SharedSignalsOnly {
+			if err := attachSharedSignalFilter(fd); err != nil {
+				_ = syscall.Close(fd)
+				set.close()
+				return nil, time.Time{}, fmt.Errorf("attach shared signal BPF (%s): %w", name, err)
+			}
+		}
+		if bindStarted.IsZero() {
+			bindStarted = time.Now().UTC()
+		}
+		if err := syscall.Bind(fd, &syscall.SockaddrLinklayer{Protocol: htons(0x0003), Ifindex: iface.Index}); err != nil {
+			_ = syscall.Close(fd)
+			set.close()
+			return nil, time.Time{}, fmt.Errorf("bind %s: %w", name, err)
+		}
+		_ = syscall.SetNonblock(fd, true)
+		set.sockets = append(set.sockets, captureSocket{name: name, ifindex: iface.Index, fd: fd})
+		set.pollFds = append(set.pollFds, unix.PollFd{Fd: int32(fd), Events: unix.POLLIN})
+	}
+	return set, bindStarted, nil
+}
+
+func (s *captureSocketSet) close() {
+	if s == nil {
+		return
+	}
+	for _, sock := range s.sockets {
+		_ = syscall.Close(sock.fd)
+	}
+	s.sockets = nil
+	s.pollFds = nil
+}
+
+func (s *captureSocketSet) ifindexes() []int {
+	if s == nil || len(s.sockets) == 0 {
+		return nil
+	}
+	out := make([]int, len(s.sockets))
+	for i, sock := range s.sockets {
+		out[i] = sock.ifindex
+	}
+	return out
+}
+
+func (s *captureSocketSet) stats() (uint64, uint64, bool) {
+	if s == nil || len(s.sockets) == 0 {
+		return 0, 0, false
+	}
+	var received, dropped uint64
+	known := true
+	for _, sock := range s.sockets {
+		p, d, ok := packetCaptureStats(sock.fd)
+		if !ok {
+			known = false
+			continue
+		}
+		received += uint64(p)
+		dropped += uint64(d)
+	}
+	return received, dropped, known
+}
+
+func (s *captureSocketSet) wait(timeoutMs int) error {
+	if s == nil || len(s.pollFds) == 0 {
+		return nil
+	}
+	for i := range s.pollFds {
+		s.pollFds[i].Revents = 0
+	}
+	_, err := unix.Poll(s.pollFds, timeoutMs)
+	if err == syscall.EINTR {
+		return nil
+	}
+	return err
+}
+
+// drain 按轮转顺序公平排空各网卡套接字，最多处理 limit 帧，防止单张繁忙网卡饿死其余网卡。
+func (s *captureSocketSet) drain(limit int, recv func(fd int) ([]byte, error), onFrame func([]byte)) (int, error) {
+	if s == nil || len(s.sockets) == 0 || limit <= 0 {
+		return 0, nil
+	}
+	n := len(s.sockets)
+	if n == 1 {
+		processed := 0
+		fd := s.sockets[0].fd
+		for processed < limit {
+			frame, err := recv(fd)
+			if err == syscall.EAGAIN || err == syscall.EWOULDBLOCK {
+				break
+			}
+			if err != nil {
+				return processed, err
+			}
+			processed++
+			if len(frame) > 0 {
+				onFrame(frame)
+			}
+		}
+		return processed, nil
+	}
+	perSocketQuota := limit / n
+	if perSocketQuota < 1 {
+		perSocketQuota = 1
+	}
+	processed := 0
+	for i := 0; i < n && processed < limit; i++ {
+		idx := (s.next + i) % n
+		fd := s.sockets[idx].fd
+		socketRead := 0
+		for socketRead < perSocketQuota && processed < limit {
+			frame, err := recv(fd)
+			if err == syscall.EAGAIN || err == syscall.EWOULDBLOCK {
+				break
+			}
+			if err != nil {
+				return processed, err
+			}
+			socketRead++
+			processed++
+			if len(frame) > 0 {
+				onFrame(frame)
+			}
+		}
+	}
+	s.next = (s.next + 1) % n
+	return processed, nil
 }
 
 func setCaptureReceiveBuffer(fd, requested int) (int, error) {

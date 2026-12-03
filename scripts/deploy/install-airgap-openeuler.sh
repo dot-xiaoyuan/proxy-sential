@@ -13,7 +13,7 @@ usage() {
   install.sh --interface IFACE [选项]
 
 选项:
-  --interface IFACE         镜像采集网卡（必填）
+  --interface IFACE         镜像采集网卡（必填，支持单网卡或逗号分隔多网卡如 eth1,eth2）
   --sensor-id ID            传感器标识（默认：anti-proxy-node）
   --control-addr ADDR       控制面监听地址（默认：0.0.0.0:80）
   --profile MODE            部署档位：anti-proxy-hdd（默认，轻量单机机械盘）| full（含 Suricata/Zeek）
@@ -54,7 +54,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ "$interface" =~ ^[A-Za-z0-9._:-]+$ ]] || { echo "invalid capture interface" >&2; exit 2; }
+[[ "$interface" =~ ^[A-Za-z0-9._:,-]+$ ]] || { echo "invalid capture interface" >&2; exit 2; }
 [[ "$sensor_id" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "invalid sensor id" >&2; exit 2; }
 [[ "$control_addr" =~ ^[A-Za-z0-9.:-]+$ ]] || { echo "invalid control address" >&2; exit 2; }
 [[ "$profile" == "anti-proxy-hdd" || "$profile" == "full" ]] || { echo "invalid profile: $profile" >&2; exit 2; }
@@ -134,7 +134,17 @@ else
   . /etc/os-release
   [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || { echo "仅支持 Linux x86_64，当前为 ${ID:-unknown} $(uname -m)" >&2; exit 1; }
 fi
-ip link show "$interface" >/dev/null || { echo "采集网卡不存在：$interface" >&2; exit 1; }
+if declare -F ps_normalize_interfaces >/dev/null 2>&1; then
+  interface="$(ps_normalize_interfaces "$interface")" || exit 2
+  ps_verify_interfaces "$interface" || exit 1
+  ps_prepare_mirror_interfaces "$interface"
+else
+  IFS=',' read -r -a _airgap_nics <<< "$interface"
+  for _nic in "${_airgap_nics[@]}"; do
+    [[ -n "$_nic" ]] || { echo "采集网卡列表包含空项：$interface" >&2; exit 2; }
+    ip link show "$_nic" >/dev/null || { echo "采集网卡不存在：$_nic" >&2; exit 1; }
+  done
+fi
 avail_kb="$(df -Pk / | awk 'NR==2{print $4}')"
 echo "根分区可用空间：$((avail_kb / 1024 / 1024)) GiB"
 (cd "$bundle_dir" && sha256sum -c SHA256SUMS)

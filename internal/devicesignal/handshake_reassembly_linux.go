@@ -5,6 +5,7 @@ package devicesignal
 import (
 	"log"
 	"maps"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -13,6 +14,7 @@ import (
 // coverage counters. A failed refresh can only disable fingerprint recovery.
 type continuationCapture struct {
 	fds       []int
+	ifindexes []int
 	keys      map[handshakeKey]struct{}
 	readError bool
 }
@@ -22,30 +24,37 @@ func (c *continuationCapture) close() {
 		_ = syscall.Close(fd)
 	}
 	c.fds = nil
+	c.ifindexes = nil
 	c.keys = nil
 }
 
-func (c *continuationCapture) refresh(ifindex int, keys map[handshakeKey]struct{}) {
-	if !c.readError && maps.Equal(c.keys, keys) {
+func (c *continuationCapture) refresh(ifindexes []int, keys map[handshakeKey]struct{}) {
+	if !c.readError && slices.Equal(c.ifindexes, ifindexes) && maps.Equal(c.keys, keys) {
 		return
 	}
 	c.readError = false
-	next, err := openHandshakeContinuationSockets(ifindex, keys)
+	next, err := openHandshakeContinuationSockets(ifindexes, keys)
 	c.close() // discard queued copies filtered under the previous list
 	if err != nil {
 		log.Printf("handshake continuation filter unavailable for %d outlets: %v", len(keys), err)
 		return
 	}
-	c.fds, c.keys = next, keys
+	c.fds = next
+	c.ifindexes = slices.Clone(ifindexes)
+	c.keys = keys
 }
 
 func (c *continuationCapture) drain(b *captureBucket, buf, control []byte) int {
 	if len(c.fds) == 0 || c.readError {
 		return 0
 	}
+	perFDLimit := 256 / len(c.fds)
+	if perFDLimit < 4 {
+		perFDLimit = 4
+	}
 	n := 0
 	for _, fd := range c.fds {
-		for i := 0; i < 256/len(c.fds); i++ {
+		for i := 0; i < perFDLimit; i++ {
 			frame, err := receiveTaggedHandshake(fd, buf, control)
 			if err == syscall.EAGAIN || err == syscall.EWOULDBLOCK {
 				break

@@ -145,3 +145,70 @@ ps_apply_resource_profile() {
   export CLICKHOUSE_CPUS CLICKHOUSE_MEMORY PROXY_SENTINEL_EFFECTIVE_RESOURCE_PROFILE
   return 0
 }
+
+# 解析单个或逗号分隔的多网卡采集配置，逐项校验合法性、去重并按字典序排序输出规范逗号列表。
+ps_normalize_interfaces() {
+  local raw="${1:-}" token="" cleaned="" trimmed_raw=""
+  local -a parts=() unique=()
+  trimmed_raw="${raw#"${raw%%[![:space:]]*}"}"
+  trimmed_raw="${trimmed_raw%"${trimmed_raw##*[![:space:]]}"}"
+  [[ -n "$trimmed_raw" ]] || { echo "capture interface is empty" >&2; return 1; }
+  if [[ "$trimmed_raw" == ,* || "$trimmed_raw" == *, ]]; then
+    echo "capture interface list contains an empty entry: '$raw'" >&2
+    return 1
+  fi
+  IFS=',' read -r -a parts <<< "$trimmed_raw"
+  if (( ${#parts[@]} == 0 )); then
+    echo "capture interface is empty" >&2
+    return 1
+  fi
+  for token in "${parts[@]}"; do
+    # 去除首尾空白
+    cleaned="${token#"${token%%[![:space:]]*}"}"
+    cleaned="${cleaned%"${cleaned##*[![:space:]]}"}"
+    if [[ -z "$cleaned" || ! "$cleaned" =~ ^[A-Za-z0-9._:-]+$ ]]; then
+      echo "invalid capture interface name: '$token' (in '$raw')" >&2
+      return 1
+    fi
+    local exists=false item=""
+    for item in "${unique[@]+"${unique[@]}"}"; do
+      if [[ "$item" == "$cleaned" ]]; then
+        exists=true
+        break
+      fi
+    done
+    if [[ "$exists" == false ]]; then
+      unique+=("$cleaned")
+    fi
+  done
+  local sorted=""
+  sorted="$(printf '%s\n' "${unique[@]}" | LC_ALL=C sort | paste -sd ',' -)"
+  printf '%s\n' "$sorted"
+}
+
+# 校验单个或逗号分隔多网卡列表中的每张物理/虚拟网卡均存在于宿主机。
+ps_verify_interfaces() {
+  local raw="${1:-}" normalized="" nic=""
+  local -a nics=()
+  normalized="$(ps_normalize_interfaces "$raw")" || return 1
+  IFS=',' read -r -a nics <<< "$normalized"
+  for nic in "${nics[@]}"; do
+    ip link show "$nic" >/dev/null || { echo "采集网卡不存在：$nic" >&2; return 1; }
+  done
+  return 0
+}
+
+# 为每张镜像采集网卡开启 UP + PROMISC，并尝试关闭 GRO/LRO/TSO/GSO 硬件卸载（失败不阻断安装）。
+ps_prepare_mirror_interfaces() {
+  local raw="${1:-}" normalized="" nic=""
+  local -a nics=()
+  normalized="$(ps_normalize_interfaces "$raw")" || return 1
+  IFS=',' read -r -a nics <<< "$normalized"
+  for nic in "${nics[@]}"; do
+    ip link set "$nic" up promisc on >/dev/null 2>&1 || true
+    if command -v ethtool >/dev/null 2>&1; then
+      ethtool -K "$nic" gro off lro off tso off gso off >/dev/null 2>&1 || true
+    fi
+  done
+  return 0
+}

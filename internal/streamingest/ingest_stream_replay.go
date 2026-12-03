@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"proxy-sentinel/internal/normalized"
 	"proxy-sentinel/internal/realtime"
 	"proxy-sentinel/internal/store"
 	"proxy-sentinel/internal/streamlog"
@@ -240,8 +241,11 @@ func RunReplayPrepare(args []string) error {
 	if *interfaceName == "" {
 		*interfaceName = scope.InterfaceName
 	}
-	if *interfaceName == "" || scope.InterfaceName != "" && scope.InterfaceName != *interfaceName {
+	if *interfaceName == "" || !scope.MatchesInterface(*interfaceName) {
 		return errors.New("stream replay has a different controlled interface")
+	}
+	if canonical, _, err := normalized.CanonicalCaptureInterface(*interfaceName); err == nil {
+		*interfaceName = canonical
 	}
 	scopeHash = controlledScopeBindingHash(scopeHash, *interfaceName)
 	old, err := streamlog.Open(*oldDir)

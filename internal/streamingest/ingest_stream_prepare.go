@@ -596,8 +596,11 @@ func RunPrepare(args []string) error {
 	if *controlledInterface == "" {
 		*controlledInterface = scope.InterfaceName
 	}
-	if *controlledInterface == "" || (scope.InterfaceName != "" && *controlledInterface != scope.InterfaceName) {
+	if *controlledInterface == "" || !scope.MatchesInterface(*controlledInterface) {
 		return errors.New("stream-prepare requires an operator-verified matching interface")
+	}
+	if canonical, _, err := normalized.CanonicalCaptureInterface(*controlledInterface); err == nil {
+		*controlledInterface = canonical
 	}
 	scopeHash = controlledScopeBindingHash(scopeHash, *controlledInterface)
 	journal, err := streamlog.Open(*journalDir)

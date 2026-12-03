@@ -614,7 +614,7 @@ func runDeviceSignal(args []string) error {
 	fs.SetOutput(os.Stderr)
 	scopeFile := fs.String("capture-scope-config", "", "controlled capture scope and validity interval")
 	instanceID := fs.String("collector-instance-id", "", "packet collector process instance")
-	interfaceName := fs.String("interface", "", "capture interface")
+	interfaceName := fs.String("interface", "", "capture interface or comma-separated list of mirror interfaces (e.g. eth1,eth2)")
 	output := fs.String("output", "", "normalized device signal JSONL output")
 	sensorID := fs.String("sensor-id", "office-30", "sensor identifier")
 	bucket := fs.Duration("bucket", 5*time.Second, "aggregation bucket")

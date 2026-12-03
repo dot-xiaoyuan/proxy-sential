@@ -9,9 +9,81 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"sort"
 	"strings"
 	"time"
 )
+
+// ParseCaptureInterfaces 解析单个或逗号分隔的多网卡采集配置，去重并按字典序排序。
+// 每个网卡名仅允许 ASCII 字母、数字以及 . _ : -，防止空项或空白字符混入。
+func ParseCaptureInterfaces(raw string) ([]string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, fmt.Errorf("capture interface is empty")
+	}
+	parts := strings.Split(trimmed, ",")
+	seen := make(map[string]struct{}, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		name := strings.TrimSpace(part)
+		if name == "" {
+			return nil, fmt.Errorf("capture interface list contains an empty entry: %q", raw)
+		}
+		if !isSafeCaptureInterfaceName(name) {
+			return nil, fmt.Errorf("invalid capture interface name %q", name)
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("capture interface is empty")
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// CanonicalCaptureInterface 返回规范化（去重、字典序逗号拼接）后的逻辑网卡标识及物理网卡切片。
+// 单网卡如 "bond0" 保持原样返回。
+func CanonicalCaptureInterface(raw string) (string, []string, error) {
+	list, err := ParseCaptureInterfaces(raw)
+	if err != nil {
+		return "", nil, err
+	}
+	return strings.Join(list, ","), list, nil
+}
+
+// InterfaceNamesMatch 比较两个单网卡或逗号分隔多网卡标识是否指向同一组物理网卡。
+func InterfaceNamesMatch(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ca, _, errA := CanonicalCaptureInterface(a)
+	cb, _, errB := CanonicalCaptureInterface(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return ca == cb
+}
+
+func isSafeCaptureInterfaceName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		ok := (c >= 'a' && c <= 'z') ||
+			(c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') ||
+			c == '.' || c == '_' || c == ':' || c == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
 
 // CaptureScope is a controlled collector binding, not data supplied by packets.
 // ValidFrom prevents a new mapping from assigning earlier captured traffic.
@@ -70,8 +142,13 @@ func LoadCaptureScope(path string) (*CaptureScope, error) {
 			return nil, fmt.Errorf("capture scope fields must be nonempty and trimmed")
 		}
 	}
-	if s.InterfaceName != "" && strings.TrimSpace(s.InterfaceName) != s.InterfaceName {
-		return nil, fmt.Errorf("capture interface must be trimmed")
+	if s.InterfaceName != "" {
+		if strings.TrimSpace(s.InterfaceName) != s.InterfaceName {
+			return nil, fmt.Errorf("capture interface must be trimmed")
+		}
+		if _, err := ParseCaptureInterfaces(s.InterfaceName); err != nil {
+			return nil, fmt.Errorf("invalid capture interface: %w", err)
+		}
 	}
 	for _, cidr := range s.UserCIDRs {
 		prefix, err := netip.ParsePrefix(cidr)
@@ -81,6 +158,14 @@ func LoadCaptureScope(path string) (*CaptureScope, error) {
 	}
 	return &s, nil
 }
+// MatchesInterface 判断传入的采集接口（单网卡或逗号分隔多网卡）是否符合当前 CaptureScope 的网卡约束。
+func (s *CaptureScope) MatchesInterface(iface string) bool {
+	if s == nil || s.InterfaceName == "" {
+		return true
+	}
+	return InterfaceNamesMatch(s.InterfaceName, iface)
+}
+
 func (s *CaptureScope) Apply(event Event) Event {
 	if s == nil {
 		return event
@@ -103,7 +188,7 @@ func (s *CaptureScope) Apply(event Event) Event {
 	}
 	if s.InterfaceName != "" {
 		iface, _ := event.Observer["interface"].(string)
-		if iface != s.InterfaceName {
+		if !s.MatchesInterface(iface) {
 			return fail("capture_scope_interface_mismatch")
 		}
 	}

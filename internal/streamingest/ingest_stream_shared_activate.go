@@ -76,8 +76,11 @@ func RunSharedActivate(args []string) error {
 	if *controlledInterface == "" {
 		*controlledInterface = scope.InterfaceName
 	}
-	if *controlledInterface == "" || (scope.InterfaceName != "" && *controlledInterface != scope.InterfaceName) {
+	if *controlledInterface == "" || !scope.MatchesInterface(*controlledInterface) {
 		return errors.New("shared activation interface differs from source scope")
+	}
+	if canonical, _, err := normalized.CanonicalCaptureInterface(*controlledInterface); err == nil {
+		*controlledInterface = canonical
 	}
 	scopeHash = controlledScopeBindingHash(scopeHash, *controlledInterface)
 	sources := []sharedSourceActivation{{"handshake-sidecar", *handshakePath, *handshakeEpoch, *handshakeFileCancelID}, {"packet-sidecar", *packetPath, *packetEpoch, *packetFileCancelID}}
@@ -144,7 +147,7 @@ func repairActivePacketSharedBinding(sensor, path, epoch, oldEpoch, journalDir, 
 	if iface == "" {
 		iface = scope.InterfaceName
 	}
-	if iface == "" || (scope.InterfaceName != "" && scope.InterfaceName != iface) {
+	if iface == "" || !scope.MatchesInterface(iface) {
 		return errors.New("packet repair requires the recorded capture interface")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -124,6 +124,19 @@ class PlatformLibTests(unittest.TestCase):
         self.assertEqual(res_preserve.returncode, 0, msg=res_preserve.stderr)
         self.assertEqual(res_preserve.stdout.strip(), "10g|24g|512MB")
 
+    def test_normalize_interfaces_single_and_multi(self) -> None:
+        res_single = run_bash('ps_normalize_interfaces "bond0"')
+        self.assertEqual(res_single.returncode, 0, msg=res_single.stderr)
+        self.assertEqual(res_single.stdout.strip(), "bond0")
+
+        res_multi = run_bash('ps_normalize_interfaces "enp8s0f2, enp8s0f0, enp8s0f1, enp8s0f0"')
+        self.assertEqual(res_multi.returncode, 0, msg=res_multi.stderr)
+        self.assertEqual(res_multi.stdout.strip(), "enp8s0f0,enp8s0f1,enp8s0f2")
+
+        for bad in ["", " ", "eth0,", ",eth1", "eth0,,eth1", "eth0;id", "eth 0"]:
+            res_bad = run_bash(f'ps_normalize_interfaces "{bad}"')
+            self.assertNotEqual(res_bad.returncode, 0, msg=f"expected invalid interface {bad!r} to fail")
+
 
 if __name__ == "__main__":
     unittest.main()

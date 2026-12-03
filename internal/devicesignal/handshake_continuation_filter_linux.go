@@ -9,9 +9,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// All shards are configured while still unbound. A failure closes the whole
-// new set, leaving the caller in control of its main capture descriptor.
-func openHandshakeContinuationSockets(ifindex int, keys map[handshakeKey]struct{}) ([]int, error) {
+// openHandshakeContinuationSockets 为全部采集网卡打开并绑定 TLS ClientHello 续片捕获套接字。
+// 任意分片或网卡配置失败时会统一关闭已创建的描述符，避免泄漏。
+func openHandshakeContinuationSockets(ifindexes []int, keys map[handshakeKey]struct{}) ([]int, error) {
+	if len(ifindexes) == 0 {
+		return nil, fmt.Errorf("open ClientHello continuation capture: no interfaces configured")
+	}
 	programs, err := continuationFilterPrograms(keys)
 	if err != nil {
 		return nil, err
@@ -23,25 +26,25 @@ func openHandshakeContinuationSockets(ifindex int, keys map[handshakeKey]struct{
 		}
 		return nil, fmt.Errorf("open ClientHello continuation capture: %w", err)
 	}
-	for _, program := range programs {
-		fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, 0)
-		if err != nil {
-			return closeOnError(err)
-		}
-		sockets = append(sockets, fd)
-		if err := attachContinuationProgram(fd, program); err != nil {
-			return closeOnError(err)
-		}
-		if err := unix.SetsockoptInt(fd, unix.SOL_PACKET, unix.PACKET_AUXDATA, 1); err != nil {
-			return closeOnError(err)
-		}
-		if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, 512<<10); err != nil {
-			return closeOnError(err)
-		}
-	}
-	for _, fd := range sockets {
-		if err := unix.Bind(fd, &unix.SockaddrLinklayer{Protocol: htons(unix.ETH_P_ALL), Ifindex: ifindex}); err != nil {
-			return closeOnError(err)
+	for _, ifindex := range ifindexes {
+		for _, program := range programs {
+			fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, 0)
+			if err != nil {
+				return closeOnError(err)
+			}
+			sockets = append(sockets, fd)
+			if err := attachContinuationProgram(fd, program); err != nil {
+				return closeOnError(err)
+			}
+			if err := unix.SetsockoptInt(fd, unix.SOL_PACKET, unix.PACKET_AUXDATA, 1); err != nil {
+				return closeOnError(err)
+			}
+			if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_RCVBUF, 512<<10); err != nil {
+				return closeOnError(err)
+			}
+			if err := unix.Bind(fd, &unix.SockaddrLinklayer{Protocol: htons(unix.ETH_P_ALL), Ifindex: ifindex}); err != nil {
+				return closeOnError(err)
+			}
 		}
 	}
 	return sockets, nil

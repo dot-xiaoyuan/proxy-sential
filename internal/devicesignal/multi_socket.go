@@ -131,9 +131,11 @@ func defaultFilenameForMode(mode CaptureMode) (string, error) {
 
 // BuildMultiSocketPlans 将统一配置展开为每个子 socket 独立的 Options。
 func BuildMultiSocketPlans(opts MultiSocketOptions) ([]Options, error) {
-	if strings.TrimSpace(opts.Base.Interface) == "" {
-		return nil, fmt.Errorf("interface is required for multi-socket capture")
+	canonicalIface, _, err := ResolveInterfaces(opts.Base.Interface)
+	if err != nil {
+		return nil, fmt.Errorf("interface is required for multi-socket capture: %w", err)
 	}
+	opts.Base.Interface = canonicalIface
 	outDir := strings.TrimSpace(opts.OutputDir)
 	sink := opts.Sink
 	if sink == nil {

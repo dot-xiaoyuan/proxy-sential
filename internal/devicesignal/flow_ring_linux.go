@@ -19,19 +19,28 @@ const flowRingBlocks = 64
 const flowRingFrameSize = 256
 
 type flowRing struct {
-	fd    int
-	data  []byte
-	block int
+	name   string
+	fd     int
+	data   []byte
+	block  int
+	blocks int
 }
 
-func newFlowRing(interfaceName string) (_ *flowRing, err error) {
+func newFlowRing(interfaceName string) (*flowRing, error) {
+	return newFlowRingWithBlocks(interfaceName, flowRingBlocks)
+}
+
+func newFlowRingWithBlocks(interfaceName string, blocks int) (_ *flowRing, err error) {
+	if blocks <= 0 {
+		blocks = flowRingBlocks
+	}
 	iface, err := net.InterfaceByName(interfaceName)
 	if err != nil {
 		return nil, err
 	}
 	fd, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW, int(htons(unix.ETH_P_ALL)))
 	if err != nil {
-		return nil, fmt.Errorf("open flow SYN AF_PACKET socket: %w", err)
+		return nil, fmt.Errorf("open flow SYN AF_PACKET socket (%s): %w", interfaceName, err)
 	}
 	defer func() {
 		if err != nil {
@@ -41,23 +50,118 @@ func newFlowRing(interfaceName string) (_ *flowRing, err error) {
 	// Attach before bind and ring allocation. Otherwise the ring can collect
 	// unrestricted packets during setup, including application payload.
 	if err = attachFlowSignalFilter(fd); err != nil {
-		return nil, fmt.Errorf("attach bounded SYN/SYN-ACK filter: %w", err)
+		return nil, fmt.Errorf("attach bounded SYN/SYN-ACK filter (%s): %w", interfaceName, err)
 	}
 	if err = unix.Bind(fd, &unix.SockaddrLinklayer{Protocol: htons(unix.ETH_P_ALL), Ifindex: iface.Index}); err != nil {
 		return nil, fmt.Errorf("bind flow SYN socket to %s: %w", interfaceName, err)
 	}
 	if err = unix.SetsockoptInt(fd, unix.SOL_PACKET, unix.PACKET_VERSION, unix.TPACKET_V3); err != nil {
-		return nil, fmt.Errorf("select TPACKET_V3: %w", err)
+		return nil, fmt.Errorf("select TPACKET_V3 (%s): %w", interfaceName, err)
 	}
-	request := unix.TpacketReq3{Block_size: flowRingBlockSize, Block_nr: flowRingBlocks, Frame_size: flowRingFrameSize, Frame_nr: flowRingBlockSize / flowRingFrameSize * flowRingBlocks, Retire_blk_tov: 100}
+	request := unix.TpacketReq3{
+		Block_size:     flowRingBlockSize,
+		Block_nr:       uint32(blocks),
+		Frame_size:     flowRingFrameSize,
+		Frame_nr:       uint32(flowRingBlockSize / flowRingFrameSize * blocks),
+		Retire_blk_tov: 100,
+	}
 	if err = unix.SetsockoptTpacketReq3(fd, unix.SOL_PACKET, unix.PACKET_RX_RING, &request); err != nil {
-		return nil, fmt.Errorf("allocate bounded flow SYN ring: %w", err)
+		return nil, fmt.Errorf("allocate bounded flow SYN ring (%s): %w", interfaceName, err)
 	}
-	data, err := unix.Mmap(fd, 0, flowRingBlockSize*flowRingBlocks, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	data, err := unix.Mmap(fd, 0, flowRingBlockSize*blocks, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
 	if err != nil {
-		return nil, fmt.Errorf("map flow SYN receive ring: %w", err)
+		return nil, fmt.Errorf("map flow SYN receive ring (%s): %w", interfaceName, err)
 	}
-	return &flowRing{fd: fd, data: data}, nil
+	return &flowRing{name: interfaceName, fd: fd, data: data, blocks: blocks}, nil
+}
+
+// flowRingSet 管理单网卡或多网卡并行的 TPACKET_V3 接收环集合，按轮转顺序公平消费并汇总统计。
+type flowRingSet struct {
+	rings   []*flowRing
+	pollFds []unix.PollFd
+	next    int
+}
+
+func newFlowRingSet(interfaceNames []string) (*flowRingSet, error) {
+	if len(interfaceNames) == 0 {
+		return nil, fmt.Errorf("flow SYN capture requires at least one interface")
+	}
+	blocks := flowRingBlocksPerInterface(len(interfaceNames))
+	set := &flowRingSet{
+		rings:   make([]*flowRing, 0, len(interfaceNames)),
+		pollFds: make([]unix.PollFd, 0, len(interfaceNames)),
+	}
+	for _, name := range interfaceNames {
+		ring, err := newFlowRingWithBlocks(name, blocks)
+		if err != nil {
+			set.close()
+			return nil, err
+		}
+		set.rings = append(set.rings, ring)
+		set.pollFds = append(set.pollFds, unix.PollFd{Fd: int32(ring.fd), Events: unix.POLLIN})
+	}
+	return set, nil
+}
+
+func (s *flowRingSet) close() {
+	if s == nil {
+		return
+	}
+	for _, ring := range s.rings {
+		ring.close()
+	}
+	s.rings = nil
+	s.pollFds = nil
+}
+
+// readReady 以轮转方式从所有网卡接收环中消费下一个就绪块，避免高负载网卡饿死低负载网卡。
+func (s *flowRingSet) readReady(onFrame func([]byte)) (bool, error) {
+	if s == nil || len(s.rings) == 0 {
+		return false, nil
+	}
+	n := len(s.rings)
+	for i := 0; i < n; i++ {
+		idx := (s.next + i) % n
+		ready, err := s.rings[idx].readReady(onFrame)
+		if ready || err != nil {
+			s.next = (idx + 1) % n
+			return ready, err
+		}
+	}
+	return false, nil
+}
+
+func (s *flowRingSet) wait() error {
+	if s == nil || len(s.pollFds) == 0 {
+		return nil
+	}
+	for i := range s.pollFds {
+		s.pollFds[i].Revents = 0
+	}
+	_, err := unix.Poll(s.pollFds, 20)
+	if err == syscall.EINTR {
+		return nil
+	}
+	return err
+}
+
+func (s *flowRingSet) stats() (uint64, uint64, uint64, bool) {
+	if s == nil || len(s.rings) == 0 {
+		return 0, 0, 0, false
+	}
+	var packets, drops, freezes uint64
+	known := true
+	for _, ring := range s.rings {
+		p, d, f, ok := ring.stats()
+		if !ok {
+			known = false
+			continue
+		}
+		packets += uint64(p)
+		drops += uint64(d)
+		freezes += uint64(f)
+	}
+	return packets, drops, freezes, known
 }
 
 func (r *flowRing) close() {
@@ -80,7 +184,11 @@ func (r *flowRing) readReady(onFrame func([]byte)) (bool, error) {
 	}
 	defer func() {
 		atomic.StoreUint32(&header.Block_status, unix.TP_STATUS_KERNEL)
-		r.block = (r.block + 1) % flowRingBlocks
+		blocks := r.blocks
+		if blocks <= 0 {
+			blocks = flowRingBlocks
+		}
+		r.block = (r.block + 1) % blocks
 	}()
 	if desc.Version != unix.TPACKET_V3 {
 		return true, fmt.Errorf("invalid flow SYN ring block version: %d", desc.Version)

@@ -129,11 +129,17 @@ preflight() {
   docker info >/dev/null || die "Docker daemon is unavailable"
   if [[ -f "$root/config/proxy-source-scope.json" ]]; then command -v python3 >/dev/null || die "managed proxy sources require Python3"; fi
   systemctl --version >/dev/null || die "systemd is unavailable"
-  if [[ "$manage_suricata" == true ]]; then
-    ip link show "$interface" >/dev/null || die "mirror interface does not exist: $interface"
-  fi
-  if [[ "$manage_zeek" == true ]]; then
-    ip link show "$interface" >/dev/null || die "mirror interface does not exist: $interface"
+  if [[ "$manage_suricata" == true || "$manage_zeek" == true || "$manage_device_signals" == true ]]; then
+    if declare -F ps_normalize_interfaces >/dev/null 2>&1; then
+      interface="$(ps_normalize_interfaces "$interface")" || die "unsafe interface value: $interface"
+      ps_verify_interfaces "$interface" || die "mirror interface does not exist: $interface"
+    else
+      IFS=',' read -r -a _check_nics <<< "$interface"
+      for _nic in "${_check_nics[@]}"; do
+        [[ -n "$_nic" && "$_nic" =~ ^[A-Za-z0-9._:-]+$ ]] || die "unsafe interface value: $interface"
+        ip link show "$_nic" >/dev/null || die "mirror interface does not exist: $_nic"
+      done
+    fi
   fi
   [[ -r /proc/sys/net/core/rmem_max ]] || die "required network kernel sysctls are unavailable"
   pin_legacy_image POSTGRES_IMAGE proxy-sentinel-postgres
@@ -168,7 +174,7 @@ preflight() {
   [[ "$manage_device_signals" == true || "$manage_device_signals" == false ]] || die "PROXY_SENTINEL_MANAGE_DEVICE_SIGNALS must be true or false"
   [[ "$ingest_enabled" == true || "$ingest_enabled" == false ]] || die "PROXY_SENTINEL_INGEST_ENABLED must be true or false"
   [[ "$offline_install" == true || "$offline_install" == false ]] || die "PROXY_SENTINEL_OFFLINE must be true or false"
-  [[ "$sensor_id" =~ ^[A-Za-z0-9._-]+$ && "$interface" =~ ^[A-Za-z0-9._:-]+$ ]] || die "unsafe sensor or interface value"
+  [[ "$sensor_id" =~ ^[A-Za-z0-9._-]+$ && "$interface" =~ ^[A-Za-z0-9._:,-]+$ ]] || die "unsafe sensor or interface value"
 	[[ "$device_signal_bucket" =~ ^[1-9][0-9]*s$ ]] || die "PROXY_SENTINEL_DEVICE_SIGNAL_BUCKET must be a positive second duration"
 	[[ -z "$collector_instance_id" || "$collector_instance_id" =~ ^[A-Za-z0-9._-]+$ ]] || die "unsafe PROXY_SENTINEL_COLLECTOR_INSTANCE_ID"
 	if [[ -n "$capture_scope_path" ]]; then
@@ -643,6 +649,12 @@ if [[ "$manage_suricata" == true ]]; then
   # even though the transmitted frame is valid after NIC offload.
   sed -ri 's/^  checksum-validation:[[:space:]]*yes([[:space:]]*#.*)?$/  checksum-validation: no\1/' /etc/suricata/suricata.yaml
   suricata -T -c /etc/suricata/suricata.yaml >/tmp/proxy-sentinel-suricata-test.log 2>&1 || { cat /tmp/proxy-sentinel-suricata-test.log >&2; die "Suricata configuration or bundled rules failed validation"; }
+  suricata_iface_args=""
+  IFS=',' read -r -a _suricata_nics <<< "$interface"
+  for _nic in "${_suricata_nics[@]}"; do
+    [[ -n "$_nic" ]] || continue
+    suricata_iface_args+=" -i $_nic"
+  done
   cat > /etc/systemd/system/proxy-sentinel-suricata.service <<EOF
 # Managed by proxy-sentinel install-openeuler.sh
 [Unit]
@@ -653,7 +665,7 @@ Wants=network-online.target
 Type=simple
 # systemd tracks the foreground process; a separate pid file can survive an
 # unclean stop and block every subsequent restart.
-ExecStart=$(command -v suricata) -c /etc/suricata/suricata.yaml -i $interface -l /var/log/suricata
+ExecStart=$(command -v suricata) -c /etc/suricata/suricata.yaml$suricata_iface_args -l /var/log/suricata
 Restart=always
 RestartSec=5
 [Install]
@@ -792,11 +804,71 @@ else
   "$release_dir/bin/proxy-sentinel" device-fingerprint install --bundle "$release_dir/assets/device-fingerprints/bootstrap.tar.gz" --dir "$root/data/device-fingerprints" >/dev/null
 fi
 
+if [[ "$manage_device_signals" == true || "$manage_suricata" == true || "$manage_zeek" == true ]]; then
+  if declare -F ps_prepare_mirror_interfaces >/dev/null 2>&1; then
+    ps_prepare_mirror_interfaces "$interface"
+  fi
+fi
+
+manage_zeek_cluster=false
 if [[ "$manage_zeek" == true ]]; then
   zeek_bin="$(command -v zeek 2>/dev/null || true)"
   [[ -n "$zeek_bin" ]] || die "Zeek is required when PROXY_SENTINEL_MANAGE_ZEEK=true"
   mkdir -p "$zeek_log_dir"
-  cat > /etc/systemd/system/proxy-sentinel-zeek.service <<EOF
+  IFS=',' read -r -a _zeek_nics <<< "$interface"
+  if (( ${#_zeek_nics[@]} > 1 )); then
+    zeekctl_bin="$(command -v zeekctl 2>/dev/null || true)"
+    if [[ -z "$zeekctl_bin" && -x /usr/local/zeek/bin/zeekctl ]]; then
+      zeekctl_bin="/usr/local/zeek/bin/zeekctl"
+    fi
+    [[ -n "$zeekctl_bin" ]] || die "多网卡 Zeek 采集需要 zeekctl 集群支持（请安装 zeekctl 或关闭 PROXY_SENTINEL_MANAGE_ZEEK）"
+    zeek_prefix="$(cd "$(dirname "$zeekctl_bin")/.." && pwd)"
+    zeek_node_cfg="$zeek_prefix/etc/node.cfg"
+    mkdir -p "$(dirname "$zeek_node_cfg")"
+    {
+      echo "# Managed by proxy-sentinel install-openeuler.sh (multi-interface cluster)"
+      echo "[logger-1]"
+      echo "type=logger"
+      echo "host=localhost"
+      echo ""
+      echo "[manager]"
+      echo "type=manager"
+      echo "host=localhost"
+      echo ""
+      echo "[proxy-1]"
+      echo "type=proxy"
+      echo "host=localhost"
+      local_idx=0
+      for _nic in "${_zeek_nics[@]}"; do
+        echo ""
+        echo "[worker-${local_idx}]"
+        echo "type=worker"
+        echo "host=localhost"
+        echo "interface=${_nic}"
+        local_idx=$((local_idx + 1))
+      done
+    } > "$zeek_node_cfg"
+    cat > /etc/systemd/system/proxy-sentinel-zeek-cluster.service <<EOF
+# Managed by proxy-sentinel install-openeuler.sh
+[Unit]
+Description=Proxy Sentinel Zeek multi-interface cluster
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+RemainAfterExit=true
+WorkingDirectory=$zeek_prefix
+ExecStart=$zeekctl_bin deploy
+ExecReload=$zeekctl_bin deploy
+ExecStop=$zeekctl_bin stop
+TimeoutStartSec=2min
+TimeoutStopSec=1min
+[Install]
+WantedBy=multi-user.target
+EOF
+    manage_zeek_cluster=true
+  else
+    cat > /etc/systemd/system/proxy-sentinel-zeek.service <<EOF
 # Managed by proxy-sentinel install-openeuler.sh
 [Unit]
 Description=Proxy Sentinel Zeek device-signal capture
@@ -813,6 +885,7 @@ TimeoutStopSec=30
 [Install]
 WantedBy=multi-user.target
 EOF
+  fi
 fi
 
 install -m 0755 "$release_dir/scripts/proxy-sentinelctl" /usr/local/bin/proxy-sentinelctl
@@ -847,7 +920,15 @@ disable_installer_units() {
   done
 }
 if [[ "$manage_suricata" == true ]]; then systemctl enable --now proxy-sentinel-suricata.service proxy-sentinel-logrotate.timer; else disable_installer_units proxy-sentinel-suricata.service proxy-sentinel-logrotate.timer; fi
-if [[ "$manage_zeek" == true ]]; then systemctl enable --now proxy-sentinel-zeek.service; else disable_installer_units proxy-sentinel-zeek.service; fi
+if [[ "$manage_zeek" == true && "$manage_zeek_cluster" == true ]]; then
+  disable_installer_units proxy-sentinel-zeek.service
+  systemctl enable --now proxy-sentinel-zeek-cluster.service
+elif [[ "$manage_zeek" == true ]]; then
+  disable_installer_units proxy-sentinel-zeek-cluster.service
+  systemctl enable --now proxy-sentinel-zeek.service
+else
+  disable_installer_units proxy-sentinel-zeek.service proxy-sentinel-zeek-cluster.service
+fi
 if [[ "$manage_device_signals" == true ]]; then systemctl enable --now proxy-sentinel-device-signal.service; else disable_installer_units proxy-sentinel-device-signal.service; fi
 if [[ "$ingest_enabled" == true ]]; then systemctl enable --now proxy-sentinel-ingest.service; else disable_installer_units proxy-sentinel-ingest.service; fi
 systemctl disable --now proxy-sentinel-risk-materializer.service proxy-sentinel-shadow.timer >/dev/null 2>&1 || true
@@ -856,7 +937,7 @@ systemctl enable --now proxy-sentinel-read-model-realtime.service proxy-sentinel
 # in-place upgrade. Restart each enabled long-running worker so no process
 # keeps executing the binary from the previous release symlink.
 if [[ "$manage_suricata" == true ]]; then systemctl restart proxy-sentinel-suricata.service; fi
-if [[ "$manage_zeek" == true ]]; then systemctl restart proxy-sentinel-zeek.service; fi
+if [[ "$manage_zeek" == true && "$manage_zeek_cluster" == true ]]; then systemctl restart proxy-sentinel-zeek-cluster.service; elif [[ "$manage_zeek" == true ]]; then systemctl restart proxy-sentinel-zeek.service; fi
 if [[ "$manage_device_signals" == true ]]; then systemctl restart proxy-sentinel-device-signal.service; fi
 if [[ "$ingest_enabled" == true ]]; then systemctl restart proxy-sentinel-ingest.service; fi
 for unit in ${site_units[@]+"${site_units[@]}"}; do systemctl restart "$unit"; done

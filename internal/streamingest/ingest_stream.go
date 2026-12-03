@@ -17,6 +17,7 @@ import (
 
 	"proxy-sentinel/internal/discovery"
 	"proxy-sentinel/internal/fingerprint"
+	"proxy-sentinel/internal/normalized"
 	"proxy-sentinel/internal/realtime"
 	"proxy-sentinel/internal/store"
 	"proxy-sentinel/internal/streamlog"
@@ -187,8 +188,11 @@ func Run(args []string) error {
 	if *controlledInterface == "" {
 		*controlledInterface = scope.InterfaceName
 	}
-	if *controlledInterface == "" || (scope.InterfaceName != "" && *controlledInterface != scope.InterfaceName) {
+	if *controlledInterface == "" || !scope.MatchesInterface(*controlledInterface) {
 		return errors.New("stream-run requires an operator-verified matching interface")
+	}
+	if canonical, _, err := normalized.CanonicalCaptureInterface(*controlledInterface); err == nil {
+		*controlledInterface = canonical
 	}
 	scopeHash = controlledScopeBindingHash(scopeHash, *controlledInterface)
 	journal, err := streamlog.Open(*journalDir)

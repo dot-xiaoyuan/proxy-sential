@@ -53,3 +53,50 @@ func TestCaptureScopeBindsPassiveInterface(t *testing.T) {
 		t.Fatal("source cutover scope does not match normalized event scope")
 	}
 }
+
+func TestCaptureScopeSupportsMultiInterfaceCanonicalMatching(t *testing.T) {
+	canonical, list, err := CanonicalCaptureInterface("enp8s0f2, enp8s0f0, enp8s0f1, enp8s0f0")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if canonical != "enp8s0f0,enp8s0f1,enp8s0f2" || len(list) != 3 {
+		t.Fatalf("unexpected canonical=%q list=%v", canonical, list)
+	}
+	for _, invalid := range []string{"", " ", "eth0,", ",eth0", "eth0,,eth1", "eth0;rm -rf /", "eth 0"} {
+		if _, err := ParseCaptureInterfaces(invalid); err == nil {
+			t.Fatalf("expected invalid interface %q to fail", invalid)
+		}
+	}
+
+	now := time.Now().UTC()
+	scope := &CaptureScope{
+		SchemaVersion:       "capture-scope/v1",
+		SensorID:            "sensor",
+		CollectorInstanceID: "boot",
+		CampusID:            "site",
+		AccessDomain:        "domain",
+		InterfaceName:       "enp8s0f0,enp8s0f1",
+		ValidFrom:           now.Add(-time.Minute),
+		ValidUntil:          now.Add(time.Minute),
+	}
+	// 相同物理网卡集合（不同书写顺序）应当匹配通过。
+	reordered := Event{
+		Timestamp: now.Format(time.RFC3339Nano),
+		Observer:  map[string]any{"sensor_id": "sensor", "collector_instance_id": "boot", "interface": "enp8s0f1,enp8s0f0"},
+		Subject:   map[string]any{},
+		Payload:   map[string]any{},
+	}
+	if got := scope.Apply(reordered); got.Observer["capture_scope_issue"] != nil || got.Observer["capture_scope_id"] != scope.ID() {
+		t.Fatalf("reordered multi-interface event rejected: %+v", got.Observer)
+	}
+	// 子集或不同网卡集合应当被拒绝。
+	subset := Event{
+		Timestamp: now.Format(time.RFC3339Nano),
+		Observer:  map[string]any{"sensor_id": "sensor", "collector_instance_id": "boot", "interface": "enp8s0f0"},
+		Subject:   map[string]any{},
+		Payload:   map[string]any{},
+	}
+	if got := scope.Apply(subset); got.Observer["capture_scope_issue"] != "capture_scope_interface_mismatch" {
+		t.Fatalf("subset interface should be rejected: %+v", got.Observer)
+	}
+}

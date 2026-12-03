@@ -270,7 +270,7 @@ func validateControlledStreamSignals(chunk []byte, events []normalized.Event, sc
 	if controlledInterface == "" {
 		controlledInterface = scope.InterfaceName
 	}
-	if controlledInterface == "" || (scope.InterfaceName != "" && controlledInterface != scope.InterfaceName) {
+	if controlledInterface == "" || !scope.MatchesInterface(controlledInterface) {
 		return errors.New("device signal needs a controlled interface")
 	}
 	lines := bytes.Split(bytes.TrimSuffix(chunk, []byte{'\n'}), []byte{'\n'})
@@ -283,10 +283,11 @@ func validateControlledStreamSignals(chunk []byte, events []normalized.Event, sc
 			return err
 		}
 		event := events[index]
+		origIface, _ := original.Observer["interface"].(string)
 		if original.Observer == nil || original.Observer["sensor_id"] != scope.SensorID ||
 			original.Observer["capture_scope_id"] == "" ||
 			original.Observer["collector_instance_id"] != scope.CollectorInstanceID ||
-			original.Observer["interface"] != controlledInterface ||
+			!normalized.InterfaceNamesMatch(origIface, controlledInterface) ||
 			event.Subject["campus_id"] != scope.CampusID || event.Payload["access_domain"] != scope.AccessDomain {
 			return fmt.Errorf("device signal at line %d has no matching producer-owned scope", index+1)
 		}

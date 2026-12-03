@@ -17,14 +17,16 @@ import (
 const maxFlowSYNBucketKeys = 50000
 const maxTrackedFlowSYNKeys = 200000
 
-// runFlowSYN has its own socket and source file. It never changes the router
+// runFlowSYN has its own socket set and source file. It never changes the router
 // protocol or handshake collectors and never reads application payload.
-func runFlowSYN(ctx context.Context, opts Options) error {
-	ring, err := newFlowRing(opts.Interface)
+// 多网卡模式下所有物理网卡的 SYN / SYN-ACK 共享同一 matcher 与去重桶，支持上下行非对称分光。
+func runFlowSYN(ctx context.Context, opts Options, ifaceNames []string) error {
+	rings, err := newFlowRingSet(ifaceNames)
 	if err != nil {
 		return err
 	}
-	defer ring.close()
+	defer rings.close()
+	log.Printf("flow SYN capture active: interfaces=%v blocks_per_interface=%d", ifaceNames, flowRingBlocksPerInterface(len(ifaceNames)))
 	tracker := newStateChangeTracker[flowSYNKey](10 * time.Minute)
 	tracker.limit = maxTrackedFlowSYNKeys
 	responseTracker := newStateChangeTracker[flowSYNKey](10 * time.Minute)
@@ -48,10 +50,10 @@ func runFlowSYN(ctx context.Context, opts Options) error {
 			return err
 		}
 		matcher.prune(at)
-		received, dropped, freezes, known := ring.stats()
+		received, dropped, freezes, known := rings.stats()
 		coverage := sharedaccess.CoverageV2{
 			SchemaVersion: "capture-coverage/v2", From: coverageFrom, To: at,
-			KernelStatsKnown: known, Received: uint64(received), Dropped: uint64(dropped), QueueFreezes: uint64(freezes), KeyDrops: attemptDrops + responseDrops + tracker.dropped + responseTracker.dropped + matcher.dropped,
+			KernelStatsKnown: known, Received: received, Dropped: dropped, QueueFreezes: freezes, KeyDrops: attemptDrops + responseDrops + tracker.dropped + responseTracker.dropped + matcher.dropped,
 			ParseUnknown: parseUnknown, Stopped: stopped,
 		}
 		if err := emitCaptureCoverageDocument(ctx, opts.Output, opts.Sink, ModeFlowSYN, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "flow-syn-sidecar", opts.CaptureScope, captureCoverageDocument{CoverageV2: coverage}); err != nil {
@@ -107,7 +109,7 @@ func runFlowSYN(ctx context.Context, opts Options) error {
 	for {
 		processed := 0
 		for processed < 8 {
-			ready, readErr := ring.readReady(consume)
+			ready, readErr := rings.readReady(consume)
 			if readErr != nil {
 				// readReady returns every inspected block to the kernel.
 				// Record a coverage gap and keep processing later blocks.
@@ -139,7 +141,7 @@ func runFlowSYN(ctx context.Context, opts Options) error {
 						return err
 					}
 				default:
-					if err := ring.wait(); err != nil {
+					if err := rings.wait(); err != nil {
 						return err
 					}
 				}

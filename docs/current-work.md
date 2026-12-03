@@ -19,6 +19,7 @@
 - **代码测试**：`go test -race -count=1 ./internal/store/... ./internal/controlplane/...`、`go vet ./...`、`go build ./...` 全通过（含新增冷窗短时等待单测 `TestRecognitionSummaryColdWindowWaitsForSQLFill`）。
 - **现场验收**：`18080/readyz` 响应 **`0.030s`**（`status: "ready"`，零 `delayed`/报错），`18082/readyz` 为 `healthy`（`online_members=19459, processing_queue=0`），`pg_stat_activity` `WALWrite` 等待降至 **`0.04–0.09s`**，Redpanda 集群配置复核为 `"off"` / `false`。
 - **清理**：核对无进程/systemd/挂载引用旧版后，清理 `2026.12.03-138683b1`、`previous`、`frontend-previous` 与 `/tmp/ps-upgrade`，更新 `/opt/proxy-sentinel/proxy-sentinel-current.tar.gz(.sha256)` 校验一致，`/opt/proxy-sentinel/releases` 仅保留唯一版本 `2026.12.03-5858c4b8`。
+- **184 废弃服务与历史 systemd unit 清理（12 月 3 日 13:46）**：经依赖与 `/readyz`、`/opt/proxy-sentinel/config/service-expectations.json` 只读预检后，停用并移除 5 个零流量/已移交常驻服务（`proxy-sentinel-eventbus-host` Redpanda、`proxy-sentinel-eventbus-redis` Redis 16401、`proxy-sentinel-ingest` 旧摄入器、`proxy-sentinel-router-prober`、`proxy-sentinel-identity-materializer`）、1 个无效定时器（`proxy-sentinel-snmp-retention.timer/.service`）及 30 个历史 disabled/static 试验 unit 文件（合计移除 37 个 unit 文件，保留 25 个有效 unit 文件、23 个活跃单元：21 service + 2 timer）。清理后验收 `18080/readyz` 为 `status: "ready"`、`18082/readyz` 为 `state: "healthy"`（`online_members=14177, processing_queue=0`）、`verify-service-expectations.py` 通过，未删除任何业务数据、配置或凭据。
 
 ## 184 统计报表与防代理总览设备类型分布去重发布（12 月 3 日）
 
