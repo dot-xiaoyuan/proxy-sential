@@ -45,7 +45,7 @@ ssh root@<target-host> 'bash -s' < .agents/skills/proxy-sentinel-install/scripts
 | 资源档位 `--size` | `auto`（按探针内存推荐） | 自动设置 PG/CH CPU、内存与 `shared_buffers`，并持久化至 `runtime.env` |
 | 控制面访问端口 | `80`（独立演示/现场节点）或 `18080`（前有反代） | 写入 `PROXY_SENTINEL_CONTROL_ADDR` 与 `PROXY_SENTINEL_HEALTH_URL` |
 | 是否部署 443 HTTPS 入口 | 推荐开启（自签或校方证书） | 内网 HTTP 已放开 4K 凭据编辑，但公网/正式环境仍建议开启 443 HTTPS 入口 |
-| 镜像流量网卡 | 按探针网卡选择或 `none`（仅控制面/4K 同步） | 启用镜像采集时，安装器默认联动开启 `device-signal` 与原生 `handshake-signal` 并自动生效抓包 `sysctl`（`128 MiB`） |
+| 镜像流量网卡 | 按探针网卡选择或 `none`（仅控制面/4K 同步） | 启用镜像采集时，安装器默认启用轻量过滤 Zeek（DHCP 主力终端识别，宿主机已装 Zeek 时自动开启）、`device-signal`、`handshake-signal` 并生效抓包 `sysctl`（`128 MiB`） |
 | 完整离线设备指纹库（可选） | `PROXY_SENTINEL_DEVICE_FINGERPRINT_BUNDLE` 或 `--fingerprint-bundle` | 未提供时仅装极简引导库；若需完整终端类型/厂商/型号识别覆盖率，安装时传入完整离线 OUI/Fingerbank 指纹包 |
 | 深澜 4K 拓扑（可选） | 接口机 IP（如 `.3`）+ 授权库/Redis IP（如 `.4`） | 探针可同步测试 `8001`/`3506`/`16380~16384` TCP 连通性 |
 
@@ -73,7 +73,7 @@ ssh root@<target-host> 'bash -s' < .agents/skills/proxy-sentinel-install/scripts
      --skip-backup
    ```
    - 镜像源要求使用 `@sha256:<64hex>` 固定（支持 `repo@sha256:...` 与 `repo:tag@sha256:...`，禁止 `:latest`）。
-   - `install-openeuler.sh` 开启 `PROXY_SENTINEL_MANAGE_DEVICE_SIGNALS=true` 时，会自动联动开启原生 `proxy-sentinel-handshake-signal.service`（`--handshake-only` 抓取 HTTP UA / TLS ClientHello SNI 并经 `--handshake-signals` 接入 `ingest`）及生效 `/etc/sysctl.d/90-proxy-sentinel-capture-rmem.conf`（`net.core.rmem_max=134217728`）；如需覆盖可设 `PROXY_SENTINEL_MANAGE_HANDSHAKE_SIGNALS=false`。
+   - `install-openeuler.sh` 开启镜像采集时默认联动开启：① 轻量过滤 Zeek（`PROXY_SENTINEL_ZEEK_CAPTURE_MODE=dhcp`，宿主机存在 `zeek` 时自动启用并仅抓 UDP 67/68 DHCP 供手机/平板/电脑/OS 主力识别，附 24 小时轮转清理）；② `device-signal` 与原生 `handshake-signal`（`--handshake-only` 接入 `ingest --handshake-signals`）；③ 生效 `/etc/sysctl.d/90-proxy-sentinel-capture-rmem.conf`（`128 MiB` 接收缓冲）。
    - 传入 `PROXY_SENTINEL_DEVICE_FINGERPRINT_BUNDLE=/path/to/full-fingerprints.tar.gz` 可在安装时直接校验并激活完整离线设备指纹库（该临时路径不会残留至持久化 `runtime.env`）。
 
 #### 场景 B：完全离线一键安装（Airgap Bundle）
@@ -89,7 +89,7 @@ ssh root@<target-host> 'bash -s' < .agents/skills/proxy-sentinel-install/scripts
   --fingerprint-bundle /path/to/device-fingerprints-full.tar.gz
 ```
 
-脚本会自动加载并校验离线 PG/CH 镜像、安装 Proxy Sentinel、开启 `device-signal` 与 `handshake-signal` 轻量镜像采集、生效抓包 `sysctl` 缓冲与完整指纹库（若包内附带 `device-fingerprints-full.tar.gz` 会自动识别）、执行全部数据库迁移、收敛 ClickHouse 7 天托管日志 TTL（自动携带 `--readyz http://127.0.0.1:${control_port}/readyz`）、配置防火墙并运行 `proxy-sentinelctl doctor`。
+脚本会自动加载并校验离线 PG/CH 镜像、安装轻量过滤 Zeek 8.x（默认 `anti-proxy-hdd` 档位亦自带并启用 DHCP 过滤模式，仅跳过重型 Suricata）、安装 Proxy Sentinel、开启 `device-signal` 与 `handshake-signal`、生效抓包 `sysctl` 缓冲与完整指纹库（若包内附带 `device-fingerprints-full.tar.gz` 会自动识别）、执行全部数据库迁移、收敛 ClickHouse 7 天托管日志 TTL（自动携带 `--readyz http://127.0.0.1:${control_port}/readyz`）、配置防火墙并运行 `proxy-sentinelctl doctor`。
 
 #### 场景 C：已有节点应用升级（零迁移或前向兼容升级）
 
@@ -117,7 +117,7 @@ ssh root@<target-host> 'bash -s' < .agents/skills/proxy-sentinel-install/scripts
 
 | 现象 | 原因与处理 |
 | --- | --- |
-| 终端设备类型与厂商分布为空或识别率极低 | 依次核查三项：① `proxy-sentinel-handshake-signal.service` 已启用且 `ingest` 挂载 `--handshake-signals`；② `/opt/proxy-sentinel/data/device-fingerprints/current` 已导入完整离线 OUI/Fingerbank 指纹库（非极简 `bootstrap`）；③ `/proc/sys/net/core/rmem_max` 已升至 `134217728` 消除抓包内核丢包 |
+| 终端设备类型与厂商分布为空、或手机/平板/操作系统识别率极低 | 依次核查四项：① `proxy-sentinel-zeek.service`（或集群）已启用 DHCP 过滤模式且 `ingest` 挂载 `--zeek-dhcp`（手机/平板/电脑/OS 主力识别来源）；② `proxy-sentinel-handshake-signal.service` 已启用且 `ingest` 挂载 `--handshake-signals`；③ `/opt/proxy-sentinel/data/device-fingerprints/current` 已导入完整离线 OUI/Fingerbank 指纹库（非极简 `bootstrap`）；④ `/proc/sys/net/core/rmem_max` 已升至 `134217728` 消除抓包内核丢包 |
 | 4K 北向 API 报 1024-bit RSA 弱密钥或证书域名不匹配 | 未配置固定 PEM 时系统默认兼容自签证书；遇到旧版 4K 8001 使用 1024 位 RSA 证书时，在 `runtime.env` 补充 `GODEBUG='rsa1024min=0,tlsrsakex=1'` 并重启控制面 |
 | 4K 认证桥快照上传报 `invalid observation time` (HTTP 400) | 离线/内网宿主机无法访问公网 NTP 导致时钟落后或超前 4K 服务器 >1 秒；与校方内网 NTP 或 4K Redis `TIME` 对齐宿主机时钟并执行 `hwclock --systohc` 后重启认证桥 |
 | `proxy-sentinelctl upgrade` 报不支持发行版 | 确保 `/usr/local/lib/proxy-sentinel/platform-lib.sh` 与 `install-openeuler.sh` 同目录存在（新版安装器已自动同步安装） |

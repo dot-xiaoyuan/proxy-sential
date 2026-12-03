@@ -51,9 +51,20 @@ health_url="${PROXY_SENTINEL_INSTALL_HEALTH_URL:-${PROXY_SENTINEL_HEALTH_URL:-ht
 sensor_id="${PROXY_SENTINEL_SENSOR_ID:-office-30}"
 read_only="${PROXY_SENTINEL_READ_ONLY:-false}"
 manage_suricata="${PROXY_SENTINEL_MANAGE_SURICATA:-true}"
-manage_zeek="${PROXY_SENTINEL_MANAGE_ZEEK:-false}"
 manage_device_signals="${PROXY_SENTINEL_MANAGE_DEVICE_SIGNALS:-$manage_suricata}"
 manage_handshake_signals="${PROXY_SENTINEL_MANAGE_HANDSHAKE_SIGNALS:-$manage_device_signals}"
+zeek_capture_mode="${PROXY_SENTINEL_ZEEK_CAPTURE_MODE:-dhcp}"
+zeek_detected_bin="$(command -v zeek 2>/dev/null || true)"
+if [[ -z "$zeek_detected_bin" && -x /usr/local/zeek/bin/zeek ]]; then
+  zeek_detected_bin="/usr/local/zeek/bin/zeek"
+fi
+if [[ -n "${PROXY_SENTINEL_MANAGE_ZEEK+x}" ]]; then
+  manage_zeek="$PROXY_SENTINEL_MANAGE_ZEEK"
+elif [[ -n "$zeek_detected_bin" && ( "$manage_device_signals" == true || "$manage_suricata" == true ) ]]; then
+  manage_zeek="true"
+else
+  manage_zeek="false"
+fi
 ingest_enabled="${PROXY_SENTINEL_INGEST_ENABLED:-true}"
 eve_path="${PROXY_SENTINEL_EVE_PATH:-/var/log/suricata/eve.json}"
 zeek_log_dir="${PROXY_SENTINEL_ZEEK_LOG_DIR:-$root/data/zeek/logs/current}"
@@ -68,20 +79,23 @@ collector_instance_id="${PROXY_SENTINEL_COLLECTOR_INSTANCE_ID:-}"
 offline_install="${PROXY_SENTINEL_OFFLINE:-false}"
 if [[ "$manage_zeek" == true ]]; then
   : "${PROXY_SENTINEL_ZEEK_DHCP_PATH:=$zeek_log_dir/dhcp.log}"
-  : "${PROXY_SENTINEL_ZEEK_SOFTWARE_PATH:=$zeek_log_dir/software.log}"
-  : "${PROXY_SENTINEL_ZEEK_MDNS_PATH:=$zeek_log_dir/mdns.log}"
-  : "${PROXY_SENTINEL_ZEEK_NBNS_PATH:=$zeek_log_dir/nbns.log}"
-  : "${PROXY_SENTINEL_ZEEK_LLMNR_PATH:=$zeek_log_dir/llmnr.log}"
-  PROXY_SENTINEL_ZEEK_CONN_PATH="${PROXY_SENTINEL_ZEEK_CONN_PATH-$zeek_log_dir/conn.log}"
-  : "${PROXY_SENTINEL_ZEEK_DNS_PATH:=$zeek_log_dir/dns.log}"
-  : "${PROXY_SENTINEL_ZEEK_HTTP_PATH:=$zeek_log_dir/http.log}"
-  : "${PROXY_SENTINEL_ZEEK_SSL_PATH:=$zeek_log_dir/ssl.log}"
-  : "${PROXY_SENTINEL_ZEEK_X509_PATH:=$zeek_log_dir/x509.log}"
-  : "${PROXY_SENTINEL_ZEEK_LLDP_PATH:=$zeek_log_dir/lldp.log}"
-  : "${PROXY_SENTINEL_ZEEK_SSDP_PATH:=$zeek_log_dir/ssdp.log}"
-  : "${PROXY_SENTINEL_ZEEK_SNMP_PATH:=$zeek_log_dir/snmp.log}"
-  export PROXY_SENTINEL_ZEEK_DHCP_PATH PROXY_SENTINEL_ZEEK_SOFTWARE_PATH PROXY_SENTINEL_ZEEK_MDNS_PATH PROXY_SENTINEL_ZEEK_NBNS_PATH PROXY_SENTINEL_ZEEK_LLMNR_PATH
-  export PROXY_SENTINEL_ZEEK_CONN_PATH PROXY_SENTINEL_ZEEK_DNS_PATH PROXY_SENTINEL_ZEEK_HTTP_PATH PROXY_SENTINEL_ZEEK_SSL_PATH PROXY_SENTINEL_ZEEK_X509_PATH PROXY_SENTINEL_ZEEK_LLDP_PATH PROXY_SENTINEL_ZEEK_SSDP_PATH PROXY_SENTINEL_ZEEK_SNMP_PATH
+  export PROXY_SENTINEL_ZEEK_DHCP_PATH
+  if [[ "$zeek_capture_mode" == "full" ]]; then
+    : "${PROXY_SENTINEL_ZEEK_SOFTWARE_PATH:=$zeek_log_dir/software.log}"
+    : "${PROXY_SENTINEL_ZEEK_MDNS_PATH:=$zeek_log_dir/mdns.log}"
+    : "${PROXY_SENTINEL_ZEEK_NBNS_PATH:=$zeek_log_dir/nbns.log}"
+    : "${PROXY_SENTINEL_ZEEK_LLMNR_PATH:=$zeek_log_dir/llmnr.log}"
+    PROXY_SENTINEL_ZEEK_CONN_PATH="${PROXY_SENTINEL_ZEEK_CONN_PATH-$zeek_log_dir/conn.log}"
+    : "${PROXY_SENTINEL_ZEEK_DNS_PATH:=$zeek_log_dir/dns.log}"
+    : "${PROXY_SENTINEL_ZEEK_HTTP_PATH:=$zeek_log_dir/http.log}"
+    : "${PROXY_SENTINEL_ZEEK_SSL_PATH:=$zeek_log_dir/ssl.log}"
+    : "${PROXY_SENTINEL_ZEEK_X509_PATH:=$zeek_log_dir/x509.log}"
+    : "${PROXY_SENTINEL_ZEEK_LLDP_PATH:=$zeek_log_dir/lldp.log}"
+    : "${PROXY_SENTINEL_ZEEK_SSDP_PATH:=$zeek_log_dir/ssdp.log}"
+    : "${PROXY_SENTINEL_ZEEK_SNMP_PATH:=$zeek_log_dir/snmp.log}"
+    export PROXY_SENTINEL_ZEEK_SOFTWARE_PATH PROXY_SENTINEL_ZEEK_MDNS_PATH PROXY_SENTINEL_ZEEK_NBNS_PATH PROXY_SENTINEL_ZEEK_LLMNR_PATH
+    export PROXY_SENTINEL_ZEEK_CONN_PATH PROXY_SENTINEL_ZEEK_DNS_PATH PROXY_SENTINEL_ZEEK_HTTP_PATH PROXY_SENTINEL_ZEEK_SSL_PATH PROXY_SENTINEL_ZEEK_X509_PATH PROXY_SENTINEL_ZEEK_LLDP_PATH PROXY_SENTINEL_ZEEK_SSDP_PATH PROXY_SENTINEL_ZEEK_SNMP_PATH
+  fi
 fi
 ingest_source_args="--eve $eve_path"
 shadow_zeek_args=""
@@ -176,6 +190,7 @@ preflight() {
   [[ "$read_only" == true || "$read_only" == false ]] || die "PROXY_SENTINEL_READ_ONLY must be true or false"
   [[ "$manage_suricata" == true || "$manage_suricata" == false ]] || die "PROXY_SENTINEL_MANAGE_SURICATA must be true or false"
   [[ "$manage_zeek" == true || "$manage_zeek" == false ]] || die "PROXY_SENTINEL_MANAGE_ZEEK must be true or false"
+  [[ "$zeek_capture_mode" == "dhcp" || "$zeek_capture_mode" == "full" ]] || die "PROXY_SENTINEL_ZEEK_CAPTURE_MODE must be dhcp or full"
   [[ "$manage_device_signals" == true || "$manage_device_signals" == false ]] || die "PROXY_SENTINEL_MANAGE_DEVICE_SIGNALS must be true or false"
   [[ "$manage_handshake_signals" == true || "$manage_handshake_signals" == false ]] || die "PROXY_SENTINEL_MANAGE_HANDSHAKE_SIGNALS must be true or false"
   [[ "$ingest_enabled" == true || "$ingest_enabled" == false ]] || die "PROXY_SENTINEL_INGEST_ENABLED must be true or false"
@@ -438,11 +453,11 @@ elif [[ "$had_storage" == true ]]; then
   PROXY_SENTINEL_ROOT="$root" PROXY_SENTINEL_ENV_FILE="$env_file" PROXY_SENTINEL_COMPOSE_FILE="$stage_dir/deploy/compose/storage.yml" "$stage_dir/scripts/proxy-sentinelctl" backup >/dev/null
 fi
 
-grep -Ev '^(CODING_REGISTRY_(USERNAME|PASSWORD)|POSTGRES_(IMAGE|CPUS|MEMORY|SHARED_BUFFERS|EFFECTIVE_CACHE_SIZE)|CLICKHOUSE_(IMAGE|CPUS|MEMORY)|PROXY_SENTINEL_(IDENTITY_INGEST_KEY|ACTION_MASTER_KEY|SENSOR_ID|MIRROR_INTERFACE|CONTROL_ADDR|READ_ONLY|MANAGE_SURICATA|MANAGE_ZEEK|MANAGE_DEVICE_SIGNALS|MANAGE_HANDSHAKE_SIGNALS|INGEST_ENABLED|EVE_PATH|ZEEK_LOG_DIR|DEVICE_SIGNAL_PATH|HANDSHAKE_SIGNAL_PATH|HANDSHAKE_SIGNAL_BUCKET|HANDSHAKE_BUCKET_LIMIT|DEVICE_FINGERPRINT_BUNDLE|OFFLINE|RESOURCE_PROFILE))=' "$env_file" > "$root/config/runtime.env.next"
-printf "POSTGRES_IMAGE='%s'\nCLICKHOUSE_IMAGE='%s'\nPOSTGRES_CPUS='%s'\nPOSTGRES_MEMORY='%s'\nPOSTGRES_SHARED_BUFFERS='%s'\nPOSTGRES_EFFECTIVE_CACHE_SIZE='%s'\nCLICKHOUSE_CPUS='%s'\nCLICKHOUSE_MEMORY='%s'\nPROXY_SENTINEL_RESOURCE_PROFILE='%s'\nPROXY_SENTINEL_IDENTITY_INGEST_KEY='%s'\nPROXY_SENTINEL_ACTION_MASTER_KEY='%s'\nPROXY_SENTINEL_SENSOR_ID='%s'\nPROXY_SENTINEL_MIRROR_INTERFACE='%s'\nPROXY_SENTINEL_CONTROL_ADDR='%s'\nPROXY_SENTINEL_READ_ONLY='%s'\nPROXY_SENTINEL_MANAGE_SURICATA='%s'\nPROXY_SENTINEL_MANAGE_ZEEK='%s'\nPROXY_SENTINEL_MANAGE_DEVICE_SIGNALS='%s'\nPROXY_SENTINEL_MANAGE_HANDSHAKE_SIGNALS='%s'\nPROXY_SENTINEL_INGEST_ENABLED='%s'\nPROXY_SENTINEL_EVE_PATH='%s'\nPROXY_SENTINEL_ZEEK_LOG_DIR='%s'\nPROXY_SENTINEL_DEVICE_SIGNAL_PATH='%s'\nPROXY_SENTINEL_HANDSHAKE_SIGNAL_PATH='%s'\nPROXY_SENTINEL_HANDSHAKE_SIGNAL_BUCKET='%s'\nPROXY_SENTINEL_HANDSHAKE_BUCKET_LIMIT='%s'\nPROXY_SENTINEL_OFFLINE='%s'\n" \
+grep -Ev '^(CODING_REGISTRY_(USERNAME|PASSWORD)|POSTGRES_(IMAGE|CPUS|MEMORY|SHARED_BUFFERS|EFFECTIVE_CACHE_SIZE)|CLICKHOUSE_(IMAGE|CPUS|MEMORY)|PROXY_SENTINEL_(IDENTITY_INGEST_KEY|ACTION_MASTER_KEY|SENSOR_ID|MIRROR_INTERFACE|CONTROL_ADDR|READ_ONLY|MANAGE_SURICATA|MANAGE_ZEEK|ZEEK_CAPTURE_MODE|MANAGE_DEVICE_SIGNALS|MANAGE_HANDSHAKE_SIGNALS|INGEST_ENABLED|EVE_PATH|ZEEK_LOG_DIR|DEVICE_SIGNAL_PATH|HANDSHAKE_SIGNAL_PATH|HANDSHAKE_SIGNAL_BUCKET|HANDSHAKE_BUCKET_LIMIT|DEVICE_FINGERPRINT_BUNDLE|OFFLINE|RESOURCE_PROFILE))=' "$env_file" > "$root/config/runtime.env.next"
+printf "POSTGRES_IMAGE='%s'\nCLICKHOUSE_IMAGE='%s'\nPOSTGRES_CPUS='%s'\nPOSTGRES_MEMORY='%s'\nPOSTGRES_SHARED_BUFFERS='%s'\nPOSTGRES_EFFECTIVE_CACHE_SIZE='%s'\nCLICKHOUSE_CPUS='%s'\nCLICKHOUSE_MEMORY='%s'\nPROXY_SENTINEL_RESOURCE_PROFILE='%s'\nPROXY_SENTINEL_IDENTITY_INGEST_KEY='%s'\nPROXY_SENTINEL_ACTION_MASTER_KEY='%s'\nPROXY_SENTINEL_SENSOR_ID='%s'\nPROXY_SENTINEL_MIRROR_INTERFACE='%s'\nPROXY_SENTINEL_CONTROL_ADDR='%s'\nPROXY_SENTINEL_READ_ONLY='%s'\nPROXY_SENTINEL_MANAGE_SURICATA='%s'\nPROXY_SENTINEL_MANAGE_ZEEK='%s'\nPROXY_SENTINEL_ZEEK_CAPTURE_MODE='%s'\nPROXY_SENTINEL_MANAGE_DEVICE_SIGNALS='%s'\nPROXY_SENTINEL_MANAGE_HANDSHAKE_SIGNALS='%s'\nPROXY_SENTINEL_INGEST_ENABLED='%s'\nPROXY_SENTINEL_EVE_PATH='%s'\nPROXY_SENTINEL_ZEEK_LOG_DIR='%s'\nPROXY_SENTINEL_DEVICE_SIGNAL_PATH='%s'\nPROXY_SENTINEL_HANDSHAKE_SIGNAL_PATH='%s'\nPROXY_SENTINEL_HANDSHAKE_SIGNAL_BUCKET='%s'\nPROXY_SENTINEL_HANDSHAKE_BUCKET_LIMIT='%s'\nPROXY_SENTINEL_OFFLINE='%s'\n" \
   "$POSTGRES_IMAGE" "$CLICKHOUSE_IMAGE" "${POSTGRES_CPUS:-2.0}" "${POSTGRES_MEMORY:-6g}" "${POSTGRES_SHARED_BUFFERS:-3GB}" "${POSTGRES_EFFECTIVE_CACHE_SIZE:-12GB}" "${CLICKHOUSE_CPUS:-8.0}" "${CLICKHOUSE_MEMORY:-12g}" "${PROXY_SENTINEL_EFFECTIVE_RESOURCE_PROFILE:-${resource_size:-auto}}" \
   "$PROXY_SENTINEL_IDENTITY_INGEST_KEY" "$PROXY_SENTINEL_ACTION_MASTER_KEY" \
-  "$sensor_id" "$interface" "$control_addr" "$read_only" "$manage_suricata" "$manage_zeek" "$manage_device_signals" "$manage_handshake_signals" "$ingest_enabled" "$eve_path" "$zeek_log_dir" "$device_signal_path" "$handshake_signal_path" "$handshake_signal_bucket" "$handshake_bucket_limit" "$offline_install" >> "$root/config/runtime.env.next"
+  "$sensor_id" "$interface" "$control_addr" "$read_only" "$manage_suricata" "$manage_zeek" "$zeek_capture_mode" "$manage_device_signals" "$manage_handshake_signals" "$ingest_enabled" "$eve_path" "$zeek_log_dir" "$device_signal_path" "$handshake_signal_path" "$handshake_signal_bucket" "$handshake_bucket_limit" "$offline_install" >> "$root/config/runtime.env.next"
 chmod 0600 "$root/config/runtime.env.next"
 mv -f "$root/config/runtime.env.next" "$runtime_env"
 
@@ -510,7 +525,7 @@ old_target="$(readlink -f "$root/current" 2>/dev/null || true)"
 if [[ "$old_target" == "$root/current" || "$old_target" != "$root/releases/"* || ! -d "$old_target" ]]; then
   old_target=""
 fi
-for unit in proxy-sentinel-control-plane.service proxy-sentinel-ingest.service proxy-sentinel-risk-materializer.service proxy-sentinel-device-signal.service proxy-sentinel-handshake-signal.service proxy-sentinel-shadow.service proxy-sentinel-shadow.timer proxy-sentinel-suricata.service proxy-sentinel-zeek.service proxy-sentinel-logrotate.service proxy-sentinel-logrotate.timer proxy-sentinel-read-model-realtime.service proxy-sentinel-read-model-coarse.service proxy-sentinel-recognition-materializer.service proxy-sentinel-inventory.service proxy-sentinel-inventory-backfill.service proxy-sentinel-identity-materializer.service proxy-sentinel-application-materializer.service proxy-sentinel-proxy-source-refresh.service proxy-sentinel-proxy-source-refresh.timer; do
+for unit in proxy-sentinel-control-plane.service proxy-sentinel-ingest.service proxy-sentinel-risk-materializer.service proxy-sentinel-device-signal.service proxy-sentinel-handshake-signal.service proxy-sentinel-shadow.service proxy-sentinel-shadow.timer proxy-sentinel-suricata.service proxy-sentinel-zeek.service proxy-sentinel-zeek-cleanup.service proxy-sentinel-zeek-cleanup.timer proxy-sentinel-logrotate.service proxy-sentinel-logrotate.timer proxy-sentinel-read-model-realtime.service proxy-sentinel-read-model-coarse.service proxy-sentinel-recognition-materializer.service proxy-sentinel-inventory.service proxy-sentinel-inventory-backfill.service proxy-sentinel-identity-materializer.service proxy-sentinel-application-materializer.service proxy-sentinel-proxy-source-refresh.service proxy-sentinel-proxy-source-refresh.timer; do
   [[ -f "/etc/systemd/system/$unit" ]] && cp -a "/etc/systemd/system/$unit" "$unit_backup/$unit"
 done
 site_units=()
@@ -522,11 +537,11 @@ done
 rollback_install() {
   log "health check failed; rolling application and systemd units back"
   systemctl stop proxy-sentinel-control-plane.service proxy-sentinel-ingest.service proxy-sentinel-risk-materializer.service \
-    proxy-sentinel-device-signal.service proxy-sentinel-handshake-signal.service proxy-sentinel-suricata.service proxy-sentinel-zeek.service \
+    proxy-sentinel-device-signal.service proxy-sentinel-handshake-signal.service proxy-sentinel-suricata.service proxy-sentinel-zeek.service proxy-sentinel-zeek-cleanup.timer proxy-sentinel-zeek-cleanup.service \
     proxy-sentinel-read-model-realtime.service proxy-sentinel-read-model-coarse.service \
     proxy-sentinel-recognition-materializer.service proxy-sentinel-inventory.service proxy-sentinel-inventory-backfill.service proxy-sentinel-identity-materializer.service proxy-sentinel-application-materializer.service proxy-sentinel-proxy-source-refresh.timer proxy-sentinel-proxy-source-refresh.service >/dev/null 2>&1 || true
   if [[ -n "$old_target" ]]; then ln -sfn "$old_target" "$root/current.next"; mv -Tf "$root/current.next" "$root/current"; else rm -f "$root/current"; fi
-  for unit in proxy-sentinel-control-plane.service proxy-sentinel-ingest.service proxy-sentinel-risk-materializer.service proxy-sentinel-device-signal.service proxy-sentinel-handshake-signal.service proxy-sentinel-shadow.service proxy-sentinel-shadow.timer proxy-sentinel-suricata.service proxy-sentinel-zeek.service proxy-sentinel-logrotate.service proxy-sentinel-logrotate.timer proxy-sentinel-read-model-realtime.service proxy-sentinel-read-model-coarse.service proxy-sentinel-recognition-materializer.service proxy-sentinel-inventory.service proxy-sentinel-inventory-backfill.service proxy-sentinel-identity-materializer.service proxy-sentinel-application-materializer.service proxy-sentinel-proxy-source-refresh.service proxy-sentinel-proxy-source-refresh.timer; do
+  for unit in proxy-sentinel-control-plane.service proxy-sentinel-ingest.service proxy-sentinel-risk-materializer.service proxy-sentinel-device-signal.service proxy-sentinel-handshake-signal.service proxy-sentinel-shadow.service proxy-sentinel-shadow.timer proxy-sentinel-suricata.service proxy-sentinel-zeek.service proxy-sentinel-zeek-cleanup.service proxy-sentinel-zeek-cleanup.timer proxy-sentinel-logrotate.service proxy-sentinel-logrotate.timer proxy-sentinel-read-model-realtime.service proxy-sentinel-read-model-coarse.service proxy-sentinel-recognition-materializer.service proxy-sentinel-inventory.service proxy-sentinel-inventory-backfill.service proxy-sentinel-identity-materializer.service proxy-sentinel-application-materializer.service proxy-sentinel-proxy-source-refresh.service proxy-sentinel-proxy-source-refresh.timer; do
     if [[ -f "$unit_backup/$unit" ]]; then cp -a "$unit_backup/$unit" "/etc/systemd/system/$unit"; else rm -f "/etc/systemd/system/$unit"; fi
   done
   systemctl daemon-reload
@@ -873,9 +888,10 @@ fi
 
 manage_zeek_cluster=false
 if [[ "$manage_zeek" == true ]]; then
-  zeek_bin="$(command -v zeek 2>/dev/null || true)"
+  zeek_bin="$zeek_detected_bin"
   [[ -n "$zeek_bin" ]] || die "Zeek is required when PROXY_SENTINEL_MANAGE_ZEEK=true"
   mkdir -p "$zeek_log_dir"
+  zeek_dhcp_filter="(udp and (port 67 or port 68)) or (vlan and udp and (port 67 or port 68))"
   IFS=',' read -r -a _zeek_nics <<< "$interface"
   if (( ${#_zeek_nics[@]} > 1 )); then
     zeekctl_bin="$(command -v zeekctl 2>/dev/null || true)"
@@ -909,10 +925,30 @@ if [[ "$manage_zeek" == true ]]; then
         local_idx=$((local_idx + 1))
       done
     } > "$zeek_node_cfg"
+    zeek_site_local="$zeek_prefix/share/zeek/site/local.zeek"
+    mkdir -p "$(dirname "$zeek_site_local")"
+    if [[ "$zeek_capture_mode" == "dhcp" ]]; then
+      cat > "$zeek_site_local" <<EOF
+@load $root/current/assets/zeek/local-device-signals.zeek
+@load base/frameworks/packet-filter
+
+redef LogAscii::use_json = T;
+redef PacketFilter::default_capture_filter = "$zeek_dhcp_filter";
+EOF
+    else
+      cat > "$zeek_site_local" <<EOF
+@load $root/current/assets/zeek/local-device-signals.zeek
+@load policy/protocols/dhcp/software.zeek
+@load policy/protocols/conn/mac-logging.zeek
+@load $root/current/assets/zeek/proxy-transactions.zeek
+
+redef LogAscii::use_json = T;
+EOF
+    fi
     cat > /etc/systemd/system/proxy-sentinel-zeek-cluster.service <<EOF
 # Managed by proxy-sentinel install-openeuler.sh
 [Unit]
-Description=Proxy Sentinel Zeek multi-interface cluster
+Description=Proxy Sentinel Zeek multi-interface cluster (mode=$zeek_capture_mode)
 After=network-online.target
 Wants=network-online.target
 [Service]
@@ -929,24 +965,52 @@ WantedBy=multi-user.target
 EOF
     manage_zeek_cluster=true
   else
+    if [[ "$zeek_capture_mode" == "dhcp" ]]; then
+      zeek_exec_cmd="$zeek_bin -C -i $interface -f \"$zeek_dhcp_filter\" $root/current/assets/zeek/local-device-signals.zeek LogAscii::use_json=T Log::default_rotation_interval=1hr"
+    else
+      zeek_exec_cmd="$zeek_bin -C -i $interface $root/current/assets/zeek/local-device-signals.zeek policy/protocols/dhcp/software.zeek policy/protocols/conn/mac-logging.zeek $root/current/assets/zeek/proxy-transactions.zeek LogAscii::use_json=T Log::default_rotation_interval=1hr"
+    fi
     cat > /etc/systemd/system/proxy-sentinel-zeek.service <<EOF
 # Managed by proxy-sentinel install-openeuler.sh
 [Unit]
-Description=Proxy Sentinel Zeek device-signal capture
+Description=Proxy Sentinel Zeek device-signal capture (mode=$zeek_capture_mode)
 After=network-online.target
 Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=$zeek_log_dir
 ExecStartPre=/usr/bin/test -w $zeek_log_dir
-ExecStart=$zeek_bin -i $interface $root/current/assets/zeek/local-device-signals.zeek policy/protocols/dhcp/software.zeek policy/protocols/conn/mac-logging.zeek $root/current/assets/zeek/proxy-transactions.zeek
+ExecStart=$zeek_exec_cmd
 Restart=always
 RestartSec=5
 TimeoutStopSec=30
+CPUQuota=200%
+MemoryMax=2G
 [Install]
 WantedBy=multi-user.target
 EOF
+    cat > /etc/systemd/system/proxy-sentinel-zeek-cleanup.service <<EOF
+# Managed by proxy-sentinel install-openeuler.sh
+[Unit]
+Description=Prune rotated Zeek logs older than 24 hours
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/find $zeek_log_dir -maxdepth 1 -type f -name '*.[0-9][0-9][0-9][0-9]-*.log' -mmin +1440 -delete
+EOF
+    cat > /etc/systemd/system/proxy-sentinel-zeek-cleanup.timer <<EOF
+# Managed by proxy-sentinel install-openeuler.sh
+[Unit]
+Description=Prune rotated Zeek logs hourly
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=proxy-sentinel-zeek-cleanup.service
+[Install]
+WantedBy=timers.target
+EOF
   fi
+elif [[ "$manage_device_signals" == true || "$manage_suricata" == true ]]; then
+  log "Zeek is disabled or not installed; DHCP-driven mobile/tablet/OS recognition requires Zeek (install Zeek 8.x and set PROXY_SENTINEL_MANAGE_ZEEK=true with PROXY_SENTINEL_ZEEK_CAPTURE_MODE=dhcp)"
 fi
 
 install -m 0755 "$release_dir/scripts/proxy-sentinelctl" /usr/local/bin/proxy-sentinelctl
@@ -982,13 +1046,13 @@ disable_installer_units() {
 }
 if [[ "$manage_suricata" == true ]]; then systemctl enable --now proxy-sentinel-suricata.service proxy-sentinel-logrotate.timer; else disable_installer_units proxy-sentinel-suricata.service proxy-sentinel-logrotate.timer; fi
 if [[ "$manage_zeek" == true && "$manage_zeek_cluster" == true ]]; then
-  disable_installer_units proxy-sentinel-zeek.service
+  disable_installer_units proxy-sentinel-zeek.service proxy-sentinel-zeek-cleanup.timer proxy-sentinel-zeek-cleanup.service
   systemctl enable --now proxy-sentinel-zeek-cluster.service
 elif [[ "$manage_zeek" == true ]]; then
   disable_installer_units proxy-sentinel-zeek-cluster.service
-  systemctl enable --now proxy-sentinel-zeek.service
+  systemctl enable --now proxy-sentinel-zeek.service proxy-sentinel-zeek-cleanup.timer
 else
-  disable_installer_units proxy-sentinel-zeek.service proxy-sentinel-zeek-cluster.service
+  disable_installer_units proxy-sentinel-zeek.service proxy-sentinel-zeek-cluster.service proxy-sentinel-zeek-cleanup.timer proxy-sentinel-zeek-cleanup.service
 fi
 if [[ "$manage_device_signals" == true ]]; then systemctl enable --now proxy-sentinel-device-signal.service; else disable_installer_units proxy-sentinel-device-signal.service; fi
 if [[ "$manage_handshake_signals" == true ]]; then systemctl enable --now proxy-sentinel-handshake-signal.service; else disable_installer_units proxy-sentinel-handshake-signal.service; fi

@@ -3,7 +3,7 @@
 # 核心特性：
 # 1. 零外网依赖：自动载入离线 PG/CH 镜像与 RPM 依赖；
 # 2. Docker 网段自避让：自动探测校方 4K 地址或宿主机路由是否与 172.17.0.0/16 冲突并自动改写 daemon.json；
-# 3. 防代理单机 HDD 默认调优：默认关闭 204 被动发现与重型 Suricata/Zeek，开启紧凑策略落库与 CH system.query_log 3 天 TTL；
+# 3. 防代理单机 HDD 默认调优：默认关闭 204 被动发现与重型 Suricata，启用轻量过滤 Zeek（DHCP 终端识别）与原生 device/handshake 采集，开启紧凑策略落库与 CH system.query_log 3 天 TTL；
 # 4. 4K 认证桥与服务端证书固定校验支持。
 set -Eeuo pipefail
 
@@ -166,13 +166,32 @@ else
 fi
 
 stage "按部署档位安装采集器（profile=${profile}）"
-if [[ "$profile" == "full" && -f "$bundle_dir/collectors.tar.gz" ]]; then
+if [[ -f "$bundle_dir/zeek-collector.tar.gz" ]]; then
+  zeek_stage="$(mktemp -d /tmp/proxy-sentinel-zeek-stage.XXXXXX)"
+  tar -C "$zeek_stage" -xzf "$bundle_dir/zeek-collector.tar.gz"
+  rm -rf /usr/local/zeek
+  mv "$zeek_stage/usr/local/zeek" /usr/local/zeek
+  if compgen -G "$zeek_stage/usr/lib64/*" >/dev/null; then
+    cp -a "$zeek_stage"/usr/lib64/* /usr/local/zeek/lib64/
+  fi
+  ln -sfn /usr/local/zeek/bin/zeek /usr/local/bin/zeek
+  rm -rf "$zeek_stage"
+  echo "/usr/local/zeek/lib64" > /etc/ld.so.conf.d/proxy-sentinel-zeek.conf
+  ldconfig
+  /usr/local/bin/zeek --version
+elif [[ -f "$bundle_dir/collectors.tar.gz" ]]; then
   tar -C / -xzf "$bundle_dir/collectors.tar.gz"
   ldconfig
+  zeek --version || true
+fi
+if [[ "$profile" == "full" ]]; then
+  if [[ -f "$bundle_dir/suricata-collector.tar.gz" ]]; then
+    tar -C / -xzf "$bundle_dir/suricata-collector.tar.gz"
+    ldconfig
+  fi
   suricata --build-info | sed -n '1,5p'
-  zeek --version
 else
-  echo "防代理单机 HDD 轻量档位：跳过 Suricata/Zeek，启用内置 device-signal 与 handshake-signal 镜像采集"
+  echo "防代理单机 HDD 轻量档位：跳过重型 Suricata，启用轻量过滤 Zeek（DHCP）与内置 device-signal/handshake-signal 镜像采集"
 fi
 
 stage "检测 Docker 网段冲突并启动容器运行时"
@@ -213,10 +232,14 @@ printf '%s\n' "$admin_password" > "$admin_secret"
 initial_admin_file="/opt/proxy-sentinel/config/initial-admin-credentials.txt"
 
 manage_suricata="false"
-manage_zeek="false"
+manage_zeek="true"
+zeek_capture_mode="dhcp"
 if [[ "$profile" == "full" ]]; then
   manage_suricata="true"
-  manage_zeek="true"
+  zeek_capture_mode="full"
+fi
+if ! command -v zeek >/dev/null 2>&1 && [[ ! -x /usr/local/zeek/bin/zeek ]]; then
+  manage_zeek="false"
 fi
 
 pinned_cert_dest=""
@@ -245,6 +268,7 @@ PROXY_SENTINEL_MIRROR_INTERFACE='$interface'
 PROXY_SENTINEL_READ_ONLY='$read_only'
 PROXY_SENTINEL_MANAGE_SURICATA='$manage_suricata'
 PROXY_SENTINEL_MANAGE_ZEEK='$manage_zeek'
+PROXY_SENTINEL_ZEEK_CAPTURE_MODE='$zeek_capture_mode'
 PROXY_SENTINEL_MANAGE_DEVICE_SIGNALS='true'
 PROXY_SENTINEL_MANAGE_HANDSHAKE_SIGNALS='true'
 PROXY_SENTINEL_INGEST_ENABLED='true'
@@ -254,7 +278,6 @@ PROXY_SENTINEL_DISCOVERY_ENABLED='false'
 PROXY_SENTINEL_EVE_PATH='/var/log/suricata/eve.json'
 PROXY_SENTINEL_ZEEK_LOG_DIR='/opt/proxy-sentinel/data/zeek/logs/current'
 PROXY_SENTINEL_ZEEK_DHCP_PATH='/opt/proxy-sentinel/data/zeek/logs/current/dhcp.log'
-PROXY_SENTINEL_ZEEK_SOFTWARE_PATH='/opt/proxy-sentinel/data/zeek/logs/current/software.log'
 PROXY_SENTINEL_OFFLINE='true'
 POSTGRES_HOST_PORT='25432'
 POSTGRES_DB='proxy_sentinel'

@@ -2,6 +2,23 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 219.229.251.109 补齐轻量过滤 Zeek DHCP 识别及安装脚本默认启用 Zeek（12 月 3 日）
+
+**背景与排查结论。**
+- 109 补齐 `handshake-signal` + 完整指纹库 + `128 MiB` `sysctl` 后，由于缺少 Zeek DHCP 指纹采集（手机/平板/操作系统主力识别来源），且 109 镜像口 `enp3s0f3` 汇聚了大量不走 4K 认证的安防监控与网络设备（`10.6.x.x`、`10.8.x.x`、`10.100.x.x`），同时 4K 活跃主力用户网段（`10.128.x.x`、`10.129.x.x`、`10.110.x.x`）几乎未镜像到 `enp3s0f3`，导致纯 OUI 命中的海康/大华摄像头占比显著偏高而手机/操作系统为空。
+- 对比 184 现网确认：184 的 Zeek 8.0.9 已收敛为轻量 DHCP BPF 过滤模式（`(udp and (port 67 or port 68)) or (vlan and udp and (port 67 or port 68))`），4 万兆口总 CPU <3%、日志 30 MB/h，却贡献了 100% 手机/平板与 81% 电脑/OS 识别；而既有安装脚本仍默认关闭 Zeek 且未内置该过滤模式。
+
+**109 现场部署与验收。**
+- 从 184 同步同平台（openEuler 24.03 x86_64）`Zeek 8.0.9`（54 MB）及 5 项共享库至 `/usr/local/zeek`（`ldd` 零缺失，`zeek version 8.0.9`）；
+- 部署并启用 `proxy-sentinel-zeek.service`（单网卡 `enp3s0f3`、`-C` 忽略卸载校验和、DHCP BPF 过滤、JSON 输出、每小时轮转、`CPUQuota=200%`、`MemoryMax=2G`）与 `proxy-sentinel-zeek-cleanup.timer`（清理 24 小时前轮转日志）；将 `--zeek-dhcp /opt/proxy-sentinel/data/zeek/logs/current/dhcp.log` 接入 `proxy-sentinel-ingest.service` 并持久化至 `runtime.env`。
+- **现场验收**：`proxy-sentinelctl doctor` 全部通过，`127.0.0.1/readyz` 全组件 `ready`；运行 5 分钟实测 Zeek 仅占 **0.6% CPU / 254 MB 内存**、`dhcp.log` 仅 1.1 MB，已实时入库 **3,333** 条 `zeek/dhcp` 事件；操作系统（`Embedded Linux`/`Windows`/`Android`/`Linux`/`Apple OS`）、品牌（`H3C`/`TP-Link`/`Huawei`/`Xiaomi`/`HP`/`vivo`）及 `mobile`/`switch`/`access_point`/`iot` 类型均已即时产出。
+- **网络侧遗留建议**：如需将 4K 活跃宿舍/无线用户纳入完整识别与防代理检测，需请网络侧将 `10.128.x.x`、`10.129.x.x`、`10.110.x.x` 网段流量及 DHCP 报文镜像至 `enp3s0f3`（并可按需排除纯监控专网 VLAN）。
+
+**安装与离线打包脚本收敛（代码测试通过）。**
+- [install-openeuler.sh](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/scripts/deploy/install-openeuler.sh)：新增 `PROXY_SENTINEL_ZEEK_CAPTURE_MODE`（默认 `dhcp`）；开启镜像采集且宿主机检测到 `zeek` 时默认启用轻量过滤 Zeek（单网卡与多网卡集群均自动应用 DHCP BPF 过滤、JSON 输出、按小时轮转及 24 小时清理定时器）。
+- [build-airgap-bundle.sh](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/scripts/deploy/build-airgap-bundle.sh) 与 [install-airgap-openeuler.sh](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/scripts/deploy/install-airgap-openeuler.sh)：默认离线轻量档位（`anti-proxy-hdd`）改为始终打入并安装 `zeek-collector.tar.gz`（含 5 项动态库），默认启用 `PROXY_SENTINEL_MANAGE_ZEEK='true'` + `PROXY_SENTINEL_ZEEK_CAPTURE_MODE='dhcp'`，仅跳过重型 Suricata。
+- [SKILL.md](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/.agents/skills/proxy-sentinel-install/SKILL.md) 与 [test_install_openeuler.py](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/scripts/deploy/test_install_openeuler.py)：同步文档与安装契约单测；`scripts/deploy/` 全量 146 项 Python 单元测试（6 项跳过）与 `bash -n` 校验全通过。
+
 ## 219.229.251.109 终端设备类型识别修复与一键安装脚本缺口补齐（12 月 3 日）
 
 **问题根因（109 重装后设备类型为空的三处安装脚本脱节）。**

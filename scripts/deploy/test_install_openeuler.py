@@ -8,16 +8,17 @@ DEPLOY_DIR = Path(__file__).resolve().parent
 REPO_ROOT = DEPLOY_DIR.parent.parent
 INSTALL_OPENEULER = DEPLOY_DIR / "install-openeuler.sh"
 INSTALL_AIRGAP = DEPLOY_DIR / "install-airgap-openeuler.sh"
+BUILD_AIRGAP = DEPLOY_DIR / "build-airgap-bundle.sh"
 CTL_SCRIPT = DEPLOY_DIR / "proxy-sentinelctl"
 PLATFORM_LIB = DEPLOY_DIR / "platform-lib.sh"
 SHARED_LOGROTATE_UNIT = REPO_ROOT / "deploy" / "systemd" / "proxy-sentinel-shared-logrotate.service"
 
 
 class InstallScriptContractTests(unittest.TestCase):
-    """验证一键安装脚本的语法、握手采集联动、内核缓冲与指纹库导入约定。"""
+    """验证一键安装脚本的语法、握手与 Zeek DHCP 采集联动、内核缓冲与指纹库导入约定。"""
 
     def test_shell_scripts_syntax_valid(self) -> None:
-        for script in (INSTALL_OPENEULER, INSTALL_AIRGAP, CTL_SCRIPT, PLATFORM_LIB):
+        for script in (INSTALL_OPENEULER, INSTALL_AIRGAP, BUILD_AIRGAP, CTL_SCRIPT, PLATFORM_LIB):
             result = subprocess.run(
                 ["bash", "-n", str(script)],
                 capture_output=True,
@@ -99,6 +100,24 @@ class InstallScriptContractTests(unittest.TestCase):
         self.assertIn("--fingerprint-bundle", content)
         self.assertIn("PROXY_SENTINEL_MANAGE_HANDSHAKE_SIGNALS='true'", content)
         self.assertIn("PROXY_SENTINEL_DEVICE_FINGERPRINT_BUNDLE=", content)
+        self.assertIn("PROXY_SENTINEL_ZEEK_CAPTURE_MODE='$zeek_capture_mode'", content)
+        self.assertIn('manage_zeek="true"', content)
+        self.assertIn("zeek-collector.tar.gz", content)
+
+    def test_zeek_dhcp_filtered_mode_is_default_in_installer_and_airgap_builder(self) -> None:
+        install_content = INSTALL_OPENEULER.read_text(encoding="utf-8")
+        self.assertIn('zeek_capture_mode="${PROXY_SENTINEL_ZEEK_CAPTURE_MODE:-dhcp}"', install_content)
+        self.assertIn(
+            'zeek_dhcp_filter="(udp and (port 67 or port 68)) or (vlan and udp and (port 67 or port 68))"',
+            install_content,
+        )
+        self.assertIn("proxy-sentinel-zeek-cleanup.timer", install_content)
+        self.assertIn("LogAscii::use_json=T", install_content)
+
+        build_content = BUILD_AIRGAP.read_text(encoding="utf-8")
+        self.assertIn("zeek-collector.tar.gz", build_content)
+        self.assertIn("libmaxminddb.so.0*", build_content)
+        self.assertIn("libzmq.so.5*", build_content)
 
     def test_proxy_sentinelctl_doctor_checks_handshake_when_enabled(self) -> None:
         content = CTL_SCRIPT.read_text(encoding="utf-8")

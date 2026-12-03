@@ -67,13 +67,18 @@ REMOTE
 tar -C "$stage/rpms" -xzf "$stage/runtime-rpms.tar.gz"
 rm -f "$stage/runtime-rpms.tar.gz"
 
+progress "打包轻量 Zeek 8.x 及依赖共享库（用于主力 DHCP 终端识别）"
+ssh "${ssh_options[@]}" "$dependency_host" \
+  'cd / && test -x usr/local/bin/zeek && tar --exclude="usr/local/zeek/logs/*" --exclude="usr/local/zeek/spool/*" -czf - usr/local/zeek usr/local/bin/zeek usr/lib64/libmaxminddb.so.0* usr/lib64/libpgm-5.2.so.0* usr/lib64/libsodium.so.23* usr/lib64/libunwind.so.8* usr/lib64/libzmq.so.5*' \
+  > "$stage/zeek-collector.tar.gz"
+
 if [[ "$lightweight" == "true" ]]; then
-  progress "轻量防代理档位：跳过 Suricata/Zeek 收集（仅使用内置 device-signal）"
+  progress "轻量防代理档位：跳过重型 Suricata，保留 Zeek（DHCP 过滤）与原生 device/handshake 采集"
 else
-  progress "打包 Suricata、Zeek 与现场验证配置"
+  progress "打包 Suricata 与现场验证配置"
   ssh "${ssh_options[@]}" "$dependency_host" \
-    'test -x /usr/bin/suricata; test -x /usr/local/bin/zeek; tar -C / -czf - usr/bin/suricata usr/lib/libhtp.so usr/lib/libhtp.so.2 usr/lib/libhtp.so.2.0.0 etc/suricata usr/local/zeek usr/local/bin/zeek' \
-    > "$stage/collectors.tar.gz"
+    'cd / && test -x usr/bin/suricata && tar -czf - usr/bin/suricata usr/lib/libhtp.so usr/lib/libhtp.so.2 usr/lib/libhtp.so.2.0.0 etc/suricata' \
+    > "$stage/suricata-collector.tar.gz"
 fi
 
 progress "导出 digest 固定的 PostgreSQL 与 ClickHouse 镜像"
@@ -97,9 +102,9 @@ DEPENDENCY_PLATFORM='openEuler-x86_64'
 EOF
 (
   cd "$stage"
-  sum_targets=(bundle.env storage-images.tar.gz "proxy-sentinel-${version}.tar.gz" "proxy-sentinel-${version}.tar.gz.sha256" rpms/*.rpm)
-  if [[ -f collectors.tar.gz ]]; then
-    sum_targets+=(collectors.tar.gz)
+  sum_targets=(bundle.env storage-images.tar.gz "proxy-sentinel-${version}.tar.gz" "proxy-sentinel-${version}.tar.gz.sha256" rpms/*.rpm zeek-collector.tar.gz)
+  if [[ -f suricata-collector.tar.gz ]]; then
+    sum_targets+=(suricata-collector.tar.gz)
   fi
   sha256sum "${sum_targets[@]}" > SHA256SUMS
 )
