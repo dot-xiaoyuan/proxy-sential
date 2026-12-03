@@ -2,6 +2,20 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 219.229.251.109 深澜 4K 接入与 RADIUS 实时上下线调通及表单优化发布（12 月 3 日）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `da7f4673`，基于干净隔离 worktree 构建标准包 `2026.12.03-da7f4673`（`git_worktree_modified: false`，SHA256 校验一致）平滑升级 109（零 SQL 迁移，PG `265/265`、CH `78/78` 一致）。
+
+**代码优化与 109 认证联调。**
+1. **放开内网 4K 凭据编辑并移除北向证书表单项**（[FourKDatabaseModal.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/integrations/FourKDatabaseModal.tsx)、[FourKDatabaseModal.test.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/integrations/FourKDatabaseModal.test.tsx)、[srun4k_credentials.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/srun4k_credentials.go)、[srun4k_credentials_test.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/srun4k_credentials_test.go)）：移除前端非 HTTPS 协议下对 4K 凭据输入框的置灰限制及后端本机反代/内网 HTTP 403 拦截（仍保持管理员权限校验、数据库加密落盘与接口不回显明文）；移除弹窗中冗余的「北向服务端证书 PEM」文本框（后端留空默认走 `NewInsecureHTTPSClient()`）。
+2. **109 4K 接入全通道调通**：109 控制面补充 `GODEBUG='rsa1024min=0,tlsrsakex=1'`（兼容 `172.17.1.3:8001` 1024 位 RSA 证书）、`PROXY_SENTINEL_ALLOW_IDENTITY_INGEST_IN_READ_ONLY='true'`（保持 `--read-only=true` 观察模式同时允许认证入库）与 `/opt/proxy-sentinel/config/identity-sources.json`；配置并验证 4K 接入（授权库/在线 Redis/目录 Redis `172.17.1.4`、北向 API `172.17.1.3`，凭据已加密保存且不写入日志/Git），`test` 与 `sync` 均返回 `200`，全通道 `healthy`。
+3. **109 独立 RADIUS 认证桥上线与时钟校准**：部署启动 `proxy-sentinel-ncu-identity-sync.service`（`legacy-4k-identity-bridge`，`NCU_EVENT_MODE=radius`、`UDP 0.0.0.0:1813`）与 `proxy-sentinel-ncu-identity-materializer.service`；排查发现 109 内网无法同步公网 NTP 导致系统时钟比 `172.17.1.4` 慢 `8.065s`（触发快照 `invalid observation time` 400），校准 109 时钟与 `172.17.1.4` 对齐后，在线快照与产品目录同步均转绿。
+
+**现场验收与清理。**
+- `127.0.0.1:80/readyz` 全活动组件均为 **`ready`**；`127.0.0.1:18082/readyz` 为 **`state: "healthy"`**（`online_members=14200, online_sessions=13819, catalog_products=24, catalog_controls=24, catalog_state=healthy, event_consecutive_failures=0, processing_queue=0`），`UDP *:1813` 持续接收 `172.17.1.3` 实时 RADIUS 审计事件并物化。
+- 外网 `http://219.229.251.109/settings/sources` 登录态三视口（390×844 / 1280×800 / 1440×900）实测零溢出、零报错，确认展示 RADIUS 流控审计与 1.4 万+在线数据，打开「深澜 4K 接入」弹窗时凭据输入框均可直接编辑且无北向证书框。
+- 核对零旧版引用后已清理 `2026.12.03-5c9e3b6f`、`previous`、`frontend-previous` 与 `/tmp/ps-upgrade`，`/opt/proxy-sentinel/releases` 仅保留唯一版本 `2026.12.03-da7f4673`。
+
 ## 219.229.251.109 清空重装至 `2026.12.03-5c9e3b6f`（12 月 3 日）
 
 **清空与重装方式。** 按用户要求清空 109 上全部旧 Proxy Sentinel 程序、数据库容器、旧数据及 systemd 单元，保留 Docker 引擎、两份本地离线数据库镜像（标记合规离线标签 `srun-docker.pkg.coding.net/dpi/image/postgres:airgap-3a82e1f5...` 与 `clickhouse:airgap-bca6494f...`，应对 109 无法访问外部镜像仓）及既有 443 HTTPS 证书与反代二进制；使用与 184 完全一致的最新标准包 `2026.12.03-5c9e3b6f`（SHA256 `2970b5e36a1e68f2d4e6bc69f4fad87eb385cfd29b628cb6cda4e7b8747c6964`）经官方 `install-linux.sh --size auto --skip-backup` 完成全新离线安装（资源档位自动识别为 `medium`：PG `4g/1GB`、CH `4c/6g`）。
