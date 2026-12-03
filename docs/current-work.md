@@ -2,6 +2,21 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 219.229.251.109 清空重装至 `2026.12.03-5c9e3b6f`（12 月 3 日）
+
+**清空与重装方式。** 按用户要求清空 109 上全部旧 Proxy Sentinel 程序、数据库容器、旧数据及 systemd 单元，保留 Docker 引擎、两份本地离线数据库镜像（标记合规离线标签 `srun-docker.pkg.coding.net/dpi/image/postgres:airgap-3a82e1f5...` 与 `clickhouse:airgap-bca6494f...`，应对 109 无法访问外部镜像仓）及既有 443 HTTPS 证书与反代二进制；使用与 184 完全一致的最新标准包 `2026.12.03-5c9e3b6f`（SHA256 `2970b5e36a1e68f2d4e6bc69f4fad87eb385cfd29b628cb6cda4e7b8747c6964`）经官方 `install-linux.sh --size auto --skip-backup` 完成全新离线安装（资源档位自动识别为 `medium`：PG `4g/1GB`、CH `4c/6g`）。
+
+**生效配置与安全边界。**
+- 控制面监听 `0.0.0.0:80`，保持 `--read-only=true`（观察模式仅记录），`--sensor-id anti-proxy-219`，镜像口 `enp3s0f3`；已恢复 `proxy-sentinel-https.service`（`443 -> 127.0.0.1:80`）。
+- 已预设 `PROXY_SENTINEL_IDENTITY_EVENT_MODE='radius_audit'`、`PROXY_SENTINEL_RADIUS_ACCT_LISTEN='0.0.0.0:1813'`、`PROXY_SENTINEL_OFFLINE='true'` 与发现服务停止意图（`/opt/proxy-sentinel/config/service-expectations.json`）。
+- PostgreSQL、ClickHouse、Ingest Key、Action Master Key 及初始管理员 `admin` 口令均为全新随机生成，初始管理员凭据仅以 `0600` 权限落盘于 109 本机 `/opt/proxy-sentinel/config/initial-admin.txt`（未写入日志或 Git）。
+
+**现场验收与清理。**
+- `proxy-sentinelctl doctor` 全部通过（`doctor: all checks passed`）；PostgreSQL `265/265`、ClickHouse `78/78`、`local_users=1`；10/10 核心服务及 `proxy-sentinel-https.service` 均 `active running`，零失败单元；
+- 本机与外网 `http://219.229.251.109/readyz`、`https://219.229.251.109/readyz` 均返回 `200 OK`、`status: "ready"`（空库刚初始化阶段 `statistics_read_model` 暂呈 `delayed: no rows`，待首个统计周期落盘后自动恢复）；
+- 外网 `https://219.229.251.109/reports` 在 390×844 / 1280×800 / 1440×900 三视口加载新入口 `assets/index-5Ob7qpBm.js` 零溢出、零 JS/资源报错；
+- 已将标准包归位并校验于 `/opt/proxy-sentinel/proxy-sentinel-current.tar.gz(.sha256)`，清理 `/tmp/ps-install` 与 `/tmp/ps-preserve-https`，`/opt/proxy-sentinel/releases` 仅保留唯一版本 `2026.12.03-5c9e3b6f`。
+
 ## 184 与 219.229.251.109 双节点版本对齐至 `2026.12.03-5c9e3b6f` 及 109 RADIUS 配置同步（12 月 3 日）
 
 **版本与一致性。** 184 与 109 均已同步至同一不可变发布版本 `2026.12.03-5c9e3b6f`（`codex/proxy-184` 提交 `5c9e3b6f`，`git_worktree_modified: false`，SHA256 `2970b5e36a1e68f2d4e6bc69f4fad87eb385cfd29b628cb6cda4e7b8747c6964`），双节点数据库迁移账本均为 PG `265/265`、CH `78/78`，外网统一加载前端入口 `assets/index-5Ob7qpBm.js`。
