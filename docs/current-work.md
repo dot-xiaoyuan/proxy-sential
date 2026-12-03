@@ -2,6 +2,24 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 184 识别汇总冷窗 503 根治、趋势桶/脏日志/画像 WALWrite 优化与 Redpanda 告警静默发布（12 月 3 日）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `5858c4b8`（包含前置 `138683b1` 统计报表终端识别卡片去重改动），基于干净隔离 worktree 构建单一标准包 `2026.12.03-5858c4b8`（SHA256 `dfb0a818a287f1de18f718a80e990f7f2896b4057bfbe3050ade26c162400095`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.03-5858c4b8`）。
+
+**核心改动与运维收口。**
+1. **消除切换非默认时间窗（`1h`/`24h`/`7d`/`all`）查询识别统计首次 503**（[recognition_catalog_cache.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/recognition_catalog_cache.go)）：
+   - 此前冷缓存触发后台 SQL 聚合后立即返回 `recognition statistics not prepared`（503），依赖前端二次重试；现当 `s.db != nil` 时，通过 `awaitRecognitionSummaryFill` 在 2.5 秒上限内等待单飞 SQL 聚合完成（现场实测约 ~180 ms），首次切换直接返回 200。
+2. **降低 `shared_decision_trend_buckets` 趋势桶、脏日志与共享画像发布的 `WALWrite` 阻塞**（[shared_observation_worker.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/shared_observation_worker.go)、[job_enqueue_outbox.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/job_enqueue_outbox.go)、[shared_device_profile_materializer.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/shared_device_profile_materializer.go)）：
+   - `sharedDecisionTrendBuffer` 合批间隔由 1 秒调至 5 秒（即时刷盘阈值 200 → 1000），并在 `flush`、`flushRecognitionDirtyLog`、`flushSharedProfileDirtyLog`、`publishSharedDeviceProfile` 这 4 处可重算派生/临时队列事务中启用 `SET LOCAL synchronous_commit = off`，消除 2 秒级 `publish_ms` 毛刺与趋势单行热桶同步刷盘竞争。
+3. **184 现场运维项（B 类）收敛与盘点**：
+   - 在 184 单节点 Redpanda 集群通过 `rpk cluster config set` 关闭企业版许可特性开关 `partition_autobalancing_mode=off` 与 `core_balancing_continuous=false`（配置版本升至 v4，零重启），静默每 5 分钟一次的许可 `WARN` 日志噪音；
+   - 核实 ClickHouse 全部活跃表共占约 56 GiB（最大 `stream_event_search` 17.4 GiB、`stream_event_body_evidence` 16.4 GiB）、PostgreSQL 前十表约 48 GiB；组织拓扑 `network_zones`（仅 1 条配置 CIDR）与 855 条 `status=new` 案件属于现场网段规划数据及运营处置范畴，保留待校方/运营侧维护。
+
+**验证、现场验收与清理。**
+- **代码测试**：`go test -race -count=1 ./internal/store/... ./internal/controlplane/...`、`go vet ./...`、`go build ./...` 全通过（含新增冷窗短时等待单测 `TestRecognitionSummaryColdWindowWaitsForSQLFill`）。
+- **现场验收**：`18080/readyz` 响应 **`0.030s`**（`status: "ready"`，零 `delayed`/报错），`18082/readyz` 为 `healthy`（`online_members=19459, processing_queue=0`），`pg_stat_activity` `WALWrite` 等待降至 **`0.04–0.09s`**，Redpanda 集群配置复核为 `"off"` / `false`。
+- **清理**：核对无进程/systemd/挂载引用旧版后，清理 `2026.12.03-138683b1`、`previous`、`frontend-previous` 与 `/tmp/ps-upgrade`，更新 `/opt/proxy-sentinel/proxy-sentinel-current.tar.gz(.sha256)` 校验一致，`/opt/proxy-sentinel/releases` 仅保留唯一版本 `2026.12.03-5858c4b8`。
+
 ## 184 统计报表与防代理总览设备类型分布去重发布（12 月 3 日）
 
 **现场版本与提交。** `codex/proxy-184` 提交 `138683b1`，基于干净隔离 worktree 构建单一标准包 `2026.12.03-138683b1`（`git_worktree_modified: false`，SHA256 `3447e4d693e144246219f511520777a5ca9c79569ea6d80ba3576cbfa3734d81`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.03-138683b1`）。
