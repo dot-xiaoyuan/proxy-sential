@@ -2,6 +2,21 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 184 统计报表与防代理总览设备类型分布去重发布（12 月 3 日）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `138683b1`，基于干净隔离 worktree 构建单一标准包 `2026.12.03-138683b1`（`git_worktree_modified: false`，SHA256 `3447e4d693e144246219f511520777a5ca9c79569ea6d80ba3576cbfa3734d81`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.03-138683b1`）。
+
+**核心改动（前端统计报表去重与互补展示，零后端/迁移变更）。**
+1. **新增终端识别覆盖率与系统/厂商分布组件**（[EndpointRecognitionChart.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/reports/EndpointRecognitionChart.tsx)、[EndpointRecognitionChart.test.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/reports/EndpointRecognitionChart.test.tsx)）：复用 `/api/v1/device-recognition/summary` 现有的 `coverage`、`top_os`、`top_brands`，展示当前在线终端数与类型/系统/厂商识别率，支持在「操作系统 / 终端厂商」Top 6 横向条形图之间切换；自动归并大小写重复项并过滤空值与无效占位词，单维度为空时自动回退至非空维度。
+2. **统计报表去重与排版对齐**（[DefenseReports.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/reports/DefenseReports.tsx)、[reports.css](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/styles/pages/reports.css)）：保留「防代理总览（`/overview`）」中的设备类型分布环形图，将「统计报表（`/reports`）」右侧对应卡片切换为「终端识别覆盖率与系统/厂商分布」，精简页脚单行对齐并补充移动端 2×2 覆盖率网格与高对比度切换器样式。
+
+**验证、现场验收与清理。**
+- **代码测试与本地三视口审查**：`go test ./internal/airelay/... ./internal/controlplane/... ./internal/store/...`、`go vet ./cmd/... ./internal/...`、`go build ./cmd/...` 全通过；前端 `pnpm lint`（0 error）、`pnpm test`（58 文件 / 246 用例，含新增 6 条分布与去重断言）、`pnpm typecheck`（OpenAPI 契约一致 + `tsc -b`）与 `pnpm build` 全通过；Mock 模式 Playwright 三视口（390×844 / 1280×800 / 1440×900）截图与 DOM 探针确认零溢出、切换器对比度 `17.85:1`、宽屏左右卡片等高（473px）。
+- **现场验收**：
+  - `18080/readyz`（`0.148s`）返回 `status: "ready"`，全部活动组件健康；`18082/readyz`（`0.7ms`）为 `state: "healthy"`（`online_members=19388, online_sessions=19350, processing_queue=0`），进程指向 `/opt/proxy-sentinel/releases/2026.12.03-138683b1/bin/legacy-4k-identity-bridge`；
+  - 外网 `http://222.204.3.184:8088/reports` 与 `/overview` 均返回 `200 OK` 并加载新入口 `assets/index-5Ob7qpBm.js`、`assets/ReportsPage-BEo6Gj4w.js`、`assets/reports-Qm3AXPgi.css`；三视口外网加载无 JS/资源异常，未登录请求 `/api/v1/device-recognition/summary` 返回 `401`。
+- **清理**：核对无进程、systemd 单元与挂载引用旧版后，清理 `2026.12.03-1865541f`、`previous`、`frontend-previous` 与 `/tmp/ps-upgrade`，更新 `/opt/proxy-sentinel/proxy-sentinel-current.tar.gz(.sha256)` 校验一致，`/opt/proxy-sentinel/releases` 仅保留唯一版本 `2026.12.03-138683b1`。
+
 ## 184 AI 中转站自定义域名库动态维护与实时视图同步发布（12 月 3 日）
 
 **现场版本与提交。** `codex/proxy-184` 提交 `1865541f`，基于干净隔离 worktree 构建单一标准包 `2026.12.03-1865541f`（SHA256 `6de6ec65cbfbc7aad13db654daefecceab4ff3ef5618b03c5a6aee9ea82e23e4`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.03-1865541f`）。
