@@ -128,6 +128,7 @@ type Server struct {
 	notifications       *notificationManager
 	discoveryDevices    *discovery.DeviceCache
 	trendBuckets        *sharedDecisionTrendBuffer
+	aiRelay             *aiRelayState
 }
 
 type Session struct {
@@ -574,6 +575,7 @@ func NewServerWithError(opts Options) (*Server, error) {
 		blacklist:               newBlacklistManager(operations.db),
 		notifications:           newNotificationManager(operations.db),
 		metricsCache:            &metricsSnapshotCache{ttl: 5 * time.Second},
+		aiRelay:                 &aiRelayState{},
 	}
 	server.bgCtx, server.bgCancel = context.WithCancel(context.Background())
 	server.bgWG = &sync.WaitGroup{}
@@ -637,6 +639,11 @@ func NewServerWithError(opts Options) (*Server, error) {
 	if !opts.ReadOnly && operations.db != nil {
 		server.startActionWorker()
 		server.startCaseSynchronizer()
+		go func() {
+			if m := server.activeAIRelayMatcher(server.bgCtx); m.CustomCount() > 0 {
+				server.syncAIRelayClickHouse(server.bgCtx, m, nil)
+			}
+		}()
 	}
 	if !opts.ReadOnly && len(server.exports.jobs) > 0 {
 		server.exports.startWorkers(server)
@@ -1341,6 +1348,14 @@ func requiredPermission(method, path string) string {
 	case strings.HasPrefix(path, "/ips/") && (strings.HasSuffix(path, "/traffic-observations") || strings.Contains(path, "/traffic-observations/")):
 		return "events:read"
 	case path == "/ai-relay/indicators":
+		if method == http.MethodPost {
+			return "device-fingerprint-library:update"
+		}
+		return "risks:read"
+	case strings.HasPrefix(path, "/ai-relay/indicators/"):
+		if method == http.MethodDelete {
+			return "device-fingerprint-library:update"
+		}
 		return "risks:read"
 	case strings.HasPrefix(path, "/ai-relay/"):
 		return "events:read"

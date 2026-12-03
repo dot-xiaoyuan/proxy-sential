@@ -194,6 +194,10 @@ func (s *Server) dispatchTelemetryAndRiskAPI(w http.ResponseWriter, r *http.Requ
 		s.handleAIRelayUsages(w, r)
 	case r.Method == http.MethodGet && path == "/ai-relay/indicators":
 		s.handleAIRelayIndicators(w, r)
+	case r.Method == http.MethodPost && path == "/ai-relay/indicators":
+		s.handleSaveAIRelayIndicator(w, r)
+	case r.Method == http.MethodDelete && strings.HasPrefix(path, "/ai-relay/indicators/"):
+		s.handleDeleteAIRelayIndicator(w, r, strings.TrimPrefix(path, "/ai-relay/indicators/"))
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/events/"):
 		s.handleEvent(w, r, strings.TrimPrefix(path, "/events/"))
 	default:

@@ -368,3 +368,23 @@
   gap: 8px;
   min-width: 0;
 }
+
+.ai-relay-library-domain-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ai-relay-library-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-relay-library-actions .ant-btn,
+.ai-relay-library-domain-cell .ant-tag {
+  white-space: nowrap;
+  flex-shrink: 0;
+}

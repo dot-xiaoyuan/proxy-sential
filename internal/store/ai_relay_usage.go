@@ -39,6 +39,7 @@ type AIRelayUsageQuery struct {
 	IP, Domain, CampusID, SensorID string
 	Limit                          int
 	Cursor                         string
+	Matcher                        *airelay.Matcher `json:"-"`
 }
 
 type AIRelayUsagePage struct {
@@ -100,6 +101,13 @@ func relayMatchSQL(m *airelay.Matcher) string {
 	return "(" + strings.Join(rules, " OR ") + ") AND domain NOT IN (" + strings.Join(excluded, ",") + ")"
 }
 
+func relayMatcherForQuery(q AIRelayUsageQuery) *airelay.Matcher {
+	if q.Matcher != nil {
+		return q.Matcher
+	}
+	return airelay.Default()
+}
+
 func relayRowsSQL(q AIRelayUsageQuery, selectedIPs ...string) (string, error) {
 	scope, err := relayReadScope(q)
 	if err != nil {
@@ -119,7 +127,7 @@ func relayRowsSQL(q AIRelayUsageQuery, selectedIPs ...string) (string, error) {
 	if q.Domain != "" {
 		domainFilter = " AND (domain=" + chQuote(strings.ToLower(strings.TrimSuffix(q.Domain, "."))) + " OR endsWith(domain," + chQuote("."+strings.ToLower(strings.TrimSuffix(q.Domain, "."))) + "))"
 	}
-	return `SELECT timestamp,event_id,sensor_id,subject_ip AS ip,domain,source FROM ai_relay_domain_matches_v1 WHERE ` + scope + ` AND domain!='' AND ` + relayMatchSQL(airelay.Default()) + domainFilter, nil
+	return `SELECT timestamp,event_id,sensor_id,subject_ip AS ip,domain,source FROM ai_relay_domain_matches_v1 WHERE ` + scope + ` AND domain!='' AND ` + relayMatchSQL(relayMatcherForQuery(q)) + domainFilter, nil
 }
 
 func decodeAIRelayRows(data []byte, dest any) error {
@@ -209,7 +217,7 @@ func (s *ClickHouseStore) ListAIRelayUsage(ctx context.Context, q AIRelayUsageQu
 		v := items[len(items)-1].IP
 		next = &v
 	}
-	matcher := airelay.Default()
+	matcher := relayMatcherForQuery(q)
 	for i := range items {
 		items[i].DomainNames = make(map[string]string, len(items[i].Domains))
 		for _, domain := range items[i].Domains {
@@ -255,7 +263,83 @@ func (s *ClickHouseStore) ListAIRelayUsage(ctx context.Context, q AIRelayUsageQu
 			byIP[d.IP].Events = append(byIP[d.IP].Events, d.AIRelayEvent)
 		}
 	}
-	return AIRelayUsagePage{Items: items, Page: Page{Limit: q.Limit, NextCursor: next, Total: total}, IndicatorVersion: airelay.Default().Version()}, nil
+	return AIRelayUsagePage{Items: items, Page: Page{Limit: q.Limit, NextCursor: next, Total: total}, IndicatorVersion: matcher.Version()}, nil
+}
+
+// buildAIRelayCandidateMatchSelect 生成与迁移 048 同构的 ClickHouse 候选域名匹配查询，
+// 供动态更新 ai_relay_domain_matches_v1_mv 及对新增自定义域名执行 7 天回填复用。
+func buildAIRelayCandidateMatchSelect(m *airelay.Matcher, filterDomains []string, extraWhere string) string {
+	if m == nil {
+		m = airelay.Default()
+	}
+	searchDomains := filterDomains
+	if len(searchDomains) == 0 {
+		indicators := m.Indicators()
+		searchDomains = make([]string, 0, len(indicators))
+		for _, item := range indicators {
+			searchDomains = append(searchDomains, item.Domain)
+		}
+	}
+	quotedSearch := make([]string, 0, len(searchDomains))
+	for _, d := range searchDomains {
+		quotedSearch = append(quotedSearch, chQuote(d))
+	}
+	needleArray := "[" + strings.Join(quotedSearch, ",") + "]"
+	prefilter := fmt.Sprintf(
+		`(multiSearchAnyCaseInsensitive(dns_query,%s) OR multiSearchAnyCaseInsensitive(sni,%s) OR multiSearchAnyCaseInsensitive(http_host,%s) OR arrayExists(x -> multiSearchAnyCaseInsensitive(x,%s),snis) OR arrayExists(x -> multiSearchAnyCaseInsensitive(x,%s),hosts))`,
+		needleArray, needleArray, needleArray, needleArray, needleArray,
+	)
+	whereInner := "subject_ip!='' AND " + prefilter
+	if strings.TrimSpace(extraWhere) != "" {
+		whereInner += " AND " + extraWhere
+	}
+	return fmt.Sprintf(`SELECT timestamp,event_id,sensor_id,campus_id,subject_ip,domain,source,%s AS indicator_version
+FROM (
+ SELECT timestamp,event_id,sensor_id,campus_id,subject_ip,
+  arrayJoin(arrayConcat([tuple('dns',dns_query),tuple(if(event_type='quic','quic','tls'),sni),tuple('http',http_host)],arrayMap(x -> tuple('handshake_tls',x),snis),arrayMap(x -> tuple('handshake_http',x),hosts))) AS candidate,
+  lower(replaceRegexpOne(replaceRegexpOne(replaceRegexpOne(replaceRegexpOne(trimBoth(candidate.2),'^[a-zA-Z]+://',''),'^[*][.]',''),'[/:?#].*$',''),'[.]$','')) AS domain,
+  candidate.1 AS source
+ FROM ai_relay_domain_candidates_v1
+ WHERE %s
+)
+WHERE domain!='' AND %s`, chQuote(m.Version()), whereInner, relayMatchSQL(m))
+}
+
+// SyncAIRelayMatchView 原子更新 ClickHouse 物化视图 ai_relay_domain_matches_v1_mv，
+// 使新增或删除的自定义 AI 中转站域名实时作用于后续全部流量事件。
+func (s *ClickHouseStore) SyncAIRelayMatchView(ctx context.Context, m *airelay.Matcher) error {
+	if s == nil {
+		return nil
+	}
+	stmt := "ALTER TABLE ai_relay_domain_matches_v1_mv MODIFY QUERY " + buildAIRelayCandidateMatchSelect(m, nil, "")
+	_, err := s.query(ctx, stmt)
+	return err
+}
+
+// BackfillAIRelayCustomDomains 对新增自定义域名回填近 7 天候选观测，不阻塞前台请求。
+func (s *ClickHouseStore) BackfillAIRelayCustomDomains(ctx context.Context, m *airelay.Matcher, domains []string) error {
+	if s == nil || len(domains) == 0 {
+		return nil
+	}
+	stmt := "INSERT INTO ai_relay_domain_matches_v1 " +
+		buildAIRelayCandidateMatchSelect(m, domains, "timestamp >= now64(6)-INTERVAL 7 DAY") +
+		" SETTINGS max_threads=2,max_execution_time=60"
+	_, err := s.query(ctx, stmt)
+	return err
+}
+
+func (s *DBStore) SyncAIRelayMatchView(ctx context.Context, m *airelay.Matcher) error {
+	if s == nil || s.ch == nil {
+		return nil
+	}
+	return s.ch.SyncAIRelayMatchView(ctx, m)
+}
+
+func (s *DBStore) BackfillAIRelayCustomDomains(ctx context.Context, m *airelay.Matcher, domains []string) error {
+	if s == nil || s.ch == nil {
+		return nil
+	}
+	return s.ch.BackfillAIRelayCustomDomains(ctx, m, domains)
 }
 
 func (s *DBStore) ListAIRelayUsage(ctx context.Context, q AIRelayUsageQuery) (AIRelayUsagePage, error) {

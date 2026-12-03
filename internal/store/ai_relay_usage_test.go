@@ -91,3 +91,39 @@ func TestAIRelayUsageRowDecoding(t *testing.T) {
 		t.Fatalf("event decode: %+v %v", events, err)
 	}
 }
+
+func TestAIRelaySyncViewAndBackfillWithCustomMatcher(t *testing.T) {
+	queries := []string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		queries = append(queries, string(body))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	ch, err := NewClickHouseStore(ClickHouseOptions{DSN: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := airelay.Default().WithCustom([]airelay.Indicator{
+		{Domain: "campus-relay.example", NameZH: "自建测试中转", MatchType: airelay.MatchSubdomain, Category: airelay.CategoryRelay, Confidence: 0.85},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ch.SyncAIRelayMatchView(context.Background(), merged); err != nil {
+		t.Fatalf("SyncAIRelayMatchView failed: %v", err)
+	}
+	if err := ch.BackfillAIRelayCustomDomains(context.Background(), merged, []string{"campus-relay.example"}); err != nil {
+		t.Fatalf("BackfillAIRelayCustomDomains failed: %v", err)
+	}
+	if len(queries) != 2 {
+		t.Fatalf("expected 2 ClickHouse queries, got %d", len(queries))
+	}
+	if !strings.HasPrefix(queries[0], "ALTER TABLE ai_relay_domain_matches_v1_mv MODIFY QUERY ") || !strings.Contains(queries[0], "campus-relay.example") {
+		t.Fatalf("unexpected MV sync query: %s", queries[0])
+	}
+	if !strings.HasPrefix(queries[1], "INSERT INTO ai_relay_domain_matches_v1 ") || !strings.Contains(queries[1], "['campus-relay.example']") {
+		t.Fatalf("unexpected backfill query: %s", queries[1])
+	}
+}

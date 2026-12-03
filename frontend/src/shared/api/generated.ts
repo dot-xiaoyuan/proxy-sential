@@ -3463,8 +3463,24 @@ export interface paths {
         };
         get: operations["getAIRelayIndicators"];
         put?: never;
-        post?: never;
+        post: operations["saveAIRelayIndicator"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ai-relay/indicators/{domain}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteAIRelayIndicator"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7697,6 +7713,18 @@ export interface components {
             indicators: components["schemas"]["AIRelayIndicator"][];
             official_domains: string[];
             sources: components["schemas"]["AIRelayIndicatorSource"][];
+            custom_count?: number;
+        };
+        AIRelayIndicatorInput: {
+            domain: string;
+            /** @enum {string} */
+            match_type?: "exact" | "subdomain";
+            /** @enum {string} */
+            category?: "relay" | "aggregator";
+            name?: string;
+            name_zh?: string;
+            confidence?: number;
+            note?: string;
         };
         AIRelayIndicator: {
             domain: string;
@@ -7711,6 +7739,7 @@ export interface components {
             status: "resolved" | "unresolved";
             source: string;
             note?: string;
+            custom?: boolean;
         };
         AIRelayIndicatorSource: {
             id: string;
@@ -16288,7 +16317,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Embedded AI relay domain indicator library and provenance. */
+            /** @description Embedded and custom AI relay domain indicator library and provenance. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16297,6 +16326,55 @@ export interface operations {
                     "application/json": components["schemas"]["AIRelayIndicatorLibrary"];
                 };
             };
+        };
+    };
+    saveAIRelayIndicator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIRelayIndicatorInput"];
+            };
+        };
+        responses: {
+            /** @description Updated AI relay domain indicator library after saving a custom indicator. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIRelayIndicatorLibrary"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    deleteAIRelayIndicator: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Updated AI relay domain indicator library after deleting a custom indicator. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIRelayIndicatorLibrary"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
         };
     };
     listAIRelayUsages: {

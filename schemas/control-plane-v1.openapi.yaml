@@ -3989,10 +3989,43 @@ paths:
       operationId: getAIRelayIndicators
       responses:
         "200":
-          description: Embedded AI relay domain indicator library and provenance.
+          description: Embedded and custom AI relay domain indicator library and provenance.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AIRelayIndicatorLibrary" }
+    post:
+      operationId: saveAIRelayIndicator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AIRelayIndicatorInput" }
+      responses:
+        "200":
+          description: Updated AI relay domain indicator library after saving a custom indicator.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AIRelayIndicatorLibrary" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /ai-relay/indicators/{domain}:
+    delete:
+      operationId: deleteAIRelayIndicator
+      parameters:
+        - name: domain
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated AI relay domain indicator library after deleting a custom indicator.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AIRelayIndicatorLibrary" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /ai-relay/usages:
     get:
       operationId: listAIRelayUsages
@@ -8107,6 +8140,18 @@ components:
         indicators: { type: array, items: { $ref: "#/components/schemas/AIRelayIndicator" } }
         official_domains: { type: array, items: { type: string } }
         sources: { type: array, items: { $ref: "#/components/schemas/AIRelayIndicatorSource" } }
+        custom_count: { type: integer }
+    AIRelayIndicatorInput:
+      type: object
+      required: [domain]
+      properties:
+        domain: { type: string }
+        match_type: { type: string, enum: [exact, subdomain] }
+        category: { type: string, enum: [relay, aggregator] }
+        name: { type: string }
+        name_zh: { type: string }
+        confidence: { type: number }
+        note: { type: string }
     AIRelayIndicator:
       type: object
       required: [domain, match_type, category, confidence, status, source]
@@ -8120,6 +8165,7 @@ components:
         status: { type: string, enum: [resolved, unresolved] }
         source: { type: string }
         note: { type: string }
+        custom: { type: boolean }
     AIRelayIndicatorSource:
       type: object
       required: [id, name, url]

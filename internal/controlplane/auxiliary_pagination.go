@@ -77,6 +77,7 @@ func (s *Server) handleAIRelayUsagePosition(w http.ResponseWriter, r *http.Reque
 	}
 	ctx, cancel := contextWithRequestTimeout(r.Context())
 	defer cancel()
+	q.Matcher = s.activeAIRelayMatcher(ctx)
 	result, err := reader.PositionAIRelayUsage(ctx, q, page)
 	writeAuxiliaryPagination(w, result, err)
 }

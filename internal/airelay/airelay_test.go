@@ -143,3 +143,36 @@ func TestLoadAcceptsMinimalAsset(t *testing.T) {
 		t.Fatal("official domain must be excluded")
 	}
 }
+
+func TestWithCustomIndicatorsMergesAndValidates(t *testing.T) {
+	base := Default()
+	merged, err := base.WithCustom([]Indicator{
+		{Domain: "https://*.MyRelay.Example/v1", NameZH: "测试自定义中转", Category: "relay", MatchType: "subdomain", Confidence: 0.85},
+	})
+	if err != nil {
+		t.Fatalf("WithCustom failed: %v", err)
+	}
+	if merged.CustomCount() != 1 {
+		t.Fatalf("expected custom count 1, got %d", merged.CustomCount())
+	}
+	got, ok := merged.Match("api.myrelay.example")
+	if !ok || !got.Custom || got.Domain != "myrelay.example" || got.NameZH != "测试自定义中转" || got.Source != CustomSourceID {
+		t.Fatalf("expected custom match, got ok=%v item=%+v", ok, got)
+	}
+	// 内置域名保持可匹配
+	if _, ok := merged.Match("api.yunwu.ai"); !ok {
+		t.Fatal("built-in indicator lost after merge")
+	}
+	// 官方域名拒绝添加
+	if _, err := NormalizeCustomIndicator(Indicator{Domain: "api.openai.com"}, base); err == nil {
+		t.Fatal("expected rejection of official provider domain")
+	}
+	// 内置重复域名拒绝添加
+	if _, err := NormalizeCustomIndicator(Indicator{Domain: "yunwu.ai"}, base); err == nil {
+		t.Fatal("expected rejection of duplicate built-in domain")
+	}
+	// 无后缀单标签拒绝添加
+	if _, err := NormalizeCustomIndicator(Indicator{Domain: "localhost"}, base); err == nil {
+		t.Fatal("expected rejection of single-label domain")
+	}
+}
