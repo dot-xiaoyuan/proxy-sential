@@ -22,6 +22,7 @@ usage() {
   --srun4k-api-host HOST    校方 4K 北向 API/Redis 主机 IP（可选，用于网段冲突检测与配置预写入）
   --srun4k-db-host HOST     校方 4K 授权数据库主机 IP（可选）
   --srun4k-cert-file FILE   校方 4K 服务端固定校验 PEM 证书路径（可选）
+  --fingerprint-bundle FILE 完整离线设备指纹包 tar.gz 路径（可选，默认优先加载离线包内 device-fingerprints-full.tar.gz）
   --read-only true|false    控制面只读观察模式（默认：true）
 EOF
 }
@@ -35,6 +36,7 @@ docker_bip=""
 srun4k_api_host=""
 srun4k_db_host=""
 srun4k_cert_file=""
+fingerprint_bundle_file=""
 read_only="true"
 
 while [[ $# -gt 0 ]]; do
@@ -48,6 +50,7 @@ while [[ $# -gt 0 ]]; do
     --srun4k-api-host) srun4k_api_host="${2:-}"; shift 2 ;;
     --srun4k-db-host) srun4k_db_host="${2:-}"; shift 2 ;;
     --srun4k-cert-file) srun4k_cert_file="${2:-}"; shift 2 ;;
+    --fingerprint-bundle) fingerprint_bundle_file="${2:-}"; shift 2 ;;
     --read-only) read_only="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
@@ -60,6 +63,7 @@ done
 [[ "$profile" == "anti-proxy-hdd" || "$profile" == "full" ]] || { echo "invalid profile: $profile" >&2; exit 2; }
 [[ "$read_only" == "true" || "$read_only" == "false" ]] || { echo "invalid read-only: $read_only" >&2; exit 2; }
 [[ -z "$srun4k_cert_file" || -f "$srun4k_cert_file" ]] || { echo "4K certificate file not found: $srun4k_cert_file" >&2; exit 2; }
+[[ -z "$fingerprint_bundle_file" || -f "$fingerprint_bundle_file" ]] || { echo "device fingerprint bundle not found: $fingerprint_bundle_file" >&2; exit 2; }
 [[ $(id -u) -eq 0 ]] || { echo "offline installer must run as root" >&2; exit 1; }
 
 bundle_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -168,7 +172,7 @@ if [[ "$profile" == "full" && -f "$bundle_dir/collectors.tar.gz" ]]; then
   suricata --build-info | sed -n '1,5p'
   zeek --version
 else
-  echo "防代理单机 HDD 轻量档位：跳过 Suricata/Zeek，仅启用内置 device-signal 镜像采集"
+  echo "防代理单机 HDD 轻量档位：跳过 Suricata/Zeek，启用内置 device-signal 与 handshake-signal 镜像采集"
 fi
 
 stage "检测 Docker 网段冲突并启动容器运行时"
@@ -242,6 +246,7 @@ PROXY_SENTINEL_READ_ONLY='$read_only'
 PROXY_SENTINEL_MANAGE_SURICATA='$manage_suricata'
 PROXY_SENTINEL_MANAGE_ZEEK='$manage_zeek'
 PROXY_SENTINEL_MANAGE_DEVICE_SIGNALS='true'
+PROXY_SENTINEL_MANAGE_HANDSHAKE_SIGNALS='true'
 PROXY_SENTINEL_INGEST_ENABLED='true'
 PROXY_SENTINEL_ACTIVITY_READ_MODEL_V3='true'
 PROXY_SENTINEL_COMPACT_POLICY_DECISIONS='true'
@@ -277,6 +282,13 @@ if [[ -n "$srun4k_db_host" ]]; then
 fi
 if [[ -n "$pinned_cert_dest" ]]; then
   printf "PROXY_SENTINEL_SRUN4K_API_CERTIFICATE_FILE='%s'\n" "$pinned_cert_dest" >> "$runtime_input"
+fi
+if [[ -z "$fingerprint_bundle_file" && -f "$bundle_dir/device-fingerprints-full.tar.gz" ]]; then
+  fingerprint_bundle_file="$bundle_dir/device-fingerprints-full.tar.gz"
+fi
+if [[ -n "$fingerprint_bundle_file" ]]; then
+  fingerprint_bundle_abs="$(realpath "$fingerprint_bundle_file")"
+  printf "PROXY_SENTINEL_DEVICE_FINGERPRINT_BUNDLE='%s'\n" "$fingerprint_bundle_abs" >> "$runtime_input"
 fi
 
 stage "安装 Proxy Sentinel、数据库迁移和 systemd 服务"

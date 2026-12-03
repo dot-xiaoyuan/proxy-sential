@@ -2,6 +2,29 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 219.229.251.109 终端设备类型识别修复与一键安装脚本缺口补齐（12 月 3 日）
+
+**问题根因（109 重装后设备类型为空的三处安装脚本脱节）。**
+1. **缺少原生轻量握手采集**：`install-openeuler.sh` 在未启用 Suricata/Zeek 时仅部署了 TTL/Hop-Limit 采集器 `device-signal`，未联动部署原生 `handshake-signal`（HTTP UA / TLS ClientHello SNI）也未向 `ingest` 注入 `--handshake-signals`；
+2. **仅安装了极简引导指纹库**：发布包内置 `assets/device-fingerprints/bootstrap.tar.gz` 仅为极简占位库（`oui.csv` 325 B、`fingerbank-dhcp.json` 181 B），缺少 26 MB 完整离线 OUI/Fingerbank 指纹库；
+3. **抓包内核缓冲 `sysctl` 未生效**：`build-release.sh` 虽打包了 `deploy/sysctl/90-proxy-sentinel-capture-rmem.conf`（`net.core.rmem_max = 134217728`），但 `install-openeuler.sh` 未写入 `/etc/sysctl.d/` 并生效，默认 224 KB 缓冲产生约 62% 抓包内核丢包。
+
+**109 现场修复与验收。**
+- 在 109 部署并生效 `/etc/sysctl.d/90-proxy-sentinel-capture-rmem.conf`（`/proc/sys/net/core/rmem_max = 134217728`，`device-signal` 内核缓冲由 458 KB 提升至 64 MiB）；
+- 导入并激活 184 同款 26 MB 完整离线设备指纹库（`offline-2026-11-03-fingerbank-obs1`，经 `device-fingerprint verify` 与 `install` 落盘）；
+- 部署并启动 `proxy-sentinel-handshake-signal.service`（`--handshake-only`，`PROXY_SENTINEL_HANDSHAKE_BUCKET_LIMIT=2000`，`PROXY_SENTINEL_HANDSHAKE_CAPTURE_V2=true`）及 logrotate 配置，将 `--handshake-signals /opt/proxy-sentinel/data/device-signals/handshake.jsonl` 接入 `proxy-sentinel-ingest.service` 并持久化至 `runtime.env`。
+- **现场验收**：`device-signal` / `handshake-signal` / `ingest` / `recognition-materializer` 均 `active`；登录态实测 `http://219.229.251.109/overview` 与 `/reports` 正常渲染设备类型分布环形图与厂商分布，启动后短时间内即从 `0` 爬升至 **708+** 台已识别类型终端（`11.1%` 覆盖率：路由器 360、摄像头 213、台式电脑 103、打印机 32，并持续随实时流量增长），零控制台与网络错误。
+
+**一键安装脚本与安装 Skill 补齐（代码测试通过）。**
+- [install-openeuler.sh](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/scripts/deploy/install-openeuler.sh)：
+  - 开启镜像采集时自动部署并执行 `90-proxy-sentinel-capture-rmem.conf`；
+  - 新增 `PROXY_SENTINEL_MANAGE_HANDSHAKE_SIGNALS`（默认联动 `PROXY_SENTINEL_MANAGE_DEVICE_SIGNALS`）、`PROXY_SENTINEL_HANDSHAKE_SIGNAL_PATH`、`PROXY_SENTINEL_HANDSHAKE_SIGNAL_BUCKET`、`PROXY_SENTINEL_HANDSHAKE_BUCKET_LIMIT`，自动生成/启停/回退/保护 `proxy-sentinel-handshake-signal.service`、托管 `proxy-sentinel-handshake-signals` logrotate 配置并向 `ingest` 注入 `--handshake-signals`；
+  - 新增 `PROXY_SENTINEL_DEVICE_FINGERPRINT_BUNDLE` 支持安装时一键校验导入完整离线指纹包（临时路径不持久化至 `runtime.env`）；首次安装回退至内置引导库时输出清晰提示。
+- [install-airgap-openeuler.sh](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/scripts/deploy/install-airgap-openeuler.sh)：默认启用 `PROXY_SENTINEL_MANAGE_HANDSHAKE_SIGNALS='true'`，新增 `--fingerprint-bundle FILE`（并自动识别离线包内 `device-fingerprints-full.tar.gz`）。
+- [proxy-sentinel-shared-logrotate.service](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/deploy/systemd/proxy-sentinel-shared-logrotate.service) 与 [proxy-sentinelctl](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/scripts/deploy/proxy-sentinelctl)：将托管握手日志纳入定时轮转；`doctor` 在启用握手采集或镜像采集时同步校验服务活性与多网卡存在性。
+- [SKILL.md](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/.agents/skills/proxy-sentinel-install/SKILL.md)：补齐握手采集默认联动、完整离线指纹库参数、109 现场经验（1024-bit RSA `GODEBUG`、内网时钟校准、识别为空排查三要素）。
+- **代码测试**：新增 [test_install_openeuler.py](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/scripts/deploy/test_install_openeuler.py)（6/6 通过），`scripts/deploy/` 全量 145 项 Python 单元测试（6 项 30 节点原生回放跳过）与 `bash -n` 语法校验全部通过。
+
 ## 219.229.251.109 深澜 4K 接入与 RADIUS 实时上下线调通及表单优化发布（12 月 3 日）
 
 **现场版本与提交。** `codex/proxy-184` 提交 `da7f4673`，基于干净隔离 worktree 构建标准包 `2026.12.03-da7f4673`（`git_worktree_modified: false`，SHA256 校验一致）平滑升级 109（零 SQL 迁移，PG `265/265`、CH `78/78` 一致）。
