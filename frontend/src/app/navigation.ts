@@ -117,7 +117,6 @@ export const navigation: NavigationGroup[] = [
       {
         ...item('rules', '识别规则库', ROUTE_PATHS.rules, 'risks:read'),
         readAlternatives: [
-          { permission: 'dpi:read', to: `${ROUTE_PATHS.rules}?tab=application-domains` },
           { permission: 'identity:read', to: `${ROUTE_PATHS.rules}?tab=fingerprints` },
         ],
       },
@@ -184,7 +183,6 @@ export function routeOwner(path: string, search: string) {
 export function routePermission(path: string, search: string): Permission | undefined {
   const params = new URLSearchParams(search)
   const tab = params.get('tab')
-  if (path === '/settings/rules' && tab === 'application-domains') return 'dpi:read'
   if (path === '/settings/rules' && tab === 'fingerprints') return 'identity:read'
   if (path === '/settings/security' && tab === 'organization') return 'organization:read'
   if (path === '/settings/security' && tab === 'exceptions') return 'policies:read'

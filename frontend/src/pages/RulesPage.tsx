@@ -3,7 +3,6 @@ import '../styles/pages/ai-relay.css'
 import '../styles/pages/devices.css'
 import { Notice as Alert } from '../shared/ui/Notice'
 import { FingerprintCatalog } from '../features/fingerprints/FingerprintCatalog'
-import { ApplicationLibrary } from '../features/applications/ApplicationLibrary'
 import { AIRelayIndicatorLibrary } from '../features/airelay/AIRelayIndicatorLibrary'
 import { useSearchParams } from 'react-router-dom'
 import { useState } from 'react'
@@ -36,12 +35,9 @@ export function RulesPage() {
   const { message } = AntApp.useApp()
   const [params, setParams] = useSearchParams()
   const requestedTab = params.get('tab')
-  const fallbackTab = can(session.data, 'dpi:read')
-    ? 'application-domains'
-    : can(session.data, 'identity:read')
-      ? 'fingerprints'
-      : 'ai-relay'
-  const activeTab = !requestedTab || requestedTab === 'risk' ? fallbackTab : requestedTab
+  const fallbackTab = can(session.data, 'identity:read') ? 'fingerprints' : 'ai-relay'
+  const activeTab =
+    requestedTab === 'fingerprints' || requestedTab === 'ai-relay' ? requestedTab : fallbackTab
   const fingerprintLibrary = useDeviceFingerprintLibrary(activeTab === 'fingerprints')
   const validateBundle = useValidateDeviceFingerprintBundle()
   const importBundle = useImportDeviceFingerprintBundle()
@@ -185,13 +181,11 @@ export function RulesPage() {
             规则与特征库
           </Typography.Title>
           <Typography.Text type="secondary">
-            维护应用域名、AI 中转站和设备特征库，查看各库实际生效版本。
+            维护设备特征库和 AI 中转站域名库，查看各库实际生效版本。
           </Typography.Text>
         </div>
       </div>
-      <AppFactBar
-        items={['设备特征库与应用域名库支持离线包导入更新与版本回滚，导入后自动按新版本生效']}
-      />
+      <AppFactBar items={['设备特征库支持离线包导入更新，导入后自动按新版本生效']} />
       <section className="surface operations-tabs-surface">
         <Tabs
           activeKey={activeTab}
@@ -345,12 +339,6 @@ export function RulesPage() {
                   <FingerprintCatalog canViewRules={canUpdateLibrary} />
                 </div>
               ),
-            },
-            {
-              key: 'application-domains',
-              label: '应用域名特征库',
-              disabled: !can(session.data, 'dpi:read'),
-              children: <ApplicationLibrary />,
             },
             {
               key: 'ai-relay',
