@@ -99,6 +99,7 @@ func (r Repository) PipelineStatus(ctx context.Context) (PipelineStatus, error) 
 	}
 	defer rows.Close()
 	out := PipelineStatus{Status: "ready", Lanes: []PipelineLane{}}
+	hadRetired := false
 	for rows.Next() {
 		var s PipelineLane
 		var raw []byte
@@ -113,6 +114,7 @@ func (r Repository) PipelineStatus(ctx context.Context) (PipelineStatus, error) 
 		// permanently "delayed". Active lanes update every few seconds; a lane
 		// untouched for a day is historical residue, not current backlog.
 		if s.UpdatedAt.IsZero() || now.Sub(s.UpdatedAt) > 24*time.Hour {
+			hadRetired = true
 			continue
 		}
 		s.State = s.Status(now)
@@ -125,9 +127,12 @@ func (r Repository) PipelineStatus(ctx context.Context) (PipelineStatus, error) 
 		return PipelineStatus{}, err
 	}
 	rows.Close()
-	consumers, err := r.pipelineConsumers(ctx)
+	consumers, retiredConsumers, err := r.pipelineConsumers(ctx)
 	if err != nil {
 		return PipelineStatus{}, err
+	}
+	if retiredConsumers {
+		hadRetired = true
 	}
 	out.Consumers = consumers
 	for _, c := range consumers {
@@ -136,7 +141,11 @@ func (r Repository) PipelineStatus(ctx context.Context) (PipelineStatus, error) 
 		}
 	}
 	if len(out.Lanes) == 0 && len(consumers) == 0 {
-		out.Status = "initializing"
+		if hadRetired {
+			out.Status = "disabled"
+		} else {
+			out.Status = "initializing"
+		}
 	}
 	return out, nil
 }
@@ -292,26 +301,33 @@ type PipelineConsumer struct {
 	ProcessedEvents int64      `json:"processed_events"`
 }
 
-func (r Repository) pipelineConsumers(ctx context.Context) ([]PipelineConsumer, error) {
+func (r Repository) pipelineConsumers(ctx context.Context) ([]PipelineConsumer, bool, error) {
 	rows, err := r.DB.QueryContext(ctx, `SELECT consumer_id,lane,heartbeat_at,last_progress_at,last_error,processed_events,last_error_at FROM discovery_consumer_runtime WHERE lane='dhcp' ORDER BY consumer_id LIMIT 100`)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	out := []PipelineConsumer{}
+	hadRetired := false
+	now := time.Now()
 	for rows.Next() {
 		var c PipelineConsumer
 		if err = rows.Scan(&c.ID, &c.Role, &c.HeartbeatAt, &c.LastProgressAt, &c.LastError, &c.ProcessedEvents, &c.LastErrorAt); err != nil {
-			return nil, err
+			return nil, false, err
+		}
+		// 超过 24 小时未续约心跳的已退役被动消费端属于历史残留，不继续标记当前流水线延迟。
+		if c.HeartbeatAt.IsZero() || now.Sub(c.HeartbeatAt) > 24*time.Hour {
+			hadRetired = true
+			continue
 		}
 		c.State = "running"
 		if c.LastError != "" && c.LastErrorAt != nil {
 			c.State = "retrying"
 		}
-		if time.Since(c.HeartbeatAt) > 15*time.Second {
+		if now.Sub(c.HeartbeatAt) > 15*time.Second {
 			c.State = "interrupted"
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, hadRetired, rows.Err()
 }

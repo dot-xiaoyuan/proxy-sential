@@ -45,6 +45,7 @@ func TestIdentityDerivedReadyBatchCommitsLeasesTogether(t *testing.T) {
 	at := time.Now().UTC()
 	lease := at.Add(time.Minute)
 	mock.ExpectBegin()
+	mock.ExpectExec(`SET LOCAL synchronous_commit = off`).WillReturnResult(sqlmock.NewResult(0, 0))
 	for _, id := range []string{"a", "b"} {
 		mock.ExpectQuery(`WITH candidates AS MATERIALIZED`).WithArgs("sensor-a", 0).WillReturnRows(sqlmock.NewRows([]string{"batch", "first", "state", "lease", "active", "offset", "count", "valid"}).AddRow(id, 0, "pending", nil, false, 1, 1, true))
 		mock.ExpectQuery(`SELECT octet_length`).WithArgs(id, 0).WillReturnRows(sqlmock.NewRows([]string{"bytes"}).AddRow(4))
@@ -70,6 +71,7 @@ func TestIdentityDerivedReadyBatchRollsBackEarlierLeasesOnLaterFailure(t *testin
 	lease := at.Add(time.Minute)
 	failure := errors.New("connection lost")
 	mock.ExpectBegin()
+	mock.ExpectExec(`SET LOCAL synchronous_commit = off`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(`WITH candidates AS MATERIALIZED`).WithArgs("sensor-a", 0).WillReturnRows(sqlmock.NewRows([]string{"batch", "first", "state", "lease", "active", "offset", "count", "valid"}).AddRow("a", 0, "pending", nil, false, 1, 1, true))
 	mock.ExpectQuery(`SELECT octet_length`).WithArgs("a", 0).WillReturnRows(sqlmock.NewRows([]string{"bytes"}).AddRow(4))
 	mock.ExpectQuery(`UPDATE identity_ingest_fragments SET derived_state='attempted'`).WithArgs("a", 0).WillReturnRows(sqlmock.NewRows([]string{"epoch", "until"}).AddRow(7, lease))

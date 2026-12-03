@@ -99,3 +99,37 @@ func TestPipelineStateUsesSegmentProgressAndFreshHeartbeat(t *testing.T) {
 		})
 	}
 }
+
+func TestPipelineStatusIgnoresRetiredConsumersOver24Hours(t *testing.T) {
+	db, m, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	retiredAt := time.Now().UTC().Add(-48 * time.Hour)
+	m.ExpectQuery("FROM discovery_pipeline_summary").WillReturnRows(
+		sqlmock.NewRows([]string{
+			"lane", "pending_batches", "eligible_batches", "failed_batches", "remaining_events",
+			"oldest_pending_at", "last_progress_at", "updated_at", "heartbeat_at", "started_at",
+			"processed_events", "retries", "last_error_at", "last_error", "error_stage", "stages",
+			"events_per_second", "completed_segments", "timeout_failures", "pause_reason",
+		}),
+	)
+	m.ExpectQuery("FROM discovery_consumer_runtime").WillReturnRows(
+		sqlmock.NewRows([]string{
+			"consumer_id", "lane", "heartbeat_at", "last_progress_at", "last_error", "processed_events", "last_error_at",
+		}).AddRow("ncu-184-router-pilot/dhcp", "dhcp", retiredAt, nil, "", int64(0), nil),
+	)
+
+	got, err := (Repository{DB: db}).PipelineStatus(context.Background())
+	if err != nil {
+		t.Fatalf("PipelineStatus failed: %v", err)
+	}
+	if got.Status != "disabled" || len(got.Consumers) != 0 {
+		t.Fatalf("retired consumer should produce disabled status and empty active list, got %+v", got)
+	}
+	if err = m.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

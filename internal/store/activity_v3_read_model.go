@@ -234,7 +234,15 @@ status=CASE WHEN read_model_jobs.status='running' THEN 'running' ELSE 'pending' 
 }
 
 func (s *DBStore) claimReadModelJob(ctx context.Context, models []string, worker string) (readModelJob, bool, error) {
-	row := s.pg.db.QueryRowContext(ctx, `WITH picked AS (
+	tx, err := s.pg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return readModelJob{}, false, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SET LOCAL synchronous_commit = off`); err != nil {
+		return readModelJob{}, false, err
+	}
+	row := tx.QueryRowContext(ctx, `WITH picked AS (
  SELECT model,bucket_start,sensor_id,campus_id FROM read_model_jobs
  WHERE model=ANY($1::text[]) AND processed_generation<dirty_generation AND not_before<=now()
  AND (status<>'running' OR lease_until<now())
@@ -250,6 +258,9 @@ RETURNING j.model,j.bucket_start,j.sensor_id,j.campus_id,j.dirty_generation,j.at
 		if err == sql.ErrNoRows {
 			return readModelJob{}, false, nil
 		}
+		return readModelJob{}, false, err
+	}
+	if err = tx.Commit(); err != nil {
 		return readModelJob{}, false, err
 	}
 	return job, true, nil

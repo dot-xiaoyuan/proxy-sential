@@ -93,21 +93,37 @@ func (s *DBStore) claimRecognitionJobs(ctx context.Context, worker string, limit
 UPDATE endpoint_recognition_jobs j SET lease_owner=$1,lease_until=now()+interval '1 minute',updated_at=now()
 FROM picked p WHERE j.endpoint_id=p.endpoint_id
 RETURNING j.endpoint_id,j.dirty_generation,j.attempts,j.lease_owner`
-	rows, err := s.pg.db.QueryContext(ctx, query, args...)
+	tx, err := s.pg.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer tx.Rollback()
+	// 租约认领属于可重试的临时状态；关闭本事务同步刷盘以避免高频认领阻塞在 WALWrite。
+	if _, err = tx.ExecContext(ctx, `SET LOCAL synchronous_commit = off`); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
 	jobs := make([]recognitionJob, 0, min(limit, 16))
 	for rows.Next() {
 		var job recognitionJob
 		if err = rows.Scan(&job.EndpointID, &job.DirtyGeneration, &job.Attempts, &job.LeaseOwner); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		job.Historical = lane == 1
 		jobs = append(jobs, job)
 	}
 	if err = rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	if err = rows.Close(); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
 	return jobs, nil
@@ -309,6 +325,10 @@ func (s *DBStore) commitRecognitionBatch(ctx context.Context, leaseOwner string,
 		return 0, err
 	}
 	defer tx.Rollback()
+	// 识别汇总表为可重算派生读模型，异常掉电未落盘的尾事务会保留 dirty_generation 供自动重试。
+	if _, err = tx.ExecContext(ctx, `SET LOCAL synchronous_commit = off`); err != nil {
+		return 0, err
+	}
 
 	leaseRows, err := tx.QueryContext(ctx, `SELECT endpoint_id FROM endpoint_recognition_jobs
 WHERE endpoint_id = ANY($1::text[]) AND lease_owner = $2 AND lease_until > clock_timestamp()
@@ -586,13 +606,7 @@ func (s *DBStore) runRecognitionMaterializerWorker(ctx context.Context, worker s
 					}
 				}
 				if committedCount > 0 {
-					_, _ = s.pg.db.ExecContext(finishCtx, `INSERT INTO read_model_runtime_state(name,state,updated_at)
-VALUES('endpoint-recognition',jsonb_build_object('as_of',now()::text),now())
-ON CONFLICT(name) DO UPDATE SET state=EXCLUDED.state,updated_at=now()
--- Advisory lane beacon. Writing it every cycle made one autocommit per few seconds, and each
--- autocommit pays a WAL fsync (~230 ms on the field). The payload is only an "as_of"
--- timestamp, so a stale row costs nothing: at most one write per 10 seconds.
-WHERE read_model_runtime_state.updated_at < now() - interval '10 seconds'`)
+					s.touchRecognitionBeacon(finishCtx)
 				}
 				finishCancel()
 			}
@@ -615,4 +629,37 @@ WHERE read_model_runtime_state.updated_at < now() - interval '10 seconds'`)
 		case <-timer.C:
 		}
 	}
+}
+
+const recognitionBeaconInterval = 10 * time.Second
+
+// touchRecognitionBeacon 在进程内以 10 秒间隔节流刷新 endpoint-recognition 心跳，
+// 避免 6 个识别 worker 并发争抢同一行锁并触发同步 WALWrite 刷盘。
+func (s *DBStore) touchRecognitionBeacon(ctx context.Context) {
+	if s == nil || s.pg == nil || s.pg.db == nil {
+		return
+	}
+	nowUnix := time.Now().UnixNano()
+	last := s.recognitionBeaconAt.Load()
+	if last > 0 && time.Duration(nowUnix-last) < recognitionBeaconInterval {
+		return
+	}
+	if !s.recognitionBeaconAt.CompareAndSwap(last, nowUnix) {
+		return
+	}
+	tx, err := s.pg.db.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `SET LOCAL synchronous_commit = off`); err != nil {
+		return
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO read_model_runtime_state(name,state,updated_at)
+VALUES('endpoint-recognition',jsonb_build_object('as_of',now()::text),now())
+ON CONFLICT(name) DO UPDATE SET state=EXCLUDED.state,updated_at=now()
+WHERE read_model_runtime_state.updated_at < now() - interval '10 seconds'`); err != nil {
+		return
+	}
+	_ = tx.Commit()
 }

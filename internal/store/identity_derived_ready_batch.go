@@ -32,6 +32,10 @@ func (s *PostgresStore) claimIdentityDerivedReadyBatch(ctx context.Context, prio
 		return nil, err
 	}
 	defer tx.Rollback()
+	// 衍生分片租约仅用于短期互斥，未落盘时由持久就绪队列表自动重新认领，无需阻塞等待 WAL 同步刷盘。
+	if _, err = tx.ExecContext(ctx, `SET LOCAL synchronous_commit = off`); err != nil {
+		return nil, err
+	}
 	budget := identityDerivedBatchBudget{identityDerivedBatchMaxRecords, identityDerivedBatchMaxBytes}
 	fragments := []identityExportFragment{}
 	deferred := false

@@ -33,6 +33,7 @@ type DBStore struct {
 	// behind, without allowing every worker to bypass the realtime gate.
 	identityDerivedQuotaAt     atomic.Int64
 	identityDerivedGateErrorAt atomic.Int64
+	recognitionBeaconAt        atomic.Int64
 	skipCaptureVerification    bool
 	minDeviceBound             int
 	confirmedShared            confirmedSharedCache

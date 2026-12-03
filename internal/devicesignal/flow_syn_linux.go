@@ -12,8 +12,10 @@ import (
 	"proxy-sentinel/internal/sharedaccess"
 )
 
-const maxFlowSYNBucketKeys = 10000
-const maxTrackedFlowSYNKeys = 50000
+// 184 校园网高峰期并发在线终端 1.6 万~2 万台，单 30 秒分桶唯一 (src_ip, dst_port) 键
+// 峰值约 1.3 万、10 分钟跟踪键峰值超 5 万；扩大有界上限（内存仍严格受控约 20–25 MB）以消除持续丢键。
+const maxFlowSYNBucketKeys = 50000
+const maxTrackedFlowSYNKeys = 200000
 
 // runFlowSYN has its own socket and source file. It never changes the router
 // protocol or handshake collectors and never reads application payload.
