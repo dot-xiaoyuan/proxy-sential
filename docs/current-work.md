@@ -2,6 +2,27 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 184 AI 中转站自定义域名库动态维护与实时视图同步发布（12 月 3 日）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `1865541f`，基于干净隔离 worktree 构建单一标准包 `2026.12.03-1865541f`（SHA256 `6de6ec65cbfbc7aad13db654daefecceab4ff3ef5618b03c5a6aee9ea82e23e4`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.03-1865541f`）。
+
+**核心改动（零 SQL 迁移，保持毫秒级前台查询）。**
+1. **自定义 AI 中转站规则校验与不可变合并**（[airelay.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/airelay/airelay.go)）：
+   - 新增 `NormalizeHost`、`NormalizeCustomIndicator`、`WithCustom` 与 `CustomCount`：自动清洗 URL 协议与 `*.` 通配符前缀、强制多级合法域名、拒绝官方 AI 供应商域名及与内置库重复的域名，并生成并发安全的合并匹配器。
+2. **控制面 CRUD、审计日志与 ClickHouse 物化视图实时同步**（[ai_relay.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/ai_relay.go)、[ai_relay_usage.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/ai_relay_usage.go)、[auxiliary_pagination.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/auxiliary_pagination.go)、[server.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/server.go)、[routes_dispatch.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/routes_dispatch.go)）：
+   - 复用 PostgreSQL `control_plane_settings`（键 `ai_relay_custom_indicators`）持久化自定义指标（30 秒内存缓存 + 写入即时刷新），新增 `POST /api/v1/ai-relay/indicators` 与 `DELETE /api/v1/ai-relay/indicators/{domain}`（RBAC `device-fingerprint-library:update`，受全局只读保护，写入标准审计日志）；
+   - 变更时原子执行 ClickHouse `ALTER TABLE ai_relay_domain_matches_v1_mv MODIFY QUERY` 实时作用于全部新流量，并在新增/更新时异步启动 65 秒有界后台任务从 `ai_relay_domain_candidates_v1` 回填近 7 天匹配；前台 `/ai-relay/usages` 与 `/ai-relay/usages/position` 仍直读 15 KiB 物化结果表 `ai_relay_domain_matches_v1` 并使用合并匹配器，毫秒级响应且删除即刻隐藏。
+3. **OpenAPI 契约与前端管理界面**（[control-plane-v1.openapi.yaml](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/schemas/control-plane-v1.openapi.yaml)、[generated.ts](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/shared/api/generated.ts)、[AIRelayIndicatorLibrary.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/features/airelay/AIRelayIndicatorLibrary.tsx)、[ai-relay.css](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/styles/pages/ai-relay.css)）：
+   - `/settings/rules?tab=ai-relay` 新增内置/自定义来源筛选、「新增自定义域名」弹窗、自定义条目编辑/二次确认删除与「自定义」标签，严格受写权限与全局只读态控制。
+
+**验证、现场验收与清理。**
+- **代码测试**：`go test -race -count=1 ./internal/airelay/... ./internal/store/... ./internal/controlplane/...`、`go vet ./...`、`go build ./...` 全通过；前端 `pnpm lint`（0 error）、`pnpm typecheck`（OpenAPI 契约一致 + `tsc -b`）、Vitest 全量、`pnpm build` 与 Playwright 三视口 UI 探针审查（6/6）全通过。
+- **现场验收**：
+  - `18080/readyz`（`0.091s`）所有活动组件均为 **`ready`**（零 `delayed` / 零报错，`authentication_oidc`、`discovery_pipeline`、`passive_stream_capture` 均准确收敛为 `disabled`）；
+  - `18082/readyz` 为 **`healthy`**（`online_members=19389, online_sessions=19351, processing_queue=0, catalog_state=healthy`）；
+  - 外网 `http://222.204.3.184:8088/settings/rules` 返回新前端入口 `assets/index-CZwN6AjQ.js`；未登录 `POST /api/v1/ai-relay/indicators` 返回 `401` 鉴权生效。
+- **清理**：确认无进程/systemd/挂载引用旧版后，清理 `2026.12.03-a544d672`、`previous`、`frontend-previous` 与 `/tmp/ps-upgrade`，更新 `/opt/proxy-sentinel/proxy-sentinel-current.tar.gz(.sha256)` 校验一致，`/opt/proxy-sentinel/releases` 仅保留唯一版本 `2026.12.03-1865541f`。
+
 ## 184 识别/衍生 WALWrite 热点消解、flow-syn 丢键修复与退役发现探针收敛发布（12 月 3 日）
 
 **现场版本与提交。** `codex/proxy-184` 提交 `a544d672`，基于干净隔离 worktree 构建单一标准包 `2026.12.03-a544d672`（SHA256 `fa0fb66cdf8623415a96f95470fb9e76a0dd052c6f9d4ab7d929cbe7d0965783`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.03-a544d672`）。
