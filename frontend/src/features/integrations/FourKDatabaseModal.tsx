@@ -54,9 +54,6 @@ export function FourKDatabaseModal({
     config?: { event_source_mode?: string }
   }>(['identity-bridge'])
   const isRadiusAudit = bridgeSnapshot?.config?.event_source_mode === 'radius_audit'
-  const canEnterCredentials =
-    window.location.protocol === 'https:' ||
-    ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
   const watched = Form.useWatch([], form) as ConnectionForm | undefined
   const [integration, setIntegration] = useState<SRun4KIntegration>()
   const [check, setCheck] = useState<SRun4KTestResult>()
@@ -126,10 +123,9 @@ export function FourKDatabaseModal({
     const value = await form.validateFields().catch(() => undefined)
     if (!value) return
     const { credentials, ...addresses } = value
-    const request =
-      canEnterCredentials && Object.values(credentials ?? {}).some(Boolean)
-        ? { ...addresses, credentials }
-        : addresses
+    const request = Object.values(credentials ?? {}).some(Boolean)
+      ? { ...addresses, credentials }
+      : addresses
     setBusy(true)
     setError('')
     setCheck(undefined)
@@ -145,7 +141,6 @@ export function FourKDatabaseModal({
           database_username: '',
           database_password: '',
           redis_password: '',
-          northbound_certificate: '',
         },
       })
       savedId = saved.connector_id
@@ -293,11 +288,6 @@ export function FourKDatabaseModal({
           <Form.Item name="reconcile_interval_hours" label="全量校准周期（小时）">
             <InputNumber min={1} max={168} precision={0} />
           </Form.Item>
-          {!canEnterCredentials && (
-            <p className="four-k-form-wide" role="status">
-              通过 HTTPS 或本机 SSH 隧道打开此页即可填写凭据。
-            </p>
-          )}
           <Form.Item
             name={['credentials', 'database_username']}
             label="授权数据库只读账号"
@@ -311,7 +301,7 @@ export function FourKDatabaseModal({
               }),
             ]}
           >
-            <Input disabled={!canEnterCredentials} maxLength={128} autoComplete="off" />
+            <Input maxLength={128} autoComplete="off" />
           </Form.Item>
           <Form.Item
             name={['credentials', 'database_password']}
@@ -327,7 +317,6 @@ export function FourKDatabaseModal({
             ]}
           >
             <Input.Password
-              disabled={!canEnterCredentials}
               maxLength={4096}
               autoComplete="new-password"
               placeholder={
@@ -337,27 +326,10 @@ export function FourKDatabaseModal({
           </Form.Item>
           <Form.Item name={['credentials', 'redis_password']} label="Redis 接入密码">
             <Input.Password
-              disabled={!canEnterCredentials}
               maxLength={4096}
               autoComplete="new-password"
               placeholder={
                 integration?.credentials?.redis_configured ? '已配置，留空沿用' : undefined
-              }
-            />
-          </Form.Item>
-          <Form.Item
-            name={['credentials', 'northbound_certificate']}
-            label="北向服务端证书 PEM"
-            className="four-k-form-wide"
-          >
-            <Input.TextArea
-              disabled={!canEnterCredentials}
-              rows={3}
-              maxLength={65536}
-              placeholder={
-                integration?.credentials?.certificate_configured
-                  ? '已配置，留空沿用'
-                  : '选填；留空默认忽略北向 HTTPS 证书校验'
               }
             />
           </Form.Item>

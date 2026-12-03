@@ -16,9 +16,8 @@ func TestSRun4KCredentialTransport(t *testing.T) {
 		name, host, peer string
 		tls, allowed     bool
 	}{
-		{"public_http", "example.test", "192.0.2.4:12000", false, false},
-		{"forwarded_header", "example.test", "127.0.0.1:12000", false, false},
-		{"forged_host", "localhost", "192.0.2.4:12000", false, false},
+		{"intranet_http", "219.229.251.109", "192.0.2.4:12000", false, true},
+		{"reverse_proxy_https", "219.229.251.109", "127.0.0.1:12000", false, true},
 		{"ssh_v4", "127.0.0.1:18090", "127.0.0.1:12000", false, true},
 		{"ssh_v6", "[::1]:18090", "[::1]:12000", false, true},
 		{"tls", "example.test", "192.0.2.4:12000", true, true},

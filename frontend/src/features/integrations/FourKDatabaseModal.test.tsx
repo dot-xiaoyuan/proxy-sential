@@ -101,6 +101,7 @@ describe('4K channel configuration', () => {
     render(<FourKDatabaseModal connectorId="isolated-controller" onClose={() => undefined} />)
     const username = await screen.findByLabelText('授权数据库只读账号')
     await waitFor(() => expect(username).toBeEnabled())
+    expect(screen.queryByLabelText('北向服务端证书 PEM')).not.toBeInTheDocument()
     fireEvent.change(username, { target: { value: 'test-reader' } })
     fireEvent.change(screen.getByLabelText('授权数据库密码'), { target: { value: 'db-password' } })
     fireEvent.change(screen.getByLabelText('Redis 接入密码'), {

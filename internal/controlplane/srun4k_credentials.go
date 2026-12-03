@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"strings"
 
@@ -35,19 +34,9 @@ type srun4KCredentialStatus struct {
 	CertificateConfigured bool `json:"certificate_configured"`
 }
 
-func srun4KCredentialTransport(r *http.Request) bool {
-	if r.TLS != nil {
-		return true
-	}
-	peer, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil || !net.ParseIP(peer).IsLoopback() {
-		return false
-	}
-	host := r.Host
-	if name, _, err := net.SplitHostPort(host); err == nil {
-		host = name
-	}
-	return host == "localhost" || net.ParseIP(strings.Trim(host, "[]")).IsLoopback()
+// 内网管理台支持通过 HTTP 或 HTTPS 反向代理提交 4K 凭据，凭据落库统一加密且接口不回显明文。
+func srun4KCredentialTransport(_ *http.Request) bool {
+	return true
 }
 
 func (input srun4KCredentialsInput) validate() error {
