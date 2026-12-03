@@ -23,7 +23,7 @@ import { AppErrorAlert, AppLoadingState, formatDateTime } from '../../shared/ui'
 import { AppChart, type AppChartOption } from '../../shared/ui/AppChart'
 import { displayField, statusColor, statusText } from '../../shared/ui/status'
 import { useUrlState } from '../../shared/ui/useUrlState'
-import { DeviceTypeDistributionChart } from './DeviceTypeDistributionChart'
+import { EndpointRecognitionChart } from './EndpointRecognitionChart'
 import { useReportQuery } from './useReportQuery'
 
 type RouterObservationReport = components['schemas']['RouterObservationReport']
@@ -267,13 +267,13 @@ export function EndpointCoverageReport() {
   if (!canReadIdentity) return null
 
   return (
-    <ReportPanel icon={<LaptopOutlined />} title="当前在线终端类型分布与识别覆盖率" query={query}>
+    <ReportPanel icon={<LaptopOutlined />} title="终端识别覆盖率与系统/厂商分布" query={query}>
       {(summary) => (
         <>
-          <DeviceTypeDistributionChart summary={summary} />
+          <EndpointRecognitionChart summary={summary} />
           <footer className="report-panel-footer">
             <span className="report-meta">
-              统计时间 {formatDateTime(summary.as_of)} · 近 15 分钟实时活跃终端（与认证实时在线口径一致）
+              <time dateTime={summary.as_of}>{formatDateTime(summary.as_of)}</time> · 近 15 分钟活跃
             </span>
             <Link className="report-link" to="/devices?tab=terminal">
               查看终端列表
