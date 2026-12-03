@@ -2,6 +2,17 @@
 
 本页记录当前现场版本、数据边界、未完成缺口和下一步。现场瞬时状态以再次只读检查为准；已结束的试验和发布细节保留在 Git 历史。
 
+## 219.229.251.109 升级至 `2026.12.03-5c9e3b6f`（12 月 3 日）
+
+**现场版本与提交。** `codex/proxy-184` 提交 `5c9e3b6f`（含 `138683b1` 统计报表去重、`5858c4b8` 识别冷窗 503 根治与 WALWrite 优化、`5c9e3b6f` 原生多网卡监听支持），基于干净隔离 worktree 构建单一 Linux amd64 标准包 `2026.12.03-5c9e3b6f`（`git_worktree_modified: false`，SHA256 `2970b5e36a1e68f2d4e6bc69f4fad87eb385cfd29b628cb6cda4e7b8747c6964`），从 `2026.11.27-af50aed9` 平滑升级 109。
+
+**迁移与切换方式。** 109 现有 PostgreSQL/ClickHouse 为离线导入的原始 `sha256` 镜像且容器运行健康（`local_users=1`），故保留现有容器、`/opt/proxy-sentinel/config/runtime.env`、控制面 `--addr 0.0.0.0:80 --read-only=true --sensor-id anti-proxy-219` 及 `proxy-sentinel-https.service`（443 -> 127.0.0.1:80）：先以现网 `runtime.env` 执行前向数据库迁移（PostgreSQL `258 -> 265`、ClickHouse `75 -> 78` 全部成功），再经 `upgrade-application.sh` 完成不可变目录原子切换与 10/10 活动应用服务进程校验。
+
+**现场验收与清理。**
+- **服务与健康**：`current -> /opt/proxy-sentinel/releases/2026.12.03-5c9e3b6f`，10/10 活动应用服务与 `proxy-sentinel-https.service` 均 `active running`，零失败单元；本机 `http://127.0.0.1/readyz`（`3ms`）、外网 `http://219.229.251.109/readyz`（`48ms`）与 `https://219.229.251.109/readyz`（`126ms`）均返回 `200 OK`、`status: "ready"`。
+- **前端与鉴权**：外网 `http://219.229.251.109/reports` 加载新入口 `assets/index-5Ob7qpBm.js`、`assets/ReportsPage-BEo6Gj4w.js`、`assets/reports-Qm3AXPgi.css`（均 `200 OK`）；390×844 / 1280×800 / 1440×900 三视口外网加载无横向溢出与 JS/资源报错；未登录请求 `/api/v1/device-recognition/summary` 返回 `401`。
+- **清理**：核对零进程、systemd 单元及挂载引用 `2026.11.27-af50aed9` 后，清理 `2026.11.27-af50aed9`、`previous`、`frontend-previous`、`/opt/proxy-sentinel/releases/proxy-sentinel-current.tar.gz*` 与 `/tmp/ps-upgrade`，更新并校验 `/opt/proxy-sentinel/proxy-sentinel-current.tar.gz(.sha256)`，`/opt/proxy-sentinel/releases` 仅保留唯一版本 `2026.12.03-5c9e3b6f`。
+
 ## 184 识别汇总冷窗 503 根治、趋势桶/脏日志/画像 WALWrite 优化与 Redpanda 告警静默发布（12 月 3 日）
 
 **现场版本与提交。** `codex/proxy-184` 提交 `5858c4b8`（包含前置 `138683b1` 统计报表终端识别卡片去重改动），基于干净隔离 worktree 构建单一标准包 `2026.12.03-5858c4b8`（SHA256 `dfb0a818a287f1de18f718a80e990f7f2896b4057bfbe3050ade26c162400095`）平滑升级 184（零 SQL 迁移，PG 265/265、CH 78/78 一致，20/20 活动服务进程指向 `/opt/proxy-sentinel/releases/2026.12.03-5858c4b8`）。
