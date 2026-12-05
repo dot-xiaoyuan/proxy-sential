@@ -9,7 +9,7 @@
     "typecheck": "pnpm check:api && tsc -b",
     "check:api": "node ../scripts/check-api-contract.mjs",
     "generate:api": "openapi-typescript ../schemas/control-plane-v1.openapi.yaml -o src/shared/api/generated.ts",
-    "lint": "oxlint .",
+    "lint": "oxlint . && node ../scripts/check-frontend-guardrails.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",

@@ -94,3 +94,11 @@ dev184-down:
 
 dev184-status:
 	@python3 scripts/local/dev184.py status
+
+.PHONY: verify-guardrails
+verify-guardrails:
+	@go test ./internal -run TestArchitectureBoundaries
+	@go test ./internal/evidence -run TestEvidenceExplainabilityGuardrails
+	@go test ./internal/policy -run TestPolicySafetyGuardrails
+	@go vet ./internal/evidence/... ./internal/risk/... ./internal/policy/...
+	@cd frontend && pnpm typecheck && pnpm lint

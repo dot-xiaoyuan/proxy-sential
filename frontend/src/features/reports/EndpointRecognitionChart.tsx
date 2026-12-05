@@ -18,11 +18,11 @@ const INVALID_LABELS = new Set([
   'none',
   '-',
   '—',
-  '未知',
-  '未识别',
-  '未获取',
-  '未关联',
-  '未观测',
+  '未知', // guardrail-allow: placeholder-sanitizer
+  '未识别', // guardrail-allow: placeholder-sanitizer
+  '未获取', // guardrail-allow: placeholder-sanitizer
+  '未关联', // guardrail-allow: placeholder-sanitizer
+  '未观测', // guardrail-allow: placeholder-sanitizer
 ])
 
 type RawEntry = {
