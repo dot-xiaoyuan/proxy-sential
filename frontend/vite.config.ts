@@ -10,7 +10,9 @@ import { fileURLToPath, URL } from 'node:url'
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, fileURLToPath(new URL('.', import.meta.url)), 'VITE_')
   const devProxyTarget = process.env.VITE_DEV_PROXY_TARGET ?? env.VITE_DEV_PROXY_TARGET
+  const basePath = process.env.VITE_BASE_PATH ?? env.VITE_BASE_PATH ?? '/'
   return {
+    base: basePath,
     server: devProxyTarget
       ? {
           proxy: {

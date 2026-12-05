@@ -38,9 +38,16 @@ function DefaultHomeRedirect() {
   return <Navigate replace to={defaultLandingRoute(session.data)} />
 }
 
-export const router = createBrowserRouter([
-  {
-    path: '/',
+function resolveRouterBasename(): string | undefined {
+  const raw = import.meta.env.BASE_URL
+  if (!raw || raw === '/') return undefined
+  return raw.replace(/\/+$/, '')
+}
+
+export const router = createBrowserRouter(
+  [
+    {
+      path: '/',
     element: (
       <AppErrorBoundary>
         <AppShell />
@@ -123,4 +130,6 @@ export const router = createBrowserRouter([
       { path: '*', element: <NotFoundPage /> },
     ],
   },
-])
+  ],
+  { basename: resolveRouterBasename() },
+)

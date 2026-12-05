@@ -41,3 +41,8 @@ deploy/compose/storage.env
 
 # Package manager store
 .pnpm-store/
+
+# Review portal runtime artifacts
+frontend/dist-demo/
+tools/review-portal/data/snapshot.json
+tools/review-portal/data/annotations.json

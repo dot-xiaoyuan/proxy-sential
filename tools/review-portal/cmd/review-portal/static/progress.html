@@ -1,0 +1,777 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="day">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>优化进度与页面标注看板 — Proxy Sentinel 代理哨兵</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <style>
+      /* ============================================================
+         与官网 100% 同源：宣纸人文衬线 × 45° 工程图纸 × 朱砂红 × 日/夜双主题
+         ============================================================ */
+      :root,
+      [data-theme="day"] {
+        --bg: #f6f4ee;
+        --surface: #fcfbf8;
+        --surface-2: #efece3;
+        --inset: #eceef2;
+        --ink: #181816;
+        --ink-2: #5b5952;
+        --ink-3: #858279;
+        --line: #e4e0d5;
+        --line-strong: #cfc9bb;
+        --hatch: rgba(24, 24, 22, 0.08);
+
+        --vermilion: #d94f2b;
+        --vermilion-soft: rgba(217, 79, 43, 0.1);
+        --vermilion-line: rgba(217, 79, 43, 0.28);
+        --figma-blue: #0d99ff;
+        --ok: #15803d;
+        --ok-soft: rgba(21, 128, 61, 0.1);
+        --ok-line: rgba(21, 128, 61, 0.26);
+        --prog: #1d4ed8;
+        --prog-soft: rgba(29, 78, 216, 0.1);
+        --prog-line: rgba(29, 78, 216, 0.25);
+
+        --btn-bg: #181816;
+        --btn-fg: #fcfbf8;
+        --btn-hover: #2f2e2a;
+
+        --shadow-card: 0 2px 10px rgba(24, 24, 22, 0.03);
+
+        --font-serif:
+          "Newsreader", "Instrument Serif", "Songti SC", "STSong",
+          "Noto Serif SC", "Source Han Serif SC", Georgia, "Times New Roman", serif;
+        --font-sans:
+          -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+          "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+        --font-mono:
+          ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+
+      [data-theme="night"] {
+        --bg: #0c0c0b;
+        --surface: #141412;
+        --surface-2: #1c1c19;
+        --inset: #191b1f;
+        --ink: #f2efe9;
+        --ink-2: #a39f96;
+        --ink-3: #6f6c64;
+        --line: rgba(242, 239, 233, 0.13);
+        --line-strong: rgba(242, 239, 233, 0.24);
+        --hatch: rgba(242, 239, 233, 0.1);
+
+        --vermilion: #f06a45;
+        --vermilion-soft: rgba(240, 106, 69, 0.15);
+        --vermilion-line: rgba(240, 106, 69, 0.34);
+        --figma-blue: #38bdf8;
+        --ok: #4ade80;
+        --ok-soft: rgba(74, 222, 128, 0.14);
+        --ok-line: rgba(74, 222, 128, 0.3);
+        --prog: #60a5fa;
+        --prog-soft: rgba(96, 165, 250, 0.15);
+        --prog-line: rgba(96, 165, 250, 0.32);
+
+        --btn-bg: #f2efe9;
+        --btn-fg: #0c0c0b;
+        --btn-hover: #ffffff;
+
+        --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.25);
+      }
+
+      *, *::before, *::after { box-sizing: border-box; }
+
+      html {
+        scroll-behavior: smooth;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--font-sans);
+        font-size: 16px;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        overflow-x: hidden;
+        transition: background-color 0.22s ease, color 0.22s ease;
+      }
+
+      h1, h2, h3, p { margin: 0; }
+      a { color: inherit; text-decoration: none; }
+      button, select, input { font-family: inherit; }
+
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 60;
+        background: color-mix(in srgb, var(--bg) 88%, transparent);
+        backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .topbar-inner {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 0 44px;
+        height: 60px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+      }
+
+      .brand {
+        font-family: var(--font-serif);
+        font-size: 21px;
+        font-weight: 500;
+        letter-spacing: -0.02em;
+        color: var(--ink);
+        white-space: nowrap;
+      }
+
+      .nav {
+        display: flex;
+        align-items: center;
+        gap: 24px;
+      }
+
+      .nav a {
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--ink-2);
+        white-space: nowrap;
+        transition: color 0.16s ease;
+      }
+
+      .nav a:hover, .nav a.is-current { color: var(--ink); font-weight: 600; }
+
+      .top-actions { display: flex; align-items: center; gap: 10px; }
+
+      .icon-btn {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        border: 1px solid var(--line);
+        background: var(--surface);
+        color: var(--ink-2);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: border-color 0.16s ease, color 0.16s ease;
+      }
+
+      .icon-btn:hover { border-color: var(--line-strong); color: var(--ink); }
+      .icon-sun { display: none; }
+      [data-theme="night"] .icon-sun { display: block; }
+      [data-theme="night"] .icon-moon { display: none; }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 11px 22px;
+        border-radius: 999px;
+        font-size: 14px;
+        font-weight: 600;
+        line-height: 1.2;
+        border: 1px solid transparent;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: all 0.16s ease;
+      }
+
+      .btn-solid { background: var(--btn-bg); color: var(--btn-fg); }
+      .btn-solid:hover { background: var(--btn-hover); }
+      .btn-outline { background: transparent; color: var(--ink); border-color: var(--line-strong); }
+      .btn-outline:hover { border-color: var(--ink); background: var(--surface); }
+      .btn-sm { padding: 7px 14px; font-size: 13px; }
+
+      .draft-shell {
+        max-width: 1200px;
+        margin: 0 auto;
+        display: grid;
+        grid-template-columns: 44px minmax(0, 1fr) 44px;
+        min-height: calc(100vh - 61px);
+      }
+
+      .rail {
+        border-left: 1px solid var(--line);
+        border-right: 1px solid var(--line);
+        background-image: repeating-linear-gradient(
+          -45deg,
+          var(--hatch) 0,
+          var(--hatch) 1px,
+          transparent 1px,
+          transparent 8px
+        );
+      }
+
+      .draft-main { min-width: 0; background: var(--bg); }
+
+      .hatch-band {
+        height: 28px;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+        background-image: repeating-linear-gradient(
+          -45deg,
+          var(--hatch) 0,
+          var(--hatch) 1px,
+          transparent 1px,
+          transparent 8px
+        );
+      }
+
+      .hero {
+        position: relative;
+        padding: 68px 56px 52px;
+        text-align: center;
+      }
+
+      .hero-kicker {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        font-weight: 600;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--vermilion);
+        margin-bottom: 12px;
+      }
+
+      .hero-title {
+        font-family: var(--font-serif);
+        font-size: clamp(34px, 4.4vw, 48px);
+        font-weight: 400;
+        letter-spacing: -0.025em;
+        line-height: 1.12;
+        margin-bottom: 14px;
+      }
+
+      .hero-lead {
+        max-width: 600px;
+        margin: 0 auto 26px;
+        font-size: 15.5px;
+        color: var(--ink-2);
+      }
+
+      .hero-actions {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      .hero-meta {
+        margin-top: 18px;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--ink-3);
+        display: flex;
+        justify-content: center;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+
+      .block { padding: 48px 56px 72px; }
+
+      .metrics {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 14px;
+        margin-bottom: 16px;
+      }
+
+      .num-card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 20px 22px;
+        box-shadow: var(--shadow-card);
+      }
+
+      .metric-label {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        color: var(--ink-3);
+      }
+
+      .metric-value {
+        margin-top: 8px;
+        font-family: var(--font-serif);
+        font-size: 38px;
+        font-weight: 400;
+        line-height: 1.05;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .metric-value.open { color: var(--vermilion); }
+      .metric-value.progress { color: var(--prog); }
+      .metric-value.resolved { color: var(--ok); }
+
+      .progress-box {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 18px 22px;
+        margin-bottom: 24px;
+      }
+
+      .progress-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 13px;
+        font-weight: 600;
+        margin-bottom: 10px;
+      }
+
+      .progress-head .rate {
+        font-family: var(--font-mono);
+        color: var(--vermilion);
+      }
+
+      .progress-track {
+        height: 8px;
+        background: var(--surface-2);
+        border-radius: 999px;
+        overflow: hidden;
+      }
+
+      .progress-fill {
+        height: 100%;
+        width: 0%;
+        background: linear-gradient(90deg, var(--vermilion), var(--ok));
+        border-radius: 999px;
+        transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .filters {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 18px;
+      }
+
+      .filters select,
+      .filters input {
+        border: 1px solid var(--line-strong);
+        border-radius: 999px;
+        padding: 8px 16px;
+        font-size: 13px;
+        background: var(--surface);
+        color: var(--ink);
+        outline: none;
+      }
+
+      .filters input { flex: 1; min-width: 220px; }
+
+      .list { display: flex; flex-direction: column; gap: 14px; }
+
+      .item-card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 20px 24px;
+        box-shadow: var(--shadow-card);
+      }
+
+      .item-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+      }
+
+      .tags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        border: 1px solid transparent;
+        white-space: nowrap;
+      }
+
+      .badge.open { background: var(--vermilion-soft); color: var(--vermilion); border-color: var(--vermilion-line); }
+      .badge.in_progress { background: var(--prog-soft); color: var(--prog); border-color: var(--prog-line); }
+      .badge.resolved { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-line); }
+      .badge.cat { background: var(--surface-2); color: var(--ink-2); }
+
+      .page-chip {
+        font-family: var(--font-serif);
+        font-size: 16px;
+        font-weight: 500;
+        color: var(--ink);
+      }
+
+      .quote {
+        background: var(--bg);
+        border-left: 3px solid var(--vermilion);
+        padding: 8px 12px;
+        border-radius: 6px;
+        font-size: 12.5px;
+        color: var(--ink-2);
+        margin-bottom: 10px;
+      }
+
+      .comment {
+        font-size: 14.5px;
+        color: var(--ink);
+        margin-bottom: 12px;
+        white-space: pre-wrap;
+      }
+
+      .meta-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--ink-3);
+      }
+
+      .resolution {
+        margin-top: 12px;
+        padding: 10px 14px;
+        border-radius: 8px;
+        background: var(--ok-soft);
+        border: 1px solid var(--ok-line);
+        font-size: 13px;
+        color: var(--ok);
+      }
+
+      .admin-bar {
+        margin-top: 14px;
+        padding-top: 14px;
+        border-top: 1px dashed var(--line);
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+
+      .admin-bar select,
+      .admin-bar input {
+        border: 1px solid var(--line-strong);
+        border-radius: 999px;
+        padding: 7px 14px;
+        font-size: 13px;
+        background: var(--bg);
+        color: var(--ink);
+      }
+
+      .admin-bar input { flex: 1; min-width: 220px; }
+
+      .empty {
+        text-align: center;
+        padding: 56px 24px;
+        color: var(--ink-2);
+        background: var(--surface);
+        border: 1px dashed var(--line-strong);
+        border-radius: 14px;
+      }
+
+      @media (max-width: 960px) {
+        .draft-shell { grid-template-columns: 16px minmax(0, 1fr) 16px; }
+        .topbar-inner { padding: 0 18px; }
+        .nav { display: none; }
+        .hero, .block { padding-left: 24px; padding-right: 24px; }
+        .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="/" class="brand">Proxy Sentinel</a>
+
+        <nav class="nav" aria-label="主导航">
+          <a href="/#numbers">实测指标</a>
+          <a href="/#features">核心能力</a>
+          <a href="/architecture.html" target="_blank" rel="noopener">系统架构</a>
+          <a href="/deploy.html">安装部署</a>
+          <a href="/demo/">在线体验与标注</a>
+          <a href="/progress" class="is-current">优化进度</a>
+        </nav>
+
+        <div class="top-actions">
+          <button type="button" class="icon-btn" id="themeToggle" aria-label="切换日间或夜间主题" title="切换日间 / 夜间主题">
+            <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+              <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
+            </svg>
+            <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2V4M12 20V22M4.9 4.9L6.3 6.3M17.7 17.7L19.1 19.1M2 12H4M20 12H22M4.9 19.1L6.3 17.7M17.7 6.3L19.1 4.9" />
+            </svg>
+          </button>
+          <a href="/demo/" class="btn btn-solid btn-sm">去页面标注</a>
+        </div>
+      </div>
+    </header>
+
+    <div class="draft-shell">
+      <div class="rail" aria-hidden="true"></div>
+      <main class="draft-main">
+        <section class="hero">
+          <div class="hero-kicker">PROGRESS · 一线标注与整改看板</div>
+          <h1 class="hero-title">一线标注与文案优化进度</h1>
+          <p class="hero-lead">
+            实时汇总所有同事在演示系统里标注的晦涩术语、歧义文案与整改状态，点击条目即可直达对应页面图钉位置。
+          </p>
+          <div class="hero-actions">
+            <a href="/demo/" class="btn btn-solid">进入在线体验与标注</a>
+            <a href="/review-api/export?format=md" class="btn btn-outline">导出 Markdown 清单</a>
+            <a href="/" class="btn btn-outline">返回官网首页</a>
+          </div>
+          <div class="hero-meta">
+            <span id="userLabel">正在加载登录身份…</span>
+            <span id="snapshotLabel"></span>
+          </div>
+        </section>
+
+        <div class="hatch-band" aria-hidden="true"></div>
+
+        <section class="block">
+          <div class="metrics">
+            <div class="num-card">
+              <div class="metric-label">01 · 累计标注意见</div>
+              <div class="metric-value" id="mTotal">0</div>
+            </div>
+            <div class="num-card">
+              <div class="metric-label">02 · 待处理</div>
+              <div class="metric-value open" id="mOpen">0</div>
+            </div>
+            <div class="num-card">
+              <div class="metric-label">03 · 处理中</div>
+              <div class="metric-value progress" id="mProgress">0</div>
+            </div>
+            <div class="num-card">
+              <div class="metric-label">04 · 已解决</div>
+              <div class="metric-value resolved" id="mResolved">0</div>
+            </div>
+          </div>
+
+          <div class="progress-box">
+            <div class="progress-head">
+              <span>整体整改完成率</span>
+              <span class="rate" id="rateText">0%</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill" id="rateFill"></div></div>
+          </div>
+
+          <div class="filters">
+            <select id="statusFilter">
+              <option value="all">全部状态</option>
+              <option value="open">待处理</option>
+              <option value="in_progress">处理中</option>
+              <option value="resolved">已解决</option>
+            </select>
+            <select id="pageFilter">
+              <option value="">全部页面</option>
+            </select>
+            <input id="searchInput" type="search" placeholder="搜索意见内容、原文摘录或标注人…" />
+            <button type="button" class="btn btn-outline btn-sm" id="refreshBtn">刷新</button>
+          </div>
+
+          <div class="list" id="listContainer"></div>
+        </section>
+      </main>
+      <div class="rail" aria-hidden="true"></div>
+    </div>
+
+    <script>
+      (function () {
+        var root = document.documentElement;
+        try {
+          var saved = localStorage.getItem("ps-site-theme");
+          if (saved === "night" || saved === "day") root.setAttribute("data-theme", saved);
+        } catch (_) {}
+        var themeBtn = document.getElementById("themeToggle");
+        if (themeBtn) {
+          themeBtn.addEventListener("click", function () {
+            var next = root.getAttribute("data-theme") === "night" ? "day" : "night";
+            root.setAttribute("data-theme", next);
+            try { localStorage.setItem("ps-site-theme", next); } catch (_) {}
+          });
+        }
+      })();
+
+      const STATUS_LABEL = { open: "待处理", in_progress: "处理中", resolved: "已解决" };
+      let currentUser = null;
+      let allItems = [];
+
+      async function fetchJSON(url, opts) {
+        const resp = await fetch(url, {
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          ...opts,
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.error || "请求失败");
+        return data;
+      }
+
+      function escapeHtml(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function render() {
+        const statusVal = document.getElementById("statusFilter").value;
+        const pageVal = document.getElementById("pageFilter").value;
+        const keyword = document.getElementById("searchInput").value.trim().toLowerCase();
+
+        const filtered = allItems.filter((it) => {
+          if (statusVal !== "all" && it.status !== statusVal) return false;
+          if (pageVal && (it.page_title || it.route_path) !== pageVal) return false;
+          if (keyword) {
+            const hay = [it.comment, it.target_text, it.author_name, it.page_title, it.resolution_note]
+              .join(" ")
+              .toLowerCase();
+            if (!hay.includes(keyword)) return false;
+          }
+          return true;
+        });
+
+        const container = document.getElementById("listContainer");
+        if (filtered.length === 0) {
+          container.innerHTML =
+            '<div class="empty">当前筛选条件下暂无标注意见。点击上方「进入在线体验与标注」即可在真实系统页面上直接插图钉反馈。</div>';
+          return;
+        }
+
+        const isAdmin = Boolean(currentUser && currentUser.is_admin);
+        container.innerHTML = filtered
+          .map((it) => {
+            const demoUrl =
+              "/demo" + (it.route_path || "/overview") + (it.route_query || "") + "#review-pin=" + encodeURIComponent(it.id);
+            const resolutionHtml = it.resolution_note
+              ? '<div class="resolution">处理说明：' +
+                escapeHtml(it.resolution_note) +
+                (it.resolved_by ? "（" + escapeHtml(it.resolved_by) + "）" : "") +
+                "</div>"
+              : "";
+            const adminHtml = isAdmin
+              ? '<div class="admin-bar" data-id="' + escapeHtml(it.id) + '">' +
+                '  <select class="adm-status">' +
+                '    <option value="open"' + (it.status === "open" ? " selected" : "") + ">待处理</option>" +
+                '    <option value="in_progress"' + (it.status === "in_progress" ? " selected" : "") + ">处理中</option>" +
+                '    <option value="resolved"' + (it.status === "resolved" ? " selected" : "") + ">已解决</option>" +
+                "  </select>" +
+                '  <input class="adm-note" type="text" placeholder="填写处理说明（如：已改为通俗文案并上线）" value="' +
+                escapeHtml(it.resolution_note || "") +
+                '" />' +
+                '  <button type="button" class="btn btn-solid btn-sm adm-save">保存状态</button>' +
+                "</div>"
+              : "";
+            return (
+              '<article class="item-card">' +
+              '  <div class="item-top">' +
+              '    <div class="tags">' +
+              '      <span class="badge ' + escapeHtml(it.status) + '">' + (STATUS_LABEL[it.status] || it.status) + "</span>" +
+              '      <span class="badge cat">' + escapeHtml(it.category || "意见") + "</span>" +
+              '      <span class="page-chip">' + escapeHtml(it.page_title || it.route_path) + "</span>" +
+              "    </div>" +
+              '    <a class="btn btn-outline btn-sm" href="' + demoUrl + '">去页面定位 →</a>' +
+              "  </div>" +
+              '  <div class="quote">原文摘录：' + escapeHtml(it.target_text || "（无文本）") + "</div>" +
+              '  <div class="comment">' + escapeHtml(it.comment) + "</div>" +
+              '  <div class="meta-row">' +
+              '    <span>标注人：<strong>' + escapeHtml(it.author_name || it.author_username) + "</strong> · " + escapeHtml(it.route_path + (it.route_query || "")) + "</span>" +
+              "    <span>" + escapeHtml((it.created_at || "").replace("T", " ").slice(0, 16)) + "</span>" +
+              "  </div>" +
+              resolutionHtml +
+              adminHtml +
+              "</article>"
+            );
+          })
+          .join("");
+
+        container.querySelectorAll(".adm-save").forEach((btn) => {
+          btn.onclick = async () => {
+            const bar = btn.closest(".admin-bar");
+            const id = bar.getAttribute("data-id");
+            const status = bar.querySelector(".adm-status").value;
+            const resolution_note = bar.querySelector(".adm-note").value;
+            try {
+              await fetchJSON("/review-api/annotations/" + encodeURIComponent(id), {
+                method: "PATCH",
+                body: JSON.stringify({ status, resolution_note }),
+              });
+              await loadAll();
+            } catch (err) {
+              alert(err.message);
+            }
+          };
+        });
+      }
+
+      async function loadAll() {
+        const [meData, listData] = await Promise.all([
+          fetchJSON("/review-api/me"),
+          fetchJSON("/review-api/annotations"),
+        ]);
+        currentUser = meData.user || null;
+        if (currentUser) {
+          document.getElementById("userLabel").textContent =
+            "当前身份：" + currentUser.display_name + (currentUser.is_admin ? "（管理员）" : "");
+        } else {
+          const loginUrl = (meData.login_url || "/api/auth/cas/login") + "?next=%2Fprogress";
+          document.getElementById("userLabel").innerHTML =
+            '当前为只读浏览 · <a href="' + escapeHtml(loginUrl) + '" style="color:var(--vermilion);font-weight:600;text-decoration:underline;">使用 Srun CAS 登录</a> 后可标注或管理状态';
+        }
+        const snap = meData.snapshot || {};
+        document.getElementById("snapshotLabel").textContent = snap.loaded
+          ? "数据快照：" + (snap.source || "184 脱敏快照") + "（" + (snap.endpoints_count || 0) + " 个接口）"
+          : "当前使用默认演示回退";
+
+        const s = listData.summary || { total: 0, open: 0, in_progress: 0, resolved: 0, by_page: {} };
+        document.getElementById("mTotal").textContent = s.total;
+        document.getElementById("mOpen").textContent = s.open;
+        document.getElementById("mProgress").textContent = s.in_progress;
+        document.getElementById("mResolved").textContent = s.resolved;
+        const rate = s.total > 0 ? Math.round((s.resolved / s.total) * 100) : 0;
+        document.getElementById("rateText").textContent = rate + "%";
+        document.getElementById("rateFill").style.width = rate + "%";
+
+        const pageSel = document.getElementById("pageFilter");
+        const prevPage = pageSel.value;
+        pageSel.innerHTML =
+          '<option value="">全部页面</option>' +
+          Object.keys(s.by_page || {})
+            .sort()
+            .map((p) => '<option value="' + escapeHtml(p) + '">' + escapeHtml(p) + " (" + s.by_page[p] + ")</option>")
+            .join("");
+        pageSel.value = prevPage;
+
+        allItems = listData.items || [];
+        render();
+      }
+
+      document.getElementById("statusFilter").onchange = render;
+      document.getElementById("pageFilter").onchange = render;
+      document.getElementById("searchInput").oninput = render;
+      document.getElementById("refreshBtn").onclick = loadAll;
+
+      loadAll().catch((err) => {
+        document.getElementById("listContainer").innerHTML =
+          '<div class="empty">加载失败：' + escapeHtml(err.message) + "</div>";
+      });
+    </script>
+  </body>
+</html>

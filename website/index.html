@@ -3,38 +3,50 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Proxy Sentinel 代理哨兵 — 旁路共享上网检测系统</title>
+    <title>Proxy Sentinel 代理哨兵 — 校园网共享上网检测与溯源平台</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <style>
       /* ============================================================
-         工程图纸骨架 × 冷静安全蓝 × 日/夜双主题令牌
+         宣纸人文衬线 × 45° 工程图纸骨架 × 滚动驱动能力演示
+         文字静态克制，动效只服务于真实数据流与界面细节呈现
          ============================================================ */
       :root,
       [data-theme="day"] {
-        --bg: #f8fafc;
-        --surface: #ffffff;
-        --surface-2: #f1f5f9;
-        --ink: #0f172a;
-        --ink-2: #475569;
-        --ink-3: #64748b;
-        --line: #e2e8f0;
-        --line-strong: #cbd5e1;
-        --hatch: rgba(15, 23, 42, 0.085);
+        --bg: #f6f4ee;
+        --surface: #fcfbf8;
+        --surface-2: #efece3;
+        --inset: #eceef2;
+        --ink: #181816;
+        --ink-2: #5b5952;
+        --ink-3: #858279;
+        --line: #e4e0d5;
+        --line-strong: #cfc9bb;
+        --hatch: rgba(24, 24, 22, 0.08);
 
-        --brand: #2257a7;
-        --brand-hover: #1b4688;
-        --brand-soft: #eef4fb;
-        --brand-line: #bfd3ec;
+        --vermilion: #d94f2b;
+        --vermilion-soft: rgba(217, 79, 43, 0.1);
+        --vermilion-line: rgba(217, 79, 43, 0.28);
+        --figma-blue: #0d99ff;
+        --figma-soft: rgba(13, 153, 255, 0.08);
+        --ok: #15803d;
+        --ok-soft: rgba(21, 128, 61, 0.1);
+        --ok-line: rgba(21, 128, 61, 0.25);
 
-        --ok: #0f766e;
-        --ok-bg: #f0fdfa;
-        --ok-line: #99f6e4;
+        --btn-bg: #181816;
+        --btn-fg: #fcfbf8;
+        --btn-hover: #2f2e2a;
 
-        --btn-bg: #0f172a;
-        --btn-fg: #ffffff;
-        --btn-hover: #2257a7;
+        --dark-card-bg: #141412;
+        --dark-card-ink: #f4f1ea;
+        --dark-card-muted: #9e9a90;
+        --dark-card-line: rgba(244, 241, 234, 0.14);
 
-        --shadow-frame: 0 22px 60px rgba(15, 23, 42, 0.09);
+        --shadow-frame: 0 24px 64px rgba(24, 24, 22, 0.1);
+        --shadow-card: 0 2px 10px rgba(24, 24, 22, 0.03);
 
+        --font-serif:
+          "Newsreader", "Instrument Serif", "Songti SC", "STSong",
+          "Noto Serif SC", "Source Han Serif SC", Georgia, "Times New Roman", serif;
         --font-sans:
           -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
           "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
@@ -43,37 +55,40 @@
       }
 
       [data-theme="night"] {
-        --bg: #0b111c;
-        --surface: #111927;
-        --surface-2: #172133;
-        --ink: #f1f5f9;
-        --ink-2: #94a3b8;
-        --ink-3: #64748b;
-        --line: rgba(148, 163, 184, 0.16);
-        --line-strong: rgba(148, 163, 184, 0.28);
-        --hatch: rgba(148, 163, 184, 0.12);
+        --bg: #0c0c0b;
+        --surface: #141412;
+        --surface-2: #1c1c19;
+        --inset: #191b1f;
+        --ink: #f2efe9;
+        --ink-2: #a39f96;
+        --ink-3: #6f6c64;
+        --line: rgba(242, 239, 233, 0.13);
+        --line-strong: rgba(242, 239, 233, 0.24);
+        --hatch: rgba(242, 239, 233, 0.1);
 
-        --brand: #60a5fa;
-        --brand-hover: #93c5fd;
-        --brand-soft: rgba(96, 165, 250, 0.12);
-        --brand-line: rgba(96, 165, 250, 0.3);
+        --vermilion: #f06a45;
+        --vermilion-soft: rgba(240, 106, 69, 0.15);
+        --vermilion-line: rgba(240, 106, 69, 0.34);
+        --figma-blue: #38bdf8;
+        --figma-soft: rgba(56, 189, 248, 0.12);
+        --ok: #4ade80;
+        --ok-soft: rgba(74, 222, 128, 0.14);
+        --ok-line: rgba(74, 222, 128, 0.3);
 
-        --ok: #2dd4bf;
-        --ok-bg: rgba(45, 212, 191, 0.1);
-        --ok-line: rgba(45, 212, 191, 0.28);
-
-        --btn-bg: #f1f5f9;
-        --btn-fg: #0b111c;
+        --btn-bg: #f2efe9;
+        --btn-fg: #0c0c0b;
         --btn-hover: #ffffff;
 
-        --shadow-frame: 0 26px 70px rgba(0, 0, 0, 0.45);
+        --dark-card-bg: #1b1b18;
+        --dark-card-ink: #f2efe9;
+        --dark-card-muted: #9e9a90;
+        --dark-card-line: rgba(242, 239, 233, 0.16);
+
+        --shadow-frame: 0 28px 72px rgba(0, 0, 0, 0.55);
+        --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.25);
       }
 
-      *,
-      *::before,
-      *::after {
-        box-sizing: border-box;
-      }
+      *, *::before, *::after { box-sizing: border-box; }
 
       html {
         scroll-behavior: smooth;
@@ -90,38 +105,14 @@
         background: var(--bg);
         color: var(--ink);
         overflow-x: hidden;
-        transition: background-color 0.2s ease, color 0.2s ease;
+        transition: background-color 0.22s ease, color 0.22s ease;
       }
 
-      h1,
-      h2,
-      h3,
-      p,
-      ul,
-      ol,
-      pre {
-        margin: 0;
-      }
+      h1, h2, h3, p, ul, ol, pre { margin: 0; }
+      a { color: inherit; text-decoration: none; }
+      button { font-family: inherit; cursor: pointer; }
 
-      a {
-        color: inherit;
-        text-decoration: none;
-      }
-
-      button {
-        font-family: inherit;
-        cursor: pointer;
-      }
-
-      img {
-        display: block;
-        max-width: 100%;
-        height: auto;
-      }
-
-      /* ============================================================
-         顶栏：极简克制 + 日/夜切换
-         ============================================================ */
+      /* 顶栏 */
       .topbar {
         position: sticky;
         top: 0;
@@ -132,9 +123,9 @@
       }
 
       .topbar-inner {
-        max-width: 1176px;
+        max-width: 1200px;
         margin: 0 auto;
-        padding: 0 28px;
+        padding: 0 44px;
         height: 60px;
         display: flex;
         align-items: center;
@@ -143,21 +134,12 @@
       }
 
       .brand {
-        display: inline-flex;
-        align-items: center;
-        gap: 10px;
-        font-size: 15px;
-        font-weight: 700;
-        letter-spacing: -0.01em;
+        font-family: var(--font-serif);
+        font-size: 21px;
+        font-weight: 500;
+        letter-spacing: -0.02em;
+        color: var(--ink);
         white-space: nowrap;
-        flex-shrink: 0;
-      }
-
-      .brand-mark {
-        width: 10px;
-        height: 10px;
-        border-radius: 2px;
-        background: var(--brand);
       }
 
       .nav {
@@ -171,50 +153,30 @@
         font-weight: 500;
         color: var(--ink-2);
         white-space: nowrap;
-        flex-shrink: 0;
-        transition: color 0.15s ease;
+        transition: color 0.16s ease;
       }
 
-      .nav a:hover {
-        color: var(--ink);
-      }
+      .nav a:hover { color: var(--ink); }
 
-      .top-actions {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        flex-shrink: 0;
-      }
+      .top-actions { display: flex; align-items: center; gap: 10px; }
 
-      .theme-btn {
+      .icon-btn {
         width: 34px;
         height: 34px;
-        border-radius: 999px;
-        border: 1px solid var(--line-strong);
+        border-radius: 9px;
+        border: 1px solid var(--line);
         background: var(--surface);
-        color: var(--ink);
+        color: var(--ink-2);
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        flex-shrink: 0;
-        transition: border-color 0.15s ease, background-color 0.15s ease;
+        transition: border-color 0.16s ease, color 0.16s ease;
       }
 
-      .theme-btn:hover {
-        border-color: var(--brand);
-      }
-
-      .icon-sun {
-        display: none;
-      }
-
-      [data-theme="night"] .icon-sun {
-        display: block;
-      }
-
-      [data-theme="night"] .icon-moon {
-        display: none;
-      }
+      .icon-btn:hover { border-color: var(--line-strong); color: var(--ink); }
+      .icon-sun { display: none; }
+      [data-theme="night"] .icon-sun { display: block; }
+      [data-theme="night"] .icon-moon { display: none; }
 
       /* 胶囊按钮 */
       .btn {
@@ -222,72 +184,28 @@
         align-items: center;
         justify-content: center;
         gap: 8px;
-        padding: 10px 20px;
+        padding: 11px 22px;
         border-radius: 999px;
         font-size: 14px;
         font-weight: 600;
         line-height: 1.2;
         border: 1px solid transparent;
         white-space: nowrap;
-        flex-shrink: 0;
         transition: all 0.16s ease;
       }
 
-      .btn:focus-visible,
-      .theme-btn:focus-visible {
-        outline: 2px solid var(--brand);
-        outline-offset: 2px;
-      }
+      .btn-solid { background: var(--btn-bg); color: var(--btn-fg); }
+      .btn-solid:hover { background: var(--btn-hover); }
+      .btn-outline { background: transparent; color: var(--ink); border-color: var(--line-strong); }
+      .btn-outline:hover { border-color: var(--ink); background: var(--surface); }
+      .btn-sm { padding: 6px 13px; font-size: 12.5px; }
 
-      .btn-solid {
-        background: var(--btn-bg);
-        color: var(--btn-fg);
-      }
-
-      .btn-solid:hover {
-        background: var(--btn-hover);
-        color: #ffffff;
-      }
-
-      [data-theme="night"] .btn-solid:hover {
-        color: #0b111c;
-      }
-
-      .btn-outline {
-        background: var(--surface);
-        color: var(--ink);
-        border-color: var(--line-strong);
-      }
-
-      .btn-outline:hover {
-        border-color: var(--ink);
-      }
-
-      .btn-sm {
-        padding: 7px 14px;
-        font-size: 13px;
-      }
-
-      /* 顶栏滚动进度细线 */
-      .scroll-progress {
-        position: absolute;
-        left: 0;
-        bottom: -1px;
-        height: 2px;
-        width: 0%;
-        background: var(--brand);
-        transition: width 0.08s linear;
-        pointer-events: none;
-      }
-
-      /* ============================================================
-         工程图纸外壳：左右 45° 斜线轨道 + 横向斜线分割带
-         ============================================================ */
+      /* 工程图纸外壳 */
       .draft-shell {
-        max-width: 1176px;
+        max-width: 1200px;
         margin: 0 auto;
         display: grid;
-        grid-template-columns: 28px minmax(0, 1fr) 28px;
+        grid-template-columns: 44px minmax(0, 1fr) 44px;
       }
 
       .rail {
@@ -302,16 +220,12 @@
         );
       }
 
-      .draft-main {
-        min-width: 0;
-        background: var(--surface);
-      }
+      .draft-main { min-width: 0; background: var(--bg); }
 
       .hatch-band {
-        height: 24px;
+        height: 28px;
         border-top: 1px solid var(--line);
         border-bottom: 1px solid var(--line);
-        background-color: var(--bg);
         background-image: repeating-linear-gradient(
           -45deg,
           var(--hatch) 0,
@@ -321,343 +235,59 @@
         );
       }
 
-      .block {
-        padding: 84px 52px;
-      }
-
-      /* ============================================================
-         第 1 屏 Hero：居中纵轴构图 + 大尺寸真实运行窗口 + 边缘探针光标
-         ============================================================ */
+      /* 首屏：文字完全静态克制，重心放在 1:1 真实最新前端演示窗 */
       .hero {
-        position: relative;
-        padding: 88px 52px 76px;
+        padding: 72px 48px 68px;
         text-align: center;
-        background: var(--surface);
-        overflow: hidden;
       }
 
-      /* 借鉴 winc.si 首屏边缘游走的精致探针光标（仅桌面端展示，不遮挡正文） */
-      .probe-cursor {
-        position: absolute;
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        pointer-events: none;
-        z-index: 4;
-        opacity: 0;
-        animation:
-          probeIn 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards,
-          probeFloat 7s ease-in-out infinite;
-      }
-
-      .probe-cursor--1 {
-        top: 64px;
-        left: 28px;
-        animation-delay: 0.45s, 1.35s;
-      }
-
-      .probe-cursor--2 {
-        top: 118px;
-        right: 32px;
-        animation-delay: 0.65s, 1.55s;
-      }
-
-      .probe-cursor--3 {
-        top: 236px;
-        left: 42px;
-        animation-delay: 0.85s, 1.75s;
-      }
-
-      .probe-tag {
+      .hero-eyebrow {
         font-family: var(--font-mono);
-        font-size: 11px;
-        font-weight: 600;
-        padding: 3px 8px;
-        border-radius: 999px;
-        border: 1px solid var(--line-strong);
-        background: var(--bg);
-        color: var(--ink-2);
-        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
-        white-space: nowrap;
-      }
-
-      .probe-arrow {
-        color: var(--brand);
-        flex-shrink: 0;
-      }
-
-      .probe-arrow--ok {
-        color: var(--ok);
-      }
-
-      /* 首屏分步编排入场动效 */
-      .hero-enter {
-        opacity: 0;
-        transform: translateY(18px);
-        animation: heroRise 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-      }
-
-      .hero-enter--1 {
-        animation-delay: 0.06s;
-      }
-
-      .hero-enter--2 {
-        animation-delay: 0.16s;
-      }
-
-      .hero-enter--3 {
-        animation-delay: 0.28s;
-      }
-
-      .hero-enter--4 {
-        animation-delay: 0.38s;
-      }
-
-      .hero-frame-enter {
-        position: relative;
-        opacity: 0;
-        transform: translateY(28px) scale(0.975);
-        animation: frameRise 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.44s forwards;
-      }
-
-      /* 窗口入场时的微弱流光扫线 */
-      .hero-frame-enter::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        background: linear-gradient(
-          110deg,
-          transparent 35%,
-          rgba(255, 255, 255, 0.22) 50%,
-          transparent 65%
-        );
-        transform: translateX(-120%);
-        animation: sheenSweep 1.2s ease-out 1.1s 1 forwards;
-        pointer-events: none;
-      }
-
-      [data-theme="night"] .hero-frame-enter::after {
-        background: linear-gradient(
-          110deg,
-          transparent 35%,
-          rgba(96, 165, 250, 0.14) 50%,
-          transparent 65%
-        );
-      }
-
-      /* 滚动渐现揭示 */
-      [data-reveal] {
-        opacity: 0;
-        transform: translateY(22px);
-        transition:
-          opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
-          transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
-      }
-
-      [data-reveal].is-visible {
-        opacity: 1;
-        transform: translateY(0);
-      }
-
-      [data-reveal-delay="1"] {
-        transition-delay: 0.08s;
-      }
-
-      [data-reveal-delay="2"] {
-        transition-delay: 0.16s;
-      }
-
-      [data-reveal-delay="3"] {
-        transition-delay: 0.24s;
-      }
-
-      /* Bento 内活态微动画：脉冲流、状态灯、光标 */
-      .mini-pulse-track {
-        position: relative;
-        flex: 1;
-        min-width: 40px;
-        height: 2px;
-        background: var(--line-strong);
-        overflow: hidden;
-        border-radius: 2px;
-      }
-
-      .mini-pulse-track::after {
-        content: "";
-        position: absolute;
-        top: 0;
-        left: -35%;
-        width: 35%;
-        height: 100%;
-        background: linear-gradient(90deg, transparent, var(--brand), transparent);
-        animation: pulseFlow 2.2s linear infinite;
-      }
-
-      .live-dot {
-        display: inline-block;
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: var(--ok);
-        margin-right: 6px;
-        animation: dotBreath 2.4s ease-in-out infinite;
-      }
-
-      .cmd-caret {
-        display: inline-block;
-        width: 7px;
-        height: 13px;
-        background: var(--brand);
-        vertical-align: middle;
-        margin-left: 4px;
-        animation: caretBlink 1.05s steps(1) infinite;
-      }
-
-      .win-img {
-        width: 100%;
-        display: block;
-        transition: opacity 0.24s ease, transform 0.24s ease;
-      }
-
-      .win-img.is-switching {
-        opacity: 0.35;
-        transform: scale(0.992);
-      }
-
-      @keyframes heroRise {
-        to {
-          opacity: 1;
-          transform: translateY(0);
-        }
-      }
-
-      @keyframes frameRise {
-        to {
-          opacity: 1;
-          transform: translateY(0) scale(1);
-        }
-      }
-
-      @keyframes sheenSweep {
-        to {
-          transform: translateX(130%);
-        }
-      }
-
-      @keyframes probeIn {
-        from {
-          opacity: 0;
-          transform: translate(-14px, -10px);
-        }
-        to {
-          opacity: 1;
-          transform: translate(0, 0);
-        }
-      }
-
-      @keyframes probeFloat {
-        0%,
-        100% {
-          transform: translate(0, 0);
-        }
-        50% {
-          transform: translate(6px, -8px);
-        }
-      }
-
-      @keyframes pulseFlow {
-        to {
-          left: 110%;
-        }
-      }
-
-      @keyframes dotBreath {
-        0%,
-        100% {
-          opacity: 1;
-          transform: scale(1);
-        }
-        50% {
-          opacity: 0.4;
-          transform: scale(0.85);
-        }
-      }
-
-      @keyframes caretBlink {
-        0%,
-        49% {
-          opacity: 1;
-        }
-        50%,
-        100% {
-          opacity: 0;
-        }
-      }
-
-      @media (max-width: 1024px) {
-        .probe-cursor {
-          display: none;
-        }
-      }
-
-      @media (prefers-reduced-motion: reduce) {
-        .hero-enter,
-        .hero-frame-enter,
-        .probe-cursor,
-        [data-reveal] {
-          animation: none !important;
-          transition: none !important;
-          opacity: 1 !important;
-          transform: none !important;
-        }
-        .hero-frame-enter::after,
-        .mini-pulse-track::after,
-        .live-dot,
-        .cmd-caret {
-          animation: none !important;
-        }
-      }
-
-      .hero-kicker {
-        font-family: var(--font-mono);
-        font-size: 12.5px;
-        color: var(--brand);
-        margin-bottom: 18px;
+        font-size: 12px;
+        color: var(--ink-3);
+        letter-spacing: 0.06em;
+        margin-bottom: 16px;
       }
 
       .hero-title {
-        font-size: 48px;
-        font-weight: 800;
-        line-height: 1.15;
-        letter-spacing: -0.03em;
+        font-family: var(--font-serif);
+        font-size: clamp(36px, 4.8vw, 54px);
+        font-weight: 400;
+        letter-spacing: -0.025em;
+        line-height: 1.14;
         color: var(--ink);
         margin-bottom: 18px;
       }
 
       .hero-lead {
-        font-size: 16.5px;
+        max-width: 600px;
+        margin: 0 auto 28px;
+        font-size: 16px;
         color: var(--ink-2);
-        max-width: 580px;
-        margin: 0 auto 30px;
-        line-height: 1.7;
+        line-height: 1.72;
       }
 
       .hero-actions {
         display: flex;
-        align-items: center;
         justify-content: center;
+        align-items: center;
         gap: 12px;
         flex-wrap: wrap;
-        margin-bottom: 52px;
+        margin-bottom: 44px;
       }
 
-      /* 浏览器窗口框 */
+      /* 1:1 真实前端主视觉窗口（横屏破格突出左右斜线栅格，完整展示宽屏桌面布局） */
       .win-frame {
-        border: 1px solid var(--line-strong);
-        border-radius: 10px;
+        position: relative;
+        z-index: 10;
+        width: min(94vw, 1380px);
+        margin-left: 50%;
+        transform: translateX(-50%);
         background: var(--surface);
-        box-shadow: var(--shadow-frame);
+        border: 1px solid var(--line-strong);
+        border-radius: 14px;
         overflow: hidden;
+        box-shadow: var(--shadow-frame);
         text-align: left;
       }
 
@@ -666,1543 +296,1228 @@
         align-items: center;
         justify-content: space-between;
         gap: 12px;
+        flex-wrap: wrap;
         padding: 10px 16px;
         background: var(--surface-2);
         border-bottom: 1px solid var(--line);
       }
 
-      .win-dots {
-        display: inline-flex;
-        gap: 6px;
-      }
-
-      .win-dot {
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
-        background: var(--line-strong);
-      }
+      .win-bar-left { display: inline-flex; align-items: center; gap: 12px; }
+      .win-dots { display: inline-flex; gap: 6px; }
+      .win-dot { width: 10px; height: 10px; border-radius: 50%; }
+      .win-dot--r { background: #ff5f57; }
+      .win-dot--y { background: #febc2e; }
+      .win-dot--g { background: #28c840; }
 
       .win-path {
         font-family: var(--font-mono);
         font-size: 12px;
-        color: var(--ink-3);
+        color: var(--ink-2);
       }
 
-      .win-hint {
-        font-size: 11.5px;
-        font-weight: 600;
-        color: var(--brand);
-        background: var(--brand-soft);
-        border: 1px solid var(--brand-line);
-        padding: 2px 8px;
-        border-radius: 999px;
-        white-space: nowrap;
-      }
+      .win-tabs { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
-      /* ============================================================
-         首屏高保真可交互 Proxy Sentinel 控制台组件
-         ============================================================ */
-      .live-app {
-        position: relative;
-        display: grid;
-        grid-template-columns: 184px minmax(0, 1fr);
-        min-height: 520px;
-        background: #f8fafc;
-        color: #0f172a;
-        text-align: left;
-        font-size: 13px;
-        overflow: hidden;
-      }
-
-      .live-sider {
-        background: #ffffff;
-        border-right: 1px solid #e2e8f0;
-        padding: 14px 10px;
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
-      }
-
-      .live-sider-brand {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 4px 8px 10px;
-        border-bottom: 1px solid #f1f5f9;
-      }
-
-      .live-sider-logo {
-        width: 24px;
-        height: 24px;
-        border-radius: 6px;
-        background: #2257a7;
-        color: #ffffff;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 12px;
-        font-weight: 700;
-        flex-shrink: 0;
-      }
-
-      .live-sider-title {
-        font-size: 13px;
-        font-weight: 700;
-        color: #0f172a;
-        line-height: 1.2;
-      }
-
-      .live-sider-sub {
-        font-size: 10.5px;
-        color: #64748b;
-      }
-
-      .live-nav-group {
-        display: flex;
-        flex-direction: column;
-        gap: 3px;
-      }
-
-      .live-nav-label {
-        font-size: 11px;
-        font-weight: 600;
-        color: #94a3b8;
-        padding: 4px 10px;
-      }
-
-      .live-nav-btn {
-        border: none;
+      .win-tab {
+        border: 1px solid transparent;
         background: transparent;
-        text-align: left;
-        padding: 8px 10px;
-        border-radius: 6px;
-        font-size: 12.5px;
+        color: var(--ink-2);
+        font-size: 12px;
         font-weight: 500;
-        color: #475569;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 6px;
-        transition: background-color 0.14s ease, color 0.14s ease;
-      }
-
-      .live-nav-btn:hover {
-        background: #f1f5f9;
-        color: #0f172a;
-      }
-
-      .live-nav-btn[aria-selected="true"] {
-        background: #eef4fb;
-        color: #2257a7;
-        font-weight: 600;
-      }
-
-      .live-nav-count {
-        font-family: var(--font-mono);
-        font-size: 11px;
-        padding: 1px 6px;
-        border-radius: 999px;
-        background: #e2e8f0;
-        color: #334155;
-      }
-
-      .live-nav-btn[aria-selected="true"] .live-nav-count {
-        background: #2257a7;
-        color: #ffffff;
-      }
-
-      .live-main {
-        display: flex;
-        flex-direction: column;
-        min-width: 0;
-        position: relative;
-      }
-
-      .live-topbar {
-        background: #ffffff;
-        border-bottom: 1px solid #e2e8f0;
-        padding: 10px 18px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        flex-wrap: wrap;
-      }
-
-      .live-crumb {
-        font-size: 12.5px;
-        color: #64748b;
-      }
-
-      .live-crumb strong {
-        color: #0f172a;
-      }
-
-      .live-pill-ro {
-        font-size: 11.5px;
-        font-weight: 600;
-        color: #2257a7;
-        background: #eef4fb;
-        border: 1px solid #bfd3ec;
-        padding: 2px 9px;
-        border-radius: 999px;
-        white-space: nowrap;
-      }
-
-      .live-content {
-        padding: 16px 18px;
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
-        flex: 1;
-      }
-
-      .live-view {
-        display: none;
-        flex-direction: column;
-        gap: 14px;
-      }
-
-      .live-view.is-active {
-        display: flex;
-      }
-
-      .live-toolbar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        flex-wrap: wrap;
-      }
-
-      .live-seg {
-        display: inline-flex;
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 6px;
-        padding: 2px;
-        gap: 2px;
-      }
-
-      .live-seg-btn {
-        border: none;
-        background: transparent;
-        color: #475569;
-        font-size: 12px;
-        font-weight: 600;
         padding: 4px 10px;
-        border-radius: 4px;
-        white-space: nowrap;
-      }
-
-      .live-seg-btn[aria-selected="true"] {
-        background: #2257a7;
-        color: #ffffff;
-      }
-
-      .live-kpis {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 10px;
-      }
-
-      .live-kpi {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 8px;
-        padding: 12px 14px;
-      }
-
-      .live-kpi-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        font-size: 11.5px;
-        color: #64748b;
-        margin-bottom: 6px;
-      }
-
-      .live-kpi-num {
-        font-size: 22px;
-        font-weight: 700;
-        color: #0f172a;
-        line-height: 1.2;
-      }
-
-      .live-grid-2 {
-        display: grid;
-        grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
-        gap: 12px;
-      }
-
-      .live-panel {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 8px;
-        padding: 14px 16px;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-      }
-
-      .live-panel-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        font-size: 13px;
-        font-weight: 700;
-        color: #0f172a;
-      }
-
-      .live-panel-link {
-        border: none;
-        background: transparent;
-        color: #2257a7;
-        font-size: 12px;
-        font-weight: 600;
-        padding: 0;
-      }
-
-      .live-panel-link:hover {
-        text-decoration: underline;
-      }
-
-      /* 交互式柱状趋势图 */
-      .live-chart {
-        display: grid;
-        grid-template-columns: repeat(8, minmax(0, 1fr));
-        gap: 8px;
-        align-items: end;
-        height: 146px;
-        padding: 12px 4px 0;
-        border-bottom: 1px solid #e2e8f0;
-      }
-
-      .live-bar-col {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: flex-end;
-        height: 100%;
-        gap: 4px;
-        cursor: pointer;
-      }
-
-      .live-bar-stack {
-        width: 100%;
-        max-width: 28px;
-        display: flex;
-        flex-direction: column;
-        justify-content: flex-end;
-        border-radius: 3px 3px 0 0;
-        overflow: hidden;
-        transition: transform 0.2s ease, opacity 0.2s ease;
-      }
-
-      .live-bar-col:hover .live-bar-stack {
-        transform: translateY(-2px);
-      }
-
-      .bar-seg-exp {
-        background: #94a3b8;
-        transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-      }
-
-      .bar-seg-low {
-        background: #d97706;
-        transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-      }
-
-      .bar-seg-hit {
-        background: #2257a7;
-        transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-      }
-
-      .live-bar-time {
-        font-family: var(--font-mono);
-        font-size: 10.5px;
-        color: #64748b;
-      }
-
-      .live-chart-tip {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        flex-wrap: wrap;
-        font-size: 11.5px;
-        color: #475569;
-        background: #f8fafc;
-        border-radius: 5px;
-        padding: 6px 10px;
-      }
-
-      .live-meter-list {
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-      }
-
-      .live-meter-row {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        font-size: 12px;
-      }
-
-      .live-meter-top {
-        display: flex;
-        justify-content: space-between;
-        color: #334155;
-      }
-
-      .live-meter-track {
-        height: 6px;
-        background: #f1f5f9;
         border-radius: 999px;
-        overflow: hidden;
-      }
-
-      .live-meter-fill {
-        height: 100%;
-        border-radius: 999px;
-        background: #2257a7;
-        transition: width 0.35s ease;
-      }
-
-      .live-meter-fill--warn {
-        background: #d97706;
-      }
-
-      .live-meter-fill--muted {
-        background: #94a3b8;
-      }
-
-      /* 交互表格 */
-      .live-table-box {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 8px;
-        overflow: hidden;
-      }
-
-      .live-table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 12.5px;
-      }
-
-      .live-table th,
-      .live-table td {
-        padding: 10px 12px;
-        text-align: left;
-        border-bottom: 1px solid #f1f5f9;
-      }
-
-      .live-table th {
-        background: #f8fafc;
-        color: #64748b;
-        font-weight: 600;
-        font-size: 11.5px;
-      }
-
-      .live-table tbody tr {
-        cursor: pointer;
-        transition: background-color 0.12s ease;
-      }
-
-      .live-table tbody tr:hover {
-        background: #f8fafc;
-      }
-
-      .live-table tbody tr.is-selected {
-        background: #eef4fb;
-      }
-
-      .live-tag {
-        display: inline-flex;
-        align-items: center;
-        padding: 2px 8px;
-        border-radius: 4px;
-        font-size: 11px;
-        font-weight: 600;
-        white-space: nowrap;
-      }
-
-      .live-tag--danger {
-        background: #fef2f2;
-        color: #dc2626;
-      }
-
-      .live-tag--warn {
-        background: #fffbeb;
-        color: #b45309;
-      }
-
-      .live-tag--blue {
-        background: #eef4fb;
-        color: #2257a7;
-      }
-
-      .live-tag--ok {
-        background: #f0fdf4;
-        color: #15803d;
-      }
-
-      .live-act-btn {
-        border: none;
-        background: transparent;
-        color: #2257a7;
-        font-size: 12px;
-        font-weight: 600;
-        padding: 0;
-        white-space: nowrap;
-      }
-
-      /* 滑出式右侧统一研判抽屉 */
-      .live-drawer {
-        position: absolute;
-        top: 0;
-        right: 0;
-        bottom: 0;
-        width: 340px;
-        max-width: 92%;
-        background: #ffffff;
-        border-left: 1px solid #cbd5e1;
-        box-shadow: -12px 0 32px rgba(15, 23, 42, 0.12);
-        transform: translateX(102%);
-        transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-        z-index: 10;
-        display: flex;
-        flex-direction: column;
-      }
-
-      .live-drawer.is-open {
-        transform: translateX(0);
-      }
-
-      .live-drawer-head {
-        padding: 12px 16px;
-        border-bottom: 1px solid #e2e8f0;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-      }
-
-      .live-drawer-title {
-        font-size: 13.5px;
-        font-weight: 700;
-        color: #0f172a;
-      }
-
-      .live-drawer-close {
-        border: 1px solid #e2e8f0;
-        background: #f8fafc;
-        color: #475569;
-        border-radius: 5px;
-        padding: 3px 8px;
-        font-size: 12px;
-      }
-
-      .live-drawer-body {
-        padding: 14px 16px;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        overflow-y: auto;
-        flex: 1;
-      }
-
-      .live-drawer-kv {
-        display: grid;
-        grid-template-columns: 74px minmax(0, 1fr);
-        gap: 6px 8px;
-        font-size: 12px;
-      }
-
-      .live-drawer-k {
-        color: #64748b;
-      }
-
-      .live-drawer-v {
-        color: #0f172a;
-        font-family: var(--font-mono);
-        overflow-wrap: anywhere;
-      }
-
-      .live-ev-card {
-        border: 1px solid #e2e8f0;
-        border-radius: 6px;
-        padding: 9px 11px;
-        background: #f8fafc;
-        font-size: 12px;
-      }
-
-      .live-ev-card strong {
-        display: block;
-        color: #0f172a;
-        margin-bottom: 3px;
-      }
-
-      .live-ev-card span {
-        color: #475569;
-      }
-
-      .live-drawer-foot {
-        padding: 10px 16px;
-        border-top: 1px solid #e2e8f0;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        background: #f8fafc;
-      }
-
-      @media (max-width: 860px) {
-        .live-app {
-          grid-template-columns: 1fr;
-        }
-
-        .live-sider {
-          flex-direction: row;
-          align-items: center;
-          overflow-x: auto;
-          border-right: none;
-          border-bottom: 1px solid #e2e8f0;
-          padding: 10px 12px;
-        }
-
-        .live-sider-brand,
-        .live-nav-label {
-          display: none;
-        }
-
-        .live-nav-group {
-          flex-direction: row;
-        }
-
-        .live-kpis {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-
-        .live-grid-2 {
-          grid-template-columns: 1fr;
-        }
-      }
-
-      .win-img {
-        width: 100%;
-        display: block;
-      }
-
-      /* 区块标题 */
-      .sec-head {
-        display: flex;
-        align-items: flex-end;
-        justify-content: space-between;
-        gap: 32px;
-        flex-wrap: wrap;
-        margin-bottom: 44px;
-      }
-
-      .sec-kicker {
-        font-family: var(--font-mono);
-        font-size: 12px;
-        color: var(--brand);
-        margin-bottom: 10px;
-      }
-
-      .sec-title {
-        font-size: 32px;
-        font-weight: 700;
-        line-height: 1.22;
-        letter-spacing: -0.025em;
-        color: var(--ink);
-      }
-
-      .sec-desc {
-        font-size: 15px;
-        color: var(--ink-2);
-        max-width: 440px;
-        line-height: 1.65;
-      }
-
-      /* ============================================================
-         第 2 屏：非对称 Bento 能力网格（带微缩示意 UI）
-         ============================================================ */
-      .bento {
-        display: grid;
-        grid-template-columns: repeat(12, minmax(0, 1fr));
-        gap: 20px;
-      }
-
-      .bento-card {
-        border: 1px solid var(--line);
-        border-radius: 8px;
-        background: var(--bg);
-        padding: 28px;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 24px;
-        transition: border-color 0.16s ease;
-      }
-
-      .bento-card:hover {
-        border-color: var(--line-strong);
-      }
-
-      .span-7 {
-        grid-column: span 7;
-      }
-
-      .span-5 {
-        grid-column: span 5;
-      }
-
-      .bento-visual {
-        border: 1px solid var(--line);
-        border-radius: 6px;
-        background: var(--surface);
-        padding: 18px;
-        min-height: 132px;
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-        gap: 12px;
-      }
-
-      .bento-h3 {
-        font-size: 19px;
-        font-weight: 700;
-        color: var(--ink);
-        margin-bottom: 6px;
-      }
-
-      .bento-p {
-        font-size: 14.5px;
-        color: var(--ink-2);
-        line-height: 1.65;
-      }
-
-      /* 微缩示意图元素 */
-      .mini-topo {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        flex-wrap: wrap;
-      }
-
-      .mini-node {
-        border: 1px solid var(--line-strong);
-        background: var(--bg);
-        border-radius: 6px;
-        padding: 8px 12px;
-        font-size: 12.5px;
-        font-weight: 600;
-        color: var(--ink);
-        white-space: nowrap;
-      }
-
-      .mini-node--brand {
-        border-color: var(--brand-line);
-        background: var(--brand-soft);
-        color: var(--brand);
-      }
-
-      .mini-arrow {
-        font-family: var(--font-mono);
-        font-size: 12px;
-        color: var(--ink-3);
-      }
-
-      .mini-chips {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-      }
-
-      .mini-chip {
-        font-family: var(--font-mono);
-        font-size: 12px;
-        padding: 4px 10px;
-        border-radius: 4px;
-        border: 1px solid var(--line);
-        background: var(--bg);
-        color: var(--ink-2);
-        white-space: nowrap;
-      }
-
-      .mini-chip--ok {
-        border-color: var(--ok-line);
-        background: var(--ok-bg);
-        color: var(--ok);
-        font-weight: 600;
-      }
-
-      .mini-cmd {
-        font-family: var(--font-mono);
-        font-size: 12.5px;
-        color: var(--ink);
-        background: var(--surface-2);
-        border: 1px solid var(--line);
-        border-radius: 5px;
-        padding: 10px 12px;
-        overflow-wrap: anywhere;
-      }
-
-      .mini-link {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        margin-top: 10px;
-        font-size: 13.5px;
-        font-weight: 600;
-        color: var(--brand);
-      }
-
-      .mini-link:hover {
-        text-decoration: underline;
-        text-underline-offset: 3px;
-      }
-
-      /* ============================================================
-         第 3 屏：真实运行界面切换展台
-         ============================================================ */
-      .screen-bar {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 16px;
-        flex-wrap: wrap;
-        margin-bottom: 22px;
-      }
-
-      .screen-tabs {
-        display: inline-flex;
-        gap: 6px;
-        flex-wrap: wrap;
-      }
-
-      .screen-tab {
-        border: 1px solid var(--line-strong);
-        background: var(--bg);
-        color: var(--ink-2);
-        font-size: 13.5px;
-        font-weight: 600;
-        padding: 8px 16px;
-        border-radius: 999px;
-        white-space: nowrap;
-        flex-shrink: 0;
         transition: all 0.15s ease;
       }
 
-      .screen-tab:hover {
-        border-color: var(--ink);
+      .win-tab:hover { color: var(--ink); background: var(--surface); }
+      .win-tab.is-active {
+        background: var(--surface);
         color: var(--ink);
+        border-color: var(--line-strong);
+        font-weight: 600;
       }
 
-      .screen-tab[aria-selected="true"] {
-        background: var(--btn-bg);
-        border-color: var(--btn-bg);
-        color: var(--btn-fg);
+      .win-tab--cta {
+        border-color: var(--line-strong);
+        background: var(--surface);
+        color: var(--vermilion);
+        font-weight: 600;
       }
 
-      .screen-note {
-        font-size: 14px;
-        color: var(--ink-2);
-        max-width: 480px;
+      .win-iframe {
+        display: block;
+        width: 100%;
+        height: clamp(540px, 49vw, 740px);
+        border: 0;
+        background: #f8fafc;
       }
 
       /* ============================================================
-         第 4 屏：与上一代 DPI 能力演进对照
+         核心系统能力区块：左静态客观说明 + 右滚动触发的界面与数据流演示
          ============================================================ */
-      .compare-list {
-        border-top: 1px solid var(--line-strong);
+      .cap-section {
+        padding: 84px 56px;
       }
 
-      .compare-row {
+      .cap-layout {
         display: grid;
-        grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.1fr) minmax(0, 1.2fr);
-        gap: 28px;
-        padding: 20px 0;
-        border-bottom: 1px solid var(--line);
-        align-items: baseline;
+        grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr);
+        gap: 44px;
+        align-items: center;
       }
 
-      .compare-row--head {
-        padding: 12px 0;
-        font-size: 12.5px;
-        font-weight: 600;
-        color: var(--ink-3);
-      }
+      .cap-layout.is-reverse .cap-copy { order: 2; }
+      .cap-layout.is-reverse .cap-stage { order: 1; }
 
-      .compare-dim {
-        font-size: 15px;
-        font-weight: 700;
-        color: var(--ink);
-      }
-
-      .compare-old {
-        font-size: 14px;
-        color: var(--ink-3);
-      }
-
-      .compare-new {
-        font-size: 14px;
-        font-weight: 600;
-        color: var(--ink);
-        padding-left: 12px;
-        border-left: 2px solid var(--brand);
-      }
-
-      /* ============================================================
-         第 5 屏：独立入口区（安装部署文档 + 交互式架构图）
-         ============================================================ */
-      .portal-grid {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 20px;
-      }
-
-      .portal-card {
-        border: 1px solid var(--line);
-        border-radius: 8px;
-        background: var(--bg);
-        padding: 28px;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 20px;
-        transition: border-color 0.16s ease, transform 0.16s ease;
-      }
-
-      .portal-card:hover {
-        border-color: var(--brand);
-        transform: translateY(-2px);
-      }
-
-      .portal-kicker {
+      .cap-index {
         font-family: var(--font-mono);
         font-size: 12px;
-        color: var(--brand);
-        margin-bottom: 8px;
-      }
-
-      .portal-title {
-        font-size: 20px;
-        font-weight: 700;
-        color: var(--ink);
-        margin-bottom: 8px;
-      }
-
-      .portal-desc {
-        font-size: 14px;
-        color: var(--ink-2);
-        line-height: 1.65;
-      }
-
-      .portal-action {
-        font-size: 14px;
         font-weight: 600;
-        color: var(--brand);
+        color: var(--vermilion);
+        letter-spacing: 0.08em;
+        margin-bottom: 12px;
       }
 
-      /* 页脚 */
-      .footer {
-        padding: 28px 52px;
-        border-top: 1px solid var(--line);
+      .cap-title {
+        font-family: var(--font-serif);
+        font-size: clamp(28px, 3.2vw, 36px);
+        font-weight: 400;
+        line-height: 1.18;
+        letter-spacing: -0.02em;
+        color: var(--ink);
+        margin-bottom: 14px;
+      }
+
+      .cap-desc {
+        font-size: 15px;
+        color: var(--ink-2);
+        line-height: 1.75;
+        margin-bottom: 20px;
+      }
+
+      .cap-points {
+        list-style: none;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        margin-bottom: 24px;
+      }
+
+      .cap-points li {
+        font-size: 13.5px;
+        color: var(--ink-2);
+        padding-left: 16px;
+        position: relative;
+      }
+
+      .cap-points li::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 9px;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--line-strong);
+      }
+
+      .cap-links {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      .cap-direct-link {
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--ink);
+        border-bottom: 1px solid var(--line-strong);
+        padding-bottom: 2px;
+        transition: border-color 0.15s ease, color 0.15s ease;
+      }
+
+      .cap-direct-link:hover {
+        color: var(--vermilion);
+        border-color: var(--vermilion);
+      }
+
+      /* 右侧：滚动触发的数据与界面细节演示舞台 */
+      .cap-stage {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        overflow: hidden;
+        box-shadow: var(--shadow-card);
+      }
+
+      .stage-bar {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 16px;
+        gap: 10px;
+        padding: 10px 14px;
+        background: var(--surface-2);
+        border-bottom: 1px solid var(--line);
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        color: var(--ink-2);
+      }
+
+      .stage-replay {
+        border: 1px solid var(--line-strong);
+        background: var(--surface);
+        color: var(--ink-2);
+        border-radius: 999px;
+        padding: 3px 10px;
+        font-size: 11px;
+        font-family: var(--font-sans);
+        font-weight: 600;
+        transition: all 0.15s ease;
+      }
+
+      .stage-replay:hover { border-color: var(--ink); color: var(--ink); }
+
+      .stage-body {
+        padding: 18px;
+        background: var(--inset);
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        min-height: 296px;
+        justify-content: center;
+      }
+
+      /* 滚动驱动帧：初始处于待进入态，滚入视口后按 data-step 顺序逐帧显现并短暂加蓝框高亮 */
+      .demo-step {
+        position: relative;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        padding: 11px 14px;
+        opacity: 0.16;
+        transform: translateY(10px);
+        transition:
+          opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+          transform 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+          border-color 0.25s ease,
+          box-shadow 0.25s ease;
+      }
+
+      .demo-step.is-shown {
+        opacity: 1;
+        transform: translateY(0);
+      }
+
+      .demo-step.is-focused {
+        border-color: var(--figma-blue);
+        box-shadow: 0 0 0 3px var(--figma-soft);
+      }
+
+      .demo-step.is-verdict.is-shown {
+        border-color: var(--vermilion-line);
+        background: var(--surface);
+      }
+
+      .step-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
         flex-wrap: wrap;
-        font-size: 13px;
+      }
+
+      .step-label {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
         color: var(--ink-3);
       }
 
-      /* ============================================================
-         响应式适配（1024 / 768 / 390）
-         ============================================================ */
-      @media (max-width: 960px) {
-        .span-7,
-        .span-5 {
-          grid-column: span 12;
-        }
-
-        .portal-grid {
-          grid-template-columns: 1fr;
-        }
+      .step-main {
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--ink);
+        margin-top: 3px;
       }
 
-      @media (max-width: 768px) {
-        .topbar-inner {
-          padding: 0 16px;
-        }
+      .step-sub {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        color: var(--ink-2);
+        margin-top: 4px;
+      }
 
-        .nav {
-          display: none;
-        }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        font-weight: 600;
+        background: var(--surface-2);
+        color: var(--ink-2);
+        white-space: nowrap;
+      }
 
-        .draft-shell {
-          grid-template-columns: 10px minmax(0, 1fr) 10px;
-        }
+      .pill.hot { background: var(--vermilion-soft); color: var(--vermilion); }
+      .pill.ok { background: var(--ok-soft); color: var(--ok); }
+      .pill.blue { background: var(--figma-soft); color: var(--figma-blue); }
 
-        .hero {
-          padding: 52px 20px 48px;
-        }
+      /* 路由器确认刻度条 */
+      .score-track {
+        margin-top: 8px;
+        height: 7px;
+        background: var(--surface-2);
+        border-radius: 999px;
+        overflow: hidden;
+      }
 
-        .block {
-          padding: 52px 20px;
-        }
+      .score-fill {
+        height: 100%;
+        width: 0%;
+        background: var(--vermilion);
+        border-radius: 999px;
+        transition: width 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+      }
 
-        .hero-title {
-          font-size: 32px;
-        }
+      .demo-step.is-shown .score-fill { width: 96%; }
 
-        .sec-title {
-          font-size: 25px;
-        }
+      /* 策略四级阶梯网格 */
+      .ladder-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+        margin-top: 8px;
+      }
 
-        .compare-row--head {
-          display: none;
-        }
+      .ladder-cell {
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 8px 6px;
+        text-align: center;
+        font-size: 12px;
+      }
 
-        .compare-row {
-          grid-template-columns: 1fr;
-          gap: 8px;
-        }
+      .ladder-cell strong { display: block; color: var(--ink); font-size: 12px; }
+      .ladder-cell span { font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-3); }
 
-        .footer {
-          padding: 24px 20px;
-        }
+      /* 时间线节点样式 */
+      .tl-row {
+        display: grid;
+        grid-template-columns: 58px 14px minmax(0, 1fr);
+        gap: 10px;
+        align-items: start;
+      }
+
+      .tl-time {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--ink-3);
+        padding-top: 2px;
+      }
+
+      .tl-dot-col {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding-top: 5px;
+      }
+
+      .tl-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--line-strong);
+      }
+
+      .demo-step.is-verdict .tl-dot { background: var(--vermilion); }
+      .demo-step.is-focused .tl-dot { background: var(--figma-blue); }
+
+      /* 版本对比列表 */
+      .diff-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+        margin-top: 32px;
+      }
+
+      .diff-card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 20px 22px;
+        opacity: 0.16;
+        transform: translateY(10px);
+        transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1), transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease;
+      }
+
+      .diff-card.is-shown { opacity: 1; transform: translateY(0); }
+      .diff-card.is-focused { border-color: var(--figma-blue); box-shadow: 0 0 0 3px var(--figma-soft); }
+
+      .diff-title {
+        font-family: var(--font-serif);
+        font-size: 19px;
+        font-weight: 500;
+        color: var(--ink);
+        margin: 8px 0 10px;
+      }
+
+      .diff-old, .diff-new {
+        font-size: 13px;
+        line-height: 1.6;
+        padding: 6px 10px;
+        border-radius: 6px;
+        margin-top: 6px;
+      }
+
+      .diff-old {
+        background: var(--bg);
+        color: var(--ink-3);
+      }
+
+      .diff-new {
+        background: var(--ok-soft);
+        color: var(--ink);
+        border-left: 2px solid var(--ok);
+      }
+
+      /* 真实运行架构与协议清单表格 */
+      .proto-table-wrap {
+        margin-top: 24px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--surface);
+        overflow-x: auto;
+      }
+
+      .proto-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13.5px;
+      }
+
+      .proto-table th,
+      .proto-table td {
+        text-align: left;
+        vertical-align: top;
+        padding: 13px 16px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .proto-table tr:last-child td {
+        border-bottom: none;
+      }
+
+      .proto-table th {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        color: var(--ink-3);
+        background: var(--surface-2);
+        white-space: nowrap;
+      }
+
+      .proto-table td code {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        background: var(--surface-2);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 1px 5px;
+        color: var(--ink);
+      }
+
+      .runtime-grid {
+        margin-top: 24px;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .runtime-card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 16px 18px;
+      }
+
+      .runtime-card-step {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--brand);
+        letter-spacing: 0.05em;
+        margin-bottom: 6px;
+      }
+
+      .runtime-card-title {
+        font-family: var(--font-serif);
+        font-size: 17px;
+        font-weight: 500;
+        color: var(--ink);
+        margin-bottom: 6px;
+      }
+
+      .runtime-card-body {
+        font-size: 13px;
+        line-height: 1.6;
+        color: var(--ink-2);
+      }
+
+      /* 底部深炭黑收尾入口（克制、实事求是） */
+      .dark-cta {
+        background: var(--dark-card-bg);
+        color: var(--dark-card-ink);
+        border-radius: 16px;
+        padding: 48px 52px;
+      }
+
+      .dark-cta-title {
+        font-family: var(--font-serif);
+        font-size: clamp(28px, 3.4vw, 38px);
+        font-weight: 400;
+        line-height: 1.18;
+        margin-bottom: 10px;
+      }
+
+      .dark-cta-desc {
+        font-size: 14.5px;
+        color: var(--dark-card-muted);
+        max-width: 560px;
+        margin-bottom: 28px;
+      }
+
+      .dark-cta-actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      .btn-cream { background: #f4f1ea; color: #141412; }
+      .btn-cream:hover { background: #ffffff; }
+      .btn-dark-outline { background: transparent; color: #f4f1ea; border-color: var(--dark-card-line); }
+      .btn-dark-outline:hover { border-color: #f4f1ea; }
+
+      /* Footer */
+      .site-footer { padding: 44px 56px 52px; }
+
+      .footer-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 24px;
+        flex-wrap: wrap;
+        padding-bottom: 24px;
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 18px;
+      }
+
+      .footer-brand { font-family: var(--font-serif); font-size: 20px; font-weight: 500; margin-bottom: 4px; }
+      .footer-sub { font-size: 13.5px; color: var(--ink-2); }
+      .footer-links { display: flex; gap: 22px; flex-wrap: wrap; font-size: 13.5px; color: var(--ink-2); }
+      .footer-links a:hover { color: var(--ink); }
+
+      .footer-bottom {
+        display: flex;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        color: var(--ink-3);
+      }
+
+      @media (max-width: 960px) {
+        .draft-shell { grid-template-columns: 16px minmax(0, 1fr) 16px; }
+        .topbar-inner { padding: 0 18px; }
+        .nav { display: none; }
+        .hero, .cap-section, .site-footer { padding-left: 24px; padding-right: 24px; }
+        .cap-layout { grid-template-columns: 1fr; gap: 28px; }
+        .cap-layout.is-reverse .cap-copy,
+        .cap-layout.is-reverse .cap-stage { order: initial; }
+        .ladder-grid, .diff-grid, .runtime-grid { grid-template-columns: 1fr; }
+        .dark-cta { padding: 34px 24px; }
       }
     </style>
   </head>
   <body>
-    <!-- 顶栏 -->
     <header class="topbar">
       <div class="topbar-inner">
-        <a href="#top" class="brand">
-          <span class="brand-mark" aria-hidden="true"></span>
-          <span>Proxy Sentinel</span>
-        </a>
+        <a href="#top" class="brand">Proxy Sentinel</a>
 
         <nav class="nav" aria-label="主导航">
-          <a href="#capabilities">核心能力</a>
-          <a href="#screens">运行界面</a>
-          <a href="#evolution">能力演进</a>
-          <a href="architecture.html" target="_blank" rel="noopener">系统架构</a>
+          <a href="#cap-shared">共享检测</a>
+          <a href="#cap-router">路由器识别</a>
+          <a href="#cap-timeline">时间线溯源</a>
+          <a href="#cap-whats-new">新版改进</a>
+          <a href="#cap-field-load">现场部署</a>
+          <a href="#cap-runtime-protocols">运行与协议</a>
           <a href="deploy.html">安装部署</a>
+          <a href="/demo/">在线体验与标注</a>
+          <a href="/progress">优化进度</a>
         </nav>
 
         <div class="top-actions">
-          <button
-            type="button"
-            class="theme-btn"
-            id="themeToggle"
-            aria-label="切换日间或夜间主题"
-            title="切换日间 / 夜间主题"
-          >
-            <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none">
-              <path
-                d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linejoin="round"
-              />
+          <button type="button" class="icon-btn" id="themeToggle" aria-label="切换日间或夜间主题" title="切换日间 / 夜间主题">
+            <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+              <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
             </svg>
-            <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none">
-              <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2" />
-              <path
-                d="M12 2V4M12 20V22M4.9 4.9L6.3 6.3M17.7 17.7L19.1 19.1M2 12H4M20 12H22M4.9 19.1L6.3 17.7M17.7 6.3L19.1 4.9"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-              />
+            <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2V4M12 20V22M4.9 4.9L6.3 6.3M17.7 17.7L19.1 19.1M2 12H4M20 12H22M4.9 19.1L6.3 17.7M17.7 6.3L19.1 4.9" />
             </svg>
           </button>
-          <a href="deploy.html" class="btn btn-solid btn-sm">部署文档</a>
         </div>
       </div>
-      <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
     </header>
 
-    <!-- 工程图纸外壳 -->
     <div class="draft-shell" id="top">
       <div class="rail" aria-hidden="true"></div>
 
       <main class="draft-main">
-        <!-- 第 1 屏：居中纵轴 Hero + 大尺寸真实运行界面 -->
+        <!-- 首屏：文字完全静态平实，重点直接展示 1:1 最新系统界面 -->
         <section class="hero">
-          <!-- 边缘观测探针光标（仅桌面端展示） -->
-          <div class="probe-cursor probe-cursor--1" aria-hidden="true">
-            <svg class="probe-arrow" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M2 1.5L13.5 7.2L8.2 8.7L6.3 14L2 1.5Z" />
-            </svg>
-            <span class="probe-tag">镜像旁路 · tx=0</span>
-          </div>
-          <div class="probe-cursor probe-cursor--2" aria-hidden="true">
-            <svg class="probe-arrow probe-arrow--ok" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M2 1.5L13.5 7.2L8.2 8.7L6.3 14L2 1.5Z" />
-            </svg>
-            <span class="probe-tag">观察期 · 仅记录</span>
-          </div>
-          <div class="probe-cursor probe-cursor--3" aria-hidden="true">
-            <svg class="probe-arrow" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M2 1.5L13.5 7.2L8.2 8.7L6.3 14L2 1.5Z" />
-            </svg>
-            <span class="probe-tag">TLS / IGD 证据</span>
-          </div>
-
-          <div class="hero-kicker hero-enter hero-enter--1">Proxy Sentinel · 防代理与共享上网检测系统</div>
-          <h1 class="hero-title hero-enter hero-enter--2">旁路无侵入，证据可追溯</h1>
-          <p class="hero-lead hero-enter hero-enter--3">
-            面向高校校园网与大型园区网，通过镜像流量被动采集、多维协议交叉印证与同窗认证会话归属，实现对私接路由器等共享上网行为的可解释识别与审慎治理。
+          <div class="hero-eyebrow">Proxy Sentinel · 高校校园网防代理与共享上网检测系统</div>
+          <h1 class="hero-title">校园网共享上网检测与溯源平台</h1>
+          <p class="hero-lead">
+            通过旁路镜像流量采集与深澜 4K 认证会话同步，识别私接路由器与多终端共享行为，保存可回溯的原始证据与观察期仅记录处置流水。
           </p>
-          <div class="hero-actions hero-enter hero-enter--4">
-            <a href="deploy.html" class="btn btn-solid">查看安装部署文档</a>
-            <a href="architecture.html" class="btn btn-outline" target="_blank" rel="noopener">
-              查看交互式系统架构
-            </a>
-          </div>
-
-          <div class="win-frame hero-frame-enter">
-            <div class="win-bar">
-              <span class="win-dots" aria-hidden="true">
-                <span class="win-dot"></span>
-                <span class="win-dot"></span>
-                <span class="win-dot"></span>
-              </span>
-              <span class="win-path" id="liveWinPath">proxy-sentinel / overview</span>
-              <span class="win-hint">可点击交互体验</span>
-            </div>
-
-            <!-- 可真实点击操作的高保真 Proxy Sentinel 控制台 -->
-            <div class="live-app" id="liveApp">
-              <aside class="live-sider" aria-label="控制台演示导航">
-                <div class="live-sider-brand">
-                  <span class="live-sider-logo">PS</span>
-                  <div>
-                    <div class="live-sider-title">Proxy Sentinel</div>
-                    <div class="live-sider-sub">防代理风险运营平台</div>
-                  </div>
-                </div>
-
-                <div class="live-nav-group" role="tablist" aria-label="切换控制台视图">
-                  <div class="live-nav-label">核心工作台</div>
-                  <button type="button" class="live-nav-btn" role="tab" aria-selected="true" data-live-view="overview">
-                    <span>运营工作台</span>
-                  </button>
-                  <button type="button" class="live-nav-btn" role="tab" aria-selected="false" data-live-view="shared">
-                    <span>共享发现与核验</span>
-                    <span class="live-nav-count">3</span>
-                  </button>
-                  <button type="button" class="live-nav-btn" role="tab" aria-selected="false" data-live-view="actions">
-                    <span>策略与处置记录</span>
-                    <span class="live-nav-count">2</span>
-                  </button>
-                </div>
-              </aside>
-
-              <div class="live-main">
-                <div class="live-topbar">
-                  <div class="live-crumb" id="liveCrumb">态势总览 / <strong>运营工作台</strong></div>
-                  <span class="live-pill-ro">观察期 · 仅记录未执行</span>
-                </div>
-
-                <div class="live-content">
-                  <!-- 视图 1：运营工作台 -->
-                  <div class="live-view is-active" data-view-panel="overview">
-                    <div class="live-toolbar">
-                      <div class="live-seg" role="tablist" aria-label="切换统计窗口">
-                        <button type="button" class="live-seg-btn" role="tab" aria-selected="false" data-win="10m">10 分钟</button>
-                        <button type="button" class="live-seg-btn" role="tab" aria-selected="true" data-win="1h">1 小时</button>
-                        <button type="button" class="live-seg-btn" role="tab" aria-selected="false" data-win="24h">24 小时</button>
-                      </div>
-                      <span class="live-crumb">脱敏演示数据 · 点击窗口或柱条可交互</span>
-                    </div>
-
-                    <div class="live-kpis">
-                      <div class="live-kpi">
-                        <div class="live-kpi-head"><span>待处理案件</span></div>
-                        <div class="live-kpi-num" id="kpiCases">2</div>
-                      </div>
-                      <div class="live-kpi">
-                        <div class="live-kpi-head"><span>策略命中（仅记录）</span></div>
-                        <div class="live-kpi-num" id="kpiHits">5</div>
-                      </div>
-                      <div class="live-kpi">
-                        <div class="live-kpi-head"><span>观测路由器</span></div>
-                        <div class="live-kpi-num" id="kpiRouters">34</div>
-                      </div>
-                      <div class="live-kpi">
-                        <div class="live-kpi-head"><span>标准事件</span></div>
-                        <div class="live-kpi-num" id="kpiEvents">862</div>
-                      </div>
-                    </div>
-
-                    <div class="live-grid-2">
-                      <div class="live-panel">
-                        <div class="live-panel-head">
-                          <span>共享判定趋势</span>
-                          <button type="button" class="live-panel-link" data-jump-view="shared">进入核验 →</button>
-                        </div>
-                        <div class="live-chart" id="liveChart"></div>
-                        <div class="live-chart-tip" id="liveChartTip">
-                          <span>悬停或点击柱条查看时段明细</span>
-                          <span>蓝：策略命中 · 橙：证据不足 · 灰：已过期</span>
-                        </div>
-                      </div>
-
-                      <div class="live-panel">
-                        <div class="live-panel-head">
-                          <span>路由器识别态势</span>
-                          <button type="button" class="live-panel-link" data-jump-view="actions">处置记录 →</button>
-                        </div>
-                        <div class="live-meter-list">
-                          <div class="live-meter-row">
-                            <div class="live-meter-top"><span>已确认共享路由器</span><strong id="mConfirmed">3</strong></div>
-                            <div class="live-meter-track"><div class="live-meter-fill" id="mBarConfirmed"></div></div>
-                          </div>
-                          <div class="live-meter-row">
-                            <div class="live-meter-top"><span>待核观察线索</span><strong id="mPending">7</strong></div>
-                            <div class="live-meter-track"><div class="live-meter-fill live-meter-fill--warn" id="mBarPending"></div></div>
-                          </div>
-                          <div class="live-meter-row">
-                            <div class="live-meter-top"><span>白名单 / 公共设施豁免</span><strong id="mExempt">24</strong></div>
-                            <div class="live-meter-track"><div class="live-meter-fill live-meter-fill--muted" id="mBarExempt"></div></div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- 视图 2：共享发现与核验 -->
-                  <div class="live-view" data-view-panel="shared">
-                    <div class="live-toolbar">
-                      <div class="live-seg" role="tablist" aria-label="按状态筛选共享记录">
-                        <button type="button" class="live-seg-btn" role="tab" aria-selected="true" data-shared-filter="all">全部 (3)</button>
-                        <button type="button" class="live-seg-btn" role="tab" aria-selected="false" data-shared-filter="confirmed">已确认共享</button>
-                        <button type="button" class="live-seg-btn" role="tab" aria-selected="false" data-shared-filter="pending">待核线索</button>
-                      </div>
-                      <span class="live-crumb">点击任意行滑出右侧研判抽屉</span>
-                    </div>
-
-                    <div class="live-table-box">
-                      <table class="live-table">
-                        <thead>
-                          <tr>
-                            <th>账号 / 出口 IP</th>
-                            <th>判定结论</th>
-                            <th>主要协议依据</th>
-                            <th>操作</th>
-                          </tr>
-                        </thead>
-                        <tbody id="liveSharedBody"></tbody>
-                      </table>
-                    </div>
-                  </div>
-
-                  <!-- 视图 3：策略与处置记录 -->
-                  <div class="live-view" data-view-panel="actions">
-                    <div class="live-toolbar">
-                      <span class="live-crumb">观察运行阶段所有动作均标注「仅记录，未执行」</span>
-                    </div>
-                    <div class="live-table-box">
-                      <table class="live-table">
-                        <thead>
-                          <tr>
-                            <th>归属账号 / IP</th>
-                            <th>命中策略</th>
-                            <th>处置状态</th>
-                            <th>操作</th>
-                          </tr>
-                        </thead>
-                        <tbody id="liveActionsBody"></tbody>
-                      </table>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- 滑出式右侧统一研判抽屉 -->
-                <div class="live-drawer" id="liveDrawer" aria-hidden="true">
-                  <div class="live-drawer-head">
-                    <span class="live-drawer-title" id="drawerTitle">共享研判详情</span>
-                    <button type="button" class="live-drawer-close" id="drawerClose">关闭</button>
-                  </div>
-                  <div class="live-drawer-body" id="drawerBody"></div>
-                  <div class="live-drawer-foot">
-                    <button type="button" class="live-drawer-close" id="drawerPrev">← 上一条</button>
-                    <button type="button" class="live-drawer-close" id="drawerNext">下一条 →</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <div class="hatch-band" aria-hidden="true"></div>
-
-        <!-- 第 2 屏：非对称 Bento 核心能力 -->
-        <section class="block" id="capabilities">
-          <div class="sec-head" data-reveal>
-            <div>
-              <div class="sec-kicker">CAPABILITIES</div>
-              <h2 class="sec-title">核心能力与运行边界</h2>
-            </div>
-            <p class="sec-desc">
-              围绕「标准事件 → 证据聚合 → 风险评分 → 策略闭环」分层设计，不侵入现网转发路径，确保识别过程清晰可复核。
-            </p>
-          </div>
-
-          <div class="bento">
-            <!-- 卡片 1（宽） -->
-            <article class="bento-card span-7" data-reveal>
-              <div class="bento-visual" aria-hidden="true">
-                <div class="mini-topo">
-                  <span class="mini-node">交换机镜像口</span>
-                  <span class="mini-pulse-track"></span>
-                  <span class="mini-node mini-node--brand">旁路采集与标准事件</span>
-                  <span class="mini-pulse-track"></span>
-                  <span class="mini-node">独立研判</span>
-                </div>
-                <div class="mini-chips">
-                  <span class="mini-chip">tx = 0 零发包</span>
-                  <span class="mini-chip">不串接转发</span>
-                  <span class="mini-chip">多采集后端解耦</span>
-                </div>
-              </div>
-              <div>
-                <h3 class="bento-h3">纯旁路镜像采集，不改动现网拓扑</h3>
-                <p class="bento-p">
-                  仅从交换机镜像口被动接收流量，不发送探测报文、不介入核心转发链路。采集节点维护或升级对正常上网业务零影响。
-                </p>
-              </div>
-            </article>
-
-            <!-- 卡片 2（窄） -->
-            <article class="bento-card span-5" data-reveal data-reveal-delay="1">
-              <div class="bento-visual" aria-hidden="true">
-                <div class="mini-chips">
-                  <span class="mini-chip mini-chip--ok"><span class="live-dot"></span>观察期：仅记录，未执行</span>
-                  <span class="mini-chip">公共设施登记豁免</span>
-                  <span class="mini-chip">多维白名单抑制</span>
-                  <span class="mini-chip">冷却与人工撤销</span>
-                </div>
-              </div>
-              <div>
-                <h3 class="bento-h3">默认仅记录运行，防误伤</h3>
-                <p class="bento-p">
-                  观察期所有策略命中与处置动作均明确标注「仅记录、未执行」，不实际触发下线、封禁或外部通知。
-                </p>
-              </div>
-            </article>
-
-            <!-- 卡片 3（窄） -->
-            <article class="bento-card span-5" data-reveal data-reveal-delay="1">
-              <div class="bento-visual" aria-hidden="true">
-                <div class="mini-chips">
-                  <span class="mini-chip">跨段 TLS ClientHello</span>
-                  <span class="mini-chip">SSDP / IGD 公告</span>
-                  <span class="mini-chip">IEEE 1905 拓扑</span>
-                  <span class="mini-chip mini-chip--ok">MAC / 双层 VLAN 同窗校验</span>
-                </div>
-              </div>
-              <div>
-                <h3 class="bento-h3">多维协议交叉验证，依据可回放</h3>
-                <p class="bento-p">
-                  结合多维被动协议证据与只读认证桥接会话综合判定，严格区分已确认共享与待核观察，不把单一弱线索包装成确定结论。
-                </p>
-              </div>
-            </article>
-
-            <!-- 卡片 4（宽） -->
-            <article class="bento-card span-7" data-reveal data-reveal-delay="2">
-              <div class="bento-visual" aria-hidden="true">
-                <div class="mini-cmd">
-                  # 断网离线安装或通过 proxy-sentinel-install Skill 由 AI 辅助完成探针、安装与验收<br />
-                  ./install-airgap-openeuler.sh --size auto --control-port 80 --sensor-id &lt;id&gt;<span class="cmd-caret"></span>
-                </div>
-                <div class="mini-chips">
-                  <span class="mini-chip">openEuler / Ubuntu / Kylin / UOS</span>
-                  <span class="mini-chip">AI 五阶段受控交付</span>
-                </div>
-              </div>
-              <div>
-                <h3 class="bento-h3">支持全离线交付与 AI 辅助安装验收</h3>
-                <p class="bento-p">
-                  适配主流 Linux x86_64 发行版，提供离线集成包、在线脚本、平滑升级脚本及内置 AI 部署 Skill，先只读探针、再确认写入、后健康验收。
-                </p>
-                <a class="mini-link" href="deploy.html">查看完整安装与 AI 部署文档 →</a>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <div class="hatch-band" aria-hidden="true"></div>
-
-        <!-- 第 3 屏：真实运行界面切换展台 -->
-        <section class="block" id="screens">
-          <div class="sec-head" data-reveal>
-            <div>
-              <div class="sec-kicker">INTERFACE</div>
-              <h2 class="sec-title">系统运行界面预览</h2>
-            </div>
-            <p class="sec-desc">
-              按态势总览、共享研判、资产台账、策略治理与系统运维五大域重构控制台，以下均为脱敏后的实际系统运行画面。
-            </p>
-          </div>
-
-          <div class="screen-bar">
-            <div class="screen-tabs" role="tablist" aria-label="系统运行界面切换">
-              <button
-                type="button"
-                class="screen-tab"
-                role="tab"
-                aria-selected="true"
-                data-screen="overview"
-              >
-                运营工作台
-              </button>
-              <button
-                type="button"
-                class="screen-tab"
-                role="tab"
-                aria-selected="false"
-                data-screen="router"
-              >
-                路由器与证据核验
-              </button>
-              <button
-                type="button"
-                class="screen-tab"
-                role="tab"
-                aria-selected="false"
-                data-screen="actions"
-              >
-                仅记录处置闭环
-              </button>
-            </div>
-            <div class="screen-note" id="screenNote" aria-live="polite"></div>
+          <div class="hero-actions">
+            <a href="/demo/" class="btn btn-solid">进入在线体验与标注</a>
+            <a href="/progress" class="btn btn-outline">查看优化进度</a>
+            <a href="deploy.html" class="btn btn-outline">安装部署文档</a>
           </div>
 
           <div class="win-frame">
             <div class="win-bar">
-              <span class="win-dots" aria-hidden="true">
-                <span class="win-dot"></span>
-                <span class="win-dot"></span>
-                <span class="win-dot"></span>
-              </span>
-              <span class="win-path" id="screenPath">proxy-sentinel / overview</span>
+              <div class="win-bar-left">
+                <span class="win-dots" aria-hidden="true">
+                  <span class="win-dot win-dot--r"></span>
+                  <span class="win-dot win-dot--y"></span>
+                  <span class="win-dot win-dot--g"></span>
+                </span>
+                <span class="win-path" id="liveWinPath">proxy-sentinel / demo / overview</span>
+              </div>
+              <div class="win-tabs">
+                <button type="button" class="win-tab is-active" data-iframe-route="/demo/overview">运营工作台</button>
+                <button type="button" class="win-tab" data-iframe-route="/demo/shared-access">共享上网监测与处置</button>
+                <button type="button" class="win-tab" data-iframe-route="/demo/devices?tab=terminal">终端列表</button>
+                <button type="button" class="win-tab" data-iframe-route="/demo/policies">防代理策略</button>
+                <a href="/demo/" class="win-tab win-tab--cta">全屏体验与标注 ↗</a>
+              </div>
             </div>
-            <img
-              class="win-img"
-              id="screenImg"
-              src="assets/screenshots/overview.png"
-              alt="Proxy Sentinel 系统运行界面"
-            />
+            <iframe
+              id="liveDemoFrame"
+              class="win-iframe"
+              src="/demo/overview"
+              title="Proxy Sentinel 最新前端一比一交互体验"
+              loading="lazy"
+            ></iframe>
           </div>
         </section>
 
         <div class="hatch-band" aria-hidden="true"></div>
 
-        <!-- 第 4 屏：相比上一代 DPI 系统的能力演进 -->
-        <section class="block" id="evolution">
-          <div class="sec-head" data-reveal>
-            <div>
-              <div class="sec-kicker">EVOLUTION</div>
-              <h2 class="sec-title">相比上一代 DPI 系统的能力演进</h2>
+        <!-- 能力 01：共享上网怎么查出来（滚到视口时逐帧演示数据流） -->
+        <section class="cap-section" id="cap-shared">
+          <div class="cap-layout">
+            <div class="cap-copy">
+              <div class="cap-index">01 · 共享上网发现</div>
+              <h2 class="cap-title">共享上网是怎么查出来的</h2>
+              <p class="cap-desc">
+                系统不靠单一 User-Agent 猜设备，而是把镜像口抓到的多协议信号按 5 秒时间桶做共现核对，再与同一时间窗口的深澜 4K 认证会话做绑定，确认这个出口背后确实同时连着多台设备。
+              </p>
+              <ul class="cap-points">
+                <li>区分「单人先后换设备」和「同一 5 秒窗口内多设备同时在线」</li>
+                <li>EasyMesh / IEEE 1905 与物理设备共现作为强锚点，双栈 IPv4/IPv6 不重复计数</li>
+                <li>认证会话缺口或 MAC/VLAN 不一致时不强行归属，避免错绑账号</li>
+              </ul>
+              <div class="cap-links">
+                <a class="cap-direct-link" href="/demo/shared-access">在演示系统中查看「共享上网监测与处置」→</a>
+              </div>
             </div>
-            <p class="sec-desc">
-              针对上一代以单体抓包、静态设备数阈值和固定品牌打分为主的实现，Proxy Sentinel 在解耦架构、证据深度与存储可靠性方面完成了系统性重构。
-            </p>
-          </div>
 
-          <div class="compare-list">
-            <div class="compare-row compare-row--head">
-              <div>演进维度</div>
-              <div>上一代 DPI 实现</div>
-              <div>Proxy Sentinel（当前版本）</div>
-            </div>
-            <div class="compare-row">
-              <div class="compare-dim">采集与数据面</div>
-              <div class="compare-old">抓包、流重组与业务判定耦合在单一进程，高流量时易引发丢包</div>
-              <div class="compare-new">以标准事件模型解耦采集后端与业务研判，热路径有界异步批量提交</div>
-            </div>
-            <div class="compare-row">
-              <div class="compare-dim">共享识别依据</div>
-              <div class="compare-old">以逻辑设备数静态阈值与有限路由器品牌加权打分为主</div>
-              <div class="compare-new">跨 TCP 段 TLS 指纹、IGD/SSDP、IEEE 1905 多维交叉，区分确认与待核</div>
-            </div>
-            <div class="compare-row">
-              <div class="compare-dim">证据与溯源</div>
-              <div class="compare-old">主要留存聚合设备缓存与运行日志，复核原始报文链路较长</div>
-              <div class="compare-new">留存权威原始报文索引，完整关联 VLAN、出口与认证会话，便于快速复核</div>
-            </div>
-            <div class="compare-row">
-              <div class="compare-dim">身份归属</div>
-              <div class="compare-old">认证状态与设备缓存共用 Redis，异常时需依赖清理命令恢复</div>
-              <div class="compare-new">独立只读认证桥接服务，校验同窗 MAC/VLAN 一致性，异常消息进隔离队列</div>
-            </div>
-            <div class="compare-row">
-              <div class="compare-dim">存储与查询</div>
-              <div class="compare-old">MongoDB、Redis 与 Elasticsearch 混合写入，历史增长易影响查询</div>
-              <div class="compare-new">PostgreSQL 承载权威当前态与审计，ClickHouse 承载流式归档，读写分离</div>
-            </div>
-            <div class="compare-row">
-              <div class="compare-dim">治理与工作台</div>
-              <div class="compare-old">侧重规则触发后的自动执行，缺少案件级归并与统一研判视图</div>
-              <div class="compare-new">默认观察期仅记录、未执行，内置基础设施与白名单抑制，五大功能域重构</div>
+            <div class="cap-stage" data-scroll-demo>
+              <div class="stage-bar">
+                <span>证据链路演示 · /shared-access</span>
+                <button type="button" class="stage-replay">重播</button>
+              </div>
+              <div class="stage-body">
+                <div class="demo-step" data-step="0">
+                  <div class="step-row">
+                    <span class="step-label">STEP 1 · 镜像口捕获多协议特征</span>
+                    <span class="pill">出口 IP 10.133.2.88</span>
+                  </div>
+                  <div class="step-main">TTL 出现 64 / 63 / 128 分歧 · IEEE 1905 暴露下挂终端</div>
+                  <div class="step-sub">来源：packet-sidecar + handshake-sidecar（TLS/HTTP 握手含 iOS 与 Windows）</div>
+                </div>
+
+                <div class="demo-step" data-step="1">
+                  <div class="step-row">
+                    <span class="step-label">STEP 2 · 5 秒共现桶校验</span>
+                    <span class="pill blue">同时活跃 · 排除切换设备</span>
+                  </div>
+                  <div class="step-main">同一 5 秒桶内观测到 3 台不同物理终端同时发包</div>
+                  <div class="step-sub">去重观测 14 条 · 覆盖 6 个连续 5 秒桶</div>
+                </div>
+
+                <div class="demo-step" data-step="2">
+                  <div class="step-row">
+                    <span class="step-label">STEP 3 · 对齐深澜 4K 认证会话</span>
+                    <span class="pill">同窗 MAC / VLAN 一致</span>
+                  </div>
+                  <div class="step-main">归属认证账号 user_001（前湖校区 · 在线会话代次有效）</div>
+                </div>
+
+                <div class="demo-step is-verdict" data-step="3">
+                  <div class="step-row">
+                    <span class="step-label">STEP 4 · 输出共享判定</span>
+                    <span class="pill hot">已确认路由器共享</span>
+                  </div>
+                  <div class="step-main">关联终端下界：至少 3 台 · 附带原始事件引用可下钻</div>
+                </div>
+              </div>
             </div>
           </div>
         </section>
 
         <div class="hatch-band" aria-hidden="true"></div>
 
-        <!-- 第 5 屏：独立文档与架构图入口 -->
-        <section class="block" id="resources">
-          <div class="sec-head" data-reveal>
-            <div>
-              <div class="sec-kicker">DOCUMENTATION &amp; ARCHITECTURE</div>
-              <h2 class="sec-title">深入查阅部署文档与系统架构</h2>
+        <!-- 能力 02：路由器怎么识别且不误报 -->
+        <section class="cap-section" id="cap-router">
+          <div class="cap-layout is-reverse">
+            <div class="cap-copy">
+              <div class="cap-index">02 · 路由器硬件核验</div>
+              <h2 class="cap-title">怎么确认是路由器、且不误杀校方 AP</h2>
+              <p class="cap-desc">
+                路由器识别与共享行为判定分开计算。系统先按多来源证据评估设备硬件角色，只要命中校方无线 AP、交换机、防火墙或普通终端排除规则，就会自动阻断路由器确认。
+              </p>
+              <ul class="cap-points">
+                <li>三阶可信度分层：身份线索 → 身份待确认 → 身份已确认</li>
+                <li>仅命中 OUI 厂商前缀或单次 SSDP 广播不予确认，避免弱信号误报</li>
+                <li>每条路由观察详情页都列出具体得分项、排除检查与有效截止时间</li>
+              </ul>
+              <div class="cap-links">
+                <a class="cap-direct-link" href="/demo/devices?tab=network">在演示系统中查看「路由器台账」→</a>
+              </div>
             </div>
-            <p class="sec-desc">
-              安装部署手册与交互式系统架构图均以独立页面提供，支持本地离线打开与查阅。
-            </p>
-          </div>
 
-          <div class="portal-grid">
-            <a class="portal-card" href="deploy.html">
-              <div>
-                <div class="portal-kicker">DEPLOY GUIDE</div>
-                <h3 class="portal-title">安装、升级与 AI 辅助部署文档</h3>
-                <p class="portal-desc">
-                  包含硬件资源档位、proxy-sentinel-install AI Skill 五阶段部署流程、断网离线安装、在线全新安装、平滑升级命令与现场排障清单。
-                </p>
+            <div class="cap-stage" data-scroll-demo>
+              <div class="stage-bar">
+                <span>三阶核验演示 · /devices?tab=network</span>
+                <button type="button" class="stage-replay">重播</button>
               </div>
-              <span class="portal-action">进入安装部署文档 →</span>
-            </a>
+              <div class="stage-body">
+                <div class="demo-step" data-step="0">
+                  <div class="step-row">
+                    <span class="step-label">阶段 1 · 多来源线索汇聚</span>
+                    <span class="pill">3 个独立来源</span>
+                  </div>
+                  <div class="step-main">MAC 厂商（TP-Link） + SSDP 网关公告 + HTTP 管理面特征</div>
+                  <div class="step-sub">型号匹配：TP-Link TL-XDR3010</div>
+                </div>
 
-            <a class="portal-card" href="architecture.html" target="_blank" rel="noopener">
-              <div>
-                <div class="portal-kicker">INTERACTIVE ARCHITECTURE</div>
-                <h3 class="portal-title">交互式分层系统架构图（Archify）</h3>
-                <p class="portal-desc">
-                  独立全屏矢量架构图，完整呈现旁路采集与接入层、冷热分层存储层与研判治理层的组件边界和数据流向，支持缩放与节点检索。
-                </p>
+                <div class="demo-step" data-step="1">
+                  <div class="step-row">
+                    <span class="step-label">阶段 2 · 冲突与基础设施排除检查</span>
+                    <span class="pill ok">全部通过</span>
+                  </div>
+                  <div class="step-sub">接入点排除：未命中 &nbsp;·&nbsp; 交换机排除：未命中 &nbsp;·&nbsp; 普通终端特征冲突：无</div>
+                </div>
+
+                <div class="demo-step is-verdict" data-step="2">
+                  <div class="step-row">
+                    <span class="step-label">阶段 3 · 路由身份确认</span>
+                    <span class="pill hot">身份已确认 · 96 分</span>
+                  </div>
+                  <div class="step-main">满足明确路由角色、独立来源、强证据与可靠设备关联</div>
+                  <div class="score-track"><div class="score-fill"></div></div>
+                </div>
               </div>
-              <span class="portal-action">打开交互式架构图 →</span>
-            </a>
+            </div>
           </div>
         </section>
 
-        <!-- 页脚 -->
-        <footer class="footer">
-          <span>Proxy Sentinel 代理哨兵 · 防代理共享上网检测系统</span>
-          <span>页面截图均为脱敏演示数据 · 观察期默认仅记录、未执行</span>
+        <div class="hatch-band" aria-hidden="true"></div>
+
+        <!-- 能力 03：策略与仅记录闭环 -->
+        <section class="cap-section" id="cap-policy">
+          <div class="cap-layout">
+            <div class="cap-copy">
+              <div class="cap-index">03 · 策略与观察期护栏</div>
+              <h2 class="cap-title">四级阶梯策略与「仅记录」闭环</h2>
+              <p class="cap-desc">
+                策略支持按深澜 4K 产品、用户组、VLAN 与终端配额阈值配置。命中后先过白名单豁免校验，再按阶梯生成提醒、下线或禁用记录；观察运行期间全链路标记为「仅记录，未执行」，不会实际发消息或踢人下线。
+              </p>
+              <ul class="cap-points">
+                <li>白名单优先级最高：命中后照常保留检测证据，但直接跳过所有处置动作</li>
+                <li>内置策略试算功能：输入任意账号即可提前查看会不会命中、为什么命中</li>
+                <li>所有动作均受冷却时间、审计日志、人工撤销与全局紧急停止开关约束</li>
+              </ul>
+              <div class="cap-links">
+                <a class="cap-direct-link" href="/demo/policies">查看「防代理策略」→</a>
+                <a class="cap-direct-link" href="/demo/actions?tab=decisions">查看「策略与处置记录」→</a>
+              </div>
+            </div>
+
+            <div class="cap-stage" data-scroll-demo>
+              <div class="stage-bar">
+                <span>策略执行演示 · /policies → /actions</span>
+                <button type="button" class="stage-replay">重播</button>
+              </div>
+              <div class="stage-body">
+                <div class="demo-step" data-step="0">
+                  <div class="step-row">
+                    <span class="step-label">STEP 1 · 触发终端配额策略</span>
+                    <span class="pill">发现路由器 &gt; 0</span>
+                  </div>
+                  <div class="step-main">命中策略「宿舍区共享上网观察策略」</div>
+                </div>
+
+                <div class="demo-step" data-step="1">
+                  <div class="step-row">
+                    <span class="step-label">STEP 2 · 白名单豁免校验</span>
+                    <span class="pill ok">未在豁免名单 · 继续</span>
+                  </div>
+                  <div class="step-sub">检查账号、IP、MAC、网段与用户组白名单</div>
+                </div>
+
+                <div class="demo-step" data-step="2">
+                  <div class="step-row">
+                    <span class="step-label">STEP 3 · 四级阶梯流转</span>
+                    <span class="pill blue">按持续超限递进</span>
+                  </div>
+                  <div class="ladder-grid">
+                    <div class="ladder-cell"><strong>1 · 提醒</strong><span>消息告知</span></div>
+                    <div class="ladder-cell"><strong>2 · 复核</strong><span>持续观察</span></div>
+                    <div class="ladder-cell"><strong>3 · 下线</strong><span>单次断网</span></div>
+                    <div class="ladder-cell"><strong>4 · 禁用</strong><span>账号受限</span></div>
+                  </div>
+                </div>
+
+                <div class="demo-step is-verdict" data-step="3">
+                  <div class="step-row">
+                    <span class="step-label">STEP 4 · 观察期安全落库</span>
+                    <span class="pill hot">仅记录，未执行</span>
+                  </div>
+                  <div class="step-sub">已写入处置流水与上报记录 · 冷却期 300s · 外部接口调用 0 次</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="hatch-band" aria-hidden="true"></div>
+
+        <!-- 能力 04：打击后的全链路时间线溯源（新版核心亮点） -->
+        <section class="cap-section" id="cap-timeline">
+          <div class="cap-layout is-reverse">
+            <div class="cap-copy">
+              <div class="cap-index">04 · 新版亮点 · 打击后时间线溯源</div>
+              <h2 class="cap-title">触发打击之后，整条过程一眼查清</h2>
+              <p class="cap-desc">
+                以前接到用户投诉“为什么把我下线了”，往往只看到一条孤立的处罚日志。新版本把「发现共享 → 下挂设备清单 → 命中哪条策略 → 每个阶段的提醒/下线/禁用动作」串成一条完整时间线，在右侧抽屉里一键展开，并支持上下条连续切换核验。
+              </p>
+              <ul class="cap-points">
+                <li>每个动作节点都关联当时的策略规则、持续时长与证据快照，不会被后续规则改动覆盖</li>
+                <li>一线值班接到咨询时，10 秒内就能说清“几点连的路由器、挂了哪几台设备、几点发过提醒”</li>
+                <li>技术明细默认折叠收纳，业务结论优先展示，排查时再按需展开原始事件</li>
+              </ul>
+              <div class="cap-links">
+                <a class="cap-direct-link" href="/demo/actions?tab=decisions">在演示系统中查看「策略打击记录与时间线」→</a>
+              </div>
+            </div>
+
+            <div class="cap-stage" data-scroll-demo>
+              <div class="stage-bar">
+                <span>共享与打击时间线抽屉 · SharedTraceDrawer</span>
+                <button type="button" class="stage-replay">重播</button>
+              </div>
+              <div class="stage-body">
+                <div class="demo-step" data-step="0">
+                  <div class="tl-row">
+                    <span class="tl-time">13:42</span>
+                    <span class="tl-dot-col"><span class="tl-dot"></span></span>
+                    <div>
+                      <div class="step-row">
+                        <span class="step-main" style="margin-top:0;">确认路由器接入与多终端共享</span>
+                        <span class="pill">TP-Link TL-XDR3010</span>
+                      </div>
+                      <div class="step-sub">账号 user_001 · 出口 10.133.2.88 · 下挂 3 台终端</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="demo-step" data-step="1">
+                  <div class="tl-row">
+                    <span class="tl-time">13:47</span>
+                    <span class="tl-dot-col"><span class="tl-dot"></span></span>
+                    <div>
+                      <div class="step-row">
+                        <span class="step-main" style="margin-top:0;">阶段 1 · 触发消息提醒</span>
+                        <span class="pill blue">持续超限 5 分钟</span>
+                      </div>
+                      <div class="step-sub">状态：仅记录，未执行 · 策略「宿舍区共享上网观察策略」</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="demo-step" data-step="2">
+                  <div class="tl-row">
+                    <span class="tl-time">14:02</span>
+                    <span class="tl-dot-col"><span class="tl-dot"></span></span>
+                    <div>
+                      <div class="step-row">
+                        <span class="step-main" style="margin-top:0;">阶段 2 · 持续超限，触发强制下线</span>
+                        <span class="pill hot">仅记录，未执行</span>
+                      </div>
+                      <div class="step-sub">关联会话代次与原始证据引用 · 冷却期 300s · 可人工撤销</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="demo-step is-verdict" data-step="3">
+                  <div class="tl-row">
+                    <span class="tl-time">14:05</span>
+                    <span class="tl-dot-col"><span class="tl-dot"></span></span>
+                    <div>
+                      <div class="step-row">
+                        <span class="step-main" style="margin-top:0;">一线复核留痕归档</span>
+                        <span class="pill ok">证据链闭环</span>
+                      </div>
+                      <div class="step-sub">抽屉底部可展开「技术明细」核对原始报文与 TTL / 握手样本</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="hatch-band" aria-hidden="true"></div>
+
+        <!-- 能力 05：终端台账与身份溯源（去掉不存在的楼宇网段，只写实有能力） -->
+        <section class="cap-section" id="cap-trace">
+          <div class="cap-layout">
+            <div class="cap-copy">
+              <div class="cap-index">05 · 终端台账与身份溯源</div>
+              <h2 class="cap-title">给定一个 IP 或 MAC，反查背后是谁</h2>
+              <p class="cap-desc">
+                终端列表为镜像口观测到的手机、电脑、打印机和网络设备建立独立档案。进入终端详情后，可区分高置信度硬件指纹与辅助生态线索，并按时间倒序回溯历史登录账号与 IP 变更记录。
+              </p>
+              <ul class="cap-points">
+                <li>明确区分「近期观测」与「当前在线」，不把历史关联包装成此刻在线</li>
+                <li>生态线索（如访问 Apple / 小米云服务）仅标为辅助参考，不单独定性硬件品牌</li>
+                <li>支持按账号、IP、MAC 精确检索，并可核对近 7 天内的原始标准事件</li>
+              </ul>
+              <div class="cap-links">
+                <a class="cap-direct-link" href="/demo/devices?tab=terminal">在演示系统中查看「终端列表」→</a>
+              </div>
+            </div>
+
+            <div class="cap-stage" data-scroll-demo>
+              <div class="stage-bar">
+                <span>终端溯源演示 · /devices?tab=terminal</span>
+                <button type="button" class="stage-replay">重播</button>
+              </div>
+              <div class="stage-body">
+                <div class="demo-step" data-step="0">
+                  <div class="step-row">
+                    <span class="step-label">检索条件</span>
+                    <span class="pill">精确 IP / MAC 匹配</span>
+                  </div>
+                  <div class="step-main">IP: 10.133.2.88 &nbsp;→&nbsp; 命中终端 MAC aa:bb:cc:11:22:33</div>
+                </div>
+
+                <div class="demo-step" data-step="1">
+                  <div class="step-row">
+                    <span class="step-label">设备画像与指纹依据</span>
+                    <span class="pill blue">OUI + DHCP + 生态线索</span>
+                  </div>
+                  <div class="step-main">Apple · 移动设备 · 随机 MAC：否</div>
+                  <div class="step-sub">辅助生态线索：访问 icloud.com（仅作参考，不单独定性）</div>
+                </div>
+
+                <div class="demo-step is-verdict" data-step="2">
+                  <div class="step-row">
+                    <span class="step-label">身份溯源时间线（最新在上）</span>
+                    <span class="pill ok">原始事件可下钻</span>
+                  </div>
+                  <div class="step-main">今日 14:02 · 认证账号 user_001 · IP 10.133.2.88（当前观测会话）</div>
+                  <div class="step-sub">昨日 21:15 · 认证账号 user_001 · 同一 MAC 历史认证记录 · 原始事件保留 7 天</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="hatch-band" aria-hidden="true"></div>
+
+        <!-- 能力 06：相比旧版本的新增特性与真实改进 -->
+        <section class="cap-section" id="cap-whats-new">
+          <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap;">
+            <div>
+              <div class="cap-index">06 · 新旧版本对比</div>
+              <h2 class="cap-title" style="margin-bottom:8px;">相比旧版本，这一版实际改进了什么</h2>
+              <p class="cap-desc" style="margin-bottom:0;max-width:640px;">
+                以下均为当前版本已落地的具体能力变化，聚焦解决旧版排查难、归属缺口多、策略不敢开、界面术语堆砌四个一线痛点。
+              </p>
+            </div>
+            <button type="button" class="stage-replay" id="replayDiffBtn">重播逐项展示</button>
+          </div>
+
+          <div class="diff-grid" data-scroll-demo id="diffGrid">
+            <article class="diff-card" data-step="0">
+              <span class="pill hot">新增 · 溯源体验</span>
+              <h3 class="diff-title">打击后全链路时间线溯源</h3>
+              <div class="diff-old">旧版：只给一条孤立的触发/下线记录，接到投诉要跨多页翻日志。</div>
+              <div class="diff-new">新版：右侧抽屉直接串联「发现路由 → 下挂设备 → 各阶段策略动作 → 原始证据」，支持上下条连续核验。</div>
+            </article>
+
+            <article class="diff-card" data-step="1">
+              <span class="pill hot">升级 · 策略治理</span>
+              <h3 class="diff-title">四级分级打击、延时时段与策略试算</h3>
+              <div class="diff-old">旧版：规则粒度粗，上线前无法预演某账号会不会被误触发。</div>
+              <div class="diff-new">新版：支持提醒→复核→下线→禁用四级延时递进，上线前可输入账号试算结果，观察期全链路落库「仅记录，未执行」。</div>
+            </article>
+
+            <article class="diff-card" data-step="2">
+              <span class="pill blue">升级 · 身份同步</span>
+              <h3 class="diff-title">UDP 1813 RADIUS 流控审计实时同步</h3>
+              <div class="diff-old">旧版：仅依赖定时拉取在线清单，短会话容易出现“有流量查不到账号”。</div>
+              <div class="diff-new">新版：直接接收标准 RFC 2866 Accounting（Start/Interim/Stop）实时上下线事件，配合 4K 全量校准补齐归属缺口。</div>
+            </article>
+
+            <article class="diff-card" data-step="3">
+              <span class="pill blue">新增 · 专项审计</span>
+              <h3 class="diff-title">AI 中转站域名访问审计</h3>
+              <div class="diff-old">旧版：无专门针对校内访问外部 AI 中转/聚合站域名的汇总视图。</div>
+              <div class="diff-new">新版：按 DNS / TLS SNI / QUIC / HTTP Host 汇总线索，内置官方域名排除库防误报，明确区分访问记录与模型调用。</div>
+            </article>
+
+            <article class="diff-card" data-step="4">
+              <span class="pill ok">重构 · 界面架构</span>
+              <h3 class="diff-title">五大业务域导航与去内部 ID 治理</h3>
+              <div class="diff-old">旧版：菜单层级深、表格裸露大量内部 UUID，空字段用各种“未知/未获取”占位。</div>
+              <div class="diff-new">新版：收拢为五大业务域单层导航，缺失字段统一留空不造假占位，清理裸露内部 ID 并支持移动端自适应。</div>
+            </article>
+
+            <article class="diff-card" data-step="5">
+              <span class="pill ok">新增 · 协同机制</span>
+              <h3 class="diff-title">脱敏演示与在线图钉标注闭环</h3>
+              <div class="diff-old">旧版：一线同事对文案和交互有疑问只能截图发群，难以追踪改没改。</div>
+              <div class="diff-new">新版：官网直连 1:1 脱敏演示系统，点击任意页面元素插图钉留言，整改状态实时同步至「优化进度」看板。</div>
+            </article>
+          </div>
+        </section>
+
+        <div class="hatch-band" aria-hidden="true"></div>
+
+        <!-- 能力 07：双节点真实部署现状与实测负载声明 -->
+        <section class="cap-section" id="cap-field-load">
+          <div class="cap-layout">
+            <div class="cap-copy">
+              <div class="cap-index">07 · 真实部署现状与负载边界</div>
+              <h2 class="cap-title">双节点现场部署与当前承载边界</h2>
+              <p class="cap-desc">
+                系统当前已在两个高校核心网旁路节点完成同步部署并对齐至同一版本（<code>2026.12.03-f2b2ed59</code>，PG 265 / CH 78 迁移一致）。因内核 BPF 在收包前端过滤了视频与下载正文、仅提取控制面与握手特征，单机可在 33 Gbps 级镜像口稳定产出；同时在此如实披露现网架构与抓包丢包边界。
+              </p>
+              <ul class="cap-points">
+                <li><strong>184 节点（4×10G 高吞吐）</strong>：镜像实测 33.43 Gbps / 468.1 万 pps，17 个活动应用进程，已停用清理历史 Redpanda/Redis 试验组件，累计终端台账 48,394 台</li>
+                <li><strong>109 节点（单万兆口 + 4K RADIUS）</strong>：单镜像口 <code>enp3s0f3</code>，控制面监听 80 + 443 HTTPS，13 个活动应用进程，独立认证桥实时同步 1.4 万+ 在线会话</li>
+                <li><strong>多网卡与抓包演进</strong>：代码与安装脚本已支持<strong>原生逗号分隔多网卡直连</strong>（<code>5c9e3b6f</code>）；184 目前沿用既有 <code>bond0</code> 观察，后续切直连物理口后可消除 bonding 驱动丢包，再推进全链路 <code>TPACKET_V3</code> + <code>FANOUT</code></li>
+              </ul>
+            </div>
+
+            <div class="cap-stage" data-scroll-demo>
+              <div class="stage-bar">
+                <span>现场运行快照 · 184 &amp; 109（2026-12-03）</span>
+                <button type="button" class="stage-replay">重播</button>
+              </div>
+              <div class="stage-body">
+                <div class="demo-step" data-step="0">
+                  <div class="step-row">
+                    <span class="step-label">184 节点 · 4×10G 镜像实测</span>
+                    <span class="pill hot">33.43 Gbps · 468 万 pps</span>
+                  </div>
+                  <div class="step-main">f0 10.07G · f1 9.39G · f2 10.06G · f3 4.03G</div>
+                  <div class="step-sub">17 个活动应用进程 · 终端台账 48,394 台 · 特征净落盘约 8.4 MiB/分钟</div>
+                </div>
+
+                <div class="demo-step" data-step="1">
+                  <div class="step-row">
+                    <span class="step-label">109 节点 · 单口万兆 + 4K 实时桥</span>
+                    <span class="pill ok">13 个活动进程 · 全绿</span>
+                  </div>
+                  <div class="step-main">镜像口 enp3s0f3 · 4K 在线 14,200 人 / 13,819 会话</div>
+                  <div class="step-sub">轻量过滤 Zeek DHCP 仅占 0.6% CPU / 254 MB 内存 · UDP 1813 实时入库</div>
+                </div>
+
+                <div class="demo-step" data-step="2">
+                  <div class="step-row">
+                    <span class="step-label">184 当前丢包口径（如实披露）</span>
+                    <span class="pill">网卡硬件 0.88% / bond0 27.5%</span>
+                  </div>
+                  <div class="step-main">约一半丢包源于第 4 口在独立 LACP 聚合组被 bonding 驱动丢弃</div>
+                  <div class="step-sub">其余为 30G+ 高压下单核普通 AF_PACKET 突发丢包，当前推荐无损区间 10–15 Gbps</div>
+                </div>
+
+                <div class="demo-step is-verdict" data-step="3">
+                  <div class="step-row">
+                    <span class="step-label">抓包层演进进度</span>
+                    <span class="pill blue">① 已落地 · 推进 ② ③</span>
+                  </div>
+                  <div class="step-main">① 原生多网卡直连（已完成）→ ② 全链路 TPACKET_V3 + 多核 FANOUT → ③ XDP 早期过滤</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="hatch-band" aria-hidden="true"></div>
+
+        <!-- 能力 08：真实系统概况、程序运行方式与数据流转协议清单 -->
+        <section class="cap-section" id="cap-runtime-protocols">
+          <div>
+            <div class="cap-index">08 · 系统运行方式与数据流转</div>
+            <h2 class="cap-title" style="margin-bottom:8px;">程序怎么跑、数据怎么流、实际采集了哪些协议</h2>
+            <p class="cap-desc" style="margin-bottom:0;max-width:780px;">
+              以下内容严格核对自当前运行代码（<code>internal/devicesignal/</code>、<code>install-openeuler.sh</code> 与 184/109 现场服务清单）。系统采用<strong>宿主机原生 Go 二进制（systemd 托管）+ 容器化双库（PostgreSQL 18 / ClickHouse 25.9）</strong>架构，不强依赖重型 Suricata 或独立消息队列集群。
+            </p>
+          </div>
+
+          <!-- 四阶段数据流转 -->
+          <div class="runtime-grid">
+            <div class="runtime-card">
+              <div class="runtime-card-step">STAGE 1 · 旁路采集层</div>
+              <div class="runtime-card-title">原生抓包 + 轻量 Zeek + 认证桥</div>
+              <div class="runtime-card-body">
+                宿主机 <code>device-signal</code>、<code>handshake-signal</code>、<code>flow-syn-signal</code>（184）与轻量 DHCP 过滤 <code>Zeek 8.0.9</code> 纯旁路只读镜像口；<code>legacy-4k-identity-bridge</code> 独立监听 <code>UDP 1813</code> 并只读同步 4K 认证源。
+              </div>
+            </div>
+
+            <div class="runtime-card">
+              <div class="runtime-card-step">STAGE 2 · 摄入与存储层</div>
+              <div class="runtime-card-title">本地 JSONL 分段 → 双库落盘</div>
+              <div class="runtime-card-body">
+                采集器按有界大小轮转写入本地 JSONL 分段，由摄入服务标准化并批量写入 <strong>ClickHouse 25.9</strong>（原始事件、证据检索、AI 域名候选）与 <strong>PostgreSQL 18</strong>（当前态、策略、案件与审计）。
+              </div>
+            </div>
+
+            <div class="runtime-card">
+              <div class="runtime-card-step">STAGE 3 · 异步物化层</div>
+              <div class="runtime-card-title">增量投影与读模型聚合</div>
+              <div class="runtime-card-body">
+                <code>read-model-realtime/coarse</code>、<code>recognition-materializer</code>、<code>inventory</code> 与 <code>shared_observation_worker</code> 按有界批次异步计算共享结论、路由器画像、终端类型与统计缓存。
+              </div>
+            </div>
+
+            <div class="runtime-card">
+              <div class="runtime-card-step">STAGE 4 · 控制面与治理</div>
+              <div class="runtime-card-title">毫秒级查询与观察期护栏</div>
+              <div class="runtime-card-body">
+                <code>control-plane</code> 提供 API 与 React 前端（监听 80 或 18080，可选 443 HTTPS 反代），列表直读物化视图；新装与观察期默认 <code>--read-only=true</code>，仅记录、不执行真实下线或外发通知。
+              </div>
+            </div>
+          </div>
+
+          <!-- 实际采集协议清单 -->
+          <div class="proto-table-wrap">
+            <table class="proto-table">
+              <thead>
+                <tr>
+                  <th>采集组件（systemd）</th>
+                  <th>实际采集协议与端口</th>
+                  <th>内核 BPF 截断与机制</th>
+                  <th>对应业务用途</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>device-signal</code><br />（共享 NAT 通道）</td>
+                  <td>TCP 初始 <code>SYN</code>（不含 ACK），IPv4 / IPv6，支持无 VLAN、802.1Q 与 QinQ</td>
+                  <td>BPF 截断 <strong>128 字节</strong>（仅以太网/IP/TCP 头与 Options，不读应用载荷）；<code>rmem_max=128 MiB</code></td>
+                  <td>提取 IPv4 TTL、IPv6 Hop Limit、IP ID 与 TCP Options（MSS/Window/WScale/Timestamp），判定多终端 NAT 共享与时钟偏斜</td>
+                </tr>
+                <tr>
+                  <td><code>device-signal</code><br />（路由/控制协议通道）</td>
+                  <td><code>ARP</code>、<code>LLDP (0x88CC)</code>、<code>IEEE 1905.1/EasyMesh (0x893A)</code>、<code>ICMPv6/NDP</code>、<code>mDNS (5353)</code>、<code>SSDP/UPnP (1900)</code>、<code>WS-Discovery (3702)</code>、<code>SNMP (161/162)</code>、<code>DHCPv6 (546/547)</code>、<code>NBNS (137)</code>、<code>LLMNR (5355)</code>、<code>CoAP (5683)</code>、<code>BACnet (47808)</code></td>
+                  <td>内核 BPF 白名单过滤，支持无标签、单层 802.1Q 与双层 QinQ，排除大流量正文</td>
+                  <td>路由器角色确认、厂商型号取证（如 EasyMesh / UPnP / SSDP 特征）、局域网私接拓扑识别</td>
+                </tr>
+                <tr>
+                  <td><code>handshake-signal</code><br />（原生握手通道）</td>
+                  <td>TCP <code>443</code> <code>TLS ClientHello</code>、TCP <code>80</code> <code>HTTP</code> 请求头（出口模式支持跨分片重组）</td>
+                  <td>BPF 截断 <strong>1024 字节</strong>（仅取 ClientHello 扩展与 HTTP 首部，正文留在内核）</td>
+                  <td>提取 TLS SNI / ALPN / JA3 / JA4、HTTP Host / User-Agent，用于终端品牌/系统辅助识别与 AI 中转站域名审计</td>
+                </tr>
+                <tr>
+                  <td><code>flow-syn-signal</code><br />（184 流级通道）</td>
+                  <td>TCP <code>SYN</code> 与 <code>SYN-ACK</code></td>
+                  <td><code>TPACKET_V3</code> 64 MiB 零拷贝环形缓冲，BPF 截断 <strong>128 字节</strong></td>
+                  <td>高吞吐环境下的流级连接尝试与会话覆盖率统计，支撑共享窗口完整性校验</td>
+                </tr>
+                <tr>
+                  <td><code>zeek</code><br />（Zeek 8.0.9 轻量过滤）</td>
+                  <td>仅 <code>DHCP (UDP 67/68)</code>，含 VLAN 报文</td>
+                  <td>BPF 仅放行 DHCP，JSON 输出、每小时轮转、24h 清理；109 实测仅占 <strong>0.6% CPU / 254 MB 内存</strong></td>
+                  <td>提取 DHCP Option 55 参数列表、Hostname 与 Vendor Class，匹配 26 MB 离线 Fingerbank/OUI 指纹库，是手机/平板/电脑/OS 的主力识别源</td>
+                </tr>
+                <tr>
+                  <td><code>ncu-identity-sync</code><br />（深澜 4K 认证桥）</td>
+                  <td><code>RADIUS Accounting (UDP 1813)</code>（RFC 2866 Start/Interim/Stop）+ 只读轮询 4K 在线 Redis、目录 Redis、授权库 MySQL 与北向 API</td>
+                  <td>独立服务（<code>18082/readyz</code>），不触碰镜像口，严格只读同步</td>
+                  <td>将镜像口观测到的 IP / MAC / VLAN 实时精确归属到校园网账号、产品、用户组与上下线会话</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div style="margin-top:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;font-size:13px;color:var(--ink-2);">
+            <span>说明：默认轻量交付档位已不再启用重型 Suricata，也不依赖外部 Redpanda/Redis 消息总线集群；安装时需一并导入 26 MB 完整离线指纹库以获得完整终端类型与厂商覆盖率。</span>
+            <a class="cap-direct-link" href="deploy.html#runtime-overview">查看完整部署拓扑与 109/184 现场说明 →</a>
+          </div>
+        </section>
+
+        <div class="hatch-band" aria-hidden="true"></div>
+
+        <!-- 底部收尾入口 -->
+        <section class="cap-section" style="padding-top:56px;padding-bottom:56px;">
+          <div class="dark-cta">
+            <h2 class="dark-cta-title">直接进系统看真实页面，哪里看不懂标哪里</h2>
+            <p class="dark-cta-desc">
+              进入在线演示环境后，点击右下角「开始标注」即可在页面任意文案、指标或按钮上插图钉留言；所有意见与整改状态会实时同步到优化进度页。
+            </p>
+            <div class="dark-cta-actions">
+              <a href="/demo/" class="btn btn-cream">进入在线体验与标注</a>
+              <a href="/progress" class="btn btn-dark-outline">查看优化进度</a>
+              <a href="deploy.html" class="btn btn-dark-outline">安装部署文档</a>
+            </div>
+          </div>
+        </section>
+
+        <div class="hatch-band" aria-hidden="true"></div>
+
+        <footer class="site-footer">
+          <div class="footer-top">
+            <div>
+              <div class="footer-brand">Proxy Sentinel</div>
+              <p class="footer-sub">校园网防代理与共享上网检测、证据留存及仅记录治理平台。</p>
+            </div>
+            <div class="footer-links">
+              <a href="/demo/">在线体验与标注</a>
+              <a href="/progress">优化进度</a>
+              <a href="architecture.html" target="_blank" rel="noopener">系统架构</a>
+              <a href="deploy.html">安装部署</a>
+            </div>
+          </div>
+          <div class="footer-bottom">
+            <span>Proxy Sentinel · 184 演示与协同标注门户</span>
+            <span>数据已脱敏 · 只读模式</span>
+          </div>
         </footer>
       </main>
 
@@ -2211,424 +1526,93 @@
 
     <script>
       (function () {
-        "use strict";
-
-        /* 1. 日 / 夜主题切换 */
+        /* 1. 日/夜双主题切换（全站共享 ps-site-theme） */
         var root = document.documentElement;
-        var themeBtn = document.getElementById("themeToggle");
         try {
           var saved = localStorage.getItem("ps-site-theme");
-          if (saved === "night" || saved === "day") {
-            root.setAttribute("data-theme", saved);
-          }
-        } catch (e) {}
-
+          if (saved === "night" || saved === "day") root.setAttribute("data-theme", saved);
+        } catch (_) {}
+        var themeBtn = document.getElementById("themeToggle");
         if (themeBtn) {
           themeBtn.addEventListener("click", function () {
             var next = root.getAttribute("data-theme") === "night" ? "day" : "night";
             root.setAttribute("data-theme", next);
-            try {
-              localStorage.setItem("ps-site-theme", next);
-            } catch (e) {}
+            try { localStorage.setItem("ps-site-theme", next); } catch (_) {}
           });
         }
 
-        /* 2. 真实运行界面展台切换 */
-        var screens = {
-          overview: {
-            src: "assets/screenshots/overview.png",
-            alt: "Proxy Sentinel 运营工作台运行界面（脱敏样例）",
-            path: "proxy-sentinel / overview",
-            note: "汇聚待处理案件、策略命中趋势、路由器态势与观察期状态，一眼掌握全网共享治理概貌。"
-          },
-          router: {
-            src: "assets/screenshots/shared-access.png",
-            alt: "Proxy Sentinel 路由器台账与发现证据核验界面（脱敏样例）",
-            path: "proxy-sentinel / devices?tab=network",
-            note: "区分路由器台账与待核线索，点击单条记录直接核验协议发现证据与归属来源，无需翻查原始日志。"
-          },
-          actions: {
-            src: "assets/screenshots/actions.png",
-            alt: "Proxy Sentinel 策略与仅记录处置记录界面（脱敏样例）",
-            path: "proxy-sentinel / actions?tab=decisions",
-            note: "完整沉淀策略命中、处置动作与上报留痕，观察期明确标示「仅记录，未执行」，便于审计复核。"
-          }
-        };
+        /* 2. 首屏 1:1 真实前端演示窗快捷路由切换（免登即可预览，标注时再触发 CAS 登录） */
+        var liveFrame = document.getElementById("liveDemoFrame");
+        var liveWinPath = document.getElementById("liveWinPath");
+        var iframeTabs = document.querySelectorAll("[data-iframe-route]");
 
-        var screenTabs = document.querySelectorAll("[data-screen]");
-        var screenImg = document.getElementById("screenImg");
-        var screenPath = document.getElementById("screenPath");
-        var screenNote = document.getElementById("screenNote");
-
-        function renderScreen(key, animate) {
-          var s = screens[key];
-          if (!s) return;
-          screenTabs.forEach(function (btn) {
-            btn.setAttribute("aria-selected", String(btn.getAttribute("data-screen") === key));
-          });
-          screenPath.textContent = s.path;
-          screenNote.textContent = s.note;
-          if (animate) {
-            screenImg.classList.add("is-switching");
-            setTimeout(function () {
-              screenImg.src = s.src;
-              screenImg.alt = s.alt;
-              screenImg.classList.remove("is-switching");
-            }, 140);
-          } else {
-            screenImg.src = s.src;
-            screenImg.alt = s.alt;
-          }
-        }
-
-        screenTabs.forEach(function (btn) {
+        iframeTabs.forEach(function (btn) {
           btn.addEventListener("click", function () {
-            renderScreen(btn.getAttribute("data-screen"), true);
+            var route = btn.getAttribute("data-iframe-route");
+            if (!route || !liveFrame) return;
+            liveFrame.src = route;
+            if (liveWinPath) {
+              liveWinPath.textContent = "proxy-sentinel " + route.replace(/\//g, " / ").trim();
+            }
+            iframeTabs.forEach(function (b) {
+              b.classList.toggle("is-active", b === btn);
+            });
           });
         });
-        renderScreen("router", false);
 
-        /* 3. 滚动触发逐级浮现（IntersectionObserver） */
-        var revealNodes = document.querySelectorAll("[data-reveal]");
-        if ("IntersectionObserver" in window && revealNodes.length) {
-          var observer = new IntersectionObserver(
+        /* 3. 滚动驱动能力演示：拉到哪个模块，才逐帧点亮该模块的数据与界面细节 */
+        function playStageDemo(stage) {
+          var steps = Array.prototype.slice.call(stage.querySelectorAll(".demo-step, .diff-card"));
+          if (stage._timers) {
+            stage._timers.forEach(function (t) { clearTimeout(t); });
+          }
+          stage._timers = [];
+          steps.forEach(function (el) {
+            el.classList.remove("is-shown", "is-focused");
+          });
+          var stepGap = steps.length > 4 ? 260 : 440;
+          steps.forEach(function (el, idx) {
+            var t1 = setTimeout(function () {
+              steps.forEach(function (s) { s.classList.remove("is-focused"); });
+              el.classList.add("is-shown", "is-focused");
+            }, idx * stepGap + 120);
+            stage._timers.push(t1);
+          });
+          var tEnd = setTimeout(function () {
+            steps.forEach(function (s) { s.classList.remove("is-focused"); });
+          }, steps.length * stepGap + 650);
+          stage._timers.push(tEnd);
+        }
+
+        var stages = document.querySelectorAll("[data-scroll-demo]");
+        stages.forEach(function (stage) {
+          var replay = stage.querySelector(".stage-replay");
+          if (replay) {
+            replay.addEventListener("click", function () { playStageDemo(stage); });
+          }
+        });
+        var replayDiffBtn = document.getElementById("replayDiffBtn");
+        var diffGrid = document.getElementById("diffGrid");
+        if (replayDiffBtn && diffGrid) {
+          replayDiffBtn.addEventListener("click", function () { playStageDemo(diffGrid); });
+        }
+
+        if ("IntersectionObserver" in window) {
+          var io = new IntersectionObserver(
             function (entries) {
               entries.forEach(function (entry) {
-                if (entry.isIntersecting) {
-                  entry.target.classList.add("is-visible");
-                  observer.unobserve(entry.target);
+                if (entry.isIntersecting && !entry.target.dataset.played) {
+                  entry.target.dataset.played = "1";
+                  playStageDemo(entry.target);
                 }
               });
             },
-            { threshold: 0.12, rootMargin: "0px 0px -40px 0px" }
+            { threshold: 0.35 }
           );
-          revealNodes.forEach(function (el) {
-            observer.observe(el);
-          });
+          stages.forEach(function (stage) { io.observe(stage); });
         } else {
-          revealNodes.forEach(function (el) {
-            el.classList.add("is-visible");
-          });
+          stages.forEach(function (stage) { playStageDemo(stage); });
         }
-
-        /* 4. 顶部阅读进度条 */
-        var progressBar = document.getElementById("scrollProgress");
-        if (progressBar) {
-          var updateProgress = function () {
-            var doc = document.documentElement;
-            var max = doc.scrollHeight - doc.clientHeight;
-            var pct = max > 0 ? Math.min(100, Math.max(0, (window.scrollY / max) * 100)) : 0;
-            progressBar.style.width = pct + "%";
-          };
-          window.addEventListener("scroll", updateProgress, { passive: true });
-          updateProgress();
-        }
-
-        /* 5. 首屏高保真可交互 Proxy Sentinel 控制台逻辑 */
-        var liveViewBtns = document.querySelectorAll("[data-live-view]");
-        var livePanels = document.querySelectorAll("[data-view-panel]");
-        var liveCrumb = document.getElementById("liveCrumb");
-        var liveWinPath = document.getElementById("liveWinPath");
-        var drawer = document.getElementById("liveDrawer");
-        var drawerTitle = document.getElementById("drawerTitle");
-        var drawerBody = document.getElementById("drawerBody");
-        var drawerClose = document.getElementById("drawerClose");
-        var drawerPrev = document.getElementById("drawerPrev");
-        var drawerNext = document.getElementById("drawerNext");
-
-        var crumbMap = {
-          overview: { html: "态势总览 / <strong>运营工作台</strong>", path: "proxy-sentinel / overview" },
-          shared: { html: "共享研判 / <strong>共享发现与核验</strong>", path: "proxy-sentinel / shared-access" },
-          actions: { html: "共享研判 / <strong>策略与处置记录</strong>", path: "proxy-sentinel / actions" }
-        };
-
-        function closeDrawer() {
-          if (!drawer) return;
-          drawer.classList.remove("is-open");
-          drawer.setAttribute("aria-hidden", "true");
-        }
-
-        function switchLiveView(key) {
-          closeDrawer();
-          liveViewBtns.forEach(function (b) {
-            b.setAttribute("aria-selected", String(b.getAttribute("data-live-view") === key));
-          });
-          livePanels.forEach(function (p) {
-            p.classList.toggle("is-active", p.getAttribute("data-view-panel") === key);
-          });
-          if (crumbMap[key]) {
-            liveCrumb.innerHTML = crumbMap[key].html;
-            liveWinPath.textContent = crumbMap[key].path;
-          }
-        }
-
-        liveViewBtns.forEach(function (b) {
-          b.addEventListener("click", function () {
-            switchLiveView(b.getAttribute("data-live-view"));
-          });
-        });
-
-        document.querySelectorAll("[data-jump-view]").forEach(function (b) {
-          b.addEventListener("click", function () {
-            switchLiveView(b.getAttribute("data-jump-view"));
-          });
-        });
-
-        /* 工作台时间窗口动态切换 */
-        var windowData = {
-          "10m": {
-            cases: "1", hits: "2", routers: "12", events: "184",
-            meters: [2, 3, 7],
-            bars: [
-              { t: "14:00", hit: 1, low: 14, exp: 6 },
-              { t: "14:02", hit: 0, low: 18, exp: 8 },
-              { t: "14:04", hit: 1, low: 16, exp: 7 },
-              { t: "14:06", hit: 0, low: 21, exp: 9 },
-              { t: "14:08", hit: 0, low: 19, exp: 8 },
-              { t: "14:10", hit: 1, low: 24, exp: 10 },
-              { t: "14:12", hit: 0, low: 22, exp: 9 },
-              { t: "14:14", hit: 1, low: 26, exp: 11 }
-            ]
-          },
-          "1h": {
-            cases: "2", hits: "5", routers: "34", events: "862",
-            meters: [3, 7, 24],
-            bars: [
-              { t: "13:10", hit: 1, low: 28, exp: 16 },
-              { t: "13:20", hit: 0, low: 34, exp: 18 },
-              { t: "13:30", hit: 1, low: 42, exp: 21 },
-              { t: "13:40", hit: 1, low: 48, exp: 20 },
-              { t: "13:50", hit: 0, low: 52, exp: 24 },
-              { t: "14:00", hit: 2, low: 56, exp: 22 },
-              { t: "14:05", hit: 0, low: 50, exp: 19 },
-              { t: "14:10", hit: 1, low: 58, exp: 26 }
-            ]
-          },
-          "24h": {
-            cases: "6", hits: "23", routers: "96", events: "14,280",
-            meters: [11, 22, 63],
-            bars: [
-              { t: "00:00", hit: 2, low: 32, exp: 14 },
-              { t: "04:00", hit: 1, low: 20, exp: 10 },
-              { t: "08:00", hit: 3, low: 46, exp: 18 },
-              { t: "12:00", hit: 5, low: 62, exp: 24 },
-              { t: "16:00", hit: 4, low: 58, exp: 22 },
-              { t: "20:00", hit: 6, low: 70, exp: 26 },
-              { t: "22:00", hit: 4, low: 64, exp: 24 },
-              { t: "23:30", hit: 2, low: 44, exp: 18 }
-            ]
-          }
-        };
-
-        var winBtns = document.querySelectorAll("[data-win]");
-        var chartEl = document.getElementById("liveChart");
-        var chartTip = document.getElementById("liveChartTip");
-
-        function renderWindow(winKey) {
-          var d = windowData[winKey];
-          if (!d) return;
-          winBtns.forEach(function (b) {
-            b.setAttribute("aria-selected", String(b.getAttribute("data-win") === winKey));
-          });
-          document.getElementById("kpiCases").textContent = d.cases;
-          document.getElementById("kpiHits").textContent = d.hits;
-          document.getElementById("kpiRouters").textContent = d.routers;
-          document.getElementById("kpiEvents").textContent = d.events;
-
-          var totalM = d.meters[0] + d.meters[1] + d.meters[2];
-          document.getElementById("mConfirmed").textContent = String(d.meters[0]);
-          document.getElementById("mPending").textContent = String(d.meters[1]);
-          document.getElementById("mExempt").textContent = String(d.meters[2]);
-          document.getElementById("mBarConfirmed").style.width = Math.max(8, Math.round((d.meters[0] / totalM) * 100)) + "%";
-          document.getElementById("mBarPending").style.width = Math.max(12, Math.round((d.meters[1] / totalM) * 100)) + "%";
-          document.getElementById("mBarExempt").style.width = Math.max(20, Math.round((d.meters[2] / totalM) * 100)) + "%";
-
-          var maxSum = Math.max.apply(
-            null,
-            d.bars.map(function (b) {
-              return b.hit * 6 + b.low + b.exp;
-            })
-          );
-
-          chartEl.innerHTML = d.bars
-            .map(function (b, idx) {
-              var hitH = Math.max(b.hit ? 6 : 0, Math.round((b.hit * 6 / maxSum) * 116));
-              var lowH = Math.round((b.low / maxSum) * 116);
-              var expH = Math.round((b.exp / maxSum) * 116);
-              return (
-                '<div class="live-bar-col" data-bar-idx="' + idx + '">' +
-                '<div class="live-bar-stack">' +
-                '<div class="bar-seg-exp" style="height:' + expH + 'px"></div>' +
-                '<div class="bar-seg-low" style="height:' + lowH + 'px"></div>' +
-                '<div class="bar-seg-hit" style="height:' + hitH + 'px"></div>' +
-                "</div>" +
-                '<span class="live-bar-time">' + b.t + "</span>" +
-                "</div>"
-              );
-            })
-            .join("");
-
-          chartEl.querySelectorAll("[data-bar-idx]").forEach(function (col) {
-            var show = function () {
-              var b = d.bars[Number(col.getAttribute("data-bar-idx"))];
-              chartTip.innerHTML =
-                "<span><strong>" + b.t + "</strong> 时段统计</span>" +
-                "<span>策略命中 " + b.hit + " · 证据不足 " + b.low + " · 证据过期 " + b.exp + "</span>";
-            };
-            col.addEventListener("mouseenter", show);
-            col.addEventListener("click", show);
-          });
-        }
-
-        winBtns.forEach(function (b) {
-          b.addEventListener("click", function () {
-            renderWindow(b.getAttribute("data-win"));
-          });
-        });
-        renderWindow("1h");
-
-        /* 共享发现表格 + 滑出式研判抽屉 */
-        var sharedItems = [
-          {
-            id: "s1",
-            status: "confirmed",
-            account: "campus-student-001",
-            ip: "192.0.2.44",
-            vlan: "1204 / 308",
-            verdict: "确认共享路由器",
-            tagClass: "live-tag--danger",
-            brief: "IGD 公告 + 跨段 TLS 多端指纹",
-            actionState: "仅记录，未执行",
-            evidences: [
-              { title: "SSDP / IGD 网关设备公告", desc: "同源 MAC 观测到 NAT 网关协议公告，与认证出口一致。" },
-              { title: "跨 TCP 段 TLS ClientHello 多端指纹", desc: "同窗 3 分钟内识别出桌面与移动多类终端并发握手。" },
-              { title: "认证会话同窗校验通过", desc: "活动时间完全落在有效在线会话覆盖区间内。" }
-            ]
-          },
-          {
-            id: "s2",
-            status: "confirmed",
-            account: "campus-student-019",
-            ip: "192.0.2.72",
-            vlan: "1204 / 412",
-            verdict: "确认共享路由器",
-            tagClass: "live-tag--danger",
-            brief: "IEEE 1905 拓扑 + 跨段 TLS 指纹",
-            actionState: "仅记录，未执行",
-            evidences: [
-              { title: "IEEE 1905 路由器拓扑帧", desc: "旁路镜像捕获家用路由器典型拓扑报文。" },
-              { title: "跨段 TLS 握手指纹交叉印证", desc: "2 组独立客户端指纹持续并发活跃。" }
-            ]
-          },
-          {
-            id: "s3",
-            status: "pending",
-            account: "campus-student-088",
-            ip: "192.0.2.95",
-            vlan: "1208 / 109",
-            verdict: "单一线索待核观察",
-            tagClass: "live-tag--warn",
-            brief: "主机名特征观察（零策略触发）",
-            actionState: "仅观察，不触发策略",
-            evidences: [
-              { title: "主机名特征弱线索", desc: "仅观测到单维度特征，缺少其他协议印证，系统不生成违规案件。" }
-            ]
-          }
-        ];
-
-        var currentFiltered = sharedItems.slice();
-        var activeDrawerIdx = 0;
-
-        function openDrawerByIdx(idx) {
-          if (!currentFiltered.length) return;
-          activeDrawerIdx = (idx + currentFiltered.length) % currentFiltered.length;
-          var item = currentFiltered[activeDrawerIdx];
-          drawerTitle.textContent = item.account + " · 研判详情";
-          drawerBody.innerHTML =
-            '<div class="live-drawer-kv">' +
-            '<span class="live-drawer-k">出口 IP</span><span class="live-drawer-v">' + item.ip + "</span>" +
-            '<span class="live-drawer-k">双层 VLAN</span><span class="live-drawer-v">' + item.vlan + "</span>" +
-            '<span class="live-drawer-k">判定结论</span><span class="live-drawer-v">' + item.verdict + "</span>" +
-            '<span class="live-drawer-k">处置状态</span><span class="live-drawer-v">' + item.actionState + "</span>" +
-            "</div>" +
-            item.evidences
-              .map(function (ev) {
-                return '<div class="live-ev-card"><strong>' + ev.title + "</strong><span>" + ev.desc + "</span></div>";
-              })
-              .join("");
-          drawer.classList.add("is-open");
-          drawer.setAttribute("aria-hidden", "false");
-          document.querySelectorAll("#liveSharedBody tr").forEach(function (tr, i) {
-            tr.classList.toggle("is-selected", i === activeDrawerIdx);
-          });
-        }
-
-        function renderSharedTable(filterKey) {
-          currentFiltered = sharedItems.filter(function (it) {
-            return filterKey === "all" || it.status === filterKey;
-          });
-          var tbody = document.getElementById("liveSharedBody");
-          tbody.innerHTML = currentFiltered
-            .map(function (it, idx) {
-              return (
-                '<tr data-row-idx="' + idx + '">' +
-                "<td><strong>" + it.account + '</strong><div class="live-sider-sub">' + it.ip + "</div></td>" +
-                '<td><span class="live-tag ' + it.tagClass + '">' + it.verdict + "</span></td>" +
-                "<td>" + it.brief + "</td>" +
-                '<td><button type="button" class="live-act-btn">查看研判</button></td>' +
-                "</tr>"
-              );
-            })
-            .join("");
-
-          tbody.querySelectorAll("[data-row-idx]").forEach(function (tr) {
-            tr.addEventListener("click", function () {
-              openDrawerByIdx(Number(tr.getAttribute("data-row-idx")));
-            });
-          });
-        }
-
-        document.querySelectorAll("[data-shared-filter]").forEach(function (b) {
-          b.addEventListener("click", function () {
-            document.querySelectorAll("[data-shared-filter]").forEach(function (x) {
-              x.setAttribute("aria-selected", String(x === b));
-            });
-            closeDrawer();
-            renderSharedTable(b.getAttribute("data-shared-filter"));
-          });
-        });
-        renderSharedTable("all");
-
-        /* 策略与处置记录表 */
-        var actionsBody = document.getElementById("liveActionsBody");
-        actionsBody.innerHTML = sharedItems
-          .filter(function (it) {
-            return it.status === "confirmed";
-          })
-          .map(function (it, idx) {
-            return (
-              '<tr data-act-idx="' + idx + '">' +
-              "<td><strong>" + it.account + '</strong><div class="live-sider-sub">' + it.ip + "</div></td>" +
-              "<td>共享上网检测观察策略</td>" +
-              '<td><span class="live-tag live-tag--blue">仅记录，未执行</span></td>' +
-              '<td><button type="button" class="live-act-btn">策略依据</button></td>' +
-              "</tr>"
-            );
-          })
-          .join("");
-
-        actionsBody.querySelectorAll("[data-act-idx]").forEach(function (tr) {
-          tr.addEventListener("click", function () {
-            currentFiltered = sharedItems.filter(function (it) {
-              return it.status === "confirmed";
-            });
-            openDrawerByIdx(Number(tr.getAttribute("data-act-idx")));
-          });
-        });
-
-        if (drawerClose) drawerClose.addEventListener("click", closeDrawer);
-        if (drawerPrev) drawerPrev.addEventListener("click", function () { openDrawerByIdx(activeDrawerIdx - 1); });
-        if (drawerNext) drawerNext.addEventListener("click", function () { openDrawerByIdx(activeDrawerIdx + 1); });
       })();
     </script>
   </body>

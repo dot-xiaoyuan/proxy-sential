@@ -52,8 +52,11 @@ export function RouterObservationDetailsPage() {
   const evidence = [...(item.evidence || [])].sort(
     (a, b) => Date.parse(b.last_seen) - Date.parse(a.last_seen),
   )
-  const history = meaningfulHistory(item.history)
-  const evidenceConflicts = item.conflicts.filter(
+  const sources = item.sources || []
+  const conflicts = item.conflicts || []
+  const scoreComponents = item.score_components || []
+  const history = meaningfulHistory(item.history || [])
+  const evidenceConflicts = conflicts.filter(
     (value) => !['infrastructure_role', 'ambiguous_association'].includes(value),
   )
   const summaryItems = [
@@ -80,8 +83,8 @@ export function RouterObservationDetailsPage() {
     {
       key: 'sources',
       label: item.current ? '识别依据' : '历史依据',
-      children: item.sources.length
-        ? item.sources.map((source) => routerSourceLabels[source] || source).join('、')
+      children: sources.length
+        ? sources.map((source) => routerSourceLabels[source] || source).join('、')
         : '',
     },
     { key: 'first', label: '首次发现', children: formatTime(item.first_seen) },
@@ -229,7 +232,7 @@ export function RouterObservationDetailsPage() {
             statusText={routerStatusLabels[item.status]}
             danger={item.status === 'confirmed'}
           />
-          <ScoreComponents components={item.score_components} />
+          <ScoreComponents components={scoreComponents} />
         </section>
       ) : (
         <section className="surface router-detail-section">
@@ -238,7 +241,7 @@ export function RouterObservationDetailsPage() {
             <Typography.Paragraph type="secondary">
               历史判定：{routerStatusLabels[item.status]}。历史置信度不代表当前风险或设备确认。
             </Typography.Paragraph>
-            <ScoreComponents components={item.score_components} />
+            <ScoreComponents components={scoreComponents} />
           </details>
         </section>
       )}
@@ -371,16 +374,17 @@ function EvidenceItem({ item }: { item: RouterEvidence }) {
   )
 }
 
-function meaningfulHistory<T extends { status: string; confidence: number; conflicts: string[] }>(
-  items: T[],
+function meaningfulHistory<T extends { status: string; confidence: number; conflicts?: string[] }>(
+  items: T[] = [],
 ) {
-  return items.filter((item, index) => {
+  return (items || []).filter((item, index) => {
     if (index === 0) return true
     const previous = items[index - 1]
     return (
       item.status !== previous.status ||
       item.confidence !== previous.confidence ||
-      [...item.conflicts].sort().join('|') !== [...previous.conflicts].sort().join('|')
+      [...(item.conflicts || [])].sort().join('|') !==
+        [...(previous.conflicts || [])].sort().join('|')
     )
   })
 }

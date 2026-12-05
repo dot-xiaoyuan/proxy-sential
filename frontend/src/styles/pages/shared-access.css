@@ -1623,3 +1623,18 @@
   font-size: 13px;
   font-weight: 500;
 }
+
+.shared-behavior-mac-match {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.shared-behavior-mac-match p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

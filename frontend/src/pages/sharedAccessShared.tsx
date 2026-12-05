@@ -54,6 +54,19 @@ export type SharedBehavior = {
     role?: string
     status?: string
     confidence?: number
+    role_source?: string
+    role_rule?: string
+    role_value_excerpt?: string
+    role_rule_version?: string
+  }
+  authenticated_outlet?: {
+    ip?: string
+    vlan?: string
+    source?: string
+    account_id?: string
+    gateway_mac?: string
+    started_at?: string
+    last_confirmed_at?: string
   }
   score_components: { signal: string; score: number; explanation: string }[]
   feature_samples: Record<string, Record<string, { count: number; buckets: number[] }>>

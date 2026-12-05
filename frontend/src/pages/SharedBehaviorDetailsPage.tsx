@@ -20,6 +20,7 @@ import {
   routerSummaryInfo,
   useSharedTraceData,
 } from '../features/shared-access/SharedTraceDrawer'
+import { routerSourceLabels } from '../entities/device/routerLabels'
 import {
   EventReferences,
   behaviorSignals,
@@ -32,6 +33,53 @@ import {
   visibleBehaviorSignal,
   type SharedBehaviorDetail,
 } from './sharedAccessShared'
+
+// 将后端核验限制/采集冲突英文码翻译为一线可理解的中文说明。
+function formatBehaviorConflict(raw: string): string {
+  const [code, source] = raw.split(':')
+  const sourceName =
+    source === 'handshake-sidecar'
+      ? '握手采集'
+      : source === 'packet-sidecar'
+        ? '报文采集'
+        : source === 'flow-syn-sidecar'
+          ? 'TCP SYN 采集'
+          : source || ''
+  const prefix = sourceName ? `${sourceName}：` : ''
+  switch (code) {
+    case 'capture_interval_incomplete':
+      return `${prefix}观测时间窗覆盖不完整（仅按已采集到的有效证据判定）`
+    case 'capture_unlocated_loss':
+      return `${prefix}存在未定位丢包（不作为加分项，不影响已确认的强证据）`
+    case 'coverage_not_verified':
+      return `${prefix}采集覆盖状态尚未核验`
+    case 'identity_conflict':
+      return '该出口在同一时段存在多个认证账号关联冲突'
+    default:
+      return raw
+  }
+}
+
+function normalizeMac(raw?: string): string {
+  if (!raw) return ''
+  return raw.replace(/^mac:/i, '').trim().toLowerCase()
+}
+
+function scoringBasisExplanation(item: SharedBehaviorDetail): string {
+  if (item.confirmation_basis === 'authenticated_router') {
+    return '采用「认证出口路由器强确认」路径：深澜认证会话记录的出口 MAC 与镜像采集到的路由器角色证据一致，直接按确认档（95%）定性；下方列出本次命中的特征分项。'
+  }
+  if (item.strong_anchor === 'ieee1905_association') {
+    return '采用「多终端强锚点确认」路径：通过路由器组网协议（IEEE 1905 / EasyMesh）观测到多台下挂终端同时关联，按确认档定性。'
+  }
+  if (item.status === 'confirmed') {
+    return '采用「多维特征交叉印证」路径：综合 TTL 路径差异、握手特征与同窗共现信号累计评分达到确认线（≥80%）。'
+  }
+  if (item.status === 'likely') {
+    return '当前命中部分共享特征，综合置信度处于「疑似待核验」区间（50%–79%），建议结合下挂设备与人工核验确认。'
+  }
+  return '当前仅命中初步线索（<50%），需等待更多独立协议证据汇入后再判定。'
+}
 
 export function SharedBehaviorDetailsPage() {
   const [params] = useSearchParams()
@@ -192,11 +240,60 @@ export function SharedBehaviorDetailsPage() {
           />
         </Space>
       </Card>
-      <Card title="判定依据与说明">
+      <Card title="判定依据、MAC 匹配与打分机制">
         <div className="shared-behavior-evidence">
+          <p>
+            <strong>置信度与打分机制（当前 {item.confidence}%）</strong>
+            <span>{scoringBasisExplanation(item)}</span>
+          </p>
+          {(item.authenticated_outlet?.gateway_mac || item.endpoint_id || item.router?.role_source) && (
+            <div className="shared-behavior-mac-match">
+              <p>
+                <strong>MAC 与路由器画像匹配证据</strong>
+                {(() => {
+                  const authMac = normalizeMac(item.authenticated_outlet?.gateway_mac)
+                  const mirrorMac = normalizeMac(item.endpoint_id)
+                  const matched = Boolean(authMac && mirrorMac && authMac === mirrorMac)
+                  return matched ? <Tag color="green">认证与镜像 MAC 完全一致</Tag> : null
+                })()}
+              </p>
+              {item.authenticated_outlet?.gateway_mac && (
+                <p className="shared-access-id">
+                  认证出口 MAC：{item.authenticated_outlet.gateway_mac}
+                  {item.authenticated_outlet.vlan ? ` · VLAN ${item.authenticated_outlet.vlan}` : ''}
+                  {item.authenticated_outlet.started_at
+                    ? ` · 会话开始 ${time(item.authenticated_outlet.started_at)}`
+                    : ''}
+                </p>
+              )}
+              {item.endpoint_id && (
+                <p className="shared-access-id">
+                  镜像观测终端 MAC：{normalizeMac(item.endpoint_id)}
+                </p>
+              )}
+              {item.router && (
+                <p>
+                  匹配路由器画像：
+                  {[item.router.brand, item.router.model].filter(Boolean).join(' ') || '路由器设备'}
+                  {item.router.role_source
+                    ? ` · 证据来源：${routerSourceLabels[item.router.role_source] || item.router.role_source}`
+                    : ''}
+                  {item.router.role_rule ? `（规则 ${item.router.role_rule}）` : ''}
+                </p>
+              )}
+              {item.router?.role_value_excerpt && (
+                <p className="shared-access-id shared-access-muted">
+                  协议原始摘录：{item.router.role_value_excerpt}
+                </p>
+              )}
+            </div>
+          )}
           {item.score_components.map((component) => (
             <p key={component.signal}>
-              <strong>{behaviorSignals[component.signal] || component.signal}</strong>
+              <strong>
+                {behaviorSignals[component.signal] || component.signal}
+                {typeof component.score === 'number' ? `（+${component.score} 分）` : ''}
+              </strong>
               <span>{component.explanation}</span>
             </p>
           ))}
@@ -205,7 +302,7 @@ export function SharedBehaviorDetailsPage() {
           ))}
           {item.conflicts.map((conflict) => (
             <p className="shared-behavior-conflict" key={conflict}>
-              {conflict}
+              {formatBehaviorConflict(conflict)}
             </p>
           ))}
         </div>
