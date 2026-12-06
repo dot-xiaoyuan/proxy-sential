@@ -39,6 +39,8 @@ const rawCaptureFieldRe = /\b(eve_json|suricata_raw)\b/
 const configProviderThemeRe = /<ConfigProvider\b[^>]*theme=/
 // Disallow placeholder words in UI string literals (excluding explicit sanitizer regex/sets)
 const forbiddenPlaceholderLiteralRe = /['"`](?:未识别|未获取|未关联|未观测|未知)['"`]/
+// Recurring ablation failure mode: re-implementing normalizeConfidencePercent instead of reusing ConfidenceBadge.tsx
+const dupNormalizeConfidenceRe = /\bfunction\s+normalizeConfidencePercent\b|\bconst\s+normalizeConfidencePercent\s*=/
 
 const files = walk(srcRoot).filter((f) => {
   const rel = path.relative(frontendRoot, f).replaceAll(path.sep, '/')
@@ -72,6 +74,9 @@ for (const file of files) {
     }
     if (forbiddenPlaceholderLiteralRe.test(line)) {
       errors.push(`${rel}:${lineNo}: forbidden missing-field placeholder literal (render empty content instead)`)
+    }
+    if (dupNormalizeConfidenceRe.test(line) && rel !== 'frontend/src/shared/ui/ConfidenceBadge.tsx') {
+      errors.push(`${rel}:${lineNo}: duplicate normalizeConfidencePercent helper; reuse from src/shared/ui/ConfidenceBadge.tsx`)
     }
   }
 }

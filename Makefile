@@ -99,6 +99,7 @@ dev184-status:
 verify-guardrails:
 	@go test ./internal -run TestArchitectureBoundaries
 	@go test ./internal/evidence -run TestEvidenceExplainabilityGuardrails
+	@go test ./internal/risk -run TestBehavioralEvidenceCannotConfirmAlone
 	@go test ./internal/policy -run TestPolicySafetyGuardrails
 	@go vet ./internal/evidence/... ./internal/risk/... ./internal/policy/...
 	@cd frontend && pnpm typecheck && pnpm lint

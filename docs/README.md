@@ -6,7 +6,6 @@
 - [防代理系统功能说明文档](functional-specification.md)
 - [防代理系统功能逻辑与术语说明](anti-proxy-user-guide.md)
 - [共享识别落地任务](shared-access-landing-tasks.md)
-- [发现数据重置与采集窗口](discovery-data-reset-20261031.md)
 - [事件总线 184 运行手册](event-bus-184-runbook.md)
 - [高性能流式存储与投影方案](high-performance-streaming-architecture-20261030.md)
 - [设备中心存储与查询设计](device-center-storage-query-design.md)
@@ -19,7 +18,6 @@
 - [前端架构](frontend-architecture.md)
 - [前端设计系统](frontend-design-system.md)
 - [现场运维](university-production-operations.md)
-- [生产验收](production-acceptance.md)
 
 说明：
 
