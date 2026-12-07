@@ -4,9 +4,14 @@
 
 ## 当前现场基线
 - **184（`222.204.3.184`）**：运行 **`2026.12.07-fae82352`**（PG `267/267`、CH `78/78` 一致，单版本保留，旧包与 `previous` 已清理；已上线深澜 License 授权与大白话版用户异常上网行为分析模块）。
-- **109（`219.229.251.109`）**：运行 `2026.12.03-f2b2ed59`（PG `265/265`、CH `78/78` 一致）。
+- **109（`219.229.251.109`）**：运行 **`2026.12.07-e65d6180`**（PG `267/267`、CH `78/78` 一致，单版本保留，旧包与 `previous` 已清理；PG `4c/6g` + CH `8c/14g` + CH 系统日志 7 天 TTL，已恢复共享行为物化与报表秒级响应）。
 - **已移除入口**：`/settings/rules` 已移除未使用的应用域名特征库入口，仅保留设备特征库与 AI 中转站域名库。
 - **采集配置**：开启镜像采集时默认启用轻量过滤 Zeek DHCP（`PROXY_SENTINEL_ZEEK_CAPTURE_MODE=dhcp`）、`device-signal`、`handshake-signal` 与 `128 MiB` 抓包内核缓冲。
+
+## 2026-12-07 109 共享无记录与报表设备查询超时根治（`e65d6180`）
+- **根因定位**：① 109 为 30 GiB 内存 + 单块 7200 转机械盘，旧 `auto` 档将 `<32 GiB` 归为 `medium` 仅分配 ClickHouse `6g`（上限 `5.40 GiB`），导致 `shared behavior` 聚合查询 1 小时内 OOM 54 次（`Code 241`）并叠加 `11.16 GiB` 未收敛 `system.trace_log` 拖死磁盘 IO，造成报表维度查询超时（`Code 159` / `8s` 预热超时 / `503`）；② [shared_behavior_materializer.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/shared_behavior_materializer.go) 的覆盖校验仅认 `suricata`/`zeek-http`，未将原生轻量 `handshake-sidecar`（`handshake.jsonl`）计入应用层 HTTP/TLS 覆盖，导致所有关闭 Suricata 的轻量节点恒报 `application_checkpoint_missing` 而直接跳过共享产出。
+- **修复与调优**：补齐 `handshake-sidecar` 在 `ingest_checkpoints` 与 `shared_capture_progress` 中的严格应用层覆盖认定并新增单测（[shared_behavior_materializer_test.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/shared_behavior_materializer_test.go)）；[platform-lib.sh](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/scripts/deploy/platform-lib.sh) 调整 `auto` 档位（`>=28 GiB → large`，`medium` CH `6g → 8g`）并通过全量 146 项部署单测；109 扩容存储容器至 PG `4c/6g`、CH `8c/14g`，生效 `query_log` 7 天 TTL、清理 `system.trace_log` 与 `processors_profile_log` 并热生效 PG 机械盘写优化（`synchronous_commit=off`、`commit_delay=10000`、`work_mem=32MB`）。
+- **109 现场验收（`2026.12.07-e65d6180`）**：`127.0.0.1:80/readyz` 全组件 `ready`，`18082/readyz` 为 `healthy`；`shared-behavior` 转绿（`coverage_verified: true, coverage_blockers: []`）首轮即产出 `4` 条 `candidate` 共享行为记录；`endpoint_recognition_catalog_warmed` 由 `>8000ms` 超时降至 **`404ms`**，控制面零 500/503，负载由 `31.9` 降至 `8.09` 并持续回落，已清理旧版 `2026.12.03-f2b2ed59`。
 
 ## 2026-12-07 深澜 License 授权与异常上网行为分析上线（`103e2d31`）
 - 新增深澜自助授权 RSA 离线验签、防时钟回拨、可选在线同步/撤销与钉钉直扫二维码管理页（`/settings/license`），沿用 `srun-dpi` 与 DMI UUID；默认观测模式（`PROXY_SENTINEL_LICENSE_ENFORCE=false`），现场 `system_license_state` 已自动落盘机器码与签名高水位时间。
