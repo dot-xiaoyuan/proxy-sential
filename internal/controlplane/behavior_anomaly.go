@@ -332,6 +332,7 @@ func (m *behaviorAnomalyManager) upsertFindings(ctx context.Context, findings []
 			campus_id = CASE WHEN EXCLUDED.campus_id != '' THEN EXCLUDED.campus_id ELSE behavior_anomaly_findings.campus_id END,
 			severity = EXCLUDED.severity,
 			score = EXCLUDED.score,
+			rule_name = EXCLUDED.rule_name,
 			title = EXCLUDED.title,
 			summary = EXCLUDED.summary,
 			evidence_json = EXCLUDED.evidence_json,

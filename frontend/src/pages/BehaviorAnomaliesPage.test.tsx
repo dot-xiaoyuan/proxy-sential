@@ -133,14 +133,14 @@ describe('BehaviorAnomaliesPage', () => {
     renderPage()
 
     expect(await screen.findByText('10.151.135.29')).toBeInTheDocument()
-    expect(screen.getByText(/账号 2023001841/)).toBeInTheDocument()
+    expect(screen.getByText(/使用人账号：2023001841/)).toBeInTheDocument()
 
-    fireEvent.click(screen.getByText('立即分析流量'))
+    fireEvent.click(screen.getByText('立即重新检查'))
     await waitFor(() => {
       expect(mocks.scan).toHaveBeenCalled()
     })
 
-    fireEvent.click(screen.getByText('加白'))
+    fireEvent.click(screen.getByText('误报加白'))
     await waitFor(() => {
       expect(mocks.review).toHaveBeenCalledWith(
         'ba-1',

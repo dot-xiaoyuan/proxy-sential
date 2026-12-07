@@ -221,8 +221,8 @@ func (e *Evaluator) evalDomainIndicators(obs []DomainObservation, bucketDate str
 			Severity:     g.indicator.Severity,
 			Score:        clampScore(score),
 			Status:       StatusOpen,
-			Title:        fmt.Sprintf("%s：%s", g.indicator.Label, strings.Join(sampleList[:minInt(len(sampleList), 2)], "、")),
-			Summary:      fmt.Sprintf("主机 %s 在统计窗口内访问 %d 个命中特征域名（共 %d 次），匹配来源：%s。", k.ip, len(g.domains), g.totalHits, g.indicator.Label),
+			Title:        fmt.Sprintf("访问了%s：%s", g.indicator.Label, strings.Join(sampleList[:minInt(len(sampleList), 2)], "、")),
+			Summary:      fmt.Sprintf("设备 %s 最近访问了 %d 个风险网址（共 %d 次），属于「%s」。建议核实是否为机主本人操作，或设备后台存在风险软件。", k.ip, len(g.domains), g.totalHits, g.indicator.Label),
 			PrimaryValue: primary,
 			Evidence:     sampleList,
 			Metrics: map[string]any{
@@ -284,12 +284,12 @@ func (e *Evaluator) evalSubdomainBursts(obs []SubdomainBurstObservation, bucketD
 			SensorID:     item.SensorID,
 			Category:     CategoryC2Tunnel,
 			RuleKey:      "dns_tunnel_dga",
-			RuleName:     "疑似 DNS 隐蔽隧道或 DGA 随机子域",
+			RuleName:     "频繁访问大量乱码子域名（疑似隐蔽传数据）",
 			Severity:     sev,
 			Score:        score,
 			Status:       StatusOpen,
-			Title:        fmt.Sprintf("根域 %s 出现 %d 个高熵长子域", root, item.UniqueSubdomains),
-			Summary:      fmt.Sprintf("主机 %s 向根域 %s 发起 %d 次请求，含 %d 个唯一子域，首段最大长度 %d，平均香农熵 %.2f。", ip, root, item.TotalReqs, item.UniqueSubdomains, item.MaxLabelLen, avgEntropy),
+			Title:        fmt.Sprintf("向 %s 连续请求了 %d 个类似乱码的长网址", root, item.UniqueSubdomains),
+			Summary:      fmt.Sprintf("设备 %s 短时间内向同一网站 %s 发起了 %d 次请求，带有 %d 个互不相同的乱码式长前缀（最长 %d 个字符），这种特征常被木马用来悄悄向外传数据。", ip, root, item.TotalReqs, item.UniqueSubdomains, item.MaxLabelLen),
 			PrimaryValue: root,
 			Evidence:     item.SampleDomains[:minInt(len(item.SampleDomains), 5)],
 			Metrics: map[string]any{
@@ -334,12 +334,12 @@ func (e *Evaluator) evalBeacons(obs []BeaconObservation, bucketDate string, now 
 			SensorID:     item.SensorID,
 			Category:     CategoryC2Tunnel,
 			RuleKey:      "rita_beaconing",
-			RuleName:     "RITA 周期性心跳信标（Beaconing）",
+			RuleName:     "像定时闹钟一样固定频率反复外连",
 			Severity:     sev,
 			Score:        clampScore(score),
 			Status:       StatusOpen,
-			Title:        fmt.Sprintf("高频周期外联 %s（约每 %.0f 秒）", domain, item.AvgIntervalS),
-			Summary:      fmt.Sprintf("主机 %s 在 %.1f 小时内向 %s 发起 %d 次高度规律周期请求，平均间隔 %.1f 秒，变异系数 CV=%.4f。", ip, item.SpanHours, domain, item.Count, item.AvgIntervalS, item.CV),
+			Title:        fmt.Sprintf("每隔约 %.0f 秒就自动连接一次 %s", item.AvgIntervalS, domain),
+			Summary:      fmt.Sprintf("设备 %s 在 %.1f 小时内，几乎每隔 %.0f 秒就自动向 %s 发一次请求（共 %d 次），规律性极强，像挂了后台自动程序或被木马控制；如果是门禁/摄像头/电视盒等专用设备，可直接点「误报加白」。", ip, item.SpanHours, item.AvgIntervalS, domain, item.Count),
 			PrimaryValue: root,
 			Evidence:     []string{domain},
 			Metrics: map[string]any{
@@ -381,16 +381,16 @@ func (e *Evaluator) evalBaselines(obs []BaselineObservation, bucketDate string, 
 
 		score := 68
 		sev := SeverityMedium
-		title := fmt.Sprintf("外联频次偏离 7 天基线 %.1f 倍", burstRatio)
+		title := fmt.Sprintf("上网访问量比平时突然暴涨 %.1f 倍", burstRatio)
 		if hitBurst && hitLateNight {
 			score = 88
 			sev = SeverityHigh
-			title = fmt.Sprintf("深夜异常爆发且偏离 7 天基线 %.1f 倍", burstRatio)
+			title = fmt.Sprintf("半夜 1~5 点异常活跃，且访问量比平时暴涨 %.1f 倍", burstRatio)
 		} else if burstRatio >= 40 || (hitLateNight && item.LateNightHits >= 2500) {
 			score = 82
 			sev = SeverityHigh
 		} else if hitLateNight {
-			title = fmt.Sprintf("凌晨 01:00-05:00 异常集中活跃（占比 %.0f%%）", lateRatio*100)
+			title = fmt.Sprintf("半夜 1~5 点突然集中活跃（占全天 %.0f%%）", lateRatio*100)
 		}
 
 		out = append(out, Finding{
@@ -401,16 +401,16 @@ func (e *Evaluator) evalBaselines(obs []BaselineObservation, bucketDate string, 
 			SensorID:     item.SensorID,
 			Category:     CategoryBaselineAbuse,
 			RuleKey:      "baseline_deviation",
-			RuleName:     "7 天个人行为基线偏离与深夜爆发",
+			RuleName:     "上网习惯突变或深夜异常活跃",
 			Severity:     sev,
 			Score:        clampScore(score),
 			Status:       StatusOpen,
 			Title:        title,
-			Summary:      fmt.Sprintf("主机 %s 近 7 天小时中位数 %.0f（P90=%.0f），近 24 小时单小时峰值达 %d（%.1f 倍）；凌晨 01-05 时命中 %d 次（占比 %.0f%%）。", ip, item.MedianHits, item.P90Hits, item.Last24PeakHits, burstRatio, item.LateNightHits, lateRatio*100),
+			Summary:      fmt.Sprintf("设备 %s 过去一周平时每小时大约访问 %.0f 次，但最近 24 小时最高一小时冲到了 %d 次（暴涨 %.1f 倍）；其中凌晨 1 点到 5 点就有 %d 次（占全天 %.0f%%），与平时作息明显不符。", ip, item.MedianHits, item.Last24PeakHits, burstRatio, item.LateNightHits, lateRatio*100),
 			PrimaryValue: ip,
 			Evidence: []string{
-				fmt.Sprintf("24h峰值 %d / 7天中位数 %.0f (%.1fx)", item.Last24PeakHits, item.MedianHits, burstRatio),
-				fmt.Sprintf("凌晨01-05时 %d 次 (占比 %.0f%%)", item.LateNightHits, lateRatio*100),
+				fmt.Sprintf("最高单小时 %d 次，平时约 %.0f 次（暴涨 %.1f 倍）", item.Last24PeakHits, item.MedianHits, burstRatio),
+				fmt.Sprintf("凌晨 1~5 点活跃 %d 次（占全天 %.0f%%）", item.LateNightHits, lateRatio*100),
 			},
 			Metrics: map[string]any{
 				"active_hours_7d":  item.ActiveHours,
@@ -448,6 +448,10 @@ func (e *Evaluator) evalRiskPorts(obs []PortObservation, bucketDate string, now 
 		if item.Buckets10m >= 6 {
 			score += 6
 		}
+		connWord := "尝试连接"
+		if strings.Contains(strings.ToLower(item.Proto), "synack") {
+			connWord = "成功连上"
+		}
 		out = append(out, Finding{
 			FindingID:    stableFindingID(bucketDate, ip, ind.RuleKey, strconv.Itoa(item.DstPort)),
 			BucketDate:   bucketDate,
@@ -460,10 +464,10 @@ func (e *Evaluator) evalRiskPorts(obs []PortObservation, bucketDate string, now 
 			Severity:     ind.Severity,
 			Score:        clampScore(score),
 			Status:       StatusOpen,
-			Title:        fmt.Sprintf("访问高危端口 %d（%s）", item.DstPort, ind.Label),
-			Summary:      fmt.Sprintf("主机 %s 在最近 24 小时通过 %s 持续访问高危目的端口 %d，跨 %d 个 10 分钟窗口。", ip, item.Proto, item.DstPort, item.Buckets10m),
+			Title:        fmt.Sprintf("%s%s", connWord, ind.Label),
+			Summary:      fmt.Sprintf("设备 %s 最近 24 小时多次%s「%s」（持续出现在 %d 个 10 分钟时段内），普通上网一般不会连这个端口。", ip, connWord, ind.Label, item.Buckets10m),
 			PrimaryValue: ip,
-			Evidence:     []string{fmt.Sprintf("%s:%d（%d 个10分钟窗口）", item.Proto, item.DstPort, item.Buckets10m)},
+			Evidence:     []string{fmt.Sprintf("%s · 端口 %d（持续 %d 个时段）", connWord, item.DstPort, item.Buckets10m)},
 			Metrics: map[string]any{
 				"dst_port":    item.DstPort,
 				"proto":       item.Proto,
@@ -512,14 +516,14 @@ func (e *Evaluator) evalPortFanouts(obs []PortObservation, bucketDate string, no
 			SensorID:     item.SensorID,
 			Category:     CategoryCompliance,
 			RuleKey:      "extreme_port_fanout",
-			RuleName:     "极端多端口外联 / P2P 或全端口扫描滥用",
+			RuleName:     "短时间乱连成千上万个端口（疑似下载软件或扫描）",
 			Severity:     sev,
 			Score:        clampScore(score),
 			Status:       StatusOpen,
-			Title:        fmt.Sprintf("24 小时外联 %d 个不同目的端口", item.UniquePorts24h),
-			Summary:      fmt.Sprintf("主机 %s 在最近 24 小时连接 %d 个不同目的端口（跨 %d 个 10 分钟端口桶），高度疑似重度 BT/P2P 泛洪或端口扫描。", ip, item.UniquePorts24h, item.Buckets10m),
+			Title:        fmt.Sprintf("24 小时对外连接了 %d 个不同端口", item.UniquePorts24h),
+			Summary:      fmt.Sprintf("设备 %s 最近 24 小时对外连了 %d 个不同端口，正常刷网页或看视频不会这样，常见原因是开着 BT/迅雷疯狂下载占网速，或者电脑中了全网扫描病毒。", ip, item.UniquePorts24h),
 			PrimaryValue: ip,
-			Evidence:     []string{"样例端口: " + strings.Join(sampleStrs, ", ")},
+			Evidence:     []string{"部分连接端口: " + strings.Join(sampleStrs, "、")},
 			Metrics: map[string]any{
 				"unique_ports_24h":   item.UniquePorts24h,
 				"total_port_buckets": item.Buckets10m,

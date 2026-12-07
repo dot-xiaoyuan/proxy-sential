@@ -78,18 +78,26 @@
 }
 
 .behavior-anomaly-search {
-  width: 220px;
+  width: 240px;
 }
 
 .behavior-anomaly-select {
-  width: 150px;
+  width: 168px;
+}
+
+.behavior-anomaly-summary-text {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ps-text-secondary);
+  line-height: 1.5;
 }
 
 .behavior-anomaly-evidence-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 .behavior-anomaly-mono {
@@ -149,13 +157,10 @@
   gap: 14px;
 }
 
-.behavior-anomaly-metrics-pre {
+.behavior-anomaly-advice-list {
   margin: 0;
-  padding: 12px;
-  border-radius: var(--ps-radius-sm);
-  background: var(--ps-bg-surface-subtle);
-  border: 1px solid var(--ps-border-color);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  overflow-x: auto;
+  padding-left: 18px;
+  color: var(--ps-text-secondary);
+  font-size: 13px;
+  line-height: 1.7;
 }
