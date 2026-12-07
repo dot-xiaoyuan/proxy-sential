@@ -507,6 +507,23 @@ export type SharedPolicyDecision = {
 }
 
 export type RulesStatus = components['schemas']['RulesStatus']
+export type LicenseStatus = components['schemas']['LicenseStatus']
+export type BehaviorAnomalyRun = components['schemas']['BehaviorAnomalyRun']
+export type BehaviorAnomalyOverview = components['schemas']['BehaviorAnomalyOverview']
+export type BehaviorAnomalyFinding = components['schemas']['BehaviorAnomalyFinding']
+export type BehaviorAnomalyListResponse = components['schemas']['BehaviorAnomalyListResponse']
+export type BehaviorAnomalyConfig = components['schemas']['BehaviorAnomalyConfig']
+export type BehaviorAnomalyCustomRule = components['schemas']['BehaviorAnomalyCustomRule']
+export type BehaviorAnomalyRulesResponse = components['schemas']['BehaviorAnomalyRulesResponse']
+export type BehaviorAnomalyListQuery = {
+  category?: string
+  severity?: string
+  status?: string
+  rule_key?: string
+  keyword?: string
+  page?: number
+  page_size?: number
+}
 
 export type AIRelayUsagePage = components['schemas']['AIRelayUsagePage']
 export type AIRelayUsage = components['schemas']['AIRelayUsage']

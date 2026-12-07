@@ -1086,6 +1086,168 @@ paths:
                 $ref: "#/components/schemas/Session"
         "500":
           $ref: "#/components/responses/InternalError"
+  /license:
+    get:
+      operationId: getLicenseStatus
+      responses:
+        "200":
+          description: Current machine license status, machine identifier, DingTalk QR URL, and online verification state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LicenseStatus"
+  /license/activate:
+    post:
+      operationId: activateLicense
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [license_code]
+              properties:
+                license_code: { type: string }
+      responses:
+        "200":
+          description: License verified and persisted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LicenseStatus"
+  /license/sync:
+    post:
+      operationId: syncLicenseOnline
+      responses:
+        "200":
+          description: Online license verification result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LicenseStatus"
+  /behavior-anomalies/overview:
+    get:
+      operationId: getBehaviorAnomaliesOverview
+      responses:
+        "200":
+          description: Aggregated summary of abnormal user browsing behavior findings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BehaviorAnomalyOverview"
+  /behavior-anomalies:
+    get:
+      operationId: listBehaviorAnomalies
+      parameters:
+        - { name: category, in: query, schema: { type: string } }
+        - { name: severity, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: rule_key, in: query, schema: { type: string } }
+        - { name: keyword, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer } }
+        - { name: page_size, in: query, schema: { type: integer } }
+      responses:
+        "200":
+          description: Paginated list of abnormal browsing behavior findings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BehaviorAnomalyListResponse"
+  /behavior-anomalies/scan:
+    post:
+      operationId: triggerBehaviorAnomalyScan
+      responses:
+        "200":
+          description: Scan run summary.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BehaviorAnomalyRun"
+  /behavior-anomalies/{findingId}/review:
+    post:
+      operationId: reviewBehaviorAnomalyFinding
+      parameters:
+        - { name: findingId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [open, confirmed, false_positive, whitelisted] }
+                note: { type: string }
+                add_whitelist: { type: boolean }
+                whitelist_value: { type: string }
+                whitelist_type: { type: string }
+      responses:
+        "200":
+          description: Updated finding.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BehaviorAnomalyFinding"
+  /behavior-anomalies/rules:
+    get:
+      operationId: getBehaviorAnomalyRules
+      responses:
+        "200":
+          description: Current analyzer config, builtin pack summary, custom rules, and recent runs.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BehaviorAnomalyRulesResponse"
+  /behavior-anomalies/config:
+    put:
+      operationId: updateBehaviorAnomalyConfig
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BehaviorAnomalyConfig"
+      responses:
+        "200":
+          description: Saved analyzer config.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BehaviorAnomalyConfig"
+  /behavior-anomalies/rules/import:
+    post:
+      operationId: importBehaviorAnomalyRules
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rule_type, lines]
+              properties:
+                rule_type: { type: string, enum: [intel_domain, high_risk_port, whitelist_domain, whitelist_ip] }
+                category: { type: string }
+                severity: { type: string }
+                label: { type: string }
+                lines: { type: string }
+      responses:
+        "200":
+          description: Import count.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [imported]
+                properties:
+                  imported: { type: integer }
+  /behavior-anomalies/rules/{ruleId}:
+    delete:
+      operationId: deleteBehaviorAnomalyRule
+      parameters:
+        - { name: ruleId, in: path, required: true, schema: { type: string } }
+      responses:
+        "204":
+          description: Rule deleted.
   /system/status:
     get:
       operationId: getSystemStatus
@@ -10989,3 +11151,174 @@ components:
         model: { type: string }
         role: { type: string }
         os: { type: string }
+
+    LicenseStatus:
+      type: object
+      required:
+        [enforced, valid, blocked, state, project, machine_id, machine_id_source, permanent, warning, warning_days, qr_url, online_check_enabled, online_status, clock_status, checked_at]
+      properties:
+        enforced: { type: boolean }
+        valid: { type: boolean }
+        blocked: { type: boolean }
+        state:
+          type: string
+          enum: [valid, expiring_soon, missing, expired, revoked, invalid, clock_tampered]
+        reason: { type: string }
+        project: { type: string }
+        machine_id: { type: string }
+        machine_id_source: { type: string }
+        algorithm: { type: string }
+        license_type: { type: string }
+        issued_at: { type: string }
+        expires_at: { type: string }
+        permanent: { type: boolean }
+        days_remaining: { type: integer, nullable: true }
+        warning: { type: boolean }
+        warning_days: { type: integer }
+        ext:
+          type: object
+          additionalProperties: true
+        qr_url: { type: string }
+        online_check_enabled: { type: boolean }
+        online_status: { type: string }
+        last_online_sync_at: { type: string }
+        last_online_error: { type: string }
+        activated_at: { type: string }
+        activated_by: { type: string }
+        clock_status:
+          type: string
+          enum: [ok, rollback, tampered]
+        checked_at: { type: string }
+
+    BehaviorAnomalyRun:
+      type: object
+      required: [run_id, trigger, status, lookback_hours, findings_count, high_risk_count, duration_ms, started_at, finished_at]
+      properties:
+        run_id: { type: string }
+        trigger: { type: string }
+        status: { type: string }
+        lookback_hours: { type: integer }
+        findings_count: { type: integer }
+        high_risk_count: { type: integer }
+        duration_ms: { type: integer }
+        error_message: { type: string }
+        started_at: { type: string }
+        finished_at: { type: string }
+
+    BehaviorAnomalyOverview:
+      type: object
+      required: [enabled, builtin_pack_version, total_open, critical_count, high_count, medium_count, low_count, affected_ips, affected_accounts, category_counts, status_counts]
+      properties:
+        enabled: { type: boolean }
+        builtin_pack_version: { type: string }
+        total_open: { type: integer }
+        critical_count: { type: integer }
+        high_count: { type: integer }
+        medium_count: { type: integer }
+        low_count: { type: integer }
+        affected_ips: { type: integer }
+        affected_accounts: { type: integer }
+        category_counts:
+          type: object
+          additionalProperties: { type: integer }
+        status_counts:
+          type: object
+          additionalProperties: { type: integer }
+        latest_run:
+          $ref: "#/components/schemas/BehaviorAnomalyRun"
+
+    BehaviorAnomalyFinding:
+      type: object
+      required: [finding_id, bucket_date, subject_ip, category, rule_key, rule_name, severity, score, status, title, summary, evidence, metrics, first_seen, last_seen, updated_at]
+      properties:
+        finding_id: { type: string }
+        bucket_date: { type: string }
+        subject_ip: { type: string }
+        account_id: { type: string }
+        campus_id: { type: string }
+        sensor_id: { type: string }
+        category: { type: string, enum: [c2_tunnel, malware_mining, baseline_abuse, compliance_risk] }
+        rule_key: { type: string }
+        rule_name: { type: string }
+        severity: { type: string, enum: [low, medium, high, critical] }
+        score: { type: integer }
+        status: { type: string, enum: [open, confirmed, false_positive, whitelisted] }
+        title: { type: string }
+        summary: { type: string }
+        primary_value: { type: string }
+        evidence:
+          type: array
+          items: { type: string }
+        metrics:
+          type: object
+          additionalProperties: true
+        first_seen: { type: string }
+        last_seen: { type: string }
+        updated_at: { type: string }
+        reviewed_by: { type: string }
+        review_note: { type: string }
+
+    BehaviorAnomalyListResponse:
+      type: object
+      required: [items, total, page, limit]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/BehaviorAnomalyFinding" }
+        total: { type: integer }
+        page: { type: integer }
+        limit: { type: integer }
+
+    BehaviorAnomalyConfig:
+      type: object
+      required:
+        [enabled, scan_interval_minutes, lookback_hours, beacon_min_count, beacon_min_span_hours, beacon_max_cv, dns_tunnel_min_subdomains, dns_tunnel_min_entropy, dns_tunnel_min_label_len, baseline_min_active_hours, baseline_min_peak_hits, baseline_burst_ratio, late_night_min_hits, late_night_min_ratio, port_fanout_threshold, notify_high_risk, report_high_risk_northbound]
+      properties:
+        enabled: { type: boolean }
+        scan_interval_minutes: { type: integer }
+        lookback_hours: { type: integer }
+        beacon_min_count: { type: integer }
+        beacon_min_span_hours: { type: number }
+        beacon_max_cv: { type: number }
+        dns_tunnel_min_subdomains: { type: integer }
+        dns_tunnel_min_entropy: { type: number }
+        dns_tunnel_min_label_len: { type: integer }
+        baseline_min_active_hours: { type: integer }
+        baseline_min_peak_hits: { type: integer }
+        baseline_burst_ratio: { type: number }
+        late_night_min_hits: { type: integer }
+        late_night_min_ratio: { type: number }
+        port_fanout_threshold: { type: integer }
+        notify_high_risk: { type: boolean }
+        report_high_risk_northbound: { type: boolean }
+
+    BehaviorAnomalyCustomRule:
+      type: object
+      required: [rule_id, rule_type, value, label, source, enabled]
+      properties:
+        rule_id: { type: string }
+        rule_type: { type: string, enum: [intel_domain, high_risk_port, whitelist_domain, whitelist_ip] }
+        category: { type: string }
+        severity: { type: string }
+        value: { type: string }
+        label: { type: string }
+        source: { type: string }
+        enabled: { type: boolean }
+        created_at: { type: string }
+        created_by: { type: string }
+
+    BehaviorAnomalyRulesResponse:
+      type: object
+      required: [config, builtin_pack_version, builtin_domains, builtin_ports, builtin_whitelist, custom_rules, recent_runs]
+      properties:
+        config: { $ref: "#/components/schemas/BehaviorAnomalyConfig" }
+        builtin_pack_version: { type: string }
+        builtin_domains: { type: integer }
+        builtin_ports: { type: integer }
+        builtin_whitelist: { type: integer }
+        custom_rules:
+          type: array
+          items: { $ref: "#/components/schemas/BehaviorAnomalyCustomRule" }
+        recent_runs:
+          type: array
+          items: { $ref: "#/components/schemas/BehaviorAnomalyRun" }

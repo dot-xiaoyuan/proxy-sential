@@ -1,0 +1,151 @@
+package controlplane
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"proxy-sentinel/internal/behavioranomaly"
+	"proxy-sentinel/internal/store"
+)
+
+type stubBehaviorAnomalyReader struct {
+	store.Reader
+	batch    behavioranomaly.ObservationBatch
+	accounts map[string]string
+}
+
+func (r *stubBehaviorAnomalyReader) CollectBehaviorAnomalyObservations(_ context.Context, _ behavioranomaly.Config, _ []behavioranomaly.CustomRule) (behavioranomaly.ObservationBatch, error) {
+	return r.batch, nil
+}
+
+func (r *stubBehaviorAnomalyReader) LookupBehaviorAnomalyAccount(_ context.Context, ip string, _ time.Time) (string, error) {
+	return r.accounts[ip], nil
+}
+
+func TestBehaviorAnomalyLifecycleScanReviewAndWhitelist(t *testing.T) {
+	shadowDir := t.TempDir()
+	authFile := shadowDir + "/auth.json"
+	if err := BootstrapAdmin(authFile, "admin", "系统管理员", "long-password-123"); err != nil {
+		t.Fatalf("bootstrap admin: %v", err)
+	}
+	srv, err := NewServerWithError(Options{
+		ShadowDir: shadowDir,
+		AuthFile:  authFile,
+		ReadOnly:  true,
+	})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
+	defer srv.Close()
+
+	now := time.Now().UTC()
+	srv.reader = &stubBehaviorAnomalyReader{
+		Reader: srv.reader,
+		batch: behavioranomaly.ObservationBatch{
+			Now: now,
+			DomainHits: []behavioranomaly.DomainObservation{
+				{SubjectIP: "10.151.135.29", CampusID: "ncu", Domain: "abc.trycloudflare.com", Hits: 8, FirstSeen: now.Add(-time.Hour), LastSeen: now},
+				{SubjectIP: "10.202.43.254", CampusID: "ncu", Domain: "missav01.com", Hits: 3, FirstSeen: now.Add(-time.Hour), LastSeen: now},
+			},
+			PortFanouts: []behavioranomaly.PortObservation{
+				{SubjectIP: "10.202.192.165", UniquePorts24h: 14278, Buckets10m: 15349, SamplePorts: []int{35873, 38750}},
+			},
+		},
+		accounts: map[string]string{
+			"10.151.135.29":  "20230001",
+			"10.202.192.165": "20230002",
+		},
+	}
+	handler := srv.Handler()
+
+	// 登录管理员获取 Cookie + CSRF
+	loginBody, _ := json.Marshal(map[string]string{"username": "admin", "password": "long-password-123"})
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewReader(loginBody))
+	loginRec := httptest.NewRecorder()
+	handler.ServeHTTP(loginRec, loginReq)
+	var session Session
+	_ = json.Unmarshal(loginRec.Body.Bytes(), &session)
+	cookies := loginRec.Result().Cookies()
+	doReq := func(method, path string, body any) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		req := httptest.NewRequest(method, path, &buf)
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		if session.CSRFToken != "" {
+			req.Header.Set("X-CSRF-Token", session.CSRFToken)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. 触发扫描
+	scanRec := doReq(http.MethodPost, "/api/v1/behavior-anomalies/scan", map[string]any{})
+	if scanRec.Code != http.StatusOK {
+		t.Fatalf("scan expected 200, got %d: %s", scanRec.Code, scanRec.Body.String())
+	}
+	var run BehaviorAnomalyRun
+	_ = json.Unmarshal(scanRec.Body.Bytes(), &run)
+	if run.FindingsCount != 3 || run.HighRiskCount < 2 {
+		t.Fatalf("unexpected run summary: %+v", run)
+	}
+
+	// 2. 总览接口与分页列表接口
+	ovRec := doReq(http.MethodGet, "/api/v1/behavior-anomalies/overview", nil)
+	if ovRec.Code != http.StatusOK {
+		t.Fatalf("overview expected 200, got %d: %s", ovRec.Code, ovRec.Body.String())
+	}
+	var ov BehaviorAnomalyOverview
+	_ = json.Unmarshal(ovRec.Body.Bytes(), &ov)
+	if ov.TotalOpen != 3 || ov.AffectedAccounts != 2 {
+		t.Fatalf("unexpected overview: %+v", ov)
+	}
+
+	listRec := doReq(http.MethodGet, "/api/v1/behavior-anomalies?category=c2_tunnel", nil)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("list expected 200, got %d", listRec.Code)
+	}
+	var list BehaviorAnomalyListResponse
+	_ = json.Unmarshal(listRec.Body.Bytes(), &list)
+	if len(list.Items) != 1 || list.Items[0].AccountID != "20230001" {
+		t.Fatalf("unexpected filtered findings: %+v", list.Items)
+	}
+
+	// 3. 研判一键加白 -> 应自动新增白名单规则并将该线索置为 whitelisted
+	findingID := list.Items[0].FindingID
+	revRec := doReq(http.MethodPost, "/api/v1/behavior-anomalies/"+findingID+"/review", map[string]any{
+		"status":        "whitelisted",
+		"note":          "教学实验室临时演示隧道",
+		"add_whitelist": true,
+	})
+	if revRec.Code != http.StatusOK {
+		t.Fatalf("review expected 200, got %d: %s", revRec.Code, revRec.Body.String())
+	}
+
+	// 4. 导入自定义情报域名并查询规则列表
+	impRec := doReq(http.MethodPost, "/api/v1/behavior-anomalies/rules/import", map[string]any{
+		"rule_type": "intel_domain",
+		"category":  "malware_mining",
+		"severity":  "critical",
+		"label":     "校内情报黑名单",
+		"lines":     "bad-c2.example\nmining-test.example,自定义矿池",
+	})
+	if impRec.Code != http.StatusOK {
+		t.Fatalf("import expected 200, got %d: %s", impRec.Code, impRec.Body.String())
+	}
+	rulesRec := doReq(http.MethodGet, "/api/v1/behavior-anomalies/rules", nil)
+	var rulesResp BehaviorAnomalyRulesResponse
+	_ = json.Unmarshal(rulesRec.Body.Bytes(), &rulesResp)
+	if len(rulesResp.CustomRules) != 3 {
+		t.Fatalf("expected 3 custom rules (1 whitelist + 2 imported), got %d", len(rulesResp.CustomRules))
+	}
+}

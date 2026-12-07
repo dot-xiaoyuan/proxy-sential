@@ -761,3 +761,133 @@ export function useCaseHistory(
 export function useAIRelayUsages(query: AIRelayUsageQuery, enabled = true) {
   return usePagedQuery(query, (value) => ['ai-relay-usages', value], api.aiRelayUsages, enabled)
 }
+
+export function useLicenseStatus(enabled = true) {
+  return useQuery({
+    queryKey: ['license-status'],
+    queryFn: ({ signal }) => api.licenseStatus(signal),
+    enabled,
+    staleTime: 60_000,
+    retry: false,
+  })
+}
+
+export function useActivateLicense() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (licenseCode: string) => api.activateLicense(licenseCode),
+    onSuccess: (next) => {
+      client.setQueryData(['license-status'], next)
+      void client.invalidateQueries({ queryKey: ['license-status'] })
+    },
+  })
+}
+
+export function useSyncLicenseOnline() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.syncLicenseOnline(),
+    onSuccess: (next) => {
+      client.setQueryData(['license-status'], next)
+      void client.invalidateQueries({ queryKey: ['license-status'] })
+    },
+  })
+}
+
+export function useBehaviorAnomaliesOverview(enabled = true) {
+  return useQuery({
+    queryKey: ['behavior-anomalies', 'overview'],
+    queryFn: ({ signal }) => api.behaviorAnomaliesOverview(signal),
+    enabled,
+  })
+}
+
+export function useBehaviorAnomaliesList(
+  query: import('./types').BehaviorAnomalyListQuery,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: ['behavior-anomalies', 'list', query],
+    queryFn: ({ signal }) => api.behaviorAnomaliesList(query, signal),
+    enabled,
+  })
+}
+
+export function useBehaviorAnomalyRules(enabled = true) {
+  return useQuery({
+    queryKey: ['behavior-anomalies', 'rules'],
+    queryFn: ({ signal }) => api.behaviorAnomalyRules(signal),
+    enabled,
+  })
+}
+
+export function useTriggerBehaviorAnomalyScan() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.triggerBehaviorAnomalyScan(),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['behavior-anomalies'] })
+    },
+  })
+}
+
+export function useReviewBehaviorAnomalyFinding() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: {
+      findingId: string
+      status: import('./types').BehaviorAnomalyFinding['status']
+      note?: string
+      add_whitelist?: boolean
+      whitelist_value?: string
+      whitelist_type?: string
+    }) =>
+      api.reviewBehaviorAnomalyFinding(payload.findingId, {
+        status: payload.status,
+        note: payload.note,
+        add_whitelist: payload.add_whitelist,
+        whitelist_value: payload.whitelist_value,
+        whitelist_type: payload.whitelist_type,
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['behavior-anomalies'] })
+    },
+  })
+}
+
+export function useUpdateBehaviorAnomalyConfig() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (config: import('./types').BehaviorAnomalyConfig) =>
+      api.updateBehaviorAnomalyConfig(config),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['behavior-anomalies'] })
+    },
+  })
+}
+
+export function useImportBehaviorAnomalyRules() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: {
+      rule_type: 'intel_domain' | 'high_risk_port' | 'whitelist_domain' | 'whitelist_ip'
+      category?: string
+      severity?: string
+      label?: string
+      lines: string
+    }) => api.importBehaviorAnomalyRules(payload),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['behavior-anomalies'] })
+    },
+  })
+}
+
+export function useDeleteBehaviorAnomalyRule() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (ruleId: string) => api.deleteBehaviorAnomalyRule(ruleId),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['behavior-anomalies'] })
+    },
+  })
+}

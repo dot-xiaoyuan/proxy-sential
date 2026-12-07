@@ -5,6 +5,7 @@ export const ROUTE_PATHS = {
   sharedAccess: '/shared-access',
   actions: '/actions',
   aiRelay: '/ai-relay',
+  behaviorAnomalies: '/behavior-anomalies',
   devices: '/devices',
   discovery: '/discovery',
   cases: '/cases',
@@ -15,6 +16,7 @@ export const ROUTE_PATHS = {
   sources: '/settings/sources',
   notifications: '/settings/notifications',
   security: '/settings/security',
+  license: '/settings/license',
   audit: '/audit',
 } as const
 

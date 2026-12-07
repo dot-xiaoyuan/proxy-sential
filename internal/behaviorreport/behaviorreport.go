@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	EventPoisonBehavior = "poison_behavior"
-	EventProxyBehavior  = "proxy_behavior"
-	EventAIRelayAudit   = "ai_relay_audit"
+	EventPoisonBehavior   = "poison_behavior"
+	EventProxyBehavior    = "proxy_behavior"
+	EventAIRelayAudit     = "ai_relay_audit"
+	EventAbnormalBehavior = "abnormal_behavior"
 
 	AuthNone         = "none"
 	AuthBearer       = "bearer"

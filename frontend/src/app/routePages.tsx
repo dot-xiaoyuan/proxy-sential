@@ -9,6 +9,7 @@ const loaders = {
   sharedAccess: () => import('../pages/SharedAccessPage'),
   actionRecords: () => import('../pages/ActionRecordsPage'),
   aiRelay: () => import('../pages/AIRelayPage'),
+  behaviorAnomalies: () => import('../pages/BehaviorAnomaliesPage'),
   devices: () => import('../pages/DeviceCenterPage'),
   endpointDetails: () => import('../pages/EndpointDetailsPage'),
   ipDetails: () => import('../pages/IpDetailsPage'),
@@ -24,6 +25,7 @@ const loaders = {
   sources: () => import('../pages/SourcesPage'),
   notifications: () => import('../pages/NotificationsPage'),
   security: () => import('../pages/SecuritySettingsPage'),
+  license: () => import('../pages/LicensePage'),
   audit: () => import('../pages/AuditPage'),
 } as const
 
@@ -35,6 +37,7 @@ const prefetchPathMap: Record<string, keyof typeof loaders> = {
   [ROUTE_PATHS.sharedAccess]: 'sharedAccess',
   [ROUTE_PATHS.actions]: 'actionRecords',
   [ROUTE_PATHS.aiRelay]: 'aiRelay',
+  [ROUTE_PATHS.behaviorAnomalies]: 'behaviorAnomalies',
   [ROUTE_PATHS.devices]: 'devices',
   [ROUTE_PATHS.policies]: 'policies',
   [ROUTE_PATHS.whitelist]: 'whitelist',
@@ -43,6 +46,7 @@ const prefetchPathMap: Record<string, keyof typeof loaders> = {
   [ROUTE_PATHS.sources]: 'sources',
   [ROUTE_PATHS.notifications]: 'notifications',
   [ROUTE_PATHS.security]: 'security',
+  [ROUTE_PATHS.license]: 'license',
   [ROUTE_PATHS.audit]: 'audit',
 }
 
@@ -112,6 +116,10 @@ const NotificationsPage = lazy(() =>
 )
 const BlacklistPage = lazy(() => loaders.blacklist().then((m) => ({ default: m.BlacklistPage })))
 const AIRelayPage = lazy(() => loaders.aiRelay().then((m) => ({ default: m.AIRelayPage })))
+const BehaviorAnomaliesPage = lazy(() =>
+  loaders.behaviorAnomalies().then((m) => ({ default: m.BehaviorAnomaliesPage })),
+)
+const LicensePage = lazy(() => loaders.license().then((m) => ({ default: m.LicensePage })))
 
 function RouteSuspense({ children }: { children: ReactNode }) {
   return <Suspense fallback={<AppPageSkeleton />}>{children}</Suspense>
@@ -289,6 +297,20 @@ export function AIRelayRoute() {
   return (
     <RouteSuspense>
       <AIRelayPage />
+    </RouteSuspense>
+  )
+}
+export function BehaviorAnomaliesRoute() {
+  return (
+    <RouteSuspense>
+      <BehaviorAnomaliesPage />
+    </RouteSuspense>
+  )
+}
+export function LicenseRoute() {
+  return (
+    <RouteSuspense>
+      <LicensePage />
     </RouteSuspense>
   )
 }

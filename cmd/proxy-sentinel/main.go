@@ -2037,6 +2037,14 @@ func runControlPlaneServe(args []string) error {
 	actionMasterKey := fs.String("action-master-key", os.Getenv("PROXY_SENTINEL_ACTION_MASTER_KEY"), "base secret used to encrypt northbound connector credentials (defaults to PROXY_SENTINEL_ACTION_MASTER_KEY)")
 	postgresMigrationsDir := fs.String("postgres-migrations-dir", "migrations/postgres", "PostgreSQL migrations directory applied transactionally before startup")
 	signalFreshness := fs.String("signal-freshness", os.Getenv("PROXY_SENTINEL_SIGNAL_FRESHNESS"), "expected signals as type=maxAge or source:type=maxAge, comma separated (e.g. ttl=10m,dhcp=20m,identity=10m); reported in status and metrics, never fails readiness")
+	licenseProject := fs.String("license-project", firstEnv("PROXY_SENTINEL_LICENSE_PROJECT", "srun-dpi"), "license project identifier registered in SRun self-service license portal")
+	licenseMachineID := fs.String("license-machine-id", os.Getenv("PROXY_SENTINEL_LICENSE_MACHINE_ID"), "optional machine ID override for license verification")
+	licensePublicKeyFile := fs.String("license-public-key-file", os.Getenv("PROXY_SENTINEL_LICENSE_PUBLIC_KEY_FILE"), "optional RSA public key PEM file override for license decryption")
+	licenseLegacySalt := fs.String("license-legacy-salt", os.Getenv("PROXY_SENTINEL_LICENSE_LEGACY_SALT"), "optional legacy generic-algorithm salt for backward compatibility")
+	licenseStateDir := fs.String("license-state-dir", os.Getenv("PROXY_SENTINEL_LICENSE_STATE_DIR"), "local state directory for license clock guard and fallback persistence")
+	licenseEnforce := fs.Bool("license-enforce", envBool("PROXY_SENTINEL_LICENSE_ENFORCE", false), "block business APIs and automated enforcement when license is missing, expired, revoked, or tampered")
+	licenseOnlineCheck := fs.Bool("license-online-check", envBool("PROXY_SENTINEL_LICENSE_ONLINE_CHECK", false), "enable periodic online license verification and revocation check against license.srun.com")
+	licenseOnlineURL := fs.String("license-online-url", firstEnv("PROXY_SENTINEL_LICENSE_ONLINE_URL", "https://license.srun.com/query"), "online license query endpoint")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -2130,6 +2138,16 @@ func runControlPlaneServe(args []string) error {
 		ActionMasterKey:       *actionMasterKey,
 		PostgresMigrationsDir: *postgresMigrationsDir,
 		SignalFreshness:       signalExpectations,
+		License: controlplane.LicenseOptions{
+			Project:            *licenseProject,
+			MachineID:          *licenseMachineID,
+			PublicKeyFile:      *licensePublicKeyFile,
+			LegacySalt:         *licenseLegacySalt,
+			StateDir:           *licenseStateDir,
+			Enforce:            *licenseEnforce,
+			OnlineCheckEnabled: *licenseOnlineCheck,
+			OnlineEndpoint:     *licenseOnlineURL,
+		},
 	})
 }
 

@@ -699,6 +699,9 @@ func (s *Server) handleExecuteAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deliverAction(actionID string, revoke bool) {
+	if s.isLicenseBlocked() {
+		return
+	}
 	if violationObservationOnly() {
 		s.blockOutboundAction(actionID, revoke)
 		return

@@ -1,7 +1,7 @@
 import { Notice as Alert } from '../shared/ui/Notice'
 import { OperationTaskProgress } from '../shared/ui/OperationTaskProgress'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   AlertOutlined,
   DashboardOutlined,
@@ -15,7 +15,7 @@ import {
 import { Button, Drawer, Layout, Menu, Space, Spin, Typography } from 'antd'
 import type { MenuProps } from 'antd'
 
-import { useLogout, useSession } from '../shared/api/queries'
+import { useLicenseStatus, useLogout, useSession } from '../shared/api/queries'
 import { LoginPage } from '../pages/LoginPage'
 import { formatRoleLabel } from '../shared/auth/permissions'
 import { AppBrandLogo } from '../shared/ui/AppBrandLogo'
@@ -66,7 +66,9 @@ export function AppShell() {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const contentRef = useRef<HTMLElement | null>(null)
   const location = useLocation()
+  const navigate = useNavigate()
   const session = useSession()
+  const licenseStatus = useLicenseStatus(Boolean(session.data))
   const logout = useLogout()
   const owner = routeOwner(location.pathname, location.search)
   const ownerGroupKey = owner?.group.key
@@ -104,6 +106,9 @@ export function AppShell() {
   if (session.isError || !sessionData) return <LoginPage />
 
   const allowedRoute = canAccessRoute(sessionData, location.pathname, location.search)
+  const licenseBlocked = Boolean(licenseStatus.data?.blocked)
+  const isLicensePage = location.pathname === '/settings/license'
+  const showLicenseWarning = Boolean(!licenseBlocked && licenseStatus.data?.warning)
 
   const menu = (
     <Menu
@@ -187,7 +192,31 @@ export function AppShell() {
         </Layout.Header>
         <Layout.Content className="app-content" ref={contentRef}>
           <OperationTaskProgress />
-          {allowedRoute ? (
+          {showLicenseWarning && (
+            <div className="license-banner-wrap">
+              <Alert
+                showIcon
+                type="warning"
+                title={licenseStatus.data?.reason || '系统授权即将到期，请及时续期'}
+                action={
+                  !isLicensePage ? (
+                    <Button
+                      size="small"
+                      type="link"
+                      onClick={() => navigate('/settings/license')}
+                    >
+                      前往授权管理
+                    </Button>
+                  ) : undefined
+                }
+              />
+            </div>
+          )}
+          {licenseBlocked && !isLicensePage ? (
+            <Navigate replace to="/settings/license" />
+          ) : licenseBlocked && isLicensePage ? (
+            <Outlet />
+          ) : allowedRoute ? (
             <Outlet />
           ) : (
             <Alert

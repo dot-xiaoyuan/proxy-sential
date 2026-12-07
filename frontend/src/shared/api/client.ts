@@ -78,6 +78,14 @@ import type {
   RiskQuery,
   RiskSnapshot,
   RuleReloadResult,
+  LicenseStatus,
+  BehaviorAnomalyOverview,
+  BehaviorAnomalyListQuery,
+  BehaviorAnomalyListResponse,
+  BehaviorAnomalyRun,
+  BehaviorAnomalyFinding,
+  BehaviorAnomalyRulesResponse,
+  BehaviorAnomalyConfig,
   Session,
   ShadowRunListResponse,
   ListQuery,
@@ -664,5 +672,61 @@ export const api = {
     request<CampusException>(`/campus-exceptions/${encodeURIComponent(exceptionId)}/disable`, {
       method: 'POST',
       body: '{}',
+    }),
+  licenseStatus: (signal?: AbortSignal) => request<LicenseStatus>('/license', { signal }),
+  activateLicense: (licenseCode: string) =>
+    request<LicenseStatus>('/license/activate', {
+      method: 'POST',
+      body: JSON.stringify({ license_code: licenseCode }),
+    }),
+  syncLicenseOnline: () =>
+    request<LicenseStatus>('/license/sync', {
+      method: 'POST',
+      body: '{}',
+    }),
+  behaviorAnomaliesOverview: (signal?: AbortSignal) =>
+    request<BehaviorAnomalyOverview>('/behavior-anomalies/overview', { signal }),
+  behaviorAnomaliesList: (query: BehaviorAnomalyListQuery = {}, signal?: AbortSignal) =>
+    request<BehaviorAnomalyListResponse>(`/behavior-anomalies${search(query)}`, { signal }),
+  triggerBehaviorAnomalyScan: () =>
+    request<BehaviorAnomalyRun>('/behavior-anomalies/scan', {
+      method: 'POST',
+      body: '{}',
+    }),
+  reviewBehaviorAnomalyFinding: (
+    findingId: string,
+    payload: {
+      status: BehaviorAnomalyFinding['status']
+      note?: string
+      add_whitelist?: boolean
+      whitelist_value?: string
+      whitelist_type?: string
+    },
+  ) =>
+    request<BehaviorAnomalyFinding>(`/behavior-anomalies/${encodeURIComponent(findingId)}/review`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  behaviorAnomalyRules: (signal?: AbortSignal) =>
+    request<BehaviorAnomalyRulesResponse>('/behavior-anomalies/rules', { signal }),
+  updateBehaviorAnomalyConfig: (config: BehaviorAnomalyConfig) =>
+    request<BehaviorAnomalyConfig>('/behavior-anomalies/config', {
+      method: 'PUT',
+      body: JSON.stringify(config),
+    }),
+  importBehaviorAnomalyRules: (payload: {
+    rule_type: 'intel_domain' | 'high_risk_port' | 'whitelist_domain' | 'whitelist_ip'
+    category?: string
+    severity?: string
+    label?: string
+    lines: string
+  }) =>
+    request<{ imported: number }>('/behavior-anomalies/rules/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteBehaviorAnomalyRule: (ruleId: string) =>
+    request<void>(`/behavior-anomalies/rules/${encodeURIComponent(ruleId)}`, {
+      method: 'DELETE',
     }),
 }

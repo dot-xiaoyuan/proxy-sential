@@ -19,6 +19,7 @@ import {
   RouterObservationDetailsRoute,
   EndpointDetailsRoute,
   AIRelayRoute,
+  BehaviorAnomaliesRoute,
   EventDetailsRoute,
   IngestDiagnosticDetailsRoute,
   IpDetailsRoute,
@@ -31,6 +32,7 @@ import {
   SecuritySettingsRoute,
   NotificationsRoute,
   BlacklistRoute,
+  LicenseRoute,
 } from './routePages'
 
 function DefaultHomeRedirect() {
@@ -68,6 +70,7 @@ export const router = createBrowserRouter(
       { path: 'accounts/:accountId', element: <Navigate replace to="/devices?tab=terminal" /> },
       { path: 'events', element: <Navigate replace to="/overview" /> },
       { path: 'ai-relay', element: <AIRelayRoute /> },
+      { path: 'behavior-anomalies', element: <BehaviorAnomaliesRoute /> },
       { path: 'events/:eventId', element: <EventDetailsRoute /> },
       { path: 'ingest', element: <LegacyRedirect to="/settings/sources" tab="diagnostics" /> },
       { path: 'ingest/diagnostics/:diagnosticId', element: <IngestDiagnosticDetailsRoute /> },
@@ -123,6 +126,7 @@ export const router = createBrowserRouter(
         ),
       },
       { path: 'settings/notifications', element: <NotificationsRoute /> },
+      { path: 'settings/license', element: <LicenseRoute /> },
       {
         path: 'settings/behavior-reports',
         element: <Navigate replace to="/settings/notifications?tab=reports" />,

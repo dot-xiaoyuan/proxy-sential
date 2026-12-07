@@ -10,6 +10,7 @@ test.describe('Automated UI/UX Designer Probe & Design System Audit', () => {
     '/actions?tab=decisions',
     '/actions?tab=actions',
     '/ai-relay',
+    '/behavior-anomalies',
     '/devices',
     '/devices?tab=network',
     '/devices?tab=network&network_view=candidates',
@@ -24,6 +25,7 @@ test.describe('Automated UI/UX Designer Probe & Design System Audit', () => {
     '/settings/sources?tab=actions',
     '/settings/security',
     '/settings/security?tab=organization',
+    '/settings/license',
     '/audit',
   ]
   const viewports = [

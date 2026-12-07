@@ -24,6 +24,7 @@ describe('五大域菜单与溯源导航', () => {
     expect(navigation.find((g) => g.key === 'risk')?.items.map((item) => item.title)).toEqual([
       '共享上网监测与处置',
       'AI 代理检测',
+      '异常上网行为',
     ])
     expect(
       visibleNavigation({
@@ -45,6 +46,7 @@ describe('五大域菜单与溯源导航', () => {
       '通知与上报设置',
       '组织与权限',
       '操作日志',
+      '授权管理',
     ])
 
     expect(routeOwner('/discovery', '')?.entry.key).toBe('devices')
@@ -129,7 +131,10 @@ describe('五大域菜单与溯源导航', () => {
       permissions: ['events:read'],
     } as Session
     expect(visibleNavigation(session).map((g) => g.key)).toEqual(['risk'])
-    expect(visibleNavigation(session)[0].items.map((i) => i.key)).toEqual(['ai-relay-usages'])
+    expect(visibleNavigation(session)[0].items.map((i) => i.key)).toEqual([
+      'ai-relay-usages',
+      'behavior-anomalies',
+    ])
     expect(routeOwner('/reports', '?window=15m')?.entry.key).toBe('reports')
     expect(safeReturnTo('/reports?window=15m')).toBe('/reports?window=15m')
     expect(routePermission('/ai-relay', '')).toBe('events:read')

@@ -1440,6 +1440,182 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/license": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getLicenseStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/license/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["activateLicense"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/license/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["syncLicenseOnline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/behavior-anomalies/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getBehaviorAnomaliesOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/behavior-anomalies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listBehaviorAnomalies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/behavior-anomalies/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["triggerBehaviorAnomalyScan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/behavior-anomalies/{findingId}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reviewBehaviorAnomalyFinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/behavior-anomalies/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getBehaviorAnomalyRules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/behavior-anomalies/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["updateBehaviorAnomalyConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/behavior-anomalies/rules/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["importBehaviorAnomalyRules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/behavior-anomalies/rules/{ruleId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteBehaviorAnomalyRule"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/system/status": {
         parameters: {
             query?: never;
@@ -9759,6 +9935,144 @@ export interface components {
             role?: string;
             os?: string;
         };
+        LicenseStatus: {
+            enforced: boolean;
+            valid: boolean;
+            blocked: boolean;
+            /** @enum {string} */
+            state: "valid" | "expiring_soon" | "missing" | "expired" | "revoked" | "invalid" | "clock_tampered";
+            reason?: string;
+            project: string;
+            machine_id: string;
+            machine_id_source: string;
+            algorithm?: string;
+            license_type?: string;
+            issued_at?: string;
+            expires_at?: string;
+            permanent: boolean;
+            days_remaining?: number | null;
+            warning: boolean;
+            warning_days: number;
+            ext?: {
+                [key: string]: unknown;
+            };
+            qr_url: string;
+            online_check_enabled: boolean;
+            online_status: string;
+            last_online_sync_at?: string;
+            last_online_error?: string;
+            activated_at?: string;
+            activated_by?: string;
+            /** @enum {string} */
+            clock_status: "ok" | "rollback" | "tampered";
+            checked_at: string;
+        };
+        BehaviorAnomalyRun: {
+            run_id: string;
+            trigger: string;
+            status: string;
+            lookback_hours: number;
+            findings_count: number;
+            high_risk_count: number;
+            duration_ms: number;
+            error_message?: string;
+            started_at: string;
+            finished_at: string;
+        };
+        BehaviorAnomalyOverview: {
+            enabled: boolean;
+            builtin_pack_version: string;
+            total_open: number;
+            critical_count: number;
+            high_count: number;
+            medium_count: number;
+            low_count: number;
+            affected_ips: number;
+            affected_accounts: number;
+            category_counts: {
+                [key: string]: number;
+            };
+            status_counts: {
+                [key: string]: number;
+            };
+            latest_run?: components["schemas"]["BehaviorAnomalyRun"];
+        };
+        BehaviorAnomalyFinding: {
+            finding_id: string;
+            bucket_date: string;
+            subject_ip: string;
+            account_id?: string;
+            campus_id?: string;
+            sensor_id?: string;
+            /** @enum {string} */
+            category: "c2_tunnel" | "malware_mining" | "baseline_abuse" | "compliance_risk";
+            rule_key: string;
+            rule_name: string;
+            /** @enum {string} */
+            severity: "low" | "medium" | "high" | "critical";
+            score: number;
+            /** @enum {string} */
+            status: "open" | "confirmed" | "false_positive" | "whitelisted";
+            title: string;
+            summary: string;
+            primary_value?: string;
+            evidence: string[];
+            metrics: {
+                [key: string]: unknown;
+            };
+            first_seen: string;
+            last_seen: string;
+            updated_at: string;
+            reviewed_by?: string;
+            review_note?: string;
+        };
+        BehaviorAnomalyListResponse: {
+            items: components["schemas"]["BehaviorAnomalyFinding"][];
+            total: number;
+            page: number;
+            limit: number;
+        };
+        BehaviorAnomalyConfig: {
+            enabled: boolean;
+            scan_interval_minutes: number;
+            lookback_hours: number;
+            beacon_min_count: number;
+            beacon_min_span_hours: number;
+            beacon_max_cv: number;
+            dns_tunnel_min_subdomains: number;
+            dns_tunnel_min_entropy: number;
+            dns_tunnel_min_label_len: number;
+            baseline_min_active_hours: number;
+            baseline_min_peak_hits: number;
+            baseline_burst_ratio: number;
+            late_night_min_hits: number;
+            late_night_min_ratio: number;
+            port_fanout_threshold: number;
+            notify_high_risk: boolean;
+            report_high_risk_northbound: boolean;
+        };
+        BehaviorAnomalyCustomRule: {
+            rule_id: string;
+            /** @enum {string} */
+            rule_type: "intel_domain" | "high_risk_port" | "whitelist_domain" | "whitelist_ip";
+            category?: string;
+            severity?: string;
+            value: string;
+            label: string;
+            source: string;
+            enabled: boolean;
+            created_at?: string;
+            created_by?: string;
+        };
+        BehaviorAnomalyRulesResponse: {
+            config: components["schemas"]["BehaviorAnomalyConfig"];
+            builtin_pack_version: string;
+            builtin_domains: number;
+            builtin_ports: number;
+            builtin_whitelist: number;
+            custom_rules: components["schemas"]["BehaviorAnomalyCustomRule"][];
+            recent_runs: components["schemas"]["BehaviorAnomalyRun"][];
+        };
     };
     responses: {
         /** @description Invalid request. */
@@ -11699,6 +12013,270 @@ export interface operations {
                 };
             };
             500: components["responses"]["InternalError"];
+        };
+    };
+    getLicenseStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current machine license status, machine identifier, DingTalk QR URL, and online verification state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LicenseStatus"];
+                };
+            };
+        };
+    };
+    activateLicense: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    license_code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description License verified and persisted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LicenseStatus"];
+                };
+            };
+        };
+    };
+    syncLicenseOnline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Online license verification result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LicenseStatus"];
+                };
+            };
+        };
+    };
+    getBehaviorAnomaliesOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Aggregated summary of abnormal user browsing behavior findings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BehaviorAnomalyOverview"];
+                };
+            };
+        };
+    };
+    listBehaviorAnomalies: {
+        parameters: {
+            query?: {
+                category?: string;
+                severity?: string;
+                status?: string;
+                rule_key?: string;
+                keyword?: string;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated list of abnormal browsing behavior findings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BehaviorAnomalyListResponse"];
+                };
+            };
+        };
+    };
+    triggerBehaviorAnomalyScan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scan run summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BehaviorAnomalyRun"];
+                };
+            };
+        };
+    };
+    reviewBehaviorAnomalyFinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                findingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    status: "open" | "confirmed" | "false_positive" | "whitelisted";
+                    note?: string;
+                    add_whitelist?: boolean;
+                    whitelist_value?: string;
+                    whitelist_type?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated finding. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BehaviorAnomalyFinding"];
+                };
+            };
+        };
+    };
+    getBehaviorAnomalyRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current analyzer config, builtin pack summary, custom rules, and recent runs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BehaviorAnomalyRulesResponse"];
+                };
+            };
+        };
+    };
+    updateBehaviorAnomalyConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BehaviorAnomalyConfig"];
+            };
+        };
+        responses: {
+            /** @description Saved analyzer config. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BehaviorAnomalyConfig"];
+                };
+            };
+        };
+    };
+    importBehaviorAnomalyRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    rule_type: "intel_domain" | "high_risk_port" | "whitelist_domain" | "whitelist_ip";
+                    category?: string;
+                    severity?: string;
+                    label?: string;
+                    lines: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Import count. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        imported: number;
+                    };
+                };
+            };
+        };
+    };
+    deleteBehaviorAnomalyRule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ruleId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rule deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getSystemStatus: {

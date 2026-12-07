@@ -198,6 +198,8 @@ func (s *Server) dispatchTelemetryAndRiskAPI(w http.ResponseWriter, r *http.Requ
 		s.handleSaveAIRelayIndicator(w, r)
 	case r.Method == http.MethodDelete && strings.HasPrefix(path, "/ai-relay/indicators/"):
 		s.handleDeleteAIRelayIndicator(w, r, strings.TrimPrefix(path, "/ai-relay/indicators/"))
+	case path == "/behavior-anomalies" || strings.HasPrefix(path, "/behavior-anomalies/"):
+		s.handleBehaviorAnomalies(w, r, path)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/events/"):
 		s.handleEvent(w, r, strings.TrimPrefix(path, "/events/"))
 	default:
@@ -212,6 +214,12 @@ func (s *Server) dispatchSystemAndOpsAPI(w http.ResponseWriter, r *http.Request,
 	switch {
 	case r.Method == http.MethodGet && path == "/session":
 		writeJSON(w, http.StatusOK, sessionFromContext(r.Context()))
+	case r.Method == http.MethodGet && path == "/license":
+		s.handleLicenseStatus(w, r)
+	case r.Method == http.MethodPost && path == "/license/activate":
+		s.handleLicenseActivate(w, r)
+	case r.Method == http.MethodPost && path == "/license/sync":
+		s.handleLicenseSync(w, r)
 	case r.Method == http.MethodGet && path == "/system/status":
 		s.handleSystemStatus(w, r)
 	case strings.HasPrefix(path, "/tasks/"):

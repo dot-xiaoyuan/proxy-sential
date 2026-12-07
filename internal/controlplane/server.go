@@ -26,6 +26,7 @@ import (
 	"proxy-sentinel/internal/discovery"
 	"proxy-sentinel/internal/fingerprint"
 	"proxy-sentinel/internal/ingest"
+	"proxy-sentinel/internal/license"
 	"proxy-sentinel/internal/normalized"
 	"proxy-sentinel/internal/pagination"
 	"proxy-sentinel/internal/proxyprotocol"
@@ -75,6 +76,7 @@ type Options struct {
 	ActionMasterKey          string
 	PostgresMigrationsDir    string
 	SignalFreshness          []SignalExpectation
+	License                  LicenseOptions
 }
 
 type Server struct {
@@ -113,6 +115,7 @@ type Server struct {
 	fingerprints        *fingerprint.Manager
 	fingerprintOffline  bool
 	auth                *authManager
+	license             *license.Manager
 	oidc                *oidcManager
 	oidcError           string
 	exports             *exportManager
@@ -126,6 +129,7 @@ type Server struct {
 	whitelist           *whitelistManager
 	blacklist           *whitelistManager
 	notifications       *notificationManager
+	behaviorAnomalies   *behaviorAnomalyManager
 	discoveryDevices    *discovery.DeviceCache
 	trendBuckets        *sharedDecisionTrendBuffer
 	aiRelay             *aiRelayState
@@ -575,6 +579,7 @@ func NewServerWithError(opts Options) (*Server, error) {
 		whitelist:               newWhitelistManager(operations.db, filepath.Join(shadowDir, "whitelist.json")),
 		blacklist:               newBlacklistManager(operations.db),
 		notifications:           newNotificationManager(operations.db),
+		behaviorAnomalies:       newBehaviorAnomalyManager(operations.db, filepath.Join(shadowDir, "behavior-anomalies.json")),
 		metricsCache:            &metricsSnapshotCache{ttl: 5 * time.Second},
 		aiRelay:                 &aiRelayState{},
 		passiveHealthCache:      &passiveStreamHealthCache{},
@@ -658,6 +663,12 @@ func NewServerWithError(opts Options) (*Server, error) {
 		server.startDestinationTargetWorker()
 		server.startBehaviorReportWorker()
 	}
+	if err := server.initLicense(opts.License, shadowDir); err != nil {
+		server.Close()
+		return nil, fmt.Errorf("init license manager: %w", err)
+	}
+	server.startLicenseWorker(server.bgCtx)
+	server.startBehaviorAnomalyWorker(server.bgCtx)
 	if arrivals, ok := reader.(store.SignalArrivalReader); ok {
 		server.signalFreshness = newSignalFreshnessMonitor(arrivals, opts.SignalFreshness)
 	}
@@ -836,7 +847,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	localObservationPost := r.Method == http.MethodPost && strings.HasPrefix(path, "/violation-cases/") && strings.HasSuffix(path, "/release-preview")
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.readOnly && !(r.Method == http.MethodPut && path == "/integrations/identity/bridge") && !(r.Method == http.MethodPost && path == "/integrations/identity/bridge/quarantine/clear") && !srun4KReadOnlyMutationAllowed(r.Method, path) && !organizationConfigurationAllowed(r.Method, path) && !endpointRegistrationAllowed(r.Method, path) && !localObservationPost && !(path == "/mcp" && r.Method == http.MethodPost) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.readOnly && !(r.Method == http.MethodPut && path == "/integrations/identity/bridge") && !(r.Method == http.MethodPost && path == "/integrations/identity/bridge/quarantine/clear") && !srun4KReadOnlyMutationAllowed(r.Method, path) && !organizationConfigurationAllowed(r.Method, path) && !endpointRegistrationAllowed(r.Method, path) && !licenseMutationAllowedInReadOnly(r.Method, path) && !behaviorAnomalyMutationAllowedInReadOnly(r.Method, path) && !localObservationPost && !(path == "/mcp" && r.Method == http.MethodPost) {
 		writeError(w, http.StatusForbidden, "read_only", "mutating operations are disabled by the global read-only switch")
 		return
 	}
@@ -854,6 +865,10 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	r = r.WithContext(context.WithValue(r.Context(), sessionContextKey{}, session))
+	if s.isLicenseBlocked() && !licenseGateAllowedPath(r.Method, path) {
+		s.writeLicenseBlockedError(w)
+		return
+	}
 	if r.Method == http.MethodGet && s.statistics != nil && isStatisticsRoute(path) {
 		s.statistics.serve(w, r, path, s.dispatchAPI)
 		return
@@ -1310,6 +1325,15 @@ func requiredPermission(method, path string) string {
 	}
 	if strings.HasPrefix(path, "/users") {
 		return "users:manage"
+	}
+	if path == "/license/activate" || path == "/license/sync" {
+		return "users:manage"
+	}
+	if strings.HasPrefix(path, "/behavior-anomalies") {
+		if method == http.MethodGet {
+			return "events:read"
+		}
+		return "cases:write"
 	}
 	if method == http.MethodPost && strings.HasPrefix(path, "/campus-exceptions") {
 		return "rules:reload"

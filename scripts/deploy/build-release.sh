@@ -27,7 +27,8 @@ release_dir="$build_root/release"
 
 (
   cd "$repo_root"
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$release_dir/bin/proxy-sentinel" ./cmd/proxy-sentinel
+  build_ts="$(date -u +%s)"
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=$version -X proxy-sentinel/internal/license.BuildTimestamp=$build_ts" -o "$release_dir/bin/proxy-sentinel" ./cmd/proxy-sentinel
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "$release_dir/bin/discovery-worker" ./cmd/discovery-worker
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "$release_dir/bin/event-bus-consumer" ./cmd/event-bus-consumer
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "$release_dir/bin/identity-event-relay" ./cmd/identity-event-relay

@@ -85,6 +85,7 @@ export const navigation: NavigationGroup[] = [
           p.startsWith('/actions/'),
       },
       item('ai-relay-usages', 'AI 代理检测', '/ai-relay', 'events:read'),
+      item('behavior-anomalies', '异常上网行为', ROUTE_PATHS.behaviorAnomalies, 'events:read'),
     ],
   },
   {
@@ -156,6 +157,7 @@ export const navigation: NavigationGroup[] = [
           p === '/settings/organization',
       },
       item('audit', '操作日志', '/audit', 'audit:read'),
+      item('license', '授权管理', ROUTE_PATHS.license, 'users:manage'),
     ],
   },
 ]

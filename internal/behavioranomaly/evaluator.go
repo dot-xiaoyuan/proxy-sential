@@ -1,0 +1,668 @@
+package behavioranomaly
+
+import (
+	"crypto/sha1"
+	"encoding/hex"
+	"fmt"
+	"math"
+	"net/netip"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Evaluator 为无 I/O 的纯异常上网行为评估引擎，严格遵守分层架构边界。
+type Evaluator struct {
+	cfg              Config
+	domainIndicators []DomainIndicator
+	portIndicators   map[int]PortIndicator
+	whitelistDomains []string
+	whitelistIPs     map[string]struct{}
+	whitelistCIDRs   []netip.Prefix
+}
+
+// NewEvaluator 结合默认离线规则包与用户自定义规则/白名单构建评估器。
+func NewEvaluator(cfg Config, customRules []CustomRule) *Evaluator {
+	e := &Evaluator{
+		cfg:              cfg.Normalize(),
+		domainIndicators: append([]DomainIndicator(nil), BuiltinDomainIndicators...),
+		portIndicators:   make(map[int]PortIndicator, len(BuiltinHighRiskPorts)),
+		whitelistDomains: append([]string(nil), BuiltinCampusNoiseWhitelist...),
+		whitelistIPs:     map[string]struct{}{},
+	}
+	for _, p := range BuiltinHighRiskPorts {
+		e.portIndicators[p.Port] = p
+	}
+	for _, r := range customRules {
+		if !r.Enabled {
+			continue
+		}
+		val := strings.ToLower(strings.TrimSpace(r.Value))
+		if val == "" {
+			continue
+		}
+		switch r.RuleType {
+		case RuleTypeWhitelistDomain:
+			e.whitelistDomains = append(e.whitelistDomains, strings.TrimPrefix(val, "."))
+		case RuleTypeWhitelistIP:
+			if prefix, err := netip.ParsePrefix(val); err == nil {
+				e.whitelistCIDRs = append(e.whitelistCIDRs, prefix.Masked())
+			} else {
+				e.whitelistIPs[val] = struct{}{}
+			}
+		case RuleTypeIntelDomain:
+			cat := r.Category
+			if cat == "" {
+				cat = CategoryMalwareMining
+			}
+			sev := r.Severity
+			if sev == "" {
+				sev = SeverityHigh
+			}
+			label := strings.TrimSpace(r.Label)
+			if label == "" {
+				label = "自定义情报域名"
+			}
+			e.domainIndicators = append(e.domainIndicators, DomainIndicator{
+				Pattern:  strings.TrimPrefix(val, "."),
+				MatchBy:  "suffix",
+				Category: cat,
+				RuleKey:  "custom_intel_domain",
+				RuleName: label,
+				Severity: sev,
+				Score:    severityToDefaultScore(sev),
+				Label:    label,
+				Source:   r.Source,
+			})
+		case RuleTypeHighRiskPort:
+			if port, err := strconv.Atoi(val); err == nil && port > 0 && port <= 65535 {
+				cat := r.Category
+				if cat == "" {
+					cat = CategoryMalwareMining
+				}
+				sev := r.Severity
+				if sev == "" {
+					sev = SeverityHigh
+				}
+				label := strings.TrimSpace(r.Label)
+				if label == "" {
+					label = fmt.Sprintf("自定义高危端口 %d", port)
+				}
+				e.portIndicators[port] = PortIndicator{
+					Port:     port,
+					Category: cat,
+					RuleKey:  "custom_high_risk_port",
+					RuleName: label,
+					Severity: sev,
+					Score:    severityToDefaultScore(sev),
+					Label:    label,
+				}
+			}
+		}
+	}
+	return e
+}
+
+// Evaluate 执行四类场景统一评估，输出按风险分降序排列的可解释线索。
+func (e *Evaluator) Evaluate(batch ObservationBatch) []Finding {
+	if !e.cfg.Enabled {
+		return nil
+	}
+	now := batch.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	bucketDate := now.UTC().Format("2006-01-02")
+	var findings []Finding
+
+	// 1. 恶意情报 / 矿池 / 内网穿透 / OOB / 合规高危域名评估
+	findings = append(findings, e.evalDomainIndicators(batch.DomainHits, bucketDate, now)...)
+
+	// 2. DNS 隧道 / 高熵长子域评估
+	findings = append(findings, e.evalSubdomainBursts(batch.SubdomainBursts, bucketDate, now)...)
+
+	// 3. RITA 风格周期心跳信标评估
+	findings = append(findings, e.evalBeacons(batch.Beacons, bucketDate, now)...)
+
+	// 4. 7 天个人历史基线偏离与深夜异常爆发
+	findings = append(findings, e.evalBaselines(batch.Baselines, bucketDate, now)...)
+
+	// 5. 高危矿池/远控/横向移动端口访问
+	findings = append(findings, e.evalRiskPorts(batch.RiskPorts, bucketDate, now)...)
+
+	// 6. 极端端口扇出 / P2P/扫描连接滥用
+	findings = append(findings, e.evalPortFanouts(batch.PortFanouts, bucketDate, now)...)
+
+	sort.Slice(findings, func(i, j int) bool {
+		if findings[i].Score != findings[j].Score {
+			return findings[i].Score > findings[j].Score
+		}
+		if findings[i].LastSeen != findings[j].LastSeen {
+			return findings[i].LastSeen > findings[j].LastSeen
+		}
+		return findings[i].FindingID < findings[j].FindingID
+	})
+	return findings
+}
+
+func (e *Evaluator) evalDomainIndicators(obs []DomainObservation, bucketDate string, now time.Time) []Finding {
+	type groupKey struct {
+		ip      string
+		ruleKey string
+	}
+	type agg struct {
+		indicator DomainIndicator
+		campusID  string
+		sensorID  string
+		domains   map[string]int64
+		totalHits int64
+		firstSeen time.Time
+		lastSeen  time.Time
+	}
+	grouped := map[groupKey]*agg{}
+	for _, item := range obs {
+		ip := strings.TrimSpace(item.SubjectIP)
+		domain := strings.ToLower(strings.TrimSpace(item.Domain))
+		if ip == "" || domain == "" || e.isIPWhitelisted(ip) {
+			continue
+		}
+		// 若用户明确将该域名加白，则跳过
+		if e.isExplicitlyWhitelistedDomain(domain) {
+			continue
+		}
+		ind, matched := e.matchDomainIndicator(domain)
+		if !matched {
+			continue
+		}
+		k := groupKey{ip: ip, ruleKey: ind.RuleKey}
+		entry, ok := grouped[k]
+		if !ok {
+			entry = &agg{
+				indicator: ind,
+				campusID:  item.CampusID,
+				sensorID:  item.SensorID,
+				domains:   map[string]int64{},
+				firstSeen: item.FirstSeen,
+				lastSeen:  item.LastSeen,
+			}
+			grouped[k] = entry
+		}
+		entry.domains[domain] += maxInt64(item.Hits, 1)
+		entry.totalHits += maxInt64(item.Hits, 1)
+		if !item.FirstSeen.IsZero() && (entry.firstSeen.IsZero() || item.FirstSeen.Before(entry.firstSeen)) {
+			entry.firstSeen = item.FirstSeen
+		}
+		if item.LastSeen.After(entry.lastSeen) {
+			entry.lastSeen = item.LastSeen
+		}
+	}
+
+	out := make([]Finding, 0, len(grouped))
+	for k, g := range grouped {
+		sampleList := topKeys(g.domains, 5)
+		primary := ""
+		if len(sampleList) > 0 {
+			primary = EffectiveRootDomain(sampleList[0])
+		}
+		score := g.indicator.Score
+		if g.totalHits >= 20 && score < 96 {
+			score += 4
+		}
+		out = append(out, Finding{
+			FindingID:    stableFindingID(bucketDate, k.ip, k.ruleKey, primary),
+			BucketDate:   bucketDate,
+			SubjectIP:    k.ip,
+			CampusID:     g.campusID,
+			SensorID:     g.sensorID,
+			Category:     g.indicator.Category,
+			RuleKey:      g.indicator.RuleKey,
+			RuleName:     g.indicator.RuleName,
+			Severity:     g.indicator.Severity,
+			Score:        clampScore(score),
+			Status:       StatusOpen,
+			Title:        fmt.Sprintf("%s：%s", g.indicator.Label, strings.Join(sampleList[:minInt(len(sampleList), 2)], "、")),
+			Summary:      fmt.Sprintf("主机 %s 在统计窗口内访问 %d 个命中特征域名（共 %d 次），匹配来源：%s。", k.ip, len(g.domains), g.totalHits, g.indicator.Label),
+			PrimaryValue: primary,
+			Evidence:     sampleList,
+			Metrics: map[string]any{
+				"total_hits":     g.totalHits,
+				"unique_domains": len(g.domains),
+				"indicator":      g.indicator.Label,
+				"source":         g.indicator.Source,
+			},
+			FirstSeen: formatTimeOrNow(g.firstSeen, now),
+			LastSeen:  formatTimeOrNow(g.lastSeen, now),
+			UpdatedAt: now.UTC().Format(time.RFC3339),
+		})
+	}
+	return out
+}
+
+func (e *Evaluator) evalSubdomainBursts(obs []SubdomainBurstObservation, bucketDate string, now time.Time) []Finding {
+	var out []Finding
+	for _, item := range obs {
+		ip := strings.TrimSpace(item.SubjectIP)
+		if ip == "" || e.isIPWhitelisted(ip) || len(item.SampleDomains) == 0 {
+			continue
+		}
+		root := EffectiveRootDomain(item.SampleDomains[0])
+		if root == "" || e.isNoiseWhitelistedDomain(root) {
+			continue
+		}
+		if item.UniqueSubdomains < int64(e.cfg.DNSTunnelMinSubdomains) || item.MaxLabelLen < e.cfg.DNSTunnelMinLabelLen {
+			continue
+		}
+		// 计算样本子域第一段标签的平均香农熵
+		var entropySum float64
+		var entropyCnt int
+		for _, d := range item.SampleDomains {
+			firstLabel := strings.Split(strings.ToLower(strings.TrimSpace(d)), ".")[0]
+			if len(firstLabel) >= 12 {
+				entropySum += ShannonEntropy(firstLabel)
+				entropyCnt++
+			}
+		}
+		avgEntropy := 0.0
+		if entropyCnt > 0 {
+			avgEntropy = math.Round((entropySum/float64(entropyCnt))*100) / 100
+		}
+		if avgEntropy < e.cfg.DNSTunnelMinEntropy {
+			continue
+		}
+		score := 76
+		sev := SeverityHigh
+		if item.UniqueSubdomains >= 100 || avgEntropy >= 4.1 {
+			score = 90
+			sev = SeverityCritical
+		}
+		out = append(out, Finding{
+			FindingID:    stableFindingID(bucketDate, ip, "dns_tunnel_dga", root),
+			BucketDate:   bucketDate,
+			SubjectIP:    ip,
+			CampusID:     item.CampusID,
+			SensorID:     item.SensorID,
+			Category:     CategoryC2Tunnel,
+			RuleKey:      "dns_tunnel_dga",
+			RuleName:     "疑似 DNS 隐蔽隧道或 DGA 随机子域",
+			Severity:     sev,
+			Score:        score,
+			Status:       StatusOpen,
+			Title:        fmt.Sprintf("根域 %s 出现 %d 个高熵长子域", root, item.UniqueSubdomains),
+			Summary:      fmt.Sprintf("主机 %s 向根域 %s 发起 %d 次请求，含 %d 个唯一子域，首段最大长度 %d，平均香农熵 %.2f。", ip, root, item.TotalReqs, item.UniqueSubdomains, item.MaxLabelLen, avgEntropy),
+			PrimaryValue: root,
+			Evidence:     item.SampleDomains[:minInt(len(item.SampleDomains), 5)],
+			Metrics: map[string]any{
+				"root_domain":       root,
+				"unique_subdomains": item.UniqueSubdomains,
+				"total_requests":    item.TotalReqs,
+				"max_label_len":     item.MaxLabelLen,
+				"avg_entropy":       avgEntropy,
+			},
+			FirstSeen: formatTimeOrNow(item.FirstSeen, now),
+			LastSeen:  formatTimeOrNow(item.LastSeen, now),
+			UpdatedAt: now.UTC().Format(time.RFC3339),
+		})
+	}
+	return out
+}
+
+func (e *Evaluator) evalBeacons(obs []BeaconObservation, bucketDate string, now time.Time) []Finding {
+	var out []Finding
+	for _, item := range obs {
+		ip := strings.TrimSpace(item.SubjectIP)
+		domain := strings.ToLower(strings.TrimSpace(item.Domain))
+		if ip == "" || domain == "" || e.isIPWhitelisted(ip) || e.isNoiseWhitelistedDomain(domain) {
+			continue
+		}
+		if item.Count < int64(e.cfg.BeaconMinCount) || item.SpanHours < e.cfg.BeaconMinSpanHours || item.CV > e.cfg.BeaconMaxCV {
+			continue
+		}
+		// RITA 思路：CV 越趋近 0 且跨度越长，周期性得分越高
+		regularity := math.Max(0, 1.0-(item.CV/math.Max(e.cfg.BeaconMaxCV, 0.01)))
+		score := int(math.Round(68 + regularity*22))
+		sev := SeverityMedium
+		if score >= 82 && item.SpanHours >= 6 {
+			sev = SeverityHigh
+		}
+		root := EffectiveRootDomain(domain)
+		out = append(out, Finding{
+			FindingID:    stableFindingID(bucketDate, ip, "rita_beaconing", domain),
+			BucketDate:   bucketDate,
+			SubjectIP:    ip,
+			CampusID:     item.CampusID,
+			SensorID:     item.SensorID,
+			Category:     CategoryC2Tunnel,
+			RuleKey:      "rita_beaconing",
+			RuleName:     "RITA 周期性心跳信标（Beaconing）",
+			Severity:     sev,
+			Score:        clampScore(score),
+			Status:       StatusOpen,
+			Title:        fmt.Sprintf("高频周期外联 %s（约每 %.0f 秒）", domain, item.AvgIntervalS),
+			Summary:      fmt.Sprintf("主机 %s 在 %.1f 小时内向 %s 发起 %d 次高度规律周期请求，平均间隔 %.1f 秒，变异系数 CV=%.4f。", ip, item.SpanHours, domain, item.Count, item.AvgIntervalS, item.CV),
+			PrimaryValue: root,
+			Evidence:     []string{domain},
+			Metrics: map[string]any{
+				"domain":         domain,
+				"beacon_count":   item.Count,
+				"span_hours":     math.Round(item.SpanHours*100) / 100,
+				"avg_interval_s": math.Round(item.AvgIntervalS*10) / 10,
+				"cv":             math.Round(item.CV*10000) / 10000,
+			},
+			FirstSeen: formatTimeOrNow(item.FirstSeen, now),
+			LastSeen:  formatTimeOrNow(item.LastSeen, now),
+			UpdatedAt: now.UTC().Format(time.RFC3339),
+		})
+	}
+	return out
+}
+
+func (e *Evaluator) evalBaselines(obs []BaselineObservation, bucketDate string, now time.Time) []Finding {
+	var out []Finding
+	for _, item := range obs {
+		ip := strings.TrimSpace(item.SubjectIP)
+		if ip == "" || e.isIPWhitelisted(ip) {
+			continue
+		}
+		if item.ActiveHours < e.cfg.BaselineMinActiveHours || item.Last24PeakHits < int64(e.cfg.BaselineMinPeakHits) {
+			continue
+		}
+		med := math.Max(item.MedianHits, 1)
+		burstRatio := float64(item.Last24PeakHits) / med
+		lateRatio := 0.0
+		if item.Last24TotalHits > 0 {
+			lateRatio = float64(item.LateNightHits) / float64(item.Last24TotalHits)
+		}
+		hitBurst := burstRatio >= e.cfg.BaselineBurstRatio && float64(item.Last24PeakHits) > item.P90Hits*1.2
+		hitLateNight := item.LateNightHits >= int64(e.cfg.LateNightMinHits) && lateRatio >= e.cfg.LateNightMinRatio
+		if !hitBurst && !hitLateNight {
+			continue
+		}
+
+		score := 68
+		sev := SeverityMedium
+		title := fmt.Sprintf("外联频次偏离 7 天基线 %.1f 倍", burstRatio)
+		if hitBurst && hitLateNight {
+			score = 88
+			sev = SeverityHigh
+			title = fmt.Sprintf("深夜异常爆发且偏离 7 天基线 %.1f 倍", burstRatio)
+		} else if burstRatio >= 40 || (hitLateNight && item.LateNightHits >= 2500) {
+			score = 82
+			sev = SeverityHigh
+		} else if hitLateNight {
+			title = fmt.Sprintf("凌晨 01:00-05:00 异常集中活跃（占比 %.0f%%）", lateRatio*100)
+		}
+
+		out = append(out, Finding{
+			FindingID:    stableFindingID(bucketDate, ip, "baseline_deviation", ip),
+			BucketDate:   bucketDate,
+			SubjectIP:    ip,
+			CampusID:     item.CampusID,
+			SensorID:     item.SensorID,
+			Category:     CategoryBaselineAbuse,
+			RuleKey:      "baseline_deviation",
+			RuleName:     "7 天个人行为基线偏离与深夜爆发",
+			Severity:     sev,
+			Score:        clampScore(score),
+			Status:       StatusOpen,
+			Title:        title,
+			Summary:      fmt.Sprintf("主机 %s 近 7 天小时中位数 %.0f（P90=%.0f），近 24 小时单小时峰值达 %d（%.1f 倍）；凌晨 01-05 时命中 %d 次（占比 %.0f%%）。", ip, item.MedianHits, item.P90Hits, item.Last24PeakHits, burstRatio, item.LateNightHits, lateRatio*100),
+			PrimaryValue: ip,
+			Evidence: []string{
+				fmt.Sprintf("24h峰值 %d / 7天中位数 %.0f (%.1fx)", item.Last24PeakHits, item.MedianHits, burstRatio),
+				fmt.Sprintf("凌晨01-05时 %d 次 (占比 %.0f%%)", item.LateNightHits, lateRatio*100),
+			},
+			Metrics: map[string]any{
+				"active_hours_7d":  item.ActiveHours,
+				"median_hits_7d":   item.MedianHits,
+				"p90_hits_7d":      item.P90Hits,
+				"last24_peak_hits": item.Last24PeakHits,
+				"burst_ratio":      math.Round(burstRatio*100) / 100,
+				"late_night_hits":  item.LateNightHits,
+				"late_night_ratio": math.Round(lateRatio*1000) / 1000,
+			},
+			FirstSeen: formatTimeOrNow(item.FirstSeen, now),
+			LastSeen:  formatTimeOrNow(item.LastSeen, now),
+			UpdatedAt: now.UTC().Format(time.RFC3339),
+		})
+	}
+	return out
+}
+
+func (e *Evaluator) evalRiskPorts(obs []PortObservation, bucketDate string, now time.Time) []Finding {
+	var out []Finding
+	for _, item := range obs {
+		ip := strings.TrimSpace(item.SubjectIP)
+		if ip == "" || e.isIPWhitelisted(ip) {
+			continue
+		}
+		ind, ok := e.portIndicators[item.DstPort]
+		if !ok {
+			continue
+		}
+		// 仅保留持续多次或明确建连（tcp_synack）的高危端口行为，减少单包偶发噪声
+		if item.Buckets10m < 2 && !strings.Contains(strings.ToLower(item.Proto), "synack") {
+			continue
+		}
+		score := ind.Score
+		if item.Buckets10m >= 6 {
+			score += 6
+		}
+		out = append(out, Finding{
+			FindingID:    stableFindingID(bucketDate, ip, ind.RuleKey, strconv.Itoa(item.DstPort)),
+			BucketDate:   bucketDate,
+			SubjectIP:    ip,
+			CampusID:     item.CampusID,
+			SensorID:     item.SensorID,
+			Category:     ind.Category,
+			RuleKey:      ind.RuleKey,
+			RuleName:     ind.RuleName,
+			Severity:     ind.Severity,
+			Score:        clampScore(score),
+			Status:       StatusOpen,
+			Title:        fmt.Sprintf("访问高危端口 %d（%s）", item.DstPort, ind.Label),
+			Summary:      fmt.Sprintf("主机 %s 在最近 24 小时通过 %s 持续访问高危目的端口 %d，跨 %d 个 10 分钟窗口。", ip, item.Proto, item.DstPort, item.Buckets10m),
+			PrimaryValue: ip,
+			Evidence:     []string{fmt.Sprintf("%s:%d（%d 个10分钟窗口）", item.Proto, item.DstPort, item.Buckets10m)},
+			Metrics: map[string]any{
+				"dst_port":    item.DstPort,
+				"proto":       item.Proto,
+				"buckets_10m": item.Buckets10m,
+				"port_label":  ind.Label,
+			},
+			FirstSeen: formatTimeOrNow(item.FirstSeen, now),
+			LastSeen:  formatTimeOrNow(item.LastSeen, now),
+			UpdatedAt: now.UTC().Format(time.RFC3339),
+		})
+	}
+	return out
+}
+
+func (e *Evaluator) evalPortFanouts(obs []PortObservation, bucketDate string, now time.Time) []Finding {
+	var out []Finding
+	for _, item := range obs {
+		ip := strings.TrimSpace(item.SubjectIP)
+		if ip == "" || e.isIPWhitelisted(ip) {
+			continue
+		}
+		if item.UniquePorts24h < int64(e.cfg.PortFanoutThreshold) {
+			continue
+		}
+		score := 74
+		sev := SeverityMedium
+		if item.UniquePorts24h >= 4000 {
+			score = 90
+			sev = SeverityHigh
+		} else if item.UniquePorts24h >= 2000 {
+			score = 82
+			sev = SeverityHigh
+		}
+		sampleStrs := make([]string, 0, len(item.SamplePorts))
+		for _, p := range item.SamplePorts {
+			sampleStrs = append(sampleStrs, strconv.Itoa(p))
+			if len(sampleStrs) >= 8 {
+				break
+			}
+		}
+		out = append(out, Finding{
+			FindingID:    stableFindingID(bucketDate, ip, "extreme_port_fanout", ip),
+			BucketDate:   bucketDate,
+			SubjectIP:    ip,
+			CampusID:     item.CampusID,
+			SensorID:     item.SensorID,
+			Category:     CategoryCompliance,
+			RuleKey:      "extreme_port_fanout",
+			RuleName:     "极端多端口外联 / P2P 或全端口扫描滥用",
+			Severity:     sev,
+			Score:        clampScore(score),
+			Status:       StatusOpen,
+			Title:        fmt.Sprintf("24 小时外联 %d 个不同目的端口", item.UniquePorts24h),
+			Summary:      fmt.Sprintf("主机 %s 在最近 24 小时连接 %d 个不同目的端口（跨 %d 个 10 分钟端口桶），高度疑似重度 BT/P2P 泛洪或端口扫描。", ip, item.UniquePorts24h, item.Buckets10m),
+			PrimaryValue: ip,
+			Evidence:     []string{"样例端口: " + strings.Join(sampleStrs, ", ")},
+			Metrics: map[string]any{
+				"unique_ports_24h":   item.UniquePorts24h,
+				"total_port_buckets": item.Buckets10m,
+				"sample_ports":       item.SamplePorts,
+			},
+			FirstSeen: formatTimeOrNow(item.FirstSeen, now),
+			LastSeen:  formatTimeOrNow(item.LastSeen, now),
+			UpdatedAt: now.UTC().Format(time.RFC3339),
+		})
+	}
+	return out
+}
+
+func (e *Evaluator) matchDomainIndicator(domain string) (DomainIndicator, bool) {
+	for _, ind := range e.domainIndicators {
+		switch ind.MatchBy {
+		case "contains":
+			if strings.Contains(domain, ind.Pattern) {
+				return ind, true
+			}
+		default:
+			if domain == ind.Pattern || strings.HasSuffix(domain, "."+ind.Pattern) {
+				return ind, true
+			}
+		}
+	}
+	return DomainIndicator{}, false
+}
+
+func (e *Evaluator) isNoiseWhitelistedDomain(domain string) bool {
+	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	for _, suffix := range e.whitelistDomains {
+		if domain == suffix || strings.HasSuffix(domain, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// isExplicitlyWhitelistedDomain 仅检查用户手工加白/误报排除的域名（位于 BuiltinCampusNoiseWhitelist 之后）。
+func (e *Evaluator) isExplicitlyWhitelistedDomain(domain string) bool {
+	if len(e.whitelistDomains) <= len(BuiltinCampusNoiseWhitelist) {
+		return false
+	}
+	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	for _, suffix := range e.whitelistDomains[len(BuiltinCampusNoiseWhitelist):] {
+		if domain == suffix || strings.HasSuffix(domain, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Evaluator) isIPWhitelisted(ip string) bool {
+	ip = strings.ToLower(strings.TrimSpace(ip))
+	if _, ok := e.whitelistIPs[ip]; ok {
+		return true
+	}
+	if len(e.whitelistCIDRs) == 0 {
+		return false
+	}
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	for _, p := range e.whitelistCIDRs {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func stableFindingID(bucketDate, ip, ruleKey, target string) string {
+	h := sha1.Sum([]byte(bucketDate + "|" + ip + "|" + ruleKey + "|" + target))
+	return "ba-" + hex.EncodeToString(h[:8])
+}
+
+func severityToDefaultScore(sev Severity) int {
+	switch sev {
+	case SeverityCritical:
+		return 92
+	case SeverityHigh:
+		return 82
+	case SeverityMedium:
+		return 72
+	default:
+		return 60
+	}
+}
+
+func clampScore(score int) int {
+	if score < 0 {
+		return 0
+	}
+	if score > 100 {
+		return 100
+	}
+	return score
+}
+
+func formatTimeOrNow(t, fallback time.Time) string {
+	if t.IsZero() {
+		return fallback.UTC().Format(time.RFC3339)
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+func maxInt64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func topKeys(counts map[string]int64, limit int) []string {
+	type kv struct {
+		k string
+		v int64
+	}
+	items := make([]kv, 0, len(counts))
+	for k, v := range counts {
+		items = append(items, kv{k: k, v: v})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].v != items[j].v {
+			return items[i].v > items[j].v
+		}
+		return items[i].k < items[j].k
+	})
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		out = append(out, it.k)
+	}
+	return out
+}
