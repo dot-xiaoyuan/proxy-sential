@@ -3,7 +3,7 @@
 本页仅维护当前现场基线版本、未完成缺口与下一步；历史发布与单次排障记录均保存在 Git 历史中。现场瞬时状态以当次只读检查为准。
 
 ## 当前现场基线
-- **184（`222.204.3.184`）**：运行 **`2026.12.07-103e2d31`**（PG `267/267`、CH `78/78` 一致，单版本保留，旧包与 `previous` 已清理；已上线深澜 License 授权与用户异常上网行为分析模块）。
+- **184（`222.204.3.184`）**：运行 **`2026.12.07-fae82352`**（PG `267/267`、CH `78/78` 一致，单版本保留，旧包与 `previous` 已清理；已上线深澜 License 授权与大白话版用户异常上网行为分析模块）。
 - **109（`219.229.251.109`）**：运行 `2026.12.03-f2b2ed59`（PG `265/265`、CH `78/78` 一致）。
 - **已移除入口**：`/settings/rules` 已移除未使用的应用域名特征库入口，仅保留设备特征库与 AI 中转站域名库。
 - **采集配置**：开启镜像采集时默认启用轻量过滤 Zeek DHCP（`PROXY_SENTINEL_ZEEK_CAPTURE_MODE=dhcp`）、`device-signal`、`handshake-signal` 与 `128 MiB` 抓包内核缓冲。
@@ -11,7 +11,7 @@
 ## 2026-12-07 深澜 License 授权与异常上网行为分析上线（`103e2d31`）
 - 新增深澜自助授权 RSA 离线验签、防时钟回拨、可选在线同步/撤销与钉钉直扫二维码管理页（`/settings/license`），沿用 `srun-dpi` 与 DMI UUID；默认观测模式（`PROXY_SENTINEL_LICENSE_ENFORCE=false`），现场 `system_license_state` 已自动落盘机器码与签名高水位时间。
 - 新增基于 Go + ClickHouse 原生融合开源算法（RITA 心跳、eTLD+1/香农熵 DNS 隧道、7 天个人基线偏离、矿池/高危端口与合规域名特征）的异常上网行为分析模块（`/behavior-anomalies`），与防代理风险分和自动封禁严格隔离。
-- 184 现场验收（`2026.12.07-103e2d31`）：`18080/readyz` 为 `ready`（`0.070s`、全活动组件 `ready`），`18082/readyz` 为 `healthy`（`products=29, controls=24, online_sessions=18190, processing_queue=0`）；首次定时扫描耗时 `19.2s`，产出 `147` 条可解释异常线索（高危 `71` 条），并自动反查关联实名账号。
+- 184 现场验收（`2026.12.07-fae82352`）：异常行为呈现全面改造为通俗大白话与中文量化指标及排查建议；`18080/readyz` 为 `ready`（`0.018s`、全活动组件 `ready`），`18082/readyz` 为 `healthy`（`products=29, controls=24, online_sessions=19093, processing_queue=0`）；自动体检耗时 `8.9s`，产出 `146` 条大白话异常提醒（重点关注 `69` 条）。
 
 ## 2026-12-07 认证入箱、4K 目录重启与单机机械盘高并发打磨
 - 认证入箱与心跳热路径优化（`3a082fda`）：新增 `identityAcceptCache`（[identity_inbox.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/identity_inbox.go)），缓存已初始化 scope 与 30 秒 TTL active cutover；4K 桥接存活心跳启用事务内异步提交（[identity_bridge.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/identity_bridge.go)）并复用长连接客户端（[main.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/cmd/legacy-4k-identity-bridge/main.go)）；入箱服务端超时放宽至 12 秒（[identity_event_batches.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/identity_event_batches.go)）；单机械盘 PG 参数固化至 [storage.yml](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/deploy/compose/storage.yml)。184 连续 2 小时午高峰实测 `deadline=true` 503 与慢 `204` 均为 `0`。
