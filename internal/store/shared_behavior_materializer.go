@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -219,22 +220,42 @@ func sharedBehaviorKnownDevices(rows []sharedBehaviorKnownDeviceRow) map[string]
 	return result
 }
 
+func mergeSharedBehaviorCheckpoint(checkpoints map[string]sharedBehaviorCheckpoint, kind string, eventAt sql.NullTime, updatedAt time.Time) {
+	existing, found := checkpoints[kind]
+	if !found {
+		checkpoints[kind] = sharedBehaviorCheckpoint{eventAt: eventAt, updatedAt: updatedAt}
+		return
+	}
+	if eventAt.Valid && (!existing.eventAt.Valid || eventAt.Time.After(existing.eventAt.Time)) {
+		existing.eventAt = eventAt
+	}
+	if updatedAt.After(existing.updatedAt) {
+		existing.updatedAt = updatedAt
+	}
+	checkpoints[kind] = existing
+}
+
 func (s *DBStore) sharedBehaviorCoverage(ctx context.Context, sensorID string, windowEnd time.Time) (bool, []string, error) {
-	rows, err := s.pg.db.QueryContext(ctx, `SELECT source_kind,max(last_event_at),max(updated_at)
-FROM ingest_checkpoints WHERE sensor_id=$1 AND source_kind IN ('zeek-http','suricata','device-signals','shared-device-signals') GROUP BY source_kind`, sensorID)
+	rows, err := s.pg.db.QueryContext(ctx, `SELECT source_kind,source_path,last_event_at,updated_at
+FROM ingest_checkpoints WHERE sensor_id=$1 AND source_kind IN ('zeek-http','suricata','device-signals','shared-device-signals')`, sensorID)
 	if err != nil {
 		return false, nil, err
 	}
 	defer rows.Close()
 	checkpoints := map[string]sharedBehaviorCheckpoint{}
 	for rows.Next() {
-		var kind string
+		var kind, sourcePath string
 		var eventAt sql.NullTime
 		var updatedAt time.Time
-		if err = rows.Scan(&kind, &eventAt, &updatedAt); err != nil {
+		if err = rows.Scan(&kind, &sourcePath, &eventAt, &updatedAt); err != nil {
 			return false, nil, err
 		}
-		checkpoints[kind] = sharedBehaviorCheckpoint{eventAt: eventAt, updatedAt: updatedAt}
+		// 统一 ingest 下 --handshake-signals 以 device-signals 写入检查点，按路径区分传输层 TTL 与应用层 HTTP/TLS 握手覆盖。
+		if kind == "device-signals" && strings.Contains(strings.ToLower(filepath.Base(sourcePath)), "handshake") {
+			mergeSharedBehaviorCheckpoint(checkpoints, "handshake-sidecar", eventAt, updatedAt)
+			continue
+		}
+		mergeSharedBehaviorCheckpoint(checkpoints, kind, eventAt, updatedAt)
 	}
 	if err = rows.Err(); err != nil {
 		return false, nil, err
@@ -257,6 +278,30 @@ ORDER BY received_at DESC LIMIT 1`, sensorID).Scan(&coveredTo, &receivedAt, &com
 					eventAt:    coveredTo,
 					updatedAt:  receivedAt.Time,
 					incomplete: !complete.Valid || !complete.Bool,
+				}
+			}
+		}
+	}
+	// 流式握手采集（handshake-sidecar）已替代 Suricata/Zeek HTTP 时，同样从 shared_capture_progress
+	// 读取严格覆盖进度作为应用层 HTTP/TLS 覆盖依据。
+	if _, hasSuricata := checkpoints["suricata"]; !hasSuricata {
+		if _, hasZeekHTTP := checkpoints["zeek-http"]; !hasZeekHTTP {
+			if _, hasHandshake := checkpoints["handshake-sidecar"]; !hasHandshake {
+				var coveredTo, receivedAt sql.NullTime
+				var complete sql.NullBool
+				err := s.pg.db.QueryRowContext(ctx, `SELECT covered_to, received_at, complete
+FROM shared_capture_progress
+WHERE sensor_id=$1 AND source='handshake-sidecar'
+ORDER BY received_at DESC LIMIT 1`, sensorID).Scan(&coveredTo, &receivedAt, &complete)
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return false, nil, err
+				}
+				if err == nil && receivedAt.Valid {
+					checkpoints["handshake-sidecar"] = sharedBehaviorCheckpoint{
+						eventAt:    coveredTo,
+						updatedAt:  receivedAt.Time,
+						incomplete: !complete.Valid || !complete.Bool,
+					}
 				}
 			}
 		}
@@ -299,22 +344,25 @@ func sharedBehaviorCoverageReasons(checkpoints map[string]sharedBehaviorCheckpoi
 	} else if healthy, deviceReasons := health("device-signals"); !healthy {
 		reasons = append(reasons, deviceReasons...)
 	}
-	// HTTP/TLS identity signals may come from either Suricata EVE or Zeek HTTP.
-	// Requiring a collector that is not configured makes otherwise complete
-	// deployments permanently partial.
+	// HTTP/TLS 应用层握手与 UA 特征可来自 Suricata EVE、Zeek HTTP 或原生轻量 handshake-sidecar。
 	suricataHealthy, suricataReasons := health("suricata")
 	zeekHealthy, zeekReasons := health("zeek-http")
-	if !suricataHealthy && !zeekHealthy {
-		if _, found := checkpoints["suricata"]; found {
+	handshakeHealthy, handshakeReasons := health("handshake-sidecar")
+	if !suricataHealthy && !zeekHealthy && !handshakeHealthy {
+		_, suricataFound := checkpoints["suricata"]
+		_, zeekFound := checkpoints["zeek-http"]
+		_, handshakeFound := checkpoints["handshake-sidecar"]
+		if suricataFound {
 			reasons = append(reasons, suricataReasons...)
 		}
-		if _, found := checkpoints["zeek-http"]; found {
+		if zeekFound {
 			reasons = append(reasons, zeekReasons...)
 		}
-		if _, suricataFound := checkpoints["suricata"]; !suricataFound {
-			if _, zeekFound := checkpoints["zeek-http"]; !zeekFound {
-				reasons = append(reasons, "application_checkpoint_missing")
-			}
+		if handshakeFound {
+			reasons = append(reasons, handshakeReasons...)
+		}
+		if !suricataFound && !zeekFound && !handshakeFound {
+			reasons = append(reasons, "application_checkpoint_missing")
 		}
 	}
 	sort.Strings(reasons)

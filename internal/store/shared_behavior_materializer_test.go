@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	sqlmock "github.com/DATA-DOG/go-sqlmock"
 	"proxy-sentinel/internal/sharedaccess"
 )
 
@@ -196,6 +197,55 @@ func TestSharedBehaviorCoverageAcceptsCompleteStreamPacketSidecar(t *testing.T) 
 	reasons := sharedBehaviorCoverageReasons(checkpoints, now, now)
 	if !slices.Contains(reasons, "packet-sidecar_incomplete") {
 		t.Fatalf("incomplete stream packet-sidecar must remain partial: %v", reasons)
+	}
+}
+
+func TestSharedBehaviorCoverageAcceptsHandshakeSidecarApplicationCollector(t *testing.T) {
+	now := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	checkpoints := map[string]sharedBehaviorCheckpoint{
+		"device-signals":    {eventAt: sql.NullTime{Time: now, Valid: true}, updatedAt: now},
+		"handshake-sidecar": {eventAt: sql.NullTime{Time: now, Valid: true}, updatedAt: now},
+	}
+	if reasons := sharedBehaviorCoverageReasons(checkpoints, now, now); len(reasons) != 0 {
+		t.Fatalf("healthy device-signals + handshake-sidecar should satisfy coverage: %v", reasons)
+	}
+	checkpoints["handshake-sidecar"] = sharedBehaviorCheckpoint{
+		eventAt: sql.NullTime{Time: now, Valid: true}, updatedAt: now, incomplete: true,
+	}
+	if reasons := sharedBehaviorCoverageReasons(checkpoints, now, now); !slices.Contains(reasons, "handshake-sidecar_incomplete") {
+		t.Fatalf("incomplete handshake-sidecar must remain partial: %v", reasons)
+	}
+	checkpoints["handshake-sidecar"] = sharedBehaviorCheckpoint{
+		eventAt: sql.NullTime{Time: now.Add(-5 * time.Minute), Valid: true}, updatedAt: now,
+	}
+	if reasons := sharedBehaviorCoverageReasons(checkpoints, now, now); !slices.Contains(reasons, "handshake-sidecar_event_lag") {
+		t.Fatalf("lagging handshake-sidecar must remain partial: %v", reasons)
+	}
+}
+
+func TestSharedBehaviorCoverageSplitsUnifiedIngestHandshakeCheckpoint(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Now().UTC()
+	mock.ExpectQuery(`SELECT source_kind,source_path,last_event_at,updated_at`).
+		WithArgs("anti-proxy-219").
+		WillReturnRows(sqlmock.NewRows([]string{"source_kind", "source_path", "last_event_at", "updated_at"}).
+			AddRow("device-signals", "/opt/proxy-sentinel/data/device-signals/ttl.jsonl", now, now).
+			AddRow("device-signals", "/opt/proxy-sentinel/data/device-signals/handshake.jsonl", now, now))
+
+	s := &DBStore{pg: &PostgresStore{db: db}}
+	complete, reasons, err := s.sharedBehaviorCoverage(context.Background(), "anti-proxy-219", now)
+	if err != nil {
+		t.Fatalf("sharedBehaviorCoverage returned error: %v", err)
+	}
+	if !complete || len(reasons) != 0 {
+		t.Fatalf("expected unified ttl + handshake checkpoints to verify coverage, got complete=%v reasons=%v", complete, reasons)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
 

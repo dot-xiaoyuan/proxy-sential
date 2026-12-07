@@ -109,7 +109,10 @@ class PlatformLibTests(unittest.TestCase):
         self.assertEqual(res.stdout.strip(), "small|2g|512MB|2.0|4g")
 
         res_med = run_bash(script.replace("auto 8", "auto 24"))
-        self.assertEqual(res_med.stdout.strip(), "medium|4g|1GB|4.0|6g")
+        self.assertEqual(res_med.stdout.strip(), "medium|4g|1GB|4.0|8g")
+
+        res_30 = run_bash(script.replace("auto 8", "auto 30"))
+        self.assertEqual(res_30.stdout.strip(), "large|6g|3GB|8.0|12g")
 
         res_large = run_bash(script.replace("auto 8", "auto 64"))
         self.assertEqual(res_large.stdout.strip(), "large|6g|3GB|8.0|12g")

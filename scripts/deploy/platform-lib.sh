@@ -104,7 +104,7 @@ ps_apply_resource_profile() {
   if [[ "$profile" == "auto" ]]; then
     if (( mem_gib < 16 )); then
       profile="small"
-    elif (( mem_gib < 32 )); then
+    elif (( mem_gib < 28 )); then
       profile="medium"
     else
       profile="large"
@@ -125,7 +125,7 @@ ps_apply_resource_profile() {
       : "${POSTGRES_SHARED_BUFFERS:=1GB}"
       : "${POSTGRES_EFFECTIVE_CACHE_SIZE:=6GB}"
       : "${CLICKHOUSE_CPUS:=4.0}"
-      : "${CLICKHOUSE_MEMORY:=6g}"
+      : "${CLICKHOUSE_MEMORY:=8g}"
       ;;
     large)
       : "${POSTGRES_CPUS:=2.0}"
