@@ -4,12 +4,14 @@ import {
   CheckOutlined,
   CloseOutlined,
   DeleteOutlined,
+  DownOutlined,
   EyeOutlined,
   PlusOutlined,
   ReloadOutlined,
   SafetyOutlined,
   SaveOutlined,
   ThunderboltOutlined,
+  UpOutlined,
 } from '@ant-design/icons'
 import {
   App,
@@ -255,6 +257,11 @@ export function BehaviorAnomaliesPage() {
   const [keyword, setKeyword] = useState<string>('')
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<BehaviorAnomalyFinding | null>(null)
+  const [expandedSummaries, setExpandedSummaries] = useState<Record<string, boolean>>({})
+
+  const toggleSummary = useCallback((findingId: string) => {
+    setExpandedSummaries((prev) => ({ ...prev, [findingId]: !prev[findingId] }))
+  }, [])
 
   const overviewQuery = useBehaviorAnomaliesOverview(true)
   const listQuery = useBehaviorAnomaliesList(
@@ -422,21 +429,35 @@ export function BehaviorAnomaliesPage() {
       {
         title: '发现了什么异常',
         key: 'title',
-        render: (_, record) => (
-          <div>
-            <Typography.Text strong>{record.title}</Typography.Text>
-            <span className="behavior-anomaly-summary-text">{record.summary}</span>
-            {record.evidence.length > 0 && (
+        render: (_, record) => {
+          const isExpanded = Boolean(expandedSummaries[record.finding_id])
+          return (
+            <div>
+              <Typography.Text strong>{record.title}</Typography.Text>
               <div className="behavior-anomaly-evidence-chips">
                 {record.evidence.slice(0, 2).map((ev) => (
                   <Tag key={ev} className="behavior-anomaly-mono">
                     {ev}
                   </Tag>
                 ))}
+                {record.summary && (
+                  <Button
+                    size="small"
+                    type="link"
+                    className="behavior-anomaly-toggle-btn"
+                    icon={isExpanded ? <UpOutlined /> : <DownOutlined />}
+                    onClick={() => toggleSummary(record.finding_id)}
+                  >
+                    {isExpanded ? '收起说明' : '推测说明'}
+                  </Button>
+                )}
               </div>
-            )}
-          </div>
-        ),
+              {isExpanded && record.summary && (
+                <div className="behavior-anomaly-summary-box">{record.summary}</div>
+              )}
+            </div>
+          )
+        },
       },
       {
         title: '最近发现时间',
@@ -487,7 +508,7 @@ export function BehaviorAnomaliesPage() {
         ),
       },
     ],
-    [canOperate, handleReview, reviewMutation.isPending],
+    [canOperate, expandedSummaries, handleReview, reviewMutation.isPending, toggleSummary],
   )
 
   const ruleColumns: ColumnsType<BehaviorAnomalyCustomRule> = useMemo(
