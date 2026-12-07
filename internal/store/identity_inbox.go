@@ -8,11 +8,89 @@ import (
 	"fmt"
 	"net/netip"
 	"strconv"
+	"sync"
 	"time"
 
 	"proxy-sentinel/internal/identityprotocol"
 	"proxy-sentinel/internal/normalized"
 )
+
+const identityActiveCutoverCacheTTL = 30 * time.Second
+
+// identityAcceptCache 缓存已完成初始化的认证管道 scope 以及近期验证过处于 active 的流式 cutover，
+// 避免每批次入箱重复执行 ON CONFLICT 插入与多层 EXISTS 元数据查询，减轻高频入箱时的数据库往返。
+type identityAcceptCache struct {
+	mu      sync.RWMutex
+	scopes  map[string]bool
+	cutover map[string]identityCutoverCacheEntry
+}
+
+type identityCutoverCacheEntry struct {
+	startOffset int64
+	expiresAt   time.Time
+}
+
+func (c *identityAcceptCache) scopeReady(key string, split bool) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.RLock()
+	got, ok := c.scopes[key]
+	c.mu.RUnlock()
+	return ok && got == split
+}
+
+func (c *identityAcceptCache) markScopeReady(key string, split bool) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.scopes == nil {
+		c.scopes = make(map[string]bool, 4)
+	}
+	c.scopes[key] = split
+	c.mu.Unlock()
+}
+
+func (c *identityAcceptCache) invalidateScope(key string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	delete(c.scopes, key)
+	c.mu.Unlock()
+}
+
+func identityCutoverCacheKey(epoch, scopeKey, sensorID string) string {
+	return epoch + "\x00" + scopeKey + "\x00" + sensorID
+}
+
+func (c *identityAcceptCache) cutoverActive(epoch, scopeKey, sensorID string, sequence int64, now time.Time) bool {
+	if c == nil {
+		return false
+	}
+	cacheKey := identityCutoverCacheKey(epoch, scopeKey, sensorID)
+	c.mu.RLock()
+	entry, ok := c.cutover[cacheKey]
+	c.mu.RUnlock()
+	return ok && now.Before(entry.expiresAt) && entry.startOffset < sequence
+}
+
+func (c *identityAcceptCache) markCutoverActive(epoch, scopeKey, sensorID string, startOffset int64, now time.Time) {
+	if c == nil {
+		return
+	}
+	cacheKey := identityCutoverCacheKey(epoch, scopeKey, sensorID)
+	c.mu.Lock()
+	if c.cutover == nil {
+		c.cutover = make(map[string]identityCutoverCacheEntry, 4)
+	}
+	c.cutover[cacheKey] = identityCutoverCacheEntry{
+		startOffset: startOffset,
+		expiresAt:   now.Add(identityActiveCutoverCacheTTL),
+	}
+	c.mu.Unlock()
+}
 
 var ErrIdentityBatchConflict = errors.New("identity batch ID already has different content")
 var ErrInvalidIdentityBatch = errors.New("invalid scoped identity batch")
@@ -107,21 +185,43 @@ func (s *PostgresStore) acceptIdentityBatch(ctx context.Context, id, hash string
 	if err != sql.ErrNoRows {
 		return receipt, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO identity_pipeline_scopes(scope_key,source,sensor_id,campus_id,access_domain) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, key, scope.Source, scope.SensorID, scope.CampusID, scope.AccessDomain); err != nil {
-		return receipt, err
+	splitProgress := identitySplitProgressEnabled()
+	ensureScopeAndProgress := func() error {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO identity_pipeline_scopes(scope_key,source,sensor_id,campus_id,access_domain) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, key, scope.Source, scope.SensorID, scope.CampusID, scope.AccessDomain); err != nil {
+			return err
+		}
+		if splitProgress {
+			if err = ensureIdentityProgress(ctx, tx, key); err != nil {
+				return err
+			}
+			// Scope ownership changes once; steady-state acceptance owns only receive progress.
+			if _, err = tx.ExecContext(ctx, `UPDATE identity_pipeline_scopes SET enabled=true WHERE scope_key=$1 AND NOT enabled`, key); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	scopeCached := s.identityAccept.scopeReady(key, splitProgress)
+	if !scopeCached {
+		if err = ensureScopeAndProgress(); err != nil {
+			return receipt, err
+		}
 	}
 	var sequence int64
-	if identitySplitProgressEnabled() {
-		if err = ensureIdentityProgress(ctx, tx, key); err != nil {
+	advanceSequence := func() error {
+		if splitProgress {
+			return tx.QueryRowContext(ctx, acceptIdentitySplitSQL, key, len(events), identityInboxCapacity()).Scan(&sequence)
+		}
+		return tx.QueryRowContext(ctx, `UPDATE identity_pipeline_scopes SET enabled=true,accepted_sequence=accepted_sequence+1,pending_records=pending_records+$2,export_pending_records=export_pending_records+$2,oldest_pending_at=COALESCE(oldest_pending_at,now()) WHERE scope_key=$1 AND pending_records+$2<=$3 AND export_pending_records+$2<=$3 RETURNING accepted_sequence`, key, len(events), identityInboxCapacity()).Scan(&sequence)
+	}
+	err = advanceSequence()
+	if err == sql.ErrNoRows && scopeCached {
+		// 缓存的 scope 可能被外部重置或删除，回退执行一次完整初始化自愈后再判定是否队列已满。
+		s.identityAccept.invalidateScope(key)
+		if err = ensureScopeAndProgress(); err != nil {
 			return receipt, err
 		}
-		// Scope ownership changes once; steady-state acceptance owns only receive progress.
-		if _, err = tx.ExecContext(ctx, `UPDATE identity_pipeline_scopes SET enabled=true WHERE scope_key=$1 AND NOT enabled`, key); err != nil {
-			return receipt, err
-		}
-		err = tx.QueryRowContext(ctx, acceptIdentitySplitSQL, key, len(events), identityInboxCapacity()).Scan(&sequence)
-	} else {
-		err = tx.QueryRowContext(ctx, `UPDATE identity_pipeline_scopes SET enabled=true,accepted_sequence=accepted_sequence+1,pending_records=pending_records+$2,export_pending_records=export_pending_records+$2,oldest_pending_at=COALESCE(oldest_pending_at,now()) WHERE scope_key=$1 AND pending_records+$2<=$3 AND export_pending_records+$2<=$3 RETURNING accepted_sequence`, key, len(events), identityInboxCapacity()).Scan(&sequence)
+		err = advanceSequence()
 	}
 	if err == sql.ErrNoRows {
 		return receipt, ErrIdentityInboxFull
@@ -130,12 +230,17 @@ func (s *PostgresStore) acceptIdentityBatch(ctx context.Context, id, hash string
 		return receipt, err
 	}
 	if format == "fragments" {
-		var active bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stream_source_cutovers WHERE epoch=$1 AND source_kind='identity-http' AND source_path=$2 AND sensor_id=$3 AND parser_version='identity-http-v2' AND state='active' AND start_offset<$4)`, streamEpoch, key, scope.SensorID, sequence).Scan(&active); err != nil {
-			return receipt, err
-		}
-		if !active {
-			return receipt, ErrIdentityCutoverNotActive
+		now := time.Now()
+		if !s.identityAccept.cutoverActive(streamEpoch, key, scope.SensorID, sequence, now) {
+			var startOffset int64
+			err = tx.QueryRowContext(ctx, `SELECT start_offset FROM stream_source_cutovers WHERE epoch=$1 AND source_kind='identity-http' AND source_path=$2 AND sensor_id=$3 AND parser_version='identity-http-v2' AND state='active' AND start_offset<$4 LIMIT 1`, streamEpoch, key, scope.SensorID, sequence).Scan(&startOffset)
+			if err == sql.ErrNoRows {
+				return receipt, ErrIdentityCutoverNotActive
+			}
+			if err != nil {
+				return receipt, err
+			}
+			s.identityAccept.markCutoverActive(streamEpoch, key, scope.SensorID, startOffset, now)
 		}
 	}
 	raw := []byte("[]")
@@ -171,6 +276,7 @@ func (s *PostgresStore) acceptIdentityBatch(ctx context.Context, id, hash string
 	if err = tx.Commit(); err != nil {
 		return receipt, err
 	}
+	s.identityAccept.markScopeReady(key, splitProgress)
 	return identityprotocol.Receipt{ProtocolVersion: 2, BatchID: id, ContentSHA256: hash, RecordCount: count, DurablyAccepted: true, AcceptedAt: accepted.UTC().Format(time.RFC3339Nano)}, nil
 }
 

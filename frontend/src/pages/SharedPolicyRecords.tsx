@@ -1,5 +1,5 @@
 import { Notice as Alert } from '../shared/ui/Notice'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Input, Select, Tag } from 'antd'
@@ -91,15 +91,18 @@ export function SharedPolicyRecords() {
   const [accountInput, setAccountInput] = useState(account)
   const [ipInput, setIpInput] = useState(ip)
 
-  const update = (key: string, value: string) => {
-    setPaging({ scope: '', page: 1, cursors: [''], snapshot: '' })
-    setParams((current) => {
-      const next = new URLSearchParams(current)
-      if (value) next.set(key, value)
-      else next.delete(key)
-      return next
-    })
-  }
+  const update = useCallback(
+    (key: string, value: string) => {
+      setPaging({ scope: '', page: 1, cursors: [''], snapshot: '' })
+      setParams((current) => {
+        const next = new URLSearchParams(current)
+        if (value) next.set(key, value)
+        else next.delete(key)
+        return next
+      })
+    },
+    [setPaging, setParams],
+  )
 
   useEffect(() => {
     setAccountInput((cur) => (cur.trim() === account ? cur : account))
@@ -113,14 +116,14 @@ export function SharedPolicyRecords() {
       if (next !== account) update('decision_account', next)
     }, 300)
     return () => globalThis.clearTimeout(timer)
-  }, [account, accountInput])
+  }, [account, accountInput, update])
   useEffect(() => {
     const timer = globalThis.setTimeout(() => {
       const next = ipInput.trim()
       if (next !== ip) update('decision_ip', next)
     }, 300)
     return () => globalThis.clearTimeout(timer)
-  }, [ip, ipInput])
+  }, [ip, ipInput, update])
 
   const queryParams = new URLSearchParams({
     trigger: 'shared_access',

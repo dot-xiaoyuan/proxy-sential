@@ -737,16 +737,26 @@ func submitSnapshotAt(ctx context.Context, addr, password string, sender legacy4
 	return result, nil
 }
 
+// bridgeControlHTTPClient 复用长连接池，避免每 5 秒心跳或运行态上报反复创建短生命周期 http.Client。
+var bridgeControlHTTPClient = &http.Client{
+	Timeout: 8 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        8,
+		MaxIdleConnsPerHost: 4,
+		IdleConnTimeout:     60 * time.Second,
+	},
+}
+
 func fetchBridgeRuntimeConfig(ctx context.Context, endpoint, token string) (bridgeRuntimeConfig, error) {
 	var value bridgeRuntimeConfig
-	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	requestCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, strings.TrimRight(endpoint, "/")+"/api/v1/integrations/identity/bridge/runtime-config", nil)
 	if err != nil {
 		return value, err
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
-	response, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
+	response, err := bridgeControlHTTPClient.Do(request)
 	if err != nil {
 		return value, err
 	}
@@ -768,7 +778,7 @@ func reportBridgeRun(ctx context.Context, endpoint, token string, value map[stri
 	if err != nil {
 		return
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	requestCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(requestCtx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/api/v1/integrations/identity/bridge/runs", strings.NewReader(string(body)))
 	if err != nil {
@@ -776,8 +786,9 @@ func reportBridgeRun(ctx context.Context, endpoint, token string, value map[stri
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Content-Type", "application/json")
-	response, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
+	response, err := bridgeControlHTTPClient.Do(request)
 	if err == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 		response.Body.Close()
 	}
 }
@@ -810,7 +821,7 @@ func sendBridgeHeartbeat(ctx context.Context, cfg config, token string, state *r
 		"last_snapshot_at": optionalTime(state.lastSnapshotAt), "last_error_type": state.lastErrorType, "started_at": state.startedAt,
 	})
 	state.mu.RUnlock()
-	requestCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	requestCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(requestCtx, http.MethodPost, strings.TrimRight(cfg.endpoint, "/")+"/api/v1/integrations/identity/bridge/heartbeat", strings.NewReader(string(body)))
 	if err != nil {
@@ -818,8 +829,9 @@ func sendBridgeHeartbeat(ctx context.Context, cfg config, token string, state *r
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Content-Type", "application/json")
-	response, err := (&http.Client{Timeout: 5 * time.Second}).Do(request)
+	response, err := bridgeControlHTTPClient.Do(request)
 	if err == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 		response.Body.Close()
 	}
 }

@@ -24,7 +24,6 @@ test('historical DHCP clues remain visibly historical across ledger layouts', as
       .filter({ hasText: '00:11:22:33:44:77' })
     await expect(row.getByText('Windows · 历史线索')).toBeVisible()
     const layout = await page.evaluate(() => {
-      const table = document.querySelector('.passive-ledger-table')
       const row = [...document.querySelectorAll('.passive-ledger-table .ant-table-row')].find(
         (item) => item.textContent?.includes('00:11:22:33:44:77'),
       )

@@ -41,6 +41,7 @@ type PostgresStore struct {
 	authPressure             authenticationPressureCache
 	recognitionCatalog       recognitionCatalogCache
 	networkZones             networkZoneCache
+	identityAccept           identityAcceptCache
 	db                       *sql.DB
 	dsn                      string
 	sensorID                 string

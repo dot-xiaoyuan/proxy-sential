@@ -37,6 +37,16 @@ services:
       - checkpoint_timeout=15min
       - -c
       - wal_compression=lz4
+      # 面向单机机械盘防抖调优：限制 autovacuum 后台扫盘峰值并开启 5ms 组提交聚合并发 fsync，
+      # 保持 synchronous_commit=on 零持久性折损，避免早高峰 WALWrite 排队阻塞认证入箱。
+      - -c
+      - autovacuum_vacuum_cost_delay=15ms
+      - -c
+      - autovacuum_vacuum_cost_limit=200
+      - -c
+      - commit_delay=5000
+      - -c
+      - commit_siblings=5
       # JIT compilation added ~130 ms per discovery page query on the 204
       # dataset without helping any sub-second statement.
       - -c

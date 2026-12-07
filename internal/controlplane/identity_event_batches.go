@@ -53,7 +53,8 @@ func (s *Server) handleDurableIdentityBatch(w http.ResponseWriter, r *http.Reque
 		writeError(w, 400, "bad_identity_batch", "source, sensor and 1–10000 records required")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	// 机械盘高峰期偶发检查点刷盘可达 4–6 秒，将服务端入箱超时放宽至 12 秒（低于桥接端 30 秒超时），避免 5 秒临界撞墙触发原样重试风暴。
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	// Once accepted, changes to source registration cannot invalidate its receipt.
 	if receipts, ok := s.reader.(store.DurableIdentityReceiptReader); ok {
