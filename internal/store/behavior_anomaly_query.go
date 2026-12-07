@@ -34,8 +34,8 @@ func (s *ClickHouseStore) CollectBehaviorAnomalyObservations(ctx context.Context
 		lookback = 24
 	}
 
-	// 1. 情报 / 矿池 / 穿透 / 合规高危域名候选
-	domainPredicates := buildDomainIndicatorPredicates(customRules)
+	// 1. 情报 / 矿池 / 翻墙 / 涉黄涉赌 / 穿透 / OOB 域名候选（主域名哈希集合 IN 高速匹配）
+	domainPredicates := buildDomainIndicatorPredicates(cfg, customRules)
 	if domainPredicates != "" {
 		sql := fmt.Sprintf(`
 SELECT
@@ -59,7 +59,7 @@ FROM (
 WHERE domain != '' AND (%s)
 GROUP BY subject_ip, domain
 ORDER BY hits DESC
-LIMIT 500
+LIMIT 1000
 SETTINGS max_threads=2, max_memory_usage=268435456, max_execution_time=25
 FORMAT JSONEachRow`, lookback, domainPredicates)
 		if data, err := s.query(ctx, sql); err == nil {
@@ -304,7 +304,7 @@ FORMAT JSONEachRow`, lookback, lookback, lookback, cfg.BaselineMinActiveHours, c
 		})
 	}
 
-	// 5. 高危端口与矿池端口访问 + 6. 极端端口扇出
+	// 5. 高危端口与矿池端口访问（叠加 24h 端口扇出排除 + stream_event_search 目标公网 IP 收敛校验）
 	ports := collectMonitoredPorts(customRules)
 	if len(ports) > 0 {
 		portSQL := fmt.Sprintf(`
@@ -320,8 +320,9 @@ FROM discovery_observed_flow_ports_10m
 WHERE window_start >= now() - INTERVAL %d HOUR
   AND dst_port IN (%s)
 GROUP BY src_ip, proto, dst_port
+HAVING buckets_10m >= 2
 ORDER BY buckets_10m DESC
-LIMIT 300
+LIMIT 500
 SETTINGS max_threads=2, max_memory_usage=268435456, max_execution_time=25
 FORMAT JSONEachRow`, lookback, strings.Join(ports, ","))
 		if data, err := s.query(ctx, portSQL); err == nil {
@@ -349,6 +350,142 @@ FORMAT JSONEachRow`, lookback, strings.Join(ports, ","))
 				})
 				return nil
 			})
+		}
+
+		// 5a. 反查命中高危端口主机的 24h 总外联端口数，精确过滤 BT/P2P 高扇出随机撞端口主机
+		if len(batch.RiskPorts) > 0 {
+			seenIPs := make(map[string]struct{}, len(batch.RiskPorts))
+			quotedIPs := make([]string, 0, len(batch.RiskPorts))
+			for _, rp := range batch.RiskPorts {
+				if rp.SubjectIP == "" {
+					continue
+				}
+				if _, dup := seenIPs[rp.SubjectIP]; dup {
+					continue
+				}
+				seenIPs[rp.SubjectIP] = struct{}{}
+				quotedIPs = append(quotedIPs, chQuote(rp.SubjectIP))
+				if len(quotedIPs) >= 300 {
+					break
+				}
+			}
+			if len(quotedIPs) > 0 {
+				hostFanoutSQL := fmt.Sprintf(`
+SELECT
+  src_ip,
+  uniq(dst_port) AS uniq_ports_24h
+FROM discovery_observed_flow_ports_10m
+WHERE window_start >= now() - INTERVAL %d HOUR
+  AND src_ip IN (%s)
+GROUP BY src_ip
+SETTINGS max_threads=2, max_memory_usage=268435456, max_execution_time=15
+FORMAT JSONEachRow`, lookback, strings.Join(quotedIPs, ","))
+				fanoutByIP := make(map[string]int64, len(quotedIPs))
+				if data, err := s.query(ctx, hostFanoutSQL); err == nil {
+					_ = scanJSONLines(data, func(line []byte) error {
+						var row struct {
+							SrcIP        string `json:"src_ip"`
+							UniqPorts24h int64  `json:"uniq_ports_24h"`
+						}
+						if err := json.Unmarshal(line, &row); err != nil {
+							return err
+						}
+						fanoutByIP[row.SrcIP] = row.UniqPorts24h
+						return nil
+					})
+					for i := range batch.RiskPorts {
+						if cnt, ok := fanoutByIP[batch.RiskPorts[i].SubjectIP]; ok {
+							batch.RiskPorts[i].HostUniquePorts24h = cnt
+						}
+					}
+				}
+			}
+
+			// 5b. 对通过持续性与非高扇出预筛的候选 (src_ip, dst_port)，从 stream_event_search 反查目标公网 IP 收敛度
+			miningPortSet := map[int]bool{14444: true, 14433: true, 3333: true}
+			type ipPortKey struct {
+				ip   string
+				port int
+			}
+			pairSeen := map[ipPortKey]struct{}{}
+			pairTuples := make([]string, 0, 64)
+			for _, rp := range batch.RiskPorts {
+				if rp.HostUniquePorts24h >= 500 {
+					continue
+				}
+				isSynAck := strings.Contains(strings.ToLower(rp.Proto), "synack")
+				if miningPortSet[rp.DstPort] {
+					if !isSynAck || rp.Buckets10m < int64(cfg.MiningPortMinBuckets) {
+						continue
+					}
+				} else if rp.Buckets10m < 3 {
+					continue
+				}
+				k := ipPortKey{ip: rp.SubjectIP, port: rp.DstPort}
+				if _, dup := pairSeen[k]; dup {
+					continue
+				}
+				pairSeen[k] = struct{}{}
+				pairTuples = append(pairTuples, fmt.Sprintf("(%s, %d)", chQuote(rp.SubjectIP), rp.DstPort))
+				if len(pairTuples) >= 80 {
+					break
+				}
+			}
+			if len(pairTuples) > 0 {
+				dstSQL := fmt.Sprintf(`
+SELECT
+  src_ip,
+  dst_port,
+  uniq(dst_ip) AS uniq_dst_ips,
+  arraySlice(groupUniqArray(6)(dst_ip), 1, 6) AS sample_dst_ips
+FROM stream_event_search
+WHERE protocol = 'syn_ack_observed'
+  AND observed_at >= now() - INTERVAL %d HOUR
+  AND (src_ip, dst_port) IN (%s)
+  AND dst_ip != ''
+  AND dst_ip != src_ip
+  AND NOT startsWith(dst_ip, '10.')
+  AND NOT startsWith(dst_ip, '192.168.')
+  AND NOT startsWith(dst_ip, '127.')
+  AND NOT match(dst_ip, '^172\\.(1[6-9]|2[0-9]|3[01])\\.')
+GROUP BY src_ip, dst_port
+SETTINGS max_threads=2, max_memory_usage=268435456, max_execution_time=20
+FORMAT JSONEachRow`, lookback, strings.Join(pairTuples, ","))
+				type dstStat struct {
+					uniq    int64
+					samples []string
+				}
+				dstStats := make(map[ipPortKey]dstStat, len(pairTuples))
+				if data, err := s.query(ctx, dstSQL); err == nil {
+					_ = scanJSONLines(data, func(line []byte) error {
+						var row struct {
+							SrcIP        string   `json:"src_ip"`
+							DstPort      int      `json:"dst_port"`
+							UniqDstIPs   int64    `json:"uniq_dst_ips"`
+							SampleDstIPs []string `json:"sample_dst_ips"`
+						}
+						if err := json.Unmarshal(line, &row); err != nil {
+							return err
+						}
+						dstStats[ipPortKey{ip: row.SrcIP, port: row.DstPort}] = dstStat{
+							uniq:    row.UniqDstIPs,
+							samples: row.SampleDstIPs,
+						}
+						return nil
+					})
+					for i := range batch.RiskPorts {
+						k := ipPortKey{ip: batch.RiskPorts[i].SubjectIP, port: batch.RiskPorts[i].DstPort}
+						if _, checked := pairSeen[k]; !checked {
+							continue
+						}
+						batch.RiskPorts[i].DstIPChecked = true
+						if st, ok := dstStats[k]; ok {
+							batch.RiskPorts[i].UniqueDstIPs = st.uniq
+							batch.RiskPorts[i].SampleDstIPs = st.samples
+						}
+					}
+				}
+			}
 		}
 	}
 
@@ -415,11 +552,15 @@ func (s *DBStore) LookupBehaviorAnomalyAccount(ctx context.Context, ip string, a
 	return s.pg.UniqueAIRelayAccountAt(ctx, ip, at)
 }
 
-func buildDomainIndicatorPredicates(customRules []behavioranomaly.CustomRule) string {
-	var preds []string
+func buildDomainIndicatorPredicates(cfg behavioranomaly.Config, customRules []behavioranomaly.CustomRule) string {
 	seen := map[string]struct{}{}
+	var suffix2 []string
+	var suffix3 []string
+	var suffixDeep []string
+	var contains []string
+
 	add := func(matchBy, pattern string) {
-		p := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(pattern), "."))
+		p := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(pattern), "."), "."))
 		if p == "" {
 			return
 		}
@@ -429,12 +570,23 @@ func buildDomainIndicatorPredicates(customRules []behavioranomaly.CustomRule) st
 		}
 		seen[key] = struct{}{}
 		if matchBy == "contains" {
-			preds = append(preds, fmt.Sprintf("position(domain, %s) > 0", chQuote(p)))
-		} else {
-			preds = append(preds, fmt.Sprintf("(domain = %s OR endsWith(domain, %s))", chQuote(p), chQuote("."+p)))
+			contains = append(contains, fmt.Sprintf("position(domain, %s) > 0", chQuote(p)))
+			return
+		}
+		dots := strings.Count(p, ".")
+		switch dots {
+		case 1:
+			suffix2 = append(suffix2, chQuote(p))
+		case 2:
+			suffix3 = append(suffix3, chQuote(p))
+		default:
+			suffixDeep = append(suffixDeep, fmt.Sprintf("(domain = %s OR endsWith(domain, %s))", chQuote(p), chQuote("."+p)))
 		}
 	}
 	for _, ind := range behavioranomaly.BuiltinDomainIndicators {
+		if ind.RuleKey == "restricted_overseas_media" && !cfg.EnableOverseasMedia {
+			continue
+		}
 		add(ind.MatchBy, ind.Pattern)
 	}
 	for _, r := range customRules {
@@ -442,6 +594,16 @@ func buildDomainIndicatorPredicates(customRules []behavioranomaly.CustomRule) st
 			add("suffix", r.Value)
 		}
 	}
+
+	var preds []string
+	if len(suffix2) > 0 {
+		preds = append(preds, fmt.Sprintf("arrayStringConcat(arraySlice(splitByChar('.', domain), -2), '.') IN (%s)", strings.Join(suffix2, ",")))
+	}
+	if len(suffix3) > 0 {
+		preds = append(preds, fmt.Sprintf("arrayStringConcat(arraySlice(splitByChar('.', domain), -3), '.') IN (%s)", strings.Join(suffix3, ",")))
+	}
+	preds = append(preds, suffixDeep...)
+	preds = append(preds, contains...)
 	return strings.Join(preds, " OR ")
 }
 

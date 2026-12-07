@@ -148,4 +148,37 @@ func TestBehaviorAnomalyLifecycleScanReviewAndWhitelist(t *testing.T) {
 	if len(rulesResp.CustomRules) != 3 {
 		t.Fatalf("expected 3 custom rules (1 whitelist + 2 imported), got %d", len(rulesResp.CustomRules))
 	}
+
+	// 5. 关闭境外受限社媒开关并重扫，应自动清理当日不再命中的未研判线索，同时保留已加白记录
+	reader := srv.reader.(*stubBehaviorAnomalyReader)
+	reader.batch.DomainHits = append(reader.batch.DomainHits, behavioranomaly.DomainObservation{
+		SubjectIP: "10.202.99.88", CampusID: "ncu", Domain: "api.x.com", Hits: 5, FirstSeen: now.Add(-time.Hour), LastSeen: now,
+	})
+	_ = doReq(http.MethodPost, "/api/v1/behavior-anomalies/scan", map[string]any{})
+	withMediaRec := doReq(http.MethodGet, "/api/v1/behavior-anomalies?rule_key=restricted_overseas_media", nil)
+	var withMedia BehaviorAnomalyListResponse
+	_ = json.Unmarshal(withMediaRec.Body.Bytes(), &withMedia)
+	if withMedia.Total != 1 {
+		t.Fatalf("expected 1 overseas media finding when enabled, got %d", withMedia.Total)
+	}
+
+	cfgOff := behavioranomaly.DefaultConfig()
+	cfgOff.EnableOverseasMedia = false
+	putRec := doReq(http.MethodPut, "/api/v1/behavior-anomalies/config", cfgOff)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("put config expected 200, got %d: %s", putRec.Code, putRec.Body.String())
+	}
+	_ = doReq(http.MethodPost, "/api/v1/behavior-anomalies/scan", map[string]any{})
+	withoutMediaRec := doReq(http.MethodGet, "/api/v1/behavior-anomalies?rule_key=restricted_overseas_media", nil)
+	var withoutMedia BehaviorAnomalyListResponse
+	_ = json.Unmarshal(withoutMediaRec.Body.Bytes(), &withoutMedia)
+	if withoutMedia.Total != 0 {
+		t.Fatalf("expected stale open overseas media finding reconciled to 0 when disabled, got %d", withoutMedia.Total)
+	}
+	wlRec := doReq(http.MethodGet, "/api/v1/behavior-anomalies?status=whitelisted", nil)
+	var wlList BehaviorAnomalyListResponse
+	_ = json.Unmarshal(wlRec.Body.Bytes(), &wlList)
+	if wlList.Total != 1 {
+		t.Fatalf("expected whitelisted finding preserved after scan reconciliation, got %d", wlList.Total)
+	}
 }

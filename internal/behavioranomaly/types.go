@@ -74,11 +74,14 @@ type Config struct {
 	BaselineMinActiveHours    int     `json:"baseline_min_active_hours"`
 	BaselineMinPeakHits       int     `json:"baseline_min_peak_hits"`
 	BaselineBurstRatio        float64 `json:"baseline_burst_ratio"`
-	LateNightMinHits          int     `json:"late_night_min_hits"`
-	LateNightMinRatio         float64 `json:"late_night_min_ratio"`
-	PortFanoutThreshold       int     `json:"port_fanout_threshold"`
-	NotifyHighRisk            bool    `json:"notify_high_risk"`
-	ReportHighRiskNorthbound  bool    `json:"report_high_risk_northbound"`
+	LateNightMinHits         int     `json:"late_night_min_hits"`
+	LateNightMinRatio        float64 `json:"late_night_min_ratio"`
+	PortFanoutThreshold      int     `json:"port_fanout_threshold"`
+	MiningPortMinBuckets     int     `json:"mining_port_min_buckets"`
+	MiningPortMaxDstIPs      int     `json:"mining_port_max_dst_ips"`
+	EnableOverseasMedia      bool    `json:"enable_overseas_media"`
+	NotifyHighRisk           bool    `json:"notify_high_risk"`
+	ReportHighRiskNorthbound bool    `json:"report_high_risk_northbound"`
 }
 
 // DefaultConfig 返回经 184 校园网真实流量校准后的默认配置。
@@ -99,6 +102,9 @@ func DefaultConfig() Config {
 		LateNightMinHits:         1500,
 		LateNightMinRatio:        0.65,
 		PortFanoutThreshold:      1000,
+		MiningPortMinBuckets:     6,
+		MiningPortMaxDstIPs:      3,
+		EnableOverseasMedia:      true,
 		NotifyHighRisk:           false,
 		ReportHighRiskNorthbound: false,
 	}
@@ -154,6 +160,18 @@ func (c Config) Normalize() Config {
 	}
 	if c.PortFanoutThreshold < 100 {
 		c.PortFanoutThreshold = def.PortFanoutThreshold
+	}
+	if c.MiningPortMinBuckets < 2 {
+		c.MiningPortMinBuckets = def.MiningPortMinBuckets
+	}
+	if c.MiningPortMinBuckets > 144 {
+		c.MiningPortMinBuckets = 144
+	}
+	if c.MiningPortMaxDstIPs < 1 {
+		c.MiningPortMaxDstIPs = def.MiningPortMaxDstIPs
+	}
+	if c.MiningPortMaxDstIPs > 20 {
+		c.MiningPortMaxDstIPs = 20
 	}
 	return c
 }
@@ -241,16 +259,20 @@ type BaselineObservation struct {
 
 // PortObservation 表示高危端口或极端端口扇出观测。
 type PortObservation struct {
-	SubjectIP      string
-	CampusID       string
-	SensorID       string
-	Proto          string
-	DstPort        int
-	Buckets10m     int64
-	UniquePorts24h int64
-	SamplePorts    []int
-	FirstSeen      time.Time
-	LastSeen       time.Time
+	SubjectIP          string
+	CampusID           string
+	SensorID           string
+	Proto              string
+	DstPort            int
+	Buckets10m         int64
+	UniquePorts24h     int64
+	HostUniquePorts24h int64
+	DstIPChecked       bool
+	UniqueDstIPs       int64
+	SampleDstIPs       []string
+	SamplePorts        []int
+	FirstSeen          time.Time
+	LastSeen           time.Time
 }
 
 // ObservationBatch 为单轮评估所需的聚合输入集合。

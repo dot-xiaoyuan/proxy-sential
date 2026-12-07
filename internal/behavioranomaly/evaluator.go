@@ -14,22 +14,37 @@ import (
 
 // Evaluator 为无 I/O 的纯异常上网行为评估引擎，严格遵守分层架构边界。
 type Evaluator struct {
-	cfg              Config
-	domainIndicators []DomainIndicator
-	portIndicators   map[int]PortIndicator
-	whitelistDomains []string
-	whitelistIPs     map[string]struct{}
-	whitelistCIDRs   []netip.Prefix
+	cfg                Config
+	suffixIndicators   map[string]DomainIndicator
+	containsIndicators []DomainIndicator
+	portIndicators     map[int]PortIndicator
+	whitelistDomains   []string
+	whitelistIPs       map[string]struct{}
+	whitelistCIDRs     []netip.Prefix
 }
 
 // NewEvaluator 结合默认离线规则包与用户自定义规则/白名单构建评估器。
 func NewEvaluator(cfg Config, customRules []CustomRule) *Evaluator {
+	normCfg := cfg.Normalize()
 	e := &Evaluator{
-		cfg:              cfg.Normalize(),
-		domainIndicators: append([]DomainIndicator(nil), BuiltinDomainIndicators...),
-		portIndicators:   make(map[int]PortIndicator, len(BuiltinHighRiskPorts)),
-		whitelistDomains: append([]string(nil), BuiltinCampusNoiseWhitelist...),
-		whitelistIPs:     map[string]struct{}{},
+		cfg:                normCfg,
+		suffixIndicators:   make(map[string]DomainIndicator, len(BuiltinDomainIndicators)+len(customRules)),
+		containsIndicators: make([]DomainIndicator, 0, 8),
+		portIndicators:     make(map[int]PortIndicator, len(BuiltinHighRiskPorts)),
+		whitelistDomains:   append([]string(nil), BuiltinCampusNoiseWhitelist...),
+		whitelistIPs:       map[string]struct{}{},
+	}
+	for _, ind := range BuiltinDomainIndicators {
+		if ind.RuleKey == "restricted_overseas_media" && !normCfg.EnableOverseasMedia {
+			continue
+		}
+		if ind.MatchBy == "contains" {
+			e.containsIndicators = append(e.containsIndicators, ind)
+		} else {
+			if _, exists := e.suffixIndicators[ind.Pattern]; !exists {
+				e.suffixIndicators[ind.Pattern] = ind
+			}
+		}
 	}
 	for _, p := range BuiltinHighRiskPorts {
 		e.portIndicators[p.Port] = p
@@ -64,8 +79,9 @@ func NewEvaluator(cfg Config, customRules []CustomRule) *Evaluator {
 			if label == "" {
 				label = "自定义情报域名"
 			}
-			e.domainIndicators = append(e.domainIndicators, DomainIndicator{
-				Pattern:  strings.TrimPrefix(val, "."),
+			p := strings.TrimPrefix(val, ".")
+			e.suffixIndicators[p] = DomainIndicator{
+				Pattern:  p,
 				MatchBy:  "suffix",
 				Category: cat,
 				RuleKey:  "custom_intel_domain",
@@ -74,7 +90,7 @@ func NewEvaluator(cfg Config, customRules []CustomRule) *Evaluator {
 				Score:    severityToDefaultScore(sev),
 				Label:    label,
 				Source:   r.Source,
-			})
+			}
 		case RuleTypeHighRiskPort:
 			if port, err := strconv.Atoi(val); err == nil && port > 0 && port <= 65535 {
 				cat := r.Category
@@ -116,8 +132,15 @@ func (e *Evaluator) Evaluate(batch ObservationBatch) []Finding {
 	bucketDate := now.UTC().Format("2006-01-02")
 	var findings []Finding
 
-	// 1. 恶意情报 / 矿池 / 内网穿透 / OOB / 合规高危域名评估
-	findings = append(findings, e.evalDomainIndicators(batch.DomainHits, bucketDate, now)...)
+	// 1. 恶意情报 / 矿池 / 翻墙 / 涉黄涉赌 / 内网穿透 / OOB 域名评估
+	domainFindings := e.evalDomainIndicators(batch.DomainHits, bucketDate, now)
+	miningDomainIPs := make(map[string]struct{})
+	for _, f := range domainFindings {
+		if f.RuleKey == "crypto_mining_domain" {
+			miningDomainIPs[f.SubjectIP] = struct{}{}
+		}
+	}
+	findings = append(findings, domainFindings...)
 
 	// 2. DNS 隧道 / 高熵长子域评估
 	findings = append(findings, e.evalSubdomainBursts(batch.SubdomainBursts, bucketDate, now)...)
@@ -128,8 +151,17 @@ func (e *Evaluator) Evaluate(batch ObservationBatch) []Finding {
 	// 4. 7 天个人历史基线偏离与深夜异常爆发
 	findings = append(findings, e.evalBaselines(batch.Baselines, bucketDate, now)...)
 
-	// 5. 高危矿池/远控/横向移动端口访问
-	findings = append(findings, e.evalRiskPorts(batch.RiskPorts, bucketDate, now)...)
+	// 汇总各主机 24h 端口扇出数，用于过滤 BT/P2P 高扇出主机造成的纯端口误报
+	hostPortFanout := make(map[string]int64, len(batch.PortFanouts))
+	for _, pf := range batch.PortFanouts {
+		ip := strings.TrimSpace(pf.SubjectIP)
+		if ip != "" && pf.UniquePorts24h > hostPortFanout[ip] {
+			hostPortFanout[ip] = pf.UniquePorts24h
+		}
+	}
+
+	// 5. 高危矿池/远控/横向移动端口访问（叠加高扇出排除、持续时段与目标 IP 收敛校验）
+	findings = append(findings, e.evalRiskPorts(batch.RiskPorts, miningDomainIPs, hostPortFanout, bucketDate, now)...)
 
 	// 6. 极端端口扇出 / P2P/扫描连接滥用
 	findings = append(findings, e.evalPortFanouts(batch.PortFanouts, bucketDate, now)...)
@@ -209,6 +241,19 @@ func (e *Evaluator) evalDomainIndicators(obs []DomainObservation, bucketDate str
 		if g.totalHits >= 20 && score < 96 {
 			score += 4
 		}
+		summary := fmt.Sprintf("设备 %s 最近访问了 %d 个风险网址（共 %d 次），属于「%s」。建议核实是否为机主本人操作，或设备后台存在风险软件。", k.ip, len(g.domains), g.totalHits, g.indicator.Label)
+		switch g.indicator.RuleKey {
+		case "crypto_mining_domain":
+			summary = fmt.Sprintf("设备 %s 最近访问了 %d 个已知矿池/挖矿网址（共 %d 次），高度疑似设备后台运行挖矿程序或感染挖矿木马，建议尽快排查电脑进程与浏览器插件。", k.ip, len(g.domains), g.totalHits)
+		case "circumvention_vpn_domain":
+			summary = fmt.Sprintf("设备 %s 最近访问了 %d 个翻墙/VPN 或代理服务网址（共 %d 次），疑似在校内使用第三方翻墙工具、机场订阅或匿名网页代理，建议结合实名账号核实。", k.ip, len(g.domains), g.totalHits)
+		case "adult_porn_domain":
+			summary = fmt.Sprintf("设备 %s 最近访问了 %d 个色情违规网站（共 %d 次），命中开源成人站词库，建议按校园网合规规范记录核实。", k.ip, len(g.domains), g.totalHits)
+		case "restricted_overseas_media":
+			summary = fmt.Sprintf("设备 %s 最近访问了 %d 个境外受限社媒或流媒体网址（共 %d 次）；若属于教学科研或正常外事需求，可在规则抽屉关闭该项或将相关域名加白。", k.ip, len(g.domains), g.totalHits)
+		case "gambling_domain":
+			summary = fmt.Sprintf("设备 %s 最近访问了 %d 个涉赌违规网站（共 %d 次），存在校园网合规与防诈骗风险，建议及时核实提醒。", k.ip, len(g.domains), g.totalHits)
+		}
 		out = append(out, Finding{
 			FindingID:    stableFindingID(bucketDate, k.ip, k.ruleKey, primary),
 			BucketDate:   bucketDate,
@@ -222,7 +267,7 @@ func (e *Evaluator) evalDomainIndicators(obs []DomainObservation, bucketDate str
 			Score:        clampScore(score),
 			Status:       StatusOpen,
 			Title:        fmt.Sprintf("访问了%s：%s", g.indicator.Label, strings.Join(sampleList[:minInt(len(sampleList), 2)], "、")),
-			Summary:      fmt.Sprintf("设备 %s 最近访问了 %d 个风险网址（共 %d 次），属于「%s」。建议核实是否为机主本人操作，或设备后台存在风险软件。", k.ip, len(g.domains), g.totalHits, g.indicator.Label),
+			Summary:      summary,
 			PrimaryValue: primary,
 			Evidence:     sampleList,
 			Metrics: map[string]any{
@@ -429,7 +474,15 @@ func (e *Evaluator) evalBaselines(obs []BaselineObservation, bucketDate string, 
 	return out
 }
 
-func (e *Evaluator) evalRiskPorts(obs []PortObservation, bucketDate string, now time.Time) []Finding {
+const highFanoutNoisePortLimit = 500
+
+func (e *Evaluator) evalRiskPorts(
+	obs []PortObservation,
+	miningDomainIPs map[string]struct{},
+	hostPortFanout map[string]int64,
+	bucketDate string,
+	now time.Time,
+) []Finding {
 	var out []Finding
 	for _, item := range obs {
 		ip := strings.TrimSpace(item.SubjectIP)
@@ -440,17 +493,100 @@ func (e *Evaluator) evalRiskPorts(obs []PortObservation, bucketDate string, now 
 		if !ok {
 			continue
 		}
-		// 仅保留持续多次或明确建连（tcp_synack）的高危端口行为，减少单包偶发噪声
-		if item.Buckets10m < 2 && !strings.Contains(strings.ToLower(item.Proto), "synack") {
+		isSynAck := strings.Contains(strings.ToLower(item.Proto), "synack")
+		fanout := maxInt64(item.HostUniquePorts24h, hostPortFanout[ip])
+
+		// 排除 BT/迅雷/P2P 或全端口扫描产生的高扇出随机撞端口噪声
+		if fanout >= highFanoutNoisePortLimit {
+			continue
+		}
+
+		if ind.RuleKey == "mining_port_activity" {
+			// 纯端口挖矿必须满足：双向建连 + 持续 >= MiningPortMinBuckets（默认 6 个 10 分钟时段）
+			if !isSynAck || item.Buckets10m < int64(e.cfg.MiningPortMinBuckets) {
+				continue
+			}
+			// 若已通过流搜索反查目标公网 IP，必须收敛在 1 ~ MiningPortMaxDstIPs 个固定公网地址内
+			if item.DstIPChecked {
+				if item.UniqueDstIPs < 1 || item.UniqueDstIPs > int64(e.cfg.MiningPortMaxDstIPs) {
+					continue
+				}
+			} else if item.UniqueDstIPs > int64(e.cfg.MiningPortMaxDstIPs) {
+				continue
+			}
+
+			_, hasMiningDomain := miningDomainIPs[ip]
+			sev := SeverityMedium
+			score := ind.Score
+			ruleName := "持续连接疑似矿池端口（待核实）"
+			title := fmt.Sprintf("持续 %d 个时段连接疑似矿池端口 %d（未见矿池域名）", item.Buckets10m, item.DstPort)
+			if item.Buckets10m >= 18 {
+				score += 4
+			}
+			dstDesc := "固定公网目标"
+			if len(item.SampleDstIPs) > 0 {
+				dstDesc = strings.Join(item.SampleDstIPs[:minInt(len(item.SampleDstIPs), 3)], "、")
+			}
+			summary := fmt.Sprintf("设备 %s 在 %d 个 10 分钟时段内持续成功连上 %d 端口，目标收敛指向 %s（共 %d 个公网地址），未命中已知矿池域名。可能是挖矿程序直连矿池 IP，也可能是游戏/代理等软件复用端口，建议核实目标 IP 用途。", ip, item.Buckets10m, item.DstPort, dstDesc, maxInt64(item.UniqueDstIPs, int64(len(item.SampleDstIPs))))
+			if hasMiningDomain {
+				sev = SeverityHigh
+				score = 88
+				ruleName = "疑似电脑在偷偷挖矿"
+				title = fmt.Sprintf("持续连接矿池端口 %d（已交叉命中矿池域名）", item.DstPort)
+				summary = fmt.Sprintf("设备 %s 既命中了已知矿池域名，又在 %d 个 10 分钟时段内持续成功连上 %d 端口（目标指向 %s），高度疑似后台运行挖矿程序。", ip, item.Buckets10m, item.DstPort, dstDesc)
+			}
+
+			evidence := []string{fmt.Sprintf("双向建连 · 端口 %d（持续 %d 个时段）", item.DstPort, item.Buckets10m)}
+			if len(item.SampleDstIPs) > 0 {
+				evidence = append(evidence, "目标公网 IP: "+strings.Join(item.SampleDstIPs[:minInt(len(item.SampleDstIPs), 3)], "、"))
+			}
+			out = append(out, Finding{
+				FindingID:    stableFindingID(bucketDate, ip, ind.RuleKey, strconv.Itoa(item.DstPort)),
+				BucketDate:   bucketDate,
+				SubjectIP:    ip,
+				CampusID:     item.CampusID,
+				SensorID:     item.SensorID,
+				Category:     ind.Category,
+				RuleKey:      ind.RuleKey,
+				RuleName:     ruleName,
+				Severity:     sev,
+				Score:        clampScore(score),
+				Status:       StatusOpen,
+				Title:        title,
+				Summary:      summary,
+				PrimaryValue: ip,
+				Evidence:     evidence,
+				Metrics: map[string]any{
+					"dst_port":          item.DstPort,
+					"proto":             item.Proto,
+					"buckets_10m":       item.Buckets10m,
+					"unique_dst_ips":    item.UniqueDstIPs,
+					"sample_dst_ips":    item.SampleDstIPs,
+					"has_mining_domain": hasMiningDomain,
+					"port_label":        ind.Label,
+				},
+				FirstSeen: formatTimeOrNow(item.FirstSeen, now),
+				LastSeen:  formatTimeOrNow(item.LastSeen, now),
+				UpdatedAt: now.UTC().Format(time.RFC3339),
+			})
+			continue
+		}
+
+		// 其余高危端口（4444/9050/2375/445 及自定义端口）须持续至少 3 个 10 分钟时段，避免单包偶发噪声
+		if item.Buckets10m < 3 {
 			continue
 		}
 		score := ind.Score
 		if item.Buckets10m >= 6 {
 			score += 6
 		}
-		connWord := "尝试连接"
-		if strings.Contains(strings.ToLower(item.Proto), "synack") {
-			connWord = "成功连上"
+		connWord := "持续尝试连接"
+		if isSynAck {
+			connWord = "持续成功连上"
+		}
+		evidence := []string{fmt.Sprintf("%s · 端口 %d（持续 %d 个时段）", connWord, item.DstPort, item.Buckets10m)}
+		if len(item.SampleDstIPs) > 0 {
+			evidence = append(evidence, "目标 IP: "+strings.Join(item.SampleDstIPs[:minInt(len(item.SampleDstIPs), 3)], "、"))
 		}
 		out = append(out, Finding{
 			FindingID:    stableFindingID(bucketDate, ip, ind.RuleKey, strconv.Itoa(item.DstPort)),
@@ -465,14 +601,16 @@ func (e *Evaluator) evalRiskPorts(obs []PortObservation, bucketDate string, now 
 			Score:        clampScore(score),
 			Status:       StatusOpen,
 			Title:        fmt.Sprintf("%s%s", connWord, ind.Label),
-			Summary:      fmt.Sprintf("设备 %s 最近 24 小时多次%s「%s」（持续出现在 %d 个 10 分钟时段内），普通上网一般不会连这个端口。", ip, connWord, ind.Label, item.Buckets10m),
+			Summary:      fmt.Sprintf("设备 %s 最近 24 小时多次%s「%s」（持续出现在 %d 个 10 分钟时段内），普通上网一般不会持续连这个端口。", ip, connWord, ind.Label, item.Buckets10m),
 			PrimaryValue: ip,
-			Evidence:     []string{fmt.Sprintf("%s · 端口 %d（持续 %d 个时段）", connWord, item.DstPort, item.Buckets10m)},
+			Evidence:     evidence,
 			Metrics: map[string]any{
-				"dst_port":    item.DstPort,
-				"proto":       item.Proto,
-				"buckets_10m": item.Buckets10m,
-				"port_label":  ind.Label,
+				"dst_port":       item.DstPort,
+				"proto":          item.Proto,
+				"buckets_10m":    item.Buckets10m,
+				"unique_dst_ips": item.UniqueDstIPs,
+				"sample_dst_ips": item.SampleDstIPs,
+				"port_label":     ind.Label,
 			},
 			FirstSeen: formatTimeOrNow(item.FirstSeen, now),
 			LastSeen:  formatTimeOrNow(item.LastSeen, now),
@@ -514,7 +652,7 @@ func (e *Evaluator) evalPortFanouts(obs []PortObservation, bucketDate string, no
 			SubjectIP:    ip,
 			CampusID:     item.CampusID,
 			SensorID:     item.SensorID,
-			Category:     CategoryCompliance,
+			Category:     CategoryBaselineAbuse,
 			RuleKey:      "extreme_port_fanout",
 			RuleName:     "短时间乱连成千上万个端口（疑似下载软件或扫描）",
 			Severity:     sev,
@@ -538,16 +676,25 @@ func (e *Evaluator) evalPortFanouts(obs []PortObservation, bucketDate string, no
 }
 
 func (e *Evaluator) matchDomainIndicator(domain string) (DomainIndicator, bool) {
-	for _, ind := range e.domainIndicators {
-		switch ind.MatchBy {
-		case "contains":
-			if strings.Contains(domain, ind.Pattern) {
-				return ind, true
-			}
-		default:
-			if domain == ind.Pattern || strings.HasSuffix(domain, "."+ind.Pattern) {
-				return ind, true
-			}
+	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
+	if d == "" {
+		return DomainIndicator{}, false
+	}
+	// 按完整域名及逐级父后缀 O(labels) 哈希精确查找，适配万级离线词库
+	cur := d
+	for {
+		if ind, ok := e.suffixIndicators[cur]; ok {
+			return ind, true
+		}
+		idx := strings.IndexByte(cur, '.')
+		if idx < 0 || idx+1 >= len(cur) {
+			break
+		}
+		cur = cur[idx+1:]
+	}
+	for _, ind := range e.containsIndicators {
+		if strings.Contains(d, ind.Pattern) {
+			return ind, true
 		}
 	}
 	return DomainIndicator{}, false

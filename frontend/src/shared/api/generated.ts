@@ -10048,6 +10048,9 @@ export interface components {
             late_night_min_hits: number;
             late_night_min_ratio: number;
             port_fanout_threshold: number;
+            mining_port_min_buckets: number;
+            mining_port_max_dst_ips: number;
+            enable_overseas_media: boolean;
             notify_high_risk: boolean;
             report_high_risk_northbound: boolean;
         };

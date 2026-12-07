@@ -1,7 +1,24 @@
 package behavioranomaly
 
+import (
+	_ "embed"
+	"strings"
+)
+
 // BuiltinPackVersion 表示当前离线内置开源情报与校园噪声校准规则包版本。
-const BuiltinPackVersion = "builtin-oss-2026.12.07"
+const BuiltinPackVersion = "builtin-oss-2026.12.07-v2"
+
+//go:embed data/mining_domains.txt
+var embeddedMiningDomains string
+
+//go:embed data/vpn_proxy_domains.txt
+var embeddedVPNProxyDomains string
+
+//go:embed data/porn_domains.txt
+var embeddedPornDomains string
+
+//go:embed data/overseas_media_domains.txt
+var embeddedOverseasMediaDomains string
 
 // DomainIndicator 表示内置或自定义的域名威胁/合规特征。
 type DomainIndicator struct {
@@ -27,27 +44,20 @@ type PortIndicator struct {
 	Label    string
 }
 
-// BuiltinDomainIndicators 为离线精选的开源威胁情报、矿池、内网穿透、OOB 与合规高危域名基线。
-// 参考 Abuse.ch / ThreatFox / 常见矿池清单 / 穿透与外传平台 / 涉赌涉黄高频特征，并经 184 现场校准。
-var BuiltinDomainIndicators = []DomainIndicator{
-	// 1. 加密货币挖矿矿池
-	{Pattern: "f2pool.com", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 86, Label: "鱼池挖矿地址", Source: "builtin-mining"},
-	{Pattern: "antpool.com", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 86, Label: "蚂蚁矿池地址", Source: "builtin-mining"},
-	{Pattern: "nanopool.org", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 88, Label: "Nanopool 挖矿地址", Source: "builtin-mining"},
-	{Pattern: "nicehash.com", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 84, Label: "NiceHash 挖矿算力平台", Source: "builtin-mining"},
-	{Pattern: "supportxmr.com", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityCritical, Score: 92, Label: "门罗币挖矿矿池", Source: "builtin-mining"},
-	{Pattern: "minexmr.com", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityCritical, Score: 92, Label: "门罗币挖矿矿池", Source: "builtin-mining"},
-	{Pattern: "2miners.com", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 86, Label: "2Miners 挖矿地址", Source: "builtin-mining"},
-	{Pattern: "poolin.com", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 84, Label: "币印挖矿地址", Source: "builtin-mining"},
-	{Pattern: "viabtc.com", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 84, Label: "ViaBTC 挖矿地址", Source: "builtin-mining"},
-	{Pattern: "herominers.com", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityCritical, Score: 90, Label: "HeroMiners 挖矿地址", Source: "builtin-mining"},
-	{Pattern: "c3pool.org", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityCritical, Score: 92, Label: "C3Pool 门罗币矿池", Source: "builtin-mining"},
-	{Pattern: "hashvault.pro", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityCritical, Score: 92, Label: "HashVault 挖矿地址", Source: "builtin-mining"},
-	{Pattern: "moneroocean.stream", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityCritical, Score: 92, Label: "MoneroOcean 挖矿地址", Source: "builtin-mining"},
-	{Pattern: "unmineable.com", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 86, Label: "UnMineable 挖矿地址", Source: "builtin-mining"},
-	{Pattern: "woolypooly.com", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 86, Label: "WoolyPooly 挖矿地址", Source: "builtin-mining"},
-	{Pattern: "hiveon.net", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 86, Label: "Hiveon 挖矿地址", Source: "builtin-mining"},
-	{Pattern: "stratum", MatchBy: "contains", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 82, Label: "挖矿协议特征地址", Source: "builtin-mining"},
+// BuiltinDomainIndicators 为离线精选的开源矿池、翻墙/VPN、涉黄/涉赌、内网穿透与攻击回连域名基线。
+// 启动时由 init 自动合并 data/*.txt 嵌入式开源词库，支持纯内网离线部署。
+var BuiltinDomainIndicators []DomainIndicator
+
+// builtinBaseDomainIndicators 为人工精选的高优先级特征（含关键矿池、穿透、OOB、涉赌与关键字规则）。
+var builtinBaseDomainIndicators = []DomainIndicator{
+	// 1. 高危门罗币/主流矿池与挖矿协议特征
+	{Pattern: "supportxmr.com", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityCritical, Score: 92, Label: "门罗币挖矿矿池", Source: "oss-mining"},
+	{Pattern: "minexmr.com", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityCritical, Score: 92, Label: "门罗币挖矿矿池", Source: "oss-mining"},
+	{Pattern: "herominers.com", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityCritical, Score: 90, Label: "HeroMiners 挖矿矿池", Source: "oss-mining"},
+	{Pattern: "c3pool.org", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityCritical, Score: 92, Label: "C3Pool 门罗币矿池", Source: "oss-mining"},
+	{Pattern: "hashvault.pro", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityCritical, Score: 92, Label: "HashVault 挖矿矿池", Source: "oss-mining"},
+	{Pattern: "moneroocean.stream", MatchBy: "suffix", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityCritical, Score: 92, Label: "MoneroOcean 挖矿矿池", Source: "oss-mining"},
+	{Pattern: "stratum", MatchBy: "contains", Category: CategoryMalwareMining, RuleKey: "crypto_mining_domain", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 86, Label: "挖矿协议特征地址", Source: "oss-mining"},
 
 	// 2. 临时内网穿透 / 动态域名 / 常见攻击探测与外传站点
 	{Pattern: "trycloudflare.com", MatchBy: "suffix", Category: CategoryC2Tunnel, RuleKey: "tunnel_ddns_c2", RuleName: "私搭穿透通道暴露校内设备", Severity: SeverityHigh, Score: 82, Label: "Cloudflare 临时穿透工具", Source: "builtin-tunnel"},
@@ -73,32 +83,108 @@ var BuiltinDomainIndicators = []DomainIndicator{
 	{Pattern: "pastebin.com", MatchBy: "suffix", Category: CategoryC2Tunnel, RuleKey: "oob_exfil_c2", RuleName: "连接攻击测试或匿名外传网站", Severity: SeverityMedium, Score: 66, Label: "匿名文本/脚本托管网站（Pastebin）", Source: "builtin-oob"},
 	{Pattern: "transfer.sh", MatchBy: "suffix", Category: CategoryC2Tunnel, RuleKey: "oob_exfil_c2", RuleName: "连接攻击测试或匿名外传网站", Severity: SeverityMedium, Score: 72, Label: "匿名文件中转外传站点", Source: "builtin-oob"},
 
-	// 3. 高风险合规外联（涉赌/涉黄精选基线）
-	{Pattern: "bet365.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityHigh, Score: 84, Label: "涉赌网站", Source: "builtin-compliance"},
-	{Pattern: "188bet.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityHigh, Score: 84, Label: "涉赌网站", Source: "builtin-compliance"},
-	{Pattern: "1xbet.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityHigh, Score: 84, Label: "涉赌网站", Source: "builtin-compliance"},
-	{Pattern: "stake.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityHigh, Score: 82, Label: "涉赌网站", Source: "builtin-compliance"},
-	{Pattern: "bc.game", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityHigh, Score: 82, Label: "涉赌网站", Source: "builtin-compliance"},
-	{Pattern: "pornhub.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityMedium, Score: 74, Label: "色情违规网站", Source: "builtin-compliance"},
-	{Pattern: "xvideos.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityMedium, Score: 74, Label: "色情违规网站", Source: "builtin-compliance"},
-	{Pattern: "xnxx.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityMedium, Score: 74, Label: "色情违规网站", Source: "builtin-compliance"},
-	{Pattern: "xhamster.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityMedium, Score: 74, Label: "色情违规网站", Source: "builtin-compliance"},
-	{Pattern: "stripchat.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityMedium, Score: 74, Label: "违规色情直播网站", Source: "builtin-compliance"},
-	{Pattern: "stripchats.io", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityMedium, Score: 74, Label: "违规色情直播网站", Source: "builtin-compliance"},
-	{Pattern: "missav", MatchBy: "contains", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityMedium, Score: 74, Label: "色情违规网站", Source: "builtin-compliance"},
-	{Pattern: "javdb.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityMedium, Score: 74, Label: "色情违规网站", Source: "builtin-compliance"},
-	{Pattern: "javbus.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityMedium, Score: 74, Label: "色情违规网站", Source: "builtin-compliance"},
-	{Pattern: "91porn", MatchBy: "contains", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityMedium, Score: 74, Label: "色情违规网站", Source: "builtin-compliance"},
-	{Pattern: "jable.tv", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityMedium, Score: 74, Label: "色情违规网站", Source: "builtin-compliance"},
-	{Pattern: "cultpixvideos.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "high_risk_compliance_domain", RuleName: "访问涉赌或涉黄违规网站", Severity: SeverityMedium, Score: 74, Label: "成人违规网站", Source: "builtin-compliance"},
+	// 3. 涉赌违规网站与高频中文涉黄特征关键字
+	{Pattern: "bet365.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "gambling_domain", RuleName: "访问涉赌违规网站", Severity: SeverityHigh, Score: 84, Label: "涉赌网站", Source: "builtin-gambling"},
+	{Pattern: "188bet.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "gambling_domain", RuleName: "访问涉赌违规网站", Severity: SeverityHigh, Score: 84, Label: "涉赌网站", Source: "builtin-gambling"},
+	{Pattern: "1xbet.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "gambling_domain", RuleName: "访问涉赌违规网站", Severity: SeverityHigh, Score: 84, Label: "涉赌网站", Source: "builtin-gambling"},
+	{Pattern: "10bet.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "gambling_domain", RuleName: "访问涉赌违规网站", Severity: SeverityHigh, Score: 84, Label: "涉赌网站", Source: "builtin-gambling"},
+	{Pattern: "stake.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "gambling_domain", RuleName: "访问涉赌违规网站", Severity: SeverityHigh, Score: 82, Label: "涉赌网站", Source: "builtin-gambling"},
+	{Pattern: "bc.game", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "gambling_domain", RuleName: "访问涉赌违规网站", Severity: SeverityHigh, Score: 82, Label: "涉赌网站", Source: "builtin-gambling"},
+	{Pattern: "williamhill.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "gambling_domain", RuleName: "访问涉赌违规网站", Severity: SeverityHigh, Score: 82, Label: "涉赌网站", Source: "builtin-gambling"},
+	{Pattern: "bwin.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "gambling_domain", RuleName: "访问涉赌违规网站", Severity: SeverityHigh, Score: 82, Label: "涉赌网站", Source: "builtin-gambling"},
+	{Pattern: "pinnacle.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "gambling_domain", RuleName: "访问涉赌违规网站", Severity: SeverityHigh, Score: 82, Label: "涉赌网站", Source: "builtin-gambling"},
+	{Pattern: "dafabet.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "gambling_domain", RuleName: "访问涉赌违规网站", Severity: SeverityHigh, Score: 82, Label: "涉赌网站", Source: "builtin-gambling"},
+	{Pattern: "888casino.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "gambling_domain", RuleName: "访问涉赌违规网站", Severity: SeverityHigh, Score: 82, Label: "涉赌网站", Source: "builtin-gambling"},
+	{Pattern: "pokerstars.com", MatchBy: "suffix", Category: CategoryCompliance, RuleKey: "gambling_domain", RuleName: "访问涉赌违规网站", Severity: SeverityHigh, Score: 82, Label: "涉赌网站", Source: "builtin-gambling"},
+	{Pattern: "missav", MatchBy: "contains", Category: CategoryCompliance, RuleKey: "adult_porn_domain", RuleName: "访问色情违规网站", Severity: SeverityMedium, Score: 74, Label: "色情违规网站", Source: "oss-porn"},
+	{Pattern: "91porn", MatchBy: "contains", Category: CategoryCompliance, RuleKey: "adult_porn_domain", RuleName: "访问色情违规网站", Severity: SeverityMedium, Score: 74, Label: "色情违规网站", Source: "oss-porn"},
+}
+
+func init() {
+	seen := make(map[string]struct{}, 10240)
+	out := make([]DomainIndicator, 0, 10240)
+	addOne := func(ind DomainIndicator) {
+		p := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ind.Pattern), "."))
+		if p == "" {
+			return
+		}
+		key := ind.MatchBy + ":" + p
+		if _, dup := seen[key]; dup {
+			return
+		}
+		seen[key] = struct{}{}
+		ind.Pattern = p
+		out = append(out, ind)
+	}
+
+	for _, ind := range builtinBaseDomainIndicators {
+		addOne(ind)
+	}
+
+	appendPack := func(raw string, tpl DomainIndicator) {
+		for _, line := range strings.Split(raw, "\n") {
+			p := strings.ToLower(strings.TrimSpace(line))
+			if p == "" || strings.HasPrefix(p, "#") {
+				continue
+			}
+			ind := tpl
+			ind.Pattern = p
+			ind.MatchBy = "suffix"
+			addOne(ind)
+		}
+	}
+
+	// 开源矿池与挖矿脚本域名
+	appendPack(embeddedMiningDomains, DomainIndicator{
+		Category: CategoryMalwareMining,
+		RuleKey:  "crypto_mining_domain",
+		RuleName: "疑似电脑在偷偷挖矿",
+		Severity: SeverityHigh,
+		Score:    86,
+		Label:    "开源矿池/挖矿地址",
+		Source:   "oss-mining",
+	})
+	// 开源翻墙工具、VPN、机场与在线代理域名
+	appendPack(embeddedVPNProxyDomains, DomainIndicator{
+		Category: CategoryCompliance,
+		RuleKey:  "circumvention_vpn_domain",
+		RuleName: "使用翻墙工具或代理服务",
+		Severity: SeverityHigh,
+		Score:    82,
+		Label:    "翻墙/VPN或代理服务",
+		Source:   "oss-vpn-proxy",
+	})
+	// 开源色情违规网站域名
+	appendPack(embeddedPornDomains, DomainIndicator{
+		Category: CategoryCompliance,
+		RuleKey:  "adult_porn_domain",
+		RuleName: "访问色情违规网站",
+		Severity: SeverityMedium,
+		Score:    74,
+		Label:    "色情违规网站",
+		Source:   "oss-porn",
+	})
+	// 开源境外受限社媒与流媒体域名（可在规则抽屉一键开关）
+	appendPack(embeddedOverseasMediaDomains, DomainIndicator{
+		Category: CategoryCompliance,
+		RuleKey:  "restricted_overseas_media",
+		RuleName: "访问境外受限社媒或流媒体",
+		Severity: SeverityMedium,
+		Score:    68,
+		Label:    "境外受限社媒/流媒体",
+		Source:   "oss-overseas-media",
+	})
+
+	BuiltinDomainIndicators = out
 }
 
 // BuiltinHighRiskPorts 为高危矿池、反向控制、未授权容器与勒索病毒常扫描端口。
+// 纯端口挖矿仅在满足持续多时段、双向建连、非 P2P 高扇出且公网目标 IP 收敛时才触发，未命中矿池域名时降级为建议留意。
 var BuiltinHighRiskPorts = []PortIndicator{
-	{Port: 14444, Category: CategoryMalwareMining, RuleKey: "mining_port_activity", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 84, Label: "14444 端口（挖矿软件最常用）"},
-	{Port: 14433, Category: CategoryMalwareMining, RuleKey: "mining_port_activity", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 84, Label: "14433 端口（加密挖矿常用）"},
-	{Port: 3333, Category: CategoryMalwareMining, RuleKey: "mining_port_activity", RuleName: "疑似电脑在偷偷挖矿", Severity: SeverityHigh, Score: 80, Label: "3333 端口（常见挖矿矿池端口）"},
-	{Port: 4444, Category: CategoryMalwareMining, RuleKey: "c2_malicious_port", RuleName: "连接木马常用远程控制端口", Severity: SeverityHigh, Score: 82, Label: "4444 端口（木马远程控制常用）"},
+	{Port: 14444, Category: CategoryMalwareMining, RuleKey: "mining_port_activity", RuleName: "持续连接疑似矿池端口", Severity: SeverityMedium, Score: 70, Label: "14444 端口（常见矿池端口）"},
+	{Port: 14433, Category: CategoryMalwareMining, RuleKey: "mining_port_activity", RuleName: "持续连接疑似矿池端口", Severity: SeverityMedium, Score: 70, Label: "14433 端口（常见加密矿池端口）"},
+	{Port: 3333, Category: CategoryMalwareMining, RuleKey: "mining_port_activity", RuleName: "持续连接疑似矿池端口", Severity: SeverityMedium, Score: 68, Label: "3333 端口（常见 Stratum 矿池端口）"},
+	{Port: 4444, Category: CategoryMalwareMining, RuleKey: "c2_malicious_port", RuleName: "持续连接木马常用远程控制端口", Severity: SeverityHigh, Score: 82, Label: "4444 端口（木马远程控制常用）"},
 	{Port: 9050, Category: CategoryMalwareMining, RuleKey: "tor_proxy_port", RuleName: "疑似使用暗网或匿名代理工具", Severity: SeverityHigh, Score: 80, Label: "9050 端口（Tor 匿名代理常用）"},
 	{Port: 2375, Category: CategoryBaselineAbuse, RuleKey: "high_risk_lateral_port", RuleName: "探测校内高危共享或管理端口", Severity: SeverityHigh, Score: 82, Label: "2375 端口（Docker 远程管理高危口）"},
 	{Port: 445, Category: CategoryBaselineAbuse, RuleKey: "high_risk_lateral_port", RuleName: "探测校内高危共享或管理端口", Severity: SeverityMedium, Score: 70, Label: "445 端口（Windows 共享/勒索病毒常扫口）"},

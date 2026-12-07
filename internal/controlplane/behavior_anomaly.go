@@ -116,7 +116,7 @@ func newBehaviorAnomalyManager(db *sql.DB, filePath string) *behaviorAnomalyMana
 	}
 	if db == nil && strings.TrimSpace(filePath) != "" {
 		if raw, err := os.ReadFile(filePath); err == nil {
-			var loaded behaviorAnomalyFileDoc
+			loaded := behaviorAnomalyFileDoc{Config: behavioranomaly.DefaultConfig()}
 			if json.Unmarshal(raw, &loaded) == nil {
 				loaded.Config = loaded.Config.Normalize()
 				mgr.doc = loaded
@@ -282,32 +282,42 @@ func (m *behaviorAnomalyManager) deleteRule(ctx context.Context, ruleID string) 
 	return err
 }
 
-func (m *behaviorAnomalyManager) upsertFindings(ctx context.Context, findings []behavioranomaly.Finding) error {
-	if len(findings) == 0 {
-		return nil
+func (m *behaviorAnomalyManager) upsertFindings(ctx context.Context, bucketDate string, findings []behavioranomaly.Finding) error {
+	activeIDs := make(map[string]struct{}, len(findings))
+	for _, f := range findings {
+		activeIDs[f.FindingID] = struct{}{}
 	}
 	if m.db == nil {
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		// 同步清理当日已失效的未研判(open)线索，保留所有已人工研判记录及历史日期记录
+		filtered := make([]behavioranomaly.Finding, 0, len(m.doc.Findings)+len(findings))
 		index := make(map[string]int, len(m.doc.Findings))
-		for i, f := range m.doc.Findings {
-			index[f.FindingID] = i
+		for _, f := range m.doc.Findings {
+			if bucketDate != "" && f.BucketDate == bucketDate && f.Status == behavioranomaly.StatusOpen {
+				if _, stillActive := activeIDs[f.FindingID]; !stillActive {
+					continue
+				}
+			}
+			index[f.FindingID] = len(filtered)
+			filtered = append(filtered, f)
 		}
 		for _, f := range findings {
 			if idx, ok := index[f.FindingID]; ok {
-				existing := m.doc.Findings[idx]
+				existing := filtered[idx]
 				// 保留已人工研判的状态与备注
 				if existing.Status != behavioranomaly.StatusOpen {
 					f.Status = existing.Status
 					f.ReviewedBy = existing.ReviewedBy
 					f.ReviewNote = existing.ReviewNote
 				}
-				m.doc.Findings[idx] = f
+				filtered[idx] = f
 			} else {
-				index[f.FindingID] = len(m.doc.Findings)
-				m.doc.Findings = append(m.doc.Findings, f)
+				index[f.FindingID] = len(filtered)
+				filtered = append(filtered, f)
 			}
 		}
+		m.doc.Findings = filtered
 		m.saveFileLocked()
 		return nil
 	}
@@ -317,52 +327,82 @@ func (m *behaviorAnomalyManager) upsertFindings(ctx context.Context, findings []
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO behavior_anomaly_findings (
-			finding_id, bucket_date, subject_ip, account_id, campus_id, sensor_id,
-			category, rule_key, rule_name, severity, score, status, title, summary,
-			primary_value, evidence_json, metrics_json, first_seen, last_seen, updated_at
-		) VALUES (
-			$1, $2, $3, $4, $5, $6,
-			$7, $8, $9, $10, $11, $12, $13, $14,
-			$15, $16::jsonb, $17::jsonb, $18, $19, now()
-		)
-		ON CONFLICT (finding_id) DO UPDATE SET
-			account_id = CASE WHEN EXCLUDED.account_id != '' THEN EXCLUDED.account_id ELSE behavior_anomaly_findings.account_id END,
-			campus_id = CASE WHEN EXCLUDED.campus_id != '' THEN EXCLUDED.campus_id ELSE behavior_anomaly_findings.campus_id END,
-			severity = EXCLUDED.severity,
-			score = EXCLUDED.score,
-			rule_name = EXCLUDED.rule_name,
-			title = EXCLUDED.title,
-			summary = EXCLUDED.summary,
-			evidence_json = EXCLUDED.evidence_json,
-			metrics_json = EXCLUDED.metrics_json,
-			first_seen = LEAST(behavior_anomaly_findings.first_seen, EXCLUDED.first_seen),
-			last_seen = GREATEST(behavior_anomaly_findings.last_seen, EXCLUDED.last_seen),
-			updated_at = now()
-	`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
 
-	for _, f := range findings {
-		evJSON, _ := json.Marshal(f.Evidence)
-		metJSON, _ := json.Marshal(f.Metrics)
-		firstT, _ := time.Parse(time.RFC3339, f.FirstSeen)
-		if firstT.IsZero() {
-			firstT = time.Now().UTC()
-		}
-		lastT, _ := time.Parse(time.RFC3339, f.LastSeen)
-		if lastT.IsZero() {
-			lastT = firstT
-		}
-		if _, err := stmt.ExecContext(ctx,
-			f.FindingID, f.BucketDate, f.SubjectIP, f.AccountID, f.CampusID, f.SensorID,
-			string(f.Category), f.RuleKey, f.RuleName, string(f.Severity), f.Score, string(f.Status), f.Title, f.Summary,
-			f.PrimaryValue, string(evJSON), string(metJSON), firstT, lastT,
-		); err != nil {
+	if len(findings) > 0 {
+		stmt, err := tx.PrepareContext(ctx, `
+			INSERT INTO behavior_anomaly_findings (
+				finding_id, bucket_date, subject_ip, account_id, campus_id, sensor_id,
+				category, rule_key, rule_name, severity, score, status, title, summary,
+				primary_value, evidence_json, metrics_json, first_seen, last_seen, updated_at
+			) VALUES (
+				$1, $2, $3, $4, $5, $6,
+				$7, $8, $9, $10, $11, $12, $13, $14,
+				$15, $16::jsonb, $17::jsonb, $18, $19, now()
+			)
+			ON CONFLICT (finding_id) DO UPDATE SET
+				account_id = CASE WHEN EXCLUDED.account_id != '' THEN EXCLUDED.account_id ELSE behavior_anomaly_findings.account_id END,
+				campus_id = CASE WHEN EXCLUDED.campus_id != '' THEN EXCLUDED.campus_id ELSE behavior_anomaly_findings.campus_id END,
+				category = EXCLUDED.category,
+				severity = EXCLUDED.severity,
+				score = EXCLUDED.score,
+				rule_name = EXCLUDED.rule_name,
+				title = EXCLUDED.title,
+				summary = EXCLUDED.summary,
+				evidence_json = EXCLUDED.evidence_json,
+				metrics_json = EXCLUDED.metrics_json,
+				first_seen = LEAST(behavior_anomaly_findings.first_seen, EXCLUDED.first_seen),
+				last_seen = GREATEST(behavior_anomaly_findings.last_seen, EXCLUDED.last_seen),
+				updated_at = now()
+		`)
+		if err != nil {
 			return err
+		}
+		defer stmt.Close()
+
+		for _, f := range findings {
+			evJSON, _ := json.Marshal(f.Evidence)
+			metJSON, _ := json.Marshal(f.Metrics)
+			firstT, _ := time.Parse(time.RFC3339, f.FirstSeen)
+			if firstT.IsZero() {
+				firstT = time.Now().UTC()
+			}
+			lastT, _ := time.Parse(time.RFC3339, f.LastSeen)
+			if lastT.IsZero() {
+				lastT = firstT
+			}
+			if _, err := stmt.ExecContext(ctx,
+				f.FindingID, f.BucketDate, f.SubjectIP, f.AccountID, f.CampusID, f.SensorID,
+				string(f.Category), f.RuleKey, f.RuleName, string(f.Severity), f.Score, string(f.Status), f.Title, f.Summary,
+				f.PrimaryValue, string(evJSON), string(metJSON), firstT, lastT,
+			); err != nil {
+				return err
+			}
+		}
+	}
+
+	// 同步清理当日规则收严或开关关闭后不再命中的未研判(open)线索，保留已研判与历史日期记录
+	if bucketDate != "" {
+		if len(findings) == 0 {
+			if _, err := tx.ExecContext(ctx, `
+				DELETE FROM behavior_anomaly_findings
+				WHERE bucket_date = $1 AND status = 'open'
+			`, bucketDate); err != nil {
+				return err
+			}
+		} else {
+			keepIDs := make([]string, 0, len(findings))
+			for _, f := range findings {
+				keepIDs = append(keepIDs, f.FindingID)
+			}
+			keepJSON, _ := json.Marshal(keepIDs)
+			if _, err := tx.ExecContext(ctx, `
+				DELETE FROM behavior_anomaly_findings
+				WHERE bucket_date = $1
+				  AND status = 'open'
+				  AND NOT (finding_id = ANY(ARRAY(SELECT jsonb_array_elements_text($2::jsonb))))
+			`, bucketDate, string(keepJSON)); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()
@@ -793,7 +833,11 @@ func (s *Server) runBehaviorAnomalyScan(ctx context.Context, trigger string) (Be
 		}
 	}
 
-	if err := s.behaviorAnomalies.upsertFindings(ctx, findings); err != nil {
+	bucketDate := batch.Now.UTC().Format("2006-01-02")
+	if batch.Now.IsZero() {
+		bucketDate = started.Format("2006-01-02")
+	}
+	if err := s.behaviorAnomalies.upsertFindings(ctx, bucketDate, findings); err != nil {
 		run.Status = "failed"
 		run.ErrorMessage = err.Error()
 		run.FinishedAt = time.Now().UTC().Format(time.RFC3339)
@@ -1029,7 +1073,7 @@ func (s *Server) handleBehaviorAnomalies(w http.ResponseWriter, r *http.Request,
 		})
 
 	case r.Method == http.MethodPut && path == "/behavior-anomalies/config":
-		var cfg behavioranomaly.Config
+		cfg := behavioranomaly.DefaultConfig()
 		if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_json", "配置 JSON 格式错误")
 			return

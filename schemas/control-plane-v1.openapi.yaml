@@ -11272,7 +11272,7 @@ components:
     BehaviorAnomalyConfig:
       type: object
       required:
-        [enabled, scan_interval_minutes, lookback_hours, beacon_min_count, beacon_min_span_hours, beacon_max_cv, dns_tunnel_min_subdomains, dns_tunnel_min_entropy, dns_tunnel_min_label_len, baseline_min_active_hours, baseline_min_peak_hits, baseline_burst_ratio, late_night_min_hits, late_night_min_ratio, port_fanout_threshold, notify_high_risk, report_high_risk_northbound]
+        [enabled, scan_interval_minutes, lookback_hours, beacon_min_count, beacon_min_span_hours, beacon_max_cv, dns_tunnel_min_subdomains, dns_tunnel_min_entropy, dns_tunnel_min_label_len, baseline_min_active_hours, baseline_min_peak_hits, baseline_burst_ratio, late_night_min_hits, late_night_min_ratio, port_fanout_threshold, mining_port_min_buckets, mining_port_max_dst_ips, enable_overseas_media, notify_high_risk, report_high_risk_northbound]
       properties:
         enabled: { type: boolean }
         scan_interval_minutes: { type: integer }
@@ -11289,6 +11289,9 @@ components:
         late_night_min_hits: { type: integer }
         late_night_min_ratio: { type: number }
         port_fanout_threshold: { type: integer }
+        mining_port_min_buckets: { type: integer }
+        mining_port_max_dst_ips: { type: integer }
+        enable_overseas_media: { type: boolean }
         notify_high_risk: { type: boolean }
         report_high_risk_northbound: { type: boolean }
 

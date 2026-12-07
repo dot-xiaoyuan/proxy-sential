@@ -7,10 +7,10 @@ import (
 
 func TestEffectiveRootDomainAndEntropy(t *testing.T) {
 	cases := map[string]string{
-		"ort-stsdk.vivo.com.cn":                    "vivo.com.cn",
-		"cho-areas-detailed.trycloudflare.com":     "trycloudflare.com",
-		"sub.a.b.c.edu.cn":                         "c.edu.cn",
-		"example.com":                              "example.com",
+		"ort-stsdk.vivo.com.cn":                "vivo.com.cn",
+		"cho-areas-detailed.trycloudflare.com": "trycloudflare.com",
+		"sub.a.b.c.edu.cn":                     "c.edu.cn",
+		"example.com":                          "example.com",
 	}
 	for in, want := range cases {
 		if got := EffectiveRootDomain(in); got != want {
@@ -22,6 +22,107 @@ func TestEffectiveRootDomainAndEntropy(t *testing.T) {
 	}
 	if ent := ShannonEntropy("788fac9c8c13f0b9b106c4189aa7ba42"); ent < 3.5 {
 		t.Fatalf("expected high entropy for hex token, got %f", ent)
+	}
+}
+
+func TestBuiltinOpenSourcePacksAndFalsePositiveHygiene(t *testing.T) {
+	if len(BuiltinDomainIndicators) < 9000 {
+		t.Fatalf("expected embedded open-source packs (>9000 domains), got %d", len(BuiltinDomainIndicators))
+	}
+	eval := NewEvaluator(DefaultConfig(), nil)
+
+	// 典型开源词库应精准命中对应分类与规则
+	expectHit := map[string]string{
+		"pool.f2pool.com":    "crypto_mining_domain",
+		"xmr.supportxmr.com": "crypto_mining_domain",
+		"www.pornhub.com":    "adult_porn_domain",
+		"e-hentai.org":       "adult_porn_domain",
+		"www.expressvpn.com": "circumvention_vpn_domain",
+		"sub.justmysocks.net": "circumvention_vpn_domain",
+		"api.x.com":          "restricted_overseas_media",
+		"web.telegram.org":   "restricted_overseas_media",
+		"www.bet365.com":     "gambling_domain",
+	}
+	for dom, wantRule := range expectHit {
+		ind, ok := eval.matchDomainIndicator(dom)
+		if !ok || ind.RuleKey != wantRule {
+			t.Fatalf("domain %q expected rule %q, got ok=%v rule=%q", dom, wantRule, ok, ind.RuleKey)
+		}
+	}
+
+	// 科研、开发、大厂与常见 SDK 严禁误报
+	mustNotHit := []string{
+		"github.com",
+		"raw.githubusercontent.com",
+		"arxiv.org",
+		"scholar.google.com",
+		"ieeexplore.ieee.org",
+		"www.adminer.com",
+		"t.appsflyersdk.com",
+		"www.tsinghua.edu.cn",
+		"www.bilibili.com",
+		"chat.openai.com",
+	}
+	for _, dom := range mustNotHit {
+		if ind, ok := eval.matchDomainIndicator(dom); ok {
+			t.Fatalf("domain %q must NOT match builtin indicator, but matched %+v", dom, ind)
+		}
+	}
+
+	// 关闭境外受限社媒开关后不应命中 x.com / telegram.org，但仍命中 VPN 工具与色情站点
+	cfgOff := DefaultConfig()
+	cfgOff.EnableOverseasMedia = false
+	evalOff := NewEvaluator(cfgOff, nil)
+	if ind, ok := evalOff.matchDomainIndicator("api.x.com"); ok {
+		t.Fatalf("expected x.com disabled when EnableOverseasMedia=false, got %+v", ind)
+	}
+	if ind, ok := evalOff.matchDomainIndicator("www.expressvpn.com"); !ok || ind.RuleKey != "circumvention_vpn_domain" {
+		t.Fatalf("expected expressvpn.com still active when EnableOverseasMedia=false, got ok=%v ind=%+v", ok, ind)
+	}
+}
+
+func TestMiningPortTighteningAndDowngrade(t *testing.T) {
+	now := time.Date(2026, 12, 7, 6, 0, 0, 0, time.UTC)
+	eval := NewEvaluator(DefaultConfig(), nil)
+
+	findings := eval.Evaluate(ObservationBatch{
+		Now: now,
+		DomainHits: []DomainObservation{
+			// 仅 10.202.0.50 同时命中矿池域名
+			{SubjectIP: "10.202.0.50", Domain: "pool.supportxmr.com", Hits: 12, FirstSeen: now.Add(-2 * time.Hour), LastSeen: now},
+		},
+		RiskPorts: []PortObservation{
+			// 1) 仅 1~3 个时段偶发连 14444 -> 必须忽略
+			{SubjectIP: "10.202.0.10", Proto: "tcp_synack", DstPort: 14444, Buckets10m: 3, DstIPChecked: true, UniqueDstIPs: 1, SampleDstIPs: []string{"45.33.32.156"}},
+			// 2) 非双向建连(tcp syn) -> 必须忽略
+			{SubjectIP: "10.202.0.11", Proto: "tcp", DstPort: 14444, Buckets10m: 12, DstIPChecked: true, UniqueDstIPs: 1, SampleDstIPs: []string{"45.33.32.156"}},
+			// 3) BT/P2P 高扇出主机顺带撞上 14444 -> 必须忽略
+			{SubjectIP: "10.202.0.12", Proto: "tcp_synack", DstPort: 14444, Buckets10m: 10, HostUniquePorts24h: 1200, DstIPChecked: true, UniqueDstIPs: 1, SampleDstIPs: []string{"45.33.32.156"}},
+			// 4) 目标公网 IP 发散 (>3 个不同 IP) -> 必须忽略
+			{SubjectIP: "10.202.0.13", Proto: "tcp_synack", DstPort: 14444, Buckets10m: 10, HostUniquePorts24h: 30, DstIPChecked: true, UniqueDstIPs: 8, SampleDstIPs: []string{"1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"}},
+			// 5) 仅内网目标 IP (公网 IP 数=0) -> 必须忽略
+			{SubjectIP: "10.202.0.14", Proto: "tcp_synack", DstPort: 14444, Buckets10m: 10, HostUniquePorts24h: 10, DstIPChecked: true, UniqueDstIPs: 0},
+			// 6) 纯端口持续 >=6 时段且收敛在 1 个固定公网 IP（无矿池域名）-> 应降级为 medium 建议留意并附带目标 IP
+			{SubjectIP: "10.202.0.40", Proto: "tcp_synack", DstPort: 14444, Buckets10m: 8, HostUniquePorts24h: 15, DstIPChecked: true, UniqueDstIPs: 1, SampleDstIPs: []string{"45.33.32.156"}},
+			// 7) 既持续连 14444 又交叉命中矿池域名 -> 应升级为 high 重点关注
+			{SubjectIP: "10.202.0.50", Proto: "tcp_synack", DstPort: 14444, Buckets10m: 8, HostUniquePorts24h: 12, DstIPChecked: true, UniqueDstIPs: 1, SampleDstIPs: []string{"104.244.42.1"}},
+		},
+	})
+
+	byIPPort := map[string]Finding{}
+	for _, f := range findings {
+		if f.RuleKey == "mining_port_activity" {
+			byIPPort[f.SubjectIP] = f
+		}
+	}
+	if len(byIPPort) != 2 {
+		t.Fatalf("expected exactly 2 mining_port_activity findings (10.202.0.40 and 10.202.0.50), got %+v", byIPPort)
+	}
+	if byIPPort["10.202.0.40"].Severity != SeverityMedium {
+		t.Fatalf("pure port mining without domain must be downgraded to medium, got %s", byIPPort["10.202.0.40"].Severity)
+	}
+	if byIPPort["10.202.0.50"].Severity != SeverityHigh {
+		t.Fatalf("port mining corroborated with mining domain should be high, got %s", byIPPort["10.202.0.50"].Severity)
 	}
 }
 
@@ -37,6 +138,7 @@ func TestEvaluatorFourCategoriesAndNoiseFiltering(t *testing.T) {
 		DomainHits: []DomainObservation{
 			{SubjectIP: "10.151.135.29", Domain: "cho-areas-detailed-basics.trycloudflare.com", Hits: 5, FirstSeen: now.Add(-time.Hour), LastSeen: now},
 			{SubjectIP: "10.202.43.254", Domain: "missav01.com", Hits: 2, FirstSeen: now.Add(-time.Hour), LastSeen: now},
+			{SubjectIP: "10.202.44.10", Domain: "www.expressvpn.com", Hits: 4, FirstSeen: now.Add(-time.Hour), LastSeen: now},
 			{SubjectIP: "10.10.0.5", Domain: "a.evil-c2.example", Hits: 10, FirstSeen: now.Add(-time.Hour), LastSeen: now},
 		},
 		SubdomainBursts: []SubdomainBurstObservation{
@@ -55,32 +157,35 @@ func TestEvaluatorFourCategoriesAndNoiseFiltering(t *testing.T) {
 			{SubjectIP: "10.139.17.246", ActiveHours: 87, MedianHits: 9, P90Hits: 138, Last24PeakHits: 621, LateNightHits: 1600, Last24TotalHits: 1800},
 		},
 		RiskPorts: []PortObservation{
-			{SubjectIP: "10.202.148.13", Proto: "tcp_synack", DstPort: 14444, Buckets10m: 3},
+			{SubjectIP: "10.202.148.13", Proto: "tcp_synack", DstPort: 14444, Buckets10m: 8, HostUniquePorts24h: 25, DstIPChecked: true, UniqueDstIPs: 1, SampleDstIPs: []string{"45.33.32.156"}},
 		},
 		PortFanouts: []PortObservation{
 			{SubjectIP: "10.202.192.165", UniquePorts24h: 14278, Buckets10m: 15349, SamplePorts: []int{35873, 38750, 11002}},
 		},
 	})
 
-	seenRules := map[string]bool{}
+	seenRules := map[string]Category{}
 	for _, f := range findings {
-		seenRules[f.RuleKey] = true
+		seenRules[f.RuleKey] = f.Category
 	}
-	for _, want := range []string{
-		"tunnel_ddns_c2",
-		"high_risk_compliance_domain",
-		"custom_intel_domain",
-		"dns_tunnel_dga",
-		"rita_beaconing",
-		"baseline_deviation",
-		"mining_port_activity",
-		"extreme_port_fanout",
-	} {
-		if !seenRules[want] {
-			t.Fatalf("expected rule %q in findings, got %+v", want, seenRules)
+	wantRules := map[string]Category{
+		"tunnel_ddns_c2":           CategoryC2Tunnel,
+		"adult_porn_domain":        CategoryCompliance,
+		"circumvention_vpn_domain": CategoryCompliance,
+		"custom_intel_domain":      CategoryMalwareMining,
+		"dns_tunnel_dga":           CategoryC2Tunnel,
+		"rita_beaconing":           CategoryC2Tunnel,
+		"baseline_deviation":       CategoryBaselineAbuse,
+		"mining_port_activity":     CategoryMalwareMining,
+		"extreme_port_fanout":      CategoryBaselineAbuse,
+	}
+	for rule, wantCat := range wantRules {
+		gotCat, ok := seenRules[rule]
+		if !ok || gotCat != wantCat {
+			t.Fatalf("expected rule %q in category %q, got ok=%v cat=%q (all: %+v)", rule, wantCat, ok, gotCat, seenRules)
 		}
 	}
-	if len(findings) != 8 {
-		t.Fatalf("expected exactly 8 findings (noise filtered), got %d", len(findings))
+	if len(findings) != len(wantRules) {
+		t.Fatalf("expected exactly %d findings (noise filtered), got %d", len(wantRules), len(findings))
 	}
 }

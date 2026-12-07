@@ -65,8 +65,8 @@ const categoryMeta: Record<
 > = {
   c2_tunnel: { label: '疑似被控或偷偷外连', shortLabel: '疑似被控外连', color: 'volcano' },
   malware_mining: { label: '疑似挖矿或木马外连', shortLabel: '疑似挖矿/木马', color: 'red' },
-  baseline_abuse: { label: '上网习惯突然异常', shortLabel: '习惯突变', color: 'orange' },
-  compliance_risk: { label: '违规访问或占网滥用', shortLabel: '违规/占网', color: 'purple' },
+  baseline_abuse: { label: '习惯突变与占网滥用', shortLabel: '习惯/占网', color: 'orange' },
+  compliance_risk: { label: '涉黄涉赌与翻墙违规', shortLabel: '违规访问', color: 'purple' },
 }
 
 const severityMeta: Record<BehaviorAnomalyFinding['severity'], { label: string; color: string }> = {
@@ -163,6 +163,15 @@ function translateMetricsToPlainRows(
   if (typeof metrics.buckets_10m === 'number') {
     add('持续活跃时段', `${formatNumber(metrics.buckets_10m)} 个（每 10 分钟计 1 个时段）`)
   }
+  if (typeof metrics.unique_dst_ips === 'number' && metrics.unique_dst_ips > 0) {
+    add('目标公网 IP 个数', `${formatNumber(metrics.unique_dst_ips)} 个`)
+  }
+  if (Array.isArray(metrics.sample_dst_ips) && metrics.sample_dst_ips.length > 0) {
+    add('连接的目标公网 IP', metrics.sample_dst_ips.slice(0, 6).join('、'))
+  }
+  if (typeof metrics.has_mining_domain === 'boolean') {
+    add('是否同时命中矿池域名', metrics.has_mining_domain ? '是（双特征交叉命中）' : '否（仅持续端口外连，需核实）')
+  }
   if (typeof metrics.median_hits_7d === 'number') {
     add('平时每小时访问量', `约 ${formatNumber(Math.round(metrics.median_hits_7d))} 次`)
   }
@@ -210,10 +219,14 @@ function getPlainAdvice(finding: BehaviorAnomalyFinding): string[] {
         '如果是信息安全课程实验或网信办自测，可点击「误报加白」；否则建议排查是否被植入攻击脚本。',
       ]
     case 'crypto_mining_domain':
+      return [
+        '该设备访问了已知矿池或挖矿脚本地址，高度疑似后台运行挖矿程序或感染挖矿木马。',
+        '建议尽快联系机主打开任务管理器，检查 CPU/显卡占用是否异常偏高并查杀可疑进程。',
+      ]
     case 'mining_port_activity':
       return [
-        '连接矿池网址或 3333/14444/14433 端口是挖矿程序最典型的特征，会严重拖慢电脑甚至导致机房/宿舍设备发烫死机。',
-        '建议联系机主打开任务管理器，检查 CPU/显卡占用是否异常偏高，清理可疑进程。',
+        '系统已排除 BT/迅雷随机撞端口，仅当设备持续多时段稳定连向 1~3 个固定公网 IP 的 14444/14433/3333 端口时才触发。',
+        '若未同时命中矿池域名，也可能是小众游戏或代理复用端口；请先结合上方「连接的目标公网 IP」与机主确认，如为正常业务可直接「误报加白」。',
       ]
     case 'c2_malicious_port':
     case 'tor_proxy_port':
@@ -236,9 +249,25 @@ function getPlainAdvice(finding: BehaviorAnomalyFinding): string[] {
         '24 小时内乱连成千上万个端口，最常见的原因是开着 BT/迅雷/P2P 疯狂下载占满带宽，其次是中了端口扫描病毒。',
         '建议先提醒机主关闭后台挂机下载软件；若机主未开下载工具，需排查是否中毒。',
       ]
+    case 'circumvention_vpn_domain':
+      return [
+        '该设备访问了已知 VPN、机场订阅或在线代理绕过服务，疑似在校园网内使用第三方翻墙工具。',
+        '本系统仅做合规监测记录，不自动断网；建议结合实名使用人按学校网络管理制度核实。',
+      ]
+    case 'adult_porn_domain':
+      return [
+        '该设备访问了开源色情词库收录的违规成人网站，存在校园合规及钓鱼/木马下载风险。',
+        '本系统仅做提示记录，不会自动断网，可按学校网络管理规定做提醒或核查。',
+      ]
+    case 'restricted_overseas_media':
+      return [
+        '该设备访问了境外受限社媒或流媒体站点（系统已自动排除 GitHub、arXiv、学术期刊等科研刚需站点）。',
+        '如果本校不需关注境外社媒访问，可在右上角「规则与灵敏度」抽屉中一键关闭此项，或将特定域名加白。',
+      ]
+    case 'gambling_domain':
     case 'high_risk_compliance_domain':
       return [
-        '该设备访问了已知的涉赌或涉黄高风险网址，存在校园合规及诱导诈骗/木马下载风险。',
+        '该设备访问了已知的涉赌或高危违规网站，存在校园合规及诱导诈骗风险。',
         '本系统仅做提示记录，不会自动断网，可按学校网络管理规定做提醒或核查。',
       ]
     default:
@@ -984,6 +1013,48 @@ export function BehaviorAnomaliesPage() {
                   />
                 </div>
                 <div className="behavior-anomaly-config-item">
+                  <span className="behavior-anomaly-config-label">
+                    纯矿池端口最少持续几个时段（每段 10 分钟）
+                  </span>
+                  <InputNumber
+                    className="behavior-anomaly-config-input"
+                    min={2}
+                    max={144}
+                    disabled={!canOperate}
+                    value={draftConfig.mining_port_min_buckets}
+                    onChange={(v) =>
+                      setDraftConfig({ ...draftConfig, mining_port_min_buckets: Number(v ?? 6) })
+                    }
+                  />
+                </div>
+                <div className="behavior-anomaly-config-item">
+                  <span className="behavior-anomaly-config-label">
+                    纯矿池端口目标公网 IP 收敛上限
+                  </span>
+                  <InputNumber
+                    className="behavior-anomaly-config-input"
+                    min={1}
+                    max={20}
+                    disabled={!canOperate}
+                    value={draftConfig.mining_port_max_dst_ips}
+                    onChange={(v) =>
+                      setDraftConfig({ ...draftConfig, mining_port_max_dst_ips: Number(v ?? 3) })
+                    }
+                  />
+                </div>
+                <div className="behavior-anomaly-config-item">
+                  <span className="behavior-anomaly-config-label">
+                    检测境外受限社媒/流媒体（自动排除科研站）
+                  </span>
+                  <Switch
+                    checked={draftConfig.enable_overseas_media}
+                    disabled={!canOperate}
+                    onChange={(checked) =>
+                      setDraftConfig({ ...draftConfig, enable_overseas_media: checked })
+                    }
+                  />
+                </div>
+                <div className="behavior-anomaly-config-item">
                   <span className="behavior-anomaly-config-label">重点风险同步上报上级平台</span>
                   <Switch
                     checked={draftConfig.report_high_risk_northbound}
@@ -1020,8 +1091,8 @@ export function BehaviorAnomaliesPage() {
                   options={[
                     { value: 'c2_tunnel', label: '疑似被控或偷偷外连' },
                     { value: 'malware_mining', label: '疑似挖矿或木马外连' },
-                    { value: 'baseline_abuse', label: '上网习惯突然异常' },
-                    { value: 'compliance_risk', label: '违规访问或占网滥用' },
+                    { value: 'baseline_abuse', label: '习惯突变与占网滥用' },
+                    { value: 'compliance_risk', label: '涉黄涉赌与翻墙违规' },
                   ]}
                 />
                 <Select

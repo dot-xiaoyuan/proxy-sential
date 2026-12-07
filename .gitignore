@@ -38,6 +38,8 @@ deploy/compose/storage.env
 # The AI relay indicator asset is compiled in through //go:embed, so the generic
 # data/ rule must not hide it from a fresh clone or worktree.
 !internal/airelay/data/
+# 异常上网行为离线开源词库通过 //go:embed 编译内嵌，需纳入版本控制。
+!internal/behavioranomaly/data/
 
 # Package manager store
 .pnpm-store/
