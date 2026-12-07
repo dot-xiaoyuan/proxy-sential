@@ -1177,7 +1177,6 @@ nekoray.org
 neo-vpn.ink
 neodon-vpn.com
 net-vpn.me
-netlify.app
 netvpn.app
 netvpn.net
 netvpn.us

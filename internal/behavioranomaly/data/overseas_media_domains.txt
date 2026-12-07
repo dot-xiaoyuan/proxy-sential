@@ -18,7 +18,6 @@ discordstatus.com
 dmcdn.net
 ext-twitch.tv
 facebook.com
-facebook.net
 fb.com
 fb.me
 fbcdn.net

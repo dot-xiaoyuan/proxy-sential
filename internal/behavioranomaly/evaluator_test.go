@@ -50,7 +50,7 @@ func TestBuiltinOpenSourcePacksAndFalsePositiveHygiene(t *testing.T) {
 		}
 	}
 
-	// 科研、开发、大厂与常见 SDK 严禁误报
+	// 科研、开发、大厂、公共二级后缀及第三方网页埋点严禁误报
 	mustNotHit := []string{
 		"github.com",
 		"raw.githubusercontent.com",
@@ -62,6 +62,13 @@ func TestBuiltinOpenSourcePacksAndFalsePositiveHygiene(t *testing.T) {
 		"www.tsinghua.edu.cn",
 		"www.bilibili.com",
 		"chat.openai.com",
+		"autosec-timeline.delikely.eu.org",
+		"foreveresports.republika.co.id",
+		"demo.netlify.app",
+		"demo.now.sh",
+		"example.com.ru",
+		"connect.facebook.net",
+		"analytics.twitter.com",
 	}
 	for _, dom := range mustNotHit {
 		if ind, ok := eval.matchDomainIndicator(dom); ok {

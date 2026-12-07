@@ -675,9 +675,21 @@ func (e *Evaluator) evalPortFanouts(obs []PortObservation, bucketDate string, no
 	return out
 }
 
+var passiveSocialWidgetHosts = map[string]struct{}{
+	"connect.facebook.net":    {},
+	"analytics.twitter.com":   {},
+	"platform.twitter.com":    {},
+	"syndication.twitter.com": {},
+	"static.ads-twitter.com":  {},
+	"analytics.tiktok.com":    {},
+}
+
 func (e *Evaluator) matchDomainIndicator(domain string) (DomainIndicator, bool) {
 	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
 	if d == "" {
+		return DomainIndicator{}, false
+	}
+	if _, isWidget := passiveSocialWidgetHosts[d]; isWidget {
 		return DomainIndicator{}, false
 	}
 	// 按完整域名及逐级父后缀 O(labels) 哈希精确查找，适配万级离线词库

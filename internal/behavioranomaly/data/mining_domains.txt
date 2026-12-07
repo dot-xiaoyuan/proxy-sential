@@ -146,7 +146,6 @@ coinpot.co
 coinrail.io
 coinwebmining.com
 coinxpool.com
-com.ru
 cominers.org
 comining.io
 communitypool.org
@@ -458,7 +457,6 @@ nimpool.io
 ninaning.com
 nitrokod.com
 notmining.org
-now.sh
 nushypool.com
 nvidia-graphics.top
 nvidiacenter.com
@@ -468,7 +466,6 @@ okeyletsgo.ml
 okminer.com
 onehash.com
 onion.pet
-org.ua
 p1pool.com
 p2pool.io
 pacificpool.ws
