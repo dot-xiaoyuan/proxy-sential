@@ -129,6 +129,7 @@ type Server struct {
 	discoveryDevices    *discovery.DeviceCache
 	trendBuckets        *sharedDecisionTrendBuffer
 	aiRelay             *aiRelayState
+	passiveHealthCache  *passiveStreamHealthCache
 }
 
 type Session struct {
@@ -576,6 +577,7 @@ func NewServerWithError(opts Options) (*Server, error) {
 		notifications:           newNotificationManager(operations.db),
 		metricsCache:            &metricsSnapshotCache{ttl: 5 * time.Second},
 		aiRelay:                 &aiRelayState{},
+		passiveHealthCache:      &passiveStreamHealthCache{},
 	}
 	server.bgCtx, server.bgCancel = context.WithCancel(context.Background())
 	server.bgWG = &sync.WaitGroup{}

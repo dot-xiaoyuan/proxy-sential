@@ -48,6 +48,10 @@ func (s *catalogSyncer) syncOnce(ctx context.Context, state *runtimeState) error
 		return errCatalogHostChanged
 	}
 	if err := s.sender.SendBridgeCatalog(ctx, *s.pending, s.pending.ID()); err != nil {
+		// 409 表明服务端当前已提交的 4K 主机/配置版本或快照基线与本批次冲突，清空待重发快照以便下轮重新读取。
+		if errorType(err) == "remote_http_409" {
+			s.pending = nil
+		}
 		return err
 	}
 	state.mu.Lock()
@@ -87,11 +91,22 @@ func runCatalogWorker(ctx context.Context, cfg config, password, token string, s
 				if ctx.Err() != nil {
 					return
 				}
+				errKind := errorType(err)
 				state.mu.Lock()
-				state.catalogState, state.catalogErrorType = "failed", errorType(err)
+				waitingFirstSnapshot := state.lastSnapshotAt.IsZero()
+				if errKind == "remote_http_409" && waitingFirstSnapshot {
+					// 首次建库或切换 4K 主机后首轮在线快照尚未提交时，服务端按约定返回 409；保持 pending 并短间隔重试，避免误报降级。
+					state.catalogState, state.catalogErrorType = "pending", ""
+				} else {
+					state.catalogState, state.catalogErrorType = "failed", errKind
+				}
 				state.mu.Unlock()
-				logStatus("catalog_failed", map[string]any{"error_type": errorType(err)})
-				next = time.Now().Add(30 * time.Second)
+				if errKind == "remote_http_409" && waitingFirstSnapshot {
+					next = time.Now().Add(5 * time.Second)
+				} else {
+					logStatus("catalog_failed", map[string]any{"error_type": errKind})
+					next = time.Now().Add(30 * time.Second)
+				}
 			} else {
 				next = time.Now().Add(cfg.catalogInterval)
 			}

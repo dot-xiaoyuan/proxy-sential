@@ -177,3 +177,41 @@ func TestPassiveStreamHealthIncludesRouterAssetReadSource(t *testing.T) {
 		}
 	}
 }
+
+func TestPassiveStreamHealthCacheCachesOnlyDisabledWithinTTL(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cache := &passiveStreamHealthCache{}
+	base := time.Date(2026, 12, 7, 13, 0, 0, 0, time.UTC)
+
+	// 首次查询返回 disabled，后续 30 秒内命中缓存不再查库。
+	mock.ExpectQuery(`FROM discovery_protocol_runtime`).WithArgs("ncu-184-router-pilot").WillReturnRows(
+		sqlmock.NewRows([]string{"enabled", "updated_at", "error"}).AddRow(0, nil, nil),
+	)
+	mock.ExpectQuery(`FROM stream_source_cutovers`).WithArgs("ncu-184-router-pilot").WillReturnRows(
+		sqlmock.NewRows([]string{"epoch"}),
+	)
+	if got := cache.check(context.Background(), db, "ncu-184-router-pilot", base); got.Status != "disabled" {
+		t.Fatalf("first check status=%s, want disabled", got.Status)
+	}
+	if got := cache.check(context.Background(), db, "ncu-184-router-pilot", base.Add(15*time.Second)); got.Status != "disabled" {
+		t.Fatalf("cached check status=%s, want disabled", got.Status)
+	}
+
+	// TTL 到期后重新查库；若转为非 disabled 状态则不缓存。
+	mock.ExpectQuery(`FROM discovery_protocol_runtime`).WithArgs("ncu-184-router-pilot").WillReturnRows(
+		sqlmock.NewRows([]string{"enabled", "updated_at", "error"}).AddRow(1, time.Now().UTC(), nil),
+	)
+	mock.ExpectQuery(`FROM stream_source_cutovers`).WithArgs("ncu-184-router-pilot").WillReturnRows(
+		sqlmock.NewRows([]string{"epoch"}),
+	)
+	if got := cache.check(context.Background(), db, "ncu-184-router-pilot", base.Add(passiveStreamDisabledCacheTTL)); got.Status != "initializing" {
+		t.Fatalf("expired check status=%s, want initializing", got.Status)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

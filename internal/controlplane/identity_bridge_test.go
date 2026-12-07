@@ -61,3 +61,33 @@ func TestIdentityBridgeUpdateRejectsNonHostConfiguration(t *testing.T) {
 		t.Fatalf("non-host bridge configuration accepted: %d %s", recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestIdentityBridgeHeartbeatPreservesSnapshotOnSameHostRestart(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectBegin()
+	mock.ExpectExec(`SET LOCAL synchronous_commit = off`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`INSERT INTO identity_bridge_runtime.*COALESCE\(EXCLUDED\.last_snapshot_at,identity_bridge_runtime\.last_snapshot_at\)`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	server := &Server{
+		identityBridge: IdentityBridgeDefaults{},
+		identityIngest: &identityIngestState{key: "identity-token"},
+		operations:     &operationsState{db: db},
+	}
+	body := `{"active_host":"222.204.3.224","active_config_version":1,"state":"starting","online_channel_state":"pending","event_channel_state":"healthy","snapshot_state":"pending","source_queue":0,"processing_queue":0,"quarantine_queue":0,"online_members":0,"online_sessions":0,"committed_messages":0,"bad_messages":0,"event_consecutive_failures":0,"snapshot_consecutive_failures":0,"last_error_type":""}`
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/integrations/identity/bridge/heartbeat", strings.NewReader(body))
+	request.Header.Set("Authorization", "Bearer identity-token")
+	recorder := httptest.NewRecorder()
+	server.handleIdentityBridgeHeartbeat(recorder, request)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -238,7 +238,7 @@ func (s *Server) healthSnapshot(ctx context.Context) (map[string]componentHealth
 		}
 		if passiveStreamCurrentReadEnabled() {
 			launch("passive_stream_capture", false, func() componentHealth {
-				return passiveStreamCaptureHealth(ctx, s.operations.db, s.sensorID)
+				return s.passiveHealthCache.check(ctx, s.operations.db, s.sensorID, time.Now())
 			})
 		}
 		launch("inventory_projection", false, func() componentHealth { return inventoryProjectionHealth(ctx, s.operations.db) })

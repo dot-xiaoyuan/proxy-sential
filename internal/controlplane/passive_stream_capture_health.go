@@ -6,8 +6,43 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
+
+const passiveStreamDisabledCacheTTL = 30 * time.Second
+
+// passiveStreamHealthCache 仅缓存已确认处于 disabled 状态的被动采集探针结果，
+// 避免已停用 204 被动发现的节点在每次 /readyz 重复查询大表并在高 I/O 尖峰时误报 800ms 超时；
+// 活跃、延迟或故障状态始终实时查询不缓存。
+type passiveStreamHealthCache struct {
+	mu          sync.RWMutex
+	sensor      string
+	disabledTil time.Time
+}
+
+func (c *passiveStreamHealthCache) check(ctx context.Context, db *sql.DB, sensor string, now time.Time) componentHealth {
+	if c != nil {
+		c.mu.RLock()
+		hit := c.sensor == sensor && now.Before(c.disabledTil)
+		c.mu.RUnlock()
+		if hit {
+			return componentHealth{Status: "disabled"}
+		}
+	}
+	item := passiveStreamCaptureHealth(ctx, db, sensor)
+	if c != nil {
+		c.mu.Lock()
+		if item.Status == "disabled" {
+			c.sensor = sensor
+			c.disabledTil = now.Add(passiveStreamDisabledCacheTTL)
+		} else if c.sensor == sensor {
+			c.disabledTil = time.Time{}
+		}
+		c.mu.Unlock()
+	}
+	return item
+}
 
 // passiveStreamCaptureHealth is intentionally optional on /readyz. A backlog
 // pause is an operational fault, but making the API restart on that condition
