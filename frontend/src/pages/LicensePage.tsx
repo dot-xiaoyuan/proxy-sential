@@ -4,13 +4,12 @@ import {
   CloudSyncOutlined,
   CopyOutlined,
   KeyOutlined,
-  QrcodeOutlined,
-  SafetyCertificateOutlined,
   WarningOutlined,
 } from '@ant-design/icons'
-import { App, Button, Card, Descriptions, Input, QRCode, Space, Spin, Tag, Typography } from 'antd'
+import { App, Button, Descriptions, Input, QRCode, Space, Spin, Tag, Typography } from 'antd'
 
 import { Notice as Alert } from '../shared/ui/Notice'
+import { AppListHeader, formatDateTime } from '../shared/ui'
 import { can } from '../shared/auth/permissions'
 import {
   useActivateLicense,
@@ -21,17 +20,14 @@ import {
 import type { LicenseStatus } from '../shared/api/types'
 import '../styles/pages/license.css'
 
-const stateMeta: Record<
-  LicenseStatus['state'],
-  { label: string; color: string; alertType: 'success' | 'warning' | 'error' }
-> = {
-  valid: { label: '授权有效', color: 'green', alertType: 'success' },
-  expiring_soon: { label: '即将到期', color: 'gold', alertType: 'warning' },
-  missing: { label: '尚未激活', color: 'red', alertType: 'error' },
-  expired: { label: '授权已过期', color: 'red', alertType: 'error' },
-  revoked: { label: '授权已撤销', color: 'red', alertType: 'error' },
-  invalid: { label: '授权无效', color: 'red', alertType: 'error' },
-  clock_tampered: { label: '系统时钟异常', color: 'red', alertType: 'error' },
+const stateMeta: Record<LicenseStatus['state'], { label: string; color: string }> = {
+  valid: { label: '授权有效', color: 'green' },
+  expiring_soon: { label: '即将到期', color: 'gold' },
+  missing: { label: '尚未激活', color: 'red' },
+  expired: { label: '授权已过期', color: 'red' },
+  revoked: { label: '授权已撤销', color: 'red' },
+  invalid: { label: '授权无效', color: 'red' },
+  clock_tampered: { label: '系统时钟异常', color: 'red' },
 }
 
 const licenseTypeLabels: Record<string, string> = {
@@ -53,13 +49,6 @@ const clockStatusLabels: Record<LicenseStatus['clock_status'], string> = {
   ok: '正常',
   rollback: '检测到系统时间回拨',
   tampered: '时间标记文件异常',
-}
-
-function formatDateTime(raw?: string) {
-  if (!raw) return '—'
-  const date = new Date(raw)
-  if (Number.isNaN(date.getTime())) return raw
-  return date.toLocaleString('zh-CN', { hour12: false })
 }
 
 export function LicensePage() {
@@ -135,8 +124,7 @@ export function LicensePage() {
   const extEntries = data.ext ? Object.entries(data.ext) : []
 
   return (
-    <div className="license-page">
-
+    <section className="page license-page">
       {data.blocked && (
         <Alert
           showIcon
@@ -157,22 +145,18 @@ export function LicensePage() {
 
       <div className="license-grid">
         <div className="license-main-stack">
-          <Card
-            title={
-              <Space>
-                <SafetyCertificateOutlined />
-                <span>当前授权状态</span>
-              </Space>
-            }
-            extra={
-              <Space>
-                <Tag color={meta.color} icon={data.valid ? <CheckCircleOutlined /> : <WarningOutlined />}>
-                  {meta.label}
-                </Tag>
-                {data.enforced ? <Tag color="blue">门禁已启用</Tag> : <Tag>观测模式</Tag>}
-              </Space>
-            }
-          >
+          <section className="surface">
+            <AppListHeader
+              title="当前授权状态"
+              actions={
+                <Space size={6}>
+                  <Tag color={meta.color} icon={data.valid ? <CheckCircleOutlined /> : <WarningOutlined />}>
+                    {meta.label}
+                  </Tag>
+                  {data.enforced ? <Tag color="blue">门禁已启用</Tag> : <Tag>观测模式</Tag>}
+                </Space>
+              }
+            />
             <Descriptions column={2} bordered size="small">
               <Descriptions.Item label="授权项目">{data.project}</Descriptions.Item>
               <Descriptions.Item label="授权类型">
@@ -204,7 +188,9 @@ export function LicensePage() {
               <Descriptions.Item label="校验算法">
                 {data.algorithm ? data.algorithm.toUpperCase() : '—'}
               </Descriptions.Item>
-              <Descriptions.Item label="激活时间">{formatDateTime(data.activated_at)}</Descriptions.Item>
+              <Descriptions.Item label="激活时间">
+                {formatDateTime(data.activated_at) || '—'}
+              </Descriptions.Item>
               <Descriptions.Item label="操作人">{data.activated_by || '—'}</Descriptions.Item>
               <Descriptions.Item label="时钟守卫">
                 <Tag color={data.clock_status === 'ok' ? 'green' : 'red'}>
@@ -232,16 +218,10 @@ export function LicensePage() {
                 </Descriptions.Item>
               )}
             </Descriptions>
-          </Card>
+          </section>
 
-          <Card
-            title={
-              <Space>
-                <KeyOutlined />
-                <span>导入或更新授权码</span>
-              </Space>
-            }
-          >
+          <section className="surface">
+            <AppListHeader title="导入或更新授权码" />
             {!canManage ? (
               <Alert
                 showIcon
@@ -282,18 +262,12 @@ export function LicensePage() {
                 </div>
               </div>
             )}
-          </Card>
+          </section>
         </div>
 
-        <Card
-          title={
-            <Space>
-              <QrcodeOutlined />
-              <span>钉钉扫码申请授权</span>
-            </Space>
-          }
-        >
-          <div className="license-qr-card-body">
+        <section className="surface">
+          <AppListHeader title="钉钉扫码申请授权" />
+          <div className="license-qr-body">
             <div className="license-qr-frame">
               <QRCode type="svg" value={data.qr_url} size={200} bordered={false} />
             </div>
@@ -304,8 +278,8 @@ export function LicensePage() {
               <li>将授权码粘贴到左侧输入框点击激活，或在公网环境点击在线同步。</li>
             </ol>
           </div>
-        </Card>
+        </section>
       </div>
-    </div>
+    </section>
   )
 }

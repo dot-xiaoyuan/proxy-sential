@@ -1,13 +1,16 @@
 .license-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
+  max-width: 1920px;
+  width: 100%;
+  margin-inline: auto;
 }
 
 .license-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(280px, 0.9fr);
-  gap: 16px;
+  grid-template-columns: minmax(0, 1.55fr) minmax(280px, 0.85fr);
+  gap: 12px;
   align-items: start;
 }
 
@@ -20,15 +23,7 @@
 .license-main-stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-}
-
-.license-status-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
 }
 
 .license-machine-row {
@@ -49,12 +44,12 @@
   word-break: break-all;
 }
 
-.license-qr-card-body {
+.license-qr-body {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 14px;
-  padding: 8px 0;
+  padding: 8px 0 4px;
   text-align: center;
 }
 
@@ -92,13 +87,9 @@
 .license-ext-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 
 .license-banner-wrap {
-  margin-bottom: 16px;
-}
-
-.license-banner-action {
-  padding: 0 4px;
+  margin-bottom: 12px;
 }

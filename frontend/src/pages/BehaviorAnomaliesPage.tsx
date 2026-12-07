@@ -1,37 +1,36 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 import {
   CheckOutlined,
   CloseOutlined,
   DeleteOutlined,
   DownOutlined,
-  EyeOutlined,
   PlusOutlined,
   ReloadOutlined,
   SafetyOutlined,
   SaveOutlined,
+  SettingOutlined,
   ThunderboltOutlined,
   UpOutlined,
 } from '@ant-design/icons'
 import {
   App,
   Button,
-  Card,
   Descriptions,
   Drawer,
   Input,
   InputNumber,
+  Pagination,
+  Segmented,
   Select,
   Space,
   Switch,
-  Table,
-  Tabs,
   Tag,
-  Typography,
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 
 import { can } from '../shared/auth/permissions'
+import { detailPath } from '../shared/routing/returnTo'
 import {
   useBehaviorAnomaliesList,
   useBehaviorAnomaliesOverview,
@@ -48,14 +47,26 @@ import type {
   BehaviorAnomalyCustomRule,
   BehaviorAnomalyFinding,
 } from '../shared/api/types'
+import {
+  AppDetailDrawer,
+  AppListHeader,
+  AppListSection,
+  AppTable,
+  AppTableBar,
+  SubjectIdentityCell,
+  formatDateTime,
+} from '../shared/ui'
 import { Notice as Alert } from '../shared/ui/Notice'
 import '../styles/pages/behavior-anomalies.css'
 
-const categoryMeta: Record<BehaviorAnomalyFinding['category'], { label: string; color: string }> = {
-  c2_tunnel: { label: '疑似被控或偷偷外连', color: 'volcano' },
-  malware_mining: { label: '疑似挖矿或木马外连', color: 'red' },
-  baseline_abuse: { label: '上网习惯突然异常', color: 'orange' },
-  compliance_risk: { label: '违规访问或占网滥用', color: 'purple' },
+const categoryMeta: Record<
+  BehaviorAnomalyFinding['category'],
+  { label: string; shortLabel: string; color: string }
+> = {
+  c2_tunnel: { label: '疑似被控或偷偷外连', shortLabel: '疑似被控外连', color: 'volcano' },
+  malware_mining: { label: '疑似挖矿或木马外连', shortLabel: '疑似挖矿/木马', color: 'red' },
+  baseline_abuse: { label: '上网习惯突然异常', shortLabel: '习惯突变', color: 'orange' },
+  compliance_risk: { label: '违规访问或占网滥用', shortLabel: '违规/占网', color: 'purple' },
 }
 
 const severityMeta: Record<BehaviorAnomalyFinding['severity'], { label: string; color: string }> = {
@@ -69,7 +80,7 @@ const statusMeta: Record<BehaviorAnomalyFinding['status'], { label: string; colo
   open: { label: '待核实', color: 'processing' },
   confirmed: { label: '确有问题', color: 'error' },
   false_positive: { label: '已忽略', color: 'default' },
-  whitelisted: { label: '已加白放行', color: 'success' },
+  whitelisted: { label: '已加白', color: 'success' },
 }
 
 const ruleTypeLabels: Record<BehaviorAnomalyCustomRule['rule_type'], string> = {
@@ -77,13 +88,6 @@ const ruleTypeLabels: Record<BehaviorAnomalyCustomRule['rule_type'], string> = {
   high_risk_port: '高危端口名单',
   whitelist_domain: '误报放行网址',
   whitelist_ip: '误报放行设备 IP',
-}
-
-function formatTime(raw?: string) {
-  if (!raw) return '—'
-  const date = new Date(raw)
-  if (Number.isNaN(date.getTime())) return raw
-  return date.toLocaleString('zh-CN', { hour12: false })
 }
 
 function formatNumber(val: unknown): string {
@@ -187,7 +191,7 @@ function getPlainAdvice(finding: BehaviorAnomalyFinding): string[] {
     case 'rita_beaconing':
       return [
         '正常人上网点击网页时间是不规律的，每隔固定几十秒准点发包，通常是后台自动程序或木马在“报到”。',
-        '第一步先确认这台设备是不是校园门禁、摄像头、电视盒子或考勤机；如果是这类专用设备，直接点击右上角「误报加白」以后就不再提醒。',
+        '第一步先确认这台设备是不是校园门禁、摄像头、电视盒子或考勤机；如果是这类专用设备，直接点击上方「误报加白」以后就不再提醒。',
         '如果是师生个人电脑，建议通知机主检查后台开机自启软件或跑一次杀毒。',
       ]
     case 'dns_tunnel_dga':
@@ -247,16 +251,17 @@ function getPlainAdvice(finding: BehaviorAnomalyFinding): string[] {
 
 export function BehaviorAnomaliesPage() {
   const { message: messageApi } = App.useApp()
+  const location = useLocation()
   const session = useSession()
   const canOperate = can(session.data, 'cases:write')
 
-  const [activeTab, setActiveTab] = useState<'findings' | 'rules'>('findings')
   const [category, setCategory] = useState<string>('')
   const [severity, setSeverity] = useState<string>('')
   const [status, setStatus] = useState<string>('open')
   const [keyword, setKeyword] = useState<string>('')
   const [page, setPage] = useState(1)
-  const [selected, setSelected] = useState<BehaviorAnomalyFinding | null>(null)
+  const [selectedId, setSelectedId] = useState<string>('')
+  const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false)
   const [expandedSummaries, setExpandedSummaries] = useState<Record<string, boolean>>({})
 
   const toggleSummary = useCallback((findingId: string) => {
@@ -273,9 +278,9 @@ export function BehaviorAnomaliesPage() {
       page,
       page_size: 20,
     },
-    activeTab === 'findings',
+    true,
   )
-  const rulesQuery = useBehaviorAnomalyRules(activeTab === 'rules')
+  const rulesQuery = useBehaviorAnomalyRules(rulesDrawerOpen)
 
   const scanMutation = useTriggerBehaviorAnomalyScan()
   const reviewMutation = useReviewBehaviorAnomalyFinding()
@@ -297,11 +302,18 @@ export function BehaviorAnomaliesPage() {
     }
   }, [rulesQuery.data?.config])
 
+  const items = useMemo(() => listQuery.data?.items ?? [], [listQuery.data?.items])
+  const selectedIndex = useMemo(
+    () => (selectedId ? items.findIndex((it) => it.finding_id === selectedId) : -1),
+    [items, selectedId],
+  )
+  const selected = selectedIndex >= 0 ? items[selectedIndex] : null
+
   async function handleScan() {
     try {
       const run = await scanMutation.mutateAsync()
       messageApi.success(
-        `检查完成：共发现 ${run.findings_count} 条异常提醒（其中重点关注/非常紧急 ${run.high_risk_count} 条，用时 ${(run.duration_ms / 1000).toFixed(1)} 秒）`,
+        `检查完成：共发现 ${run.findings_count} 条异常提醒（重点关注 ${run.high_risk_count} 条，用时 ${(run.duration_ms / 1000).toFixed(1)} 秒）`,
       )
     } catch (err) {
       messageApi.error(err instanceof Error ? err.message : '重新检查失败')
@@ -324,9 +336,6 @@ export function BehaviorAnomaliesPage() {
           addWhitelist
             ? `已把 ${item.primary_value || item.subject_ip} 加入放行白名单，以后不再误报`
             : `已标记为「${statusMeta[nextStatus].label}」`,
-        )
-        setSelected((prev) =>
-          prev && prev.finding_id === item.finding_id ? { ...prev, status: nextStatus } : prev,
         )
       } catch (err) {
         messageApi.error(err instanceof Error ? err.message : '操作失败')
@@ -381,59 +390,25 @@ export function BehaviorAnomaliesPage() {
   const columns: ColumnsType<BehaviorAnomalyFinding> = useMemo(
     () => [
       {
-        title: '涉及设备与使用人',
+        title: '账号 / IP',
         key: 'subject',
-        width: 195,
+        width: 185,
         render: (_, record) => (
-          <div>
-            <Link
-              className="behavior-anomaly-mono"
-              to={`/ips/${encodeURIComponent(record.subject_ip)}?return_to=${encodeURIComponent('/behavior-anomalies')}`}
-            >
-              {record.subject_ip}
-            </Link>
-            <div>
-              <Typography.Text type="secondary">
-                {record.account_id ? `使用人账号：${record.account_id}` : '暂未匹配到登录账号'}
-              </Typography.Text>
-            </div>
-          </div>
+          <SubjectIdentityCell accountId={record.account_id} ip={record.subject_ip} />
         ),
       },
       {
-        title: '异常类型',
-        key: 'category',
-        width: 210,
-        render: (_, record) => (
-          <Space orientation="vertical" size={2}>
-            <Tag color={categoryMeta[record.category].color}>
-              {categoryMeta[record.category].label}
-            </Tag>
-            <Typography.Text>{record.rule_name}</Typography.Text>
-          </Space>
-        ),
-      },
-      {
-        title: '紧急程度',
-        key: 'severity',
-        width: 120,
-        render: (_, record) => (
-          <Space size={6}>
-            <Tag color={severityMeta[record.severity].color}>
-              {severityMeta[record.severity].label}
-            </Tag>
-            <Typography.Text strong>{record.score}分</Typography.Text>
-          </Space>
-        ),
-      },
-      {
-        title: '发现了什么异常',
-        key: 'title',
+        title: '异常现象',
+        key: 'phenomenon',
         render: (_, record) => {
           const isExpanded = Boolean(expandedSummaries[record.finding_id])
+          const cat = categoryMeta[record.category]
           return (
-            <div>
-              <Typography.Text strong>{record.title}</Typography.Text>
+            <div className="behavior-anomaly-phenomenon">
+              <div className="behavior-anomaly-phenomenon-head">
+                <Tag color={cat.color}>{cat.shortLabel}</Tag>
+                <span className="behavior-anomaly-phenomenon-title">{record.title}</span>
+              </div>
               <div className="behavior-anomaly-evidence-chips">
                 {record.evidence.slice(0, 2).map((ev) => (
                   <Tag key={ev} className="behavior-anomaly-mono">
@@ -446,7 +421,10 @@ export function BehaviorAnomaliesPage() {
                     type="link"
                     className="behavior-anomaly-toggle-btn"
                     icon={isExpanded ? <UpOutlined /> : <DownOutlined />}
-                    onClick={() => toggleSummary(record.finding_id)}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      toggleSummary(record.finding_id)
+                    }}
                   >
                     {isExpanded ? '收起说明' : '推测说明'}
                   </Button>
@@ -460,51 +438,65 @@ export function BehaviorAnomaliesPage() {
         },
       },
       {
-        title: '最近发现时间',
-        dataIndex: 'last_seen',
-        width: 165,
-        render: (value: string) => formatTime(value),
+        title: '风险',
+        key: 'severity',
+        width: 132,
+        className: 'nowrap-cell',
+        render: (_, record) => (
+          <Tag color={severityMeta[record.severity].color}>
+            {severityMeta[record.severity].label} · {record.score}
+          </Tag>
+        ),
       },
       {
-        title: '核实进度',
+        title: '最近发现',
+        dataIndex: 'last_seen',
+        width: 155,
+        className: 'nowrap-cell',
+        render: (value: string) => formatDateTime(value) || '—',
+      },
+      {
+        title: '状态',
         dataIndex: 'status',
-        width: 100,
+        width: 92,
+        className: 'nowrap-cell',
         render: (value: BehaviorAnomalyFinding['status']) => (
           <Tag color={statusMeta[value].color}>{statusMeta[value].label}</Tag>
         ),
       },
       {
-        title: '怎么处理',
+        title: '操作',
         key: 'actions',
-        width: 220,
+        width: 118,
+        className: 'nowrap-cell',
         render: (_, record) => (
-          <Space size={4} wrap>
-            <Button size="small" icon={<EyeOutlined />} onClick={() => setSelected(record)}>
+          <div className="behavior-anomaly-row-actions">
+            <Button
+              size="small"
+              type="link"
+              className="behavior-anomaly-row-action-btn"
+              onClick={(event) => {
+                event.stopPropagation()
+                setSelectedId(record.finding_id)
+              }}
+            >
               详情
             </Button>
-            {canOperate && record.status !== 'confirmed' && (
-              <Button
-                size="small"
-                type="link"
-                icon={<CheckOutlined />}
-                loading={reviewMutation.isPending}
-                onClick={() => void handleReview(record, 'confirmed')}
-              >
-                确有问题
-              </Button>
-            )}
             {canOperate && record.status !== 'whitelisted' && (
               <Button
                 size="small"
                 type="link"
-                icon={<SafetyOutlined />}
+                className="behavior-anomaly-row-action-btn"
                 loading={reviewMutation.isPending}
-                onClick={() => void handleReview(record, 'whitelisted', true)}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void handleReview(record, 'whitelisted', true)
+                }}
               >
-                误报加白
+                加白
               </Button>
             )}
-          </Space>
+          </div>
         ),
       },
     ],
@@ -516,7 +508,7 @@ export function BehaviorAnomaliesPage() {
       {
         title: '名单类型',
         dataIndex: 'rule_type',
-        width: 150,
+        width: 130,
         render: (val: BehaviorAnomalyCustomRule['rule_type']) => (
           <Tag>{ruleTypeLabels[val] ?? val}</Tag>
         ),
@@ -527,21 +519,14 @@ export function BehaviorAnomaliesPage() {
         render: (val: string) => <span className="behavior-anomaly-mono">{val}</span>,
       },
       {
-        title: '备注说明',
+        title: '备注',
         dataIndex: 'label',
         render: (val: string) => val || '—',
       },
       {
-        title: '添加方式',
-        dataIndex: 'source',
-        width: 110,
-        render: (val: string) =>
-          val === 'false_positive' ? '核实误报加白' : val === 'custom' ? '手动添加' : val,
-      },
-      {
         title: '操作',
         key: 'op',
-        width: 90,
+        width: 72,
         render: (_, record) =>
           canOperate ? (
             <Button
@@ -564,83 +549,101 @@ export function BehaviorAnomaliesPage() {
   const ov = overviewQuery.data
   const catCounts = ov?.category_counts ?? {}
 
-  function toggleCategoryCard(nextCategory: string) {
-    setCategory((prev) => (prev === nextCategory ? '' : nextCategory))
-    setActiveTab('findings')
-    setPage(1)
-  }
+  const categoryPills: Array<{ key: string; label: string; count: number }> = [
+    { key: '', label: '全部异常', count: ov?.total_open ?? 0 },
+    { key: 'c2_tunnel', label: '疑似被控或偷偷外连', count: catCounts.c2_tunnel ?? 0 },
+    { key: 'malware_mining', label: '疑似挖矿或木马外连', count: catCounts.malware_mining ?? 0 },
+    { key: 'baseline_abuse', label: '上网习惯突然异常', count: catCounts.baseline_abuse ?? 0 },
+    { key: 'compliance_risk', label: '违规访问或占网滥用', count: catCounts.compliance_risk ?? 0 },
+  ]
 
   const plainMetrics = selected ? translateMetricsToPlainRows(selected.metrics) : []
   const plainAdvice = selected ? getPlainAdvice(selected) : []
 
   return (
-    <div className="behavior-anomaly-page">
-      <div className="behavior-anomaly-kpi-grid">
-        <button
-          type="button"
-          className={`behavior-anomaly-kpi-card${category === '' ? ' behavior-anomaly-kpi-card-active' : ''}`}
-          onClick={() => toggleCategoryCard('')}
-        >
-          <div className="behavior-anomaly-kpi-label">待核实与已确认异常</div>
-          <div className="behavior-anomaly-kpi-value">{ov?.total_open ?? 0}</div>
-          <div className="behavior-anomaly-kpi-meta">
-            重点关注 {(ov?.critical_count ?? 0) + (ov?.high_count ?? 0)} 条 · 涉及{' '}
-            {ov?.affected_ips ?? 0} 台设备
-          </div>
-        </button>
+    <section className="page behavior-anomaly-page">
+      <AppTableBar
+        searchPlaceholder="搜索账号、IP 或网址"
+        searchValue={keyword}
+        onSearchChange={(val) => {
+          setKeyword(val)
+          setPage(1)
+        }}
+        searching={listQuery.isFetching}
+        filters={
+          <Space wrap>
+            <Segmented
+              aria-label="核实进度"
+              value={status}
+              onChange={(val) => {
+                setStatus(String(val))
+                setPage(1)
+              }}
+              options={[
+                { label: '待核实', value: 'open' },
+                { label: '确有问题', value: 'confirmed' },
+                { label: '已加白', value: 'whitelisted' },
+                { label: '全部', value: '' },
+              ]}
+            />
+            <Select
+              aria-label="风险程度"
+              className="behavior-anomaly-filter-select"
+              value={severity}
+              onChange={(val) => {
+                setSeverity(val)
+                setPage(1)
+              }}
+              options={[
+                { value: '', label: '全部风险等级' },
+                { value: 'critical', label: '非常紧急' },
+                { value: 'high', label: '重点关注' },
+                { value: 'medium', label: '建议留意' },
+                { value: 'low', label: '轻微提醒' },
+              ]}
+            />
+          </Space>
+        }
+        extra={
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            onClick={() => {
+              void overviewQuery.refetch()
+              void listQuery.refetch()
+            }}
+          >
+            刷新
+          </Button>
+        }
+      />
 
-        <button
-          type="button"
-          className={`behavior-anomaly-kpi-card${category === 'c2_tunnel' ? ' behavior-anomaly-kpi-card-active' : ''}`}
-          onClick={() => toggleCategoryCard('c2_tunnel')}
-        >
-          <div className="behavior-anomaly-kpi-label">疑似被控或偷偷外连</div>
-          <div className="behavior-anomaly-kpi-value">{catCounts.c2_tunnel ?? 0}</div>
-          <div className="behavior-anomaly-kpi-meta">固定频率反复外连 · 乱码网址 · 私搭穿透</div>
-        </button>
-
-        <button
-          type="button"
-          className={`behavior-anomaly-kpi-card${category === 'malware_mining' ? ' behavior-anomaly-kpi-card-active' : ''}`}
-          onClick={() => toggleCategoryCard('malware_mining')}
-        >
-          <div className="behavior-anomaly-kpi-label">疑似挖矿或木马外连</div>
-          <div className="behavior-anomaly-kpi-value">{catCounts.malware_mining ?? 0}</div>
-          <div className="behavior-anomaly-kpi-meta">连接挖矿地址/端口 · 木马远控或匿名代理</div>
-        </button>
-
-        <button
-          type="button"
-          className={`behavior-anomaly-kpi-card${category === 'baseline_abuse' || category === 'compliance_risk' ? ' behavior-anomaly-kpi-card-active' : ''}`}
-          onClick={() =>
-            toggleCategoryCard(category === 'baseline_abuse' ? 'compliance_risk' : 'baseline_abuse')
+      <section className="surface">
+        <AppListHeader
+          title="异常上网行为提醒"
+          count={
+            listQuery.data
+              ? `共 ${listQuery.data.total} 条${ov ? ` · 涉及 ${ov.affected_ips} 台设备` : ''}`
+              : undefined
           }
-        >
-          <div className="behavior-anomaly-kpi-label">习惯突变与违规占网</div>
-          <div className="behavior-anomaly-kpi-value">
-            {(catCounts.baseline_abuse ?? 0) + (catCounts.compliance_risk ?? 0)}
-          </div>
-          <div className="behavior-anomaly-kpi-meta">
-            习惯突变/深夜活跃 {catCounts.baseline_abuse ?? 0} · 违规站点/疯狂连端口{' '}
-            {catCounts.compliance_risk ?? 0}
-          </div>
-        </button>
-      </div>
-
-      <Card>
-        <Tabs
-          activeKey={activeTab}
-          onChange={(key) => setActiveTab(key as 'findings' | 'rules')}
-          tabBarExtraContent={
-            <Space>
-              {ov?.latest_run && (
-                <Typography.Text type="secondary">
-                  上次自动体检：{formatTime(ov.latest_run.finished_at)}（用时{' '}
-                  {(ov.latest_run.duration_ms / 1000).toFixed(1)} 秒）
-                </Typography.Text>
-              )}
+          description={
+            ov?.latest_run
+              ? `上次体检 ${formatDateTime(ov.latest_run.finished_at)}（用时 ${(ov.latest_run.duration_ms / 1000).toFixed(1)} 秒）`
+              : undefined
+          }
+          actions={
+            <Space wrap size={8}>
+              <Tag color="blue">仅提醒核实，不自动断网</Tag>
+              <Button
+                size="small"
+                icon={<SettingOutlined />}
+                onClick={() => setRulesDrawerOpen(true)}
+              >
+                规则与灵敏度
+              </Button>
               {canOperate && (
                 <Button
+                  size="small"
                   type="primary"
                   icon={<ThunderboltOutlined />}
                   loading={scanMutation.isPending}
@@ -651,359 +654,137 @@ export function BehaviorAnomaliesPage() {
               )}
             </Space>
           }
-          items={[
-            {
-              key: 'findings',
-              label: '异常提醒列表',
-              children: (
-                <div>
-                  <div className="behavior-anomaly-toolbar">
-                    <div className="behavior-anomaly-filters">
-                      <Input.Search
-                        allowClear
-                        className="behavior-anomaly-search"
-                        placeholder="搜索设备 IP、账号或网址"
-                        value={keyword}
-                        onChange={(e) => {
-                          setKeyword(e.target.value)
-                          setPage(1)
-                        }}
-                      />
-                      <Select
-                        className="behavior-anomaly-select"
-                        value={category}
-                        onChange={(val) => {
-                          setCategory(val)
-                          setPage(1)
-                        }}
-                        options={[
-                          { value: '', label: '全部异常类型' },
-                          { value: 'c2_tunnel', label: '疑似被控或偷偷外连' },
-                          { value: 'malware_mining', label: '疑似挖矿或木马外连' },
-                          { value: 'baseline_abuse', label: '上网习惯突然异常' },
-                          { value: 'compliance_risk', label: '违规访问或占网滥用' },
-                        ]}
-                      />
-                      <Select
-                        className="behavior-anomaly-select"
-                        value={severity}
-                        onChange={(val) => {
-                          setSeverity(val)
-                          setPage(1)
-                        }}
-                        options={[
-                          { value: '', label: '全部紧急程度' },
-                          { value: 'critical', label: '非常紧急' },
-                          { value: 'high', label: '重点关注' },
-                          { value: 'medium', label: '建议留意' },
-                          { value: 'low', label: '轻微提醒' },
-                        ]}
-                      />
-                      <Select
-                        className="behavior-anomaly-select"
-                        value={status}
-                        onChange={(val) => {
-                          setStatus(val)
-                          setPage(1)
-                        }}
-                        options={[
-                          { value: '', label: '全部核实进度' },
-                          { value: 'open', label: '待核实' },
-                          { value: 'confirmed', label: '确有问题' },
-                          { value: 'false_positive', label: '已忽略' },
-                          { value: 'whitelisted', label: '已加白放行' },
-                        ]}
-                      />
-                    </div>
-                    <Button
-                      icon={<ReloadOutlined />}
-                      onClick={() => {
-                        void overviewQuery.refetch()
-                        void listQuery.refetch()
-                      }}
-                    >
-                      刷新
-                    </Button>
-                  </div>
-
-                  <Table<BehaviorAnomalyFinding>
-                    rowKey="finding_id"
-                    loading={listQuery.isLoading}
-                    columns={columns}
-                    dataSource={listQuery.data?.items ?? []}
-                    pagination={{
-                      current: page,
-                      pageSize: 20,
-                      total: listQuery.data?.total ?? 0,
-                      showTotal: (t) => `共 ${t} 条提醒`,
-                      onChange: (next) => setPage(next),
-                    }}
-                  />
-                </div>
-              ),
-            },
-            {
-              key: 'rules',
-              label: '检查规则与灵敏度设置',
-              children: (
-                <div className="behavior-anomaly-rules-stack">
-                  <Alert
-                    showIcon
-                    type="info"
-                    title="本功能仅做安全体检与人工提醒，不会自动断网或影响防代理判定"
-                    description={`系统已内置 ${rulesQuery.data?.builtin_domains ?? 0} 条常见挖矿/穿透/涉赌涉黄风险网址、${rulesQuery.data?.builtin_ports ?? 0} 个高危端口，并自动排除了 ${rulesQuery.data?.builtin_whitelist ?? 0} 个常见大厂和校园正常服务（如微信、WPS、校内网等）以减少误报。`}
-                  />
-
-                  {draftConfig && (
-                    <Card
-                      size="small"
-                      title="检查灵敏度设置"
-                      extra={
-                        canOperate && (
-                          <Button
-                            type="primary"
-                            size="small"
-                            icon={<SaveOutlined />}
-                            loading={saveConfigMutation.isPending}
-                            onClick={() => void handleSaveConfig()}
-                          >
-                            保存设置
-                          </Button>
-                        )
-                      }
-                    >
-                      <div className="behavior-anomaly-config-grid">
-                        <div className="behavior-anomaly-config-item">
-                          <span className="behavior-anomaly-config-label">开启后台自动体检</span>
-                          <Switch
-                            checked={draftConfig.enabled}
-                            disabled={!canOperate}
-                            onChange={(checked) =>
-                              setDraftConfig({ ...draftConfig, enabled: checked })
-                            }
-                          />
-                        </div>
-                        <div className="behavior-anomaly-config-item">
-                          <span className="behavior-anomaly-config-label">每隔多少分钟检查一次</span>
-                          <InputNumber
-                            className="behavior-anomaly-config-input"
-                            min={5}
-                            max={1440}
-                            disabled={!canOperate}
-                            value={draftConfig.scan_interval_minutes}
-                            onChange={(v) =>
-                              setDraftConfig({
-                                ...draftConfig,
-                                scan_interval_minutes: Number(v ?? 15),
-                              })
-                            }
-                          />
-                        </div>
-                        <div className="behavior-anomaly-config-item">
-                          <span className="behavior-anomaly-config-label">每次回看最近几小时上网记录</span>
-                          <InputNumber
-                            className="behavior-anomaly-config-input"
-                            min={1}
-                            max={168}
-                            disabled={!canOperate}
-                            value={draftConfig.lookback_hours}
-                            onChange={(v) =>
-                              setDraftConfig({ ...draftConfig, lookback_hours: Number(v ?? 24) })
-                            }
-                          />
-                        </div>
-                        <div className="behavior-anomaly-config-item">
-                          <span className="behavior-anomaly-config-label">定时反复外连最少几次才提醒</span>
-                          <InputNumber
-                            className="behavior-anomaly-config-input"
-                            min={10}
-                            max={500}
-                            disabled={!canOperate}
-                            value={draftConfig.beacon_min_count}
-                            onChange={(v) =>
-                              setDraftConfig({ ...draftConfig, beacon_min_count: Number(v ?? 24) })
-                            }
-                          />
-                        </div>
-                        <div className="behavior-anomaly-config-item">
-                          <span className="behavior-anomaly-config-label">定时外连规律度容差（越小越严格）</span>
-                          <InputNumber
-                            className="behavior-anomaly-config-input"
-                            min={0.01}
-                            max={0.5}
-                            step={0.01}
-                            disabled={!canOperate}
-                            value={draftConfig.beacon_max_cv}
-                            onChange={(v) =>
-                              setDraftConfig({ ...draftConfig, beacon_max_cv: Number(v ?? 0.15) })
-                            }
-                          />
-                        </div>
-                        <div className="behavior-anomaly-config-item">
-                          <span className="behavior-anomaly-config-label">同网站出现多少个乱码前缀才提醒</span>
-                          <InputNumber
-                            className="behavior-anomaly-config-input"
-                            min={10}
-                            max={500}
-                            disabled={!canOperate}
-                            value={draftConfig.dns_tunnel_min_subdomains}
-                            onChange={(v) =>
-                              setDraftConfig({
-                                ...draftConfig,
-                                dns_tunnel_min_subdomains: Number(v ?? 30),
-                              })
-                            }
-                          />
-                        </div>
-                        <div className="behavior-anomaly-config-item">
-                          <span className="behavior-anomaly-config-label">访问量比平时暴涨几倍才提醒</span>
-                          <InputNumber
-                            className="behavior-anomaly-config-input"
-                            min={2}
-                            max={200}
-                            disabled={!canOperate}
-                            value={draftConfig.baseline_burst_ratio}
-                            onChange={(v) =>
-                              setDraftConfig({
-                                ...draftConfig,
-                                baseline_burst_ratio: Number(v ?? 10),
-                              })
-                            }
-                          />
-                        </div>
-                        <div className="behavior-anomaly-config-item">
-                          <span className="behavior-anomaly-config-label">一天连接超过多少个端口才提醒</span>
-                          <InputNumber
-                            className="behavior-anomaly-config-input"
-                            min={100}
-                            max={50000}
-                            disabled={!canOperate}
-                            value={draftConfig.port_fanout_threshold}
-                            onChange={(v) =>
-                              setDraftConfig({
-                                ...draftConfig,
-                                port_fanout_threshold: Number(v ?? 1000),
-                              })
-                            }
-                          />
-                        </div>
-                        <div className="behavior-anomaly-config-item">
-                          <span className="behavior-anomaly-config-label">重点风险同步上报上级平台</span>
-                          <Switch
-                            checked={draftConfig.report_high_risk_northbound}
-                            disabled={!canOperate}
-                            onChange={(checked) =>
-                              setDraftConfig({
-                                ...draftConfig,
-                                report_high_risk_northbound: checked,
-                              })
-                            }
-                          />
-                        </div>
-                      </div>
-                    </Card>
-                  )}
-
-                  {canOperate && (
-                    <Card size="small" title="手动添加风险黑名单或误报放行白名单">
-                      <div className="behavior-anomaly-import-row">
-                        <Select
-                          value={importType}
-                          onChange={(val) => setImportType(val)}
-                          options={[
-                            { value: 'intel_domain', label: '风险网址黑名单' },
-                            { value: 'high_risk_port', label: '高危端口名单' },
-                            { value: 'whitelist_domain', label: '误报放行网址' },
-                            { value: 'whitelist_ip', label: '误报放行设备 IP' },
-                          ]}
-                        />
-                        <Select
-                          value={importCategory}
-                          disabled={importType.startsWith('whitelist_')}
-                          onChange={(val) => setImportCategory(val)}
-                          options={[
-                            { value: 'c2_tunnel', label: '疑似被控或偷偷外连' },
-                            { value: 'malware_mining', label: '疑似挖矿或木马外连' },
-                            { value: 'baseline_abuse', label: '上网习惯突然异常' },
-                            { value: 'compliance_risk', label: '违规访问或占网滥用' },
-                          ]}
-                        />
-                        <Select
-                          value={importSeverity}
-                          disabled={importType.startsWith('whitelist_')}
-                          onChange={(val) => setImportSeverity(val)}
-                          options={[
-                            { value: 'critical', label: '非常紧急' },
-                            { value: 'high', label: '重点关注' },
-                            { value: 'medium', label: '建议留意' },
-                            { value: 'low', label: '轻微提醒' },
-                          ]}
-                        />
-                        <Input
-                          placeholder="统一备注说明（可选）"
-                          value={importLabel}
-                          onChange={(e) => setImportLabel(e.target.value)}
-                        />
-                      </div>
-                      <Space orientation="vertical" className="behavior-anomaly-config-input">
-                        <Input.TextArea
-                          autoSize={{ minRows: 3, maxRows: 6 }}
-                          placeholder="每行填一条，可以用逗号写备注（例如：10.133.3.17,教学楼大屏电视盒 或 bad.example,校内通报木马网址）"
-                          value={importLines}
-                          onChange={(e) => setImportLines(e.target.value)}
-                        />
-                        <Button
-                          type="primary"
-                          icon={<PlusOutlined />}
-                          loading={importRulesMutation.isPending}
-                          onClick={() => void handleImportRules()}
-                        >
-                          添加到名单
-                        </Button>
-                      </Space>
-                    </Card>
-                  )}
-
-                  <Card size="small" title="已添加的自定义黑/白名单">
-                    <Table<BehaviorAnomalyCustomRule>
-                      rowKey="rule_id"
-                      size="small"
-                      loading={rulesQuery.isLoading}
-                      columns={ruleColumns}
-                      dataSource={rulesQuery.data?.custom_rules ?? []}
-                      pagination={{ pageSize: 10 }}
-                    />
-                  </Card>
-                </div>
-              ),
-            },
-          ]}
         />
-      </Card>
 
-      <Drawer
-        title={selected ? `异常详情 · 设备 ${selected.subject_ip}` : '异常详情'}
+        <div className="behavior-anomaly-pills" role="tablist" aria-label="异常分类快捷筛选">
+          {categoryPills.map((pill) => (
+            <button
+              key={pill.key || 'all'}
+              type="button"
+              className={`behavior-anomaly-pill${category === pill.key ? ' is-active' : ''}`}
+              onClick={() => {
+                setCategory(pill.key)
+                setPage(1)
+              }}
+            >
+              <span>{pill.label}</span>
+              <strong>{pill.count}</strong>
+            </button>
+          ))}
+        </div>
+
+        <AppListSection
+          isError={listQuery.isError}
+          errorTitle="异常行为提醒读取失败"
+          errorMessage={listQuery.error instanceof Error ? listQuery.error.message : undefined}
+          isLoading={listQuery.isLoading}
+          loadingRows={5}
+          isEmpty={!items.length}
+          emptyText="当前筛选条件下暂无异常上网提醒"
+        >
+          <AppTable<BehaviorAnomalyFinding>
+            className="behavior-anomaly-table"
+            rowKey="finding_id"
+            columns={columns}
+            dataSource={items}
+            tableLayout="fixed"
+            scroll={{ x: 960 }}
+            onRow={(record) => ({
+              onClick: () => setSelectedId(record.finding_id),
+            })}
+          />
+        </AppListSection>
+
+        {(listQuery.data?.total ?? 0) > 20 && (
+          <div className="behavior-anomaly-pagination">
+            <Pagination
+              size="small"
+              current={page}
+              pageSize={20}
+              total={listQuery.data?.total ?? 0}
+              showTotal={(t) => `共 ${t} 条`}
+              showSizeChanger={false}
+              onChange={(next) => setPage(next)}
+            />
+          </div>
+        )}
+      </section>
+
+      <AppDetailDrawer
         open={Boolean(selected)}
-        size={560}
-        onClose={() => setSelected(null)}
+        title={selected ? selected.account_id || selected.subject_ip : '异常详情'}
+        subtitle={
+          selected ? (selected.account_id ? `IP ${selected.subject_ip}` : undefined) : undefined
+        }
+        badges={
+          selected ? (
+            <Space size={6} wrap>
+              <Tag color={categoryMeta[selected.category].color}>
+                {categoryMeta[selected.category].label}
+              </Tag>
+              <Tag color={severityMeta[selected.severity].color}>
+                {severityMeta[selected.severity].label} · {selected.score}
+              </Tag>
+              <Tag color={statusMeta[selected.status].color}>
+                {statusMeta[selected.status].label}
+              </Tag>
+            </Space>
+          ) : undefined
+        }
+        detailHref={
+          selected
+            ? detailPath(
+                `/ips/${encodeURIComponent(selected.subject_ip)}`,
+                location.pathname + location.search,
+              )
+            : undefined
+        }
+        detailLabel="查看 IP 详情"
+        hasPrev={selectedIndex > 0}
+        hasNext={selectedIndex >= 0 && selectedIndex < items.length - 1}
+        onPrev={() => {
+          if (selectedIndex > 0) setSelectedId(items[selectedIndex - 1].finding_id)
+        }}
+        onNext={() => {
+          if (selectedIndex >= 0 && selectedIndex < items.length - 1) {
+            setSelectedId(items[selectedIndex + 1].finding_id)
+          }
+        }}
+        onClose={() => setSelectedId('')}
         extra={
           selected && canOperate ? (
-            <Space>
-              <Button
-                size="small"
-                icon={<CloseOutlined />}
-                onClick={() => void handleReview(selected, 'false_positive')}
-              >
-                本次忽略
-              </Button>
-              <Button
-                size="small"
-                type="primary"
-                icon={<SafetyOutlined />}
-                onClick={() => void handleReview(selected, 'whitelisted', true)}
-              >
-                误报加白
-              </Button>
+            <Space size={6}>
+              {selected.status !== 'confirmed' && (
+                <Button
+                  size="small"
+                  icon={<CheckOutlined />}
+                  loading={reviewMutation.isPending}
+                  onClick={() => void handleReview(selected, 'confirmed')}
+                >
+                  确有问题
+                </Button>
+              )}
+              {selected.status !== 'false_positive' && (
+                <Button
+                  size="small"
+                  icon={<CloseOutlined />}
+                  loading={reviewMutation.isPending}
+                  onClick={() => void handleReview(selected, 'false_positive')}
+                >
+                  忽略
+                </Button>
+              )}
+              {selected.status !== 'whitelisted' && (
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<SafetyOutlined />}
+                  loading={reviewMutation.isPending}
+                  onClick={() => void handleReview(selected, 'whitelisted', true)}
+                >
+                  误报加白
+                </Button>
+              )}
             </Space>
           ) : undefined
         }
@@ -1014,23 +795,12 @@ export function BehaviorAnomaliesPage() {
 
             <Descriptions column={1} bordered size="small">
               <Descriptions.Item label="涉及设备 IP">{selected.subject_ip}</Descriptions.Item>
-              <Descriptions.Item label="实名使用人账号">
-                {selected.account_id || '暂未匹配到登录账号'}
-              </Descriptions.Item>
-              <Descriptions.Item label="异常类型">
-                <Tag color={categoryMeta[selected.category].color}>
-                  {categoryMeta[selected.category].label}
-                </Tag>{' '}
-                {selected.rule_name}
-              </Descriptions.Item>
-              <Descriptions.Item label="紧急程度">
-                <Tag color={severityMeta[selected.severity].color}>
-                  {severityMeta[selected.severity].label}
-                </Tag>{' '}
-                （综合风险 {selected.score} 分）
-              </Descriptions.Item>
+              {selected.account_id && (
+                <Descriptions.Item label="实名使用人账号">{selected.account_id}</Descriptions.Item>
+              )}
+              <Descriptions.Item label="命中规则">{selected.rule_name}</Descriptions.Item>
               <Descriptions.Item label="发现时间段">
-                {formatTime(selected.first_seen)} — {formatTime(selected.last_seen)}
+                {formatDateTime(selected.first_seen)} — {formatDateTime(selected.last_seen)}
               </Descriptions.Item>
               {selected.reviewed_by && (
                 <Descriptions.Item label="核实记录">
@@ -1041,7 +811,8 @@ export function BehaviorAnomaliesPage() {
             </Descriptions>
 
             {plainMetrics.length > 0 && (
-              <Card size="small" title="系统看到了哪些具体数据">
+              <div className="behavior-anomaly-drawer-section">
+                <h5 className="behavior-anomaly-drawer-section-title">系统看到了哪些具体数据</h5>
                 <Descriptions column={1} size="small" bordered>
                   {plainMetrics.map((row) => (
                     <Descriptions.Item key={row.label} label={row.label}>
@@ -1049,19 +820,21 @@ export function BehaviorAnomaliesPage() {
                     </Descriptions.Item>
                   ))}
                 </Descriptions>
-              </Card>
+              </div>
             )}
 
-            <Card size="small" title="为什么提醒我 & 建议怎么处理">
+            <div className="behavior-anomaly-drawer-section">
+              <h5 className="behavior-anomaly-drawer-section-title">为什么提醒我 & 建议怎么处理</h5>
               <ul className="behavior-anomaly-advice-list">
                 {plainAdvice.map((tip) => (
                   <li key={tip}>{tip}</li>
                 ))}
               </ul>
-            </Card>
+            </div>
 
             {selected.evidence.length > 0 && (
-              <Card size="small" title="相关网址或端口记录">
+              <div className="behavior-anomaly-drawer-section">
+                <h5 className="behavior-anomaly-drawer-section-title">相关网址或端口记录</h5>
                 <div className="behavior-anomaly-evidence-chips">
                   {selected.evidence.map((ev) => (
                     <Tag key={ev} className="behavior-anomaly-mono">
@@ -1069,11 +842,236 @@ export function BehaviorAnomaliesPage() {
                     </Tag>
                   ))}
                 </div>
-              </Card>
+              </div>
             )}
           </div>
         )}
+      </AppDetailDrawer>
+
+      <Drawer
+        title="异常检查规则与灵敏度设置"
+        open={rulesDrawerOpen}
+        size={640}
+        destroyOnHidden
+        onClose={() => setRulesDrawerOpen(false)}
+      >
+        <div className="behavior-anomaly-drawer-stack">
+          <Alert
+            showIcon
+            type="info"
+            title="本功能仅做安全体检与人工提醒，不会自动断网或影响防代理判定"
+            description={`系统已内置 ${rulesQuery.data?.builtin_domains ?? 0} 条常见挖矿/穿透/涉赌涉黄风险网址、${rulesQuery.data?.builtin_ports ?? 0} 个高危端口，并自动排除了 ${rulesQuery.data?.builtin_whitelist ?? 0} 个常见大厂和校园正常服务以减少误报。`}
+          />
+
+          {draftConfig && (
+            <div className="behavior-anomaly-drawer-section">
+              <div className="behavior-anomaly-section-head">
+                <h5 className="behavior-anomaly-drawer-section-title">检查灵敏度设置</h5>
+                {canOperate && (
+                  <Button
+                    type="primary"
+                    size="small"
+                    icon={<SaveOutlined />}
+                    loading={saveConfigMutation.isPending}
+                    onClick={() => void handleSaveConfig()}
+                  >
+                    保存设置
+                  </Button>
+                )}
+              </div>
+              <div className="behavior-anomaly-config-grid">
+                <div className="behavior-anomaly-config-item">
+                  <span className="behavior-anomaly-config-label">开启后台自动体检</span>
+                  <Switch
+                    checked={draftConfig.enabled}
+                    disabled={!canOperate}
+                    onChange={(checked) => setDraftConfig({ ...draftConfig, enabled: checked })}
+                  />
+                </div>
+                <div className="behavior-anomaly-config-item">
+                  <span className="behavior-anomaly-config-label">每隔多少分钟检查一次</span>
+                  <InputNumber
+                    className="behavior-anomaly-config-input"
+                    min={5}
+                    max={1440}
+                    disabled={!canOperate}
+                    value={draftConfig.scan_interval_minutes}
+                    onChange={(v) =>
+                      setDraftConfig({ ...draftConfig, scan_interval_minutes: Number(v ?? 15) })
+                    }
+                  />
+                </div>
+                <div className="behavior-anomaly-config-item">
+                  <span className="behavior-anomaly-config-label">每次回看最近几小时上网记录</span>
+                  <InputNumber
+                    className="behavior-anomaly-config-input"
+                    min={1}
+                    max={168}
+                    disabled={!canOperate}
+                    value={draftConfig.lookback_hours}
+                    onChange={(v) =>
+                      setDraftConfig({ ...draftConfig, lookback_hours: Number(v ?? 24) })
+                    }
+                  />
+                </div>
+                <div className="behavior-anomaly-config-item">
+                  <span className="behavior-anomaly-config-label">定时反复外连最少几次才提醒</span>
+                  <InputNumber
+                    className="behavior-anomaly-config-input"
+                    min={10}
+                    max={500}
+                    disabled={!canOperate}
+                    value={draftConfig.beacon_min_count}
+                    onChange={(v) =>
+                      setDraftConfig({ ...draftConfig, beacon_min_count: Number(v ?? 24) })
+                    }
+                  />
+                </div>
+                <div className="behavior-anomaly-config-item">
+                  <span className="behavior-anomaly-config-label">定时外连规律度容差（越小越严格）</span>
+                  <InputNumber
+                    className="behavior-anomaly-config-input"
+                    min={0.01}
+                    max={0.5}
+                    step={0.01}
+                    disabled={!canOperate}
+                    value={draftConfig.beacon_max_cv}
+                    onChange={(v) =>
+                      setDraftConfig({ ...draftConfig, beacon_max_cv: Number(v ?? 0.15) })
+                    }
+                  />
+                </div>
+                <div className="behavior-anomaly-config-item">
+                  <span className="behavior-anomaly-config-label">同网站出现多少个乱码前缀才提醒</span>
+                  <InputNumber
+                    className="behavior-anomaly-config-input"
+                    min={10}
+                    max={500}
+                    disabled={!canOperate}
+                    value={draftConfig.dns_tunnel_min_subdomains}
+                    onChange={(v) =>
+                      setDraftConfig({
+                        ...draftConfig,
+                        dns_tunnel_min_subdomains: Number(v ?? 30),
+                      })
+                    }
+                  />
+                </div>
+                <div className="behavior-anomaly-config-item">
+                  <span className="behavior-anomaly-config-label">访问量比平时暴涨几倍才提醒</span>
+                  <InputNumber
+                    className="behavior-anomaly-config-input"
+                    min={2}
+                    max={200}
+                    disabled={!canOperate}
+                    value={draftConfig.baseline_burst_ratio}
+                    onChange={(v) =>
+                      setDraftConfig({ ...draftConfig, baseline_burst_ratio: Number(v ?? 10) })
+                    }
+                  />
+                </div>
+                <div className="behavior-anomaly-config-item">
+                  <span className="behavior-anomaly-config-label">一天连接超过多少个端口才提醒</span>
+                  <InputNumber
+                    className="behavior-anomaly-config-input"
+                    min={100}
+                    max={50000}
+                    disabled={!canOperate}
+                    value={draftConfig.port_fanout_threshold}
+                    onChange={(v) =>
+                      setDraftConfig({ ...draftConfig, port_fanout_threshold: Number(v ?? 1000) })
+                    }
+                  />
+                </div>
+                <div className="behavior-anomaly-config-item">
+                  <span className="behavior-anomaly-config-label">重点风险同步上报上级平台</span>
+                  <Switch
+                    checked={draftConfig.report_high_risk_northbound}
+                    disabled={!canOperate}
+                    onChange={(checked) =>
+                      setDraftConfig({ ...draftConfig, report_high_risk_northbound: checked })
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {canOperate && (
+            <div className="behavior-anomaly-drawer-section">
+              <h5 className="behavior-anomaly-drawer-section-title">
+                手动添加风险黑名单或误报放行白名单
+              </h5>
+              <div className="behavior-anomaly-import-row">
+                <Select
+                  value={importType}
+                  onChange={(val) => setImportType(val)}
+                  options={[
+                    { value: 'intel_domain', label: '风险网址黑名单' },
+                    { value: 'high_risk_port', label: '高危端口名单' },
+                    { value: 'whitelist_domain', label: '误报放行网址' },
+                    { value: 'whitelist_ip', label: '误报放行设备 IP' },
+                  ]}
+                />
+                <Select
+                  value={importCategory}
+                  disabled={importType.startsWith('whitelist_')}
+                  onChange={(val) => setImportCategory(val)}
+                  options={[
+                    { value: 'c2_tunnel', label: '疑似被控或偷偷外连' },
+                    { value: 'malware_mining', label: '疑似挖矿或木马外连' },
+                    { value: 'baseline_abuse', label: '上网习惯突然异常' },
+                    { value: 'compliance_risk', label: '违规访问或占网滥用' },
+                  ]}
+                />
+                <Select
+                  value={importSeverity}
+                  disabled={importType.startsWith('whitelist_')}
+                  onChange={(val) => setImportSeverity(val)}
+                  options={[
+                    { value: 'critical', label: '非常紧急' },
+                    { value: 'high', label: '重点关注' },
+                    { value: 'medium', label: '建议留意' },
+                    { value: 'low', label: '轻微提醒' },
+                  ]}
+                />
+                <Input
+                  placeholder="统一备注说明（可选）"
+                  value={importLabel}
+                  onChange={(e) => setImportLabel(e.target.value)}
+                />
+              </div>
+              <Space orientation="vertical" className="behavior-anomaly-config-input">
+                <Input.TextArea
+                  autoSize={{ minRows: 3, maxRows: 5 }}
+                  placeholder="每行填一条，可用逗号写备注（例如：10.133.3.17,教学楼大屏电视盒）"
+                  value={importLines}
+                  onChange={(e) => setImportLines(e.target.value)}
+                />
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  loading={importRulesMutation.isPending}
+                  onClick={() => void handleImportRules()}
+                >
+                  添加到名单
+                </Button>
+              </Space>
+            </div>
+          )}
+
+          <div className="behavior-anomaly-drawer-section">
+            <h5 className="behavior-anomaly-drawer-section-title">已添加的自定义黑/白名单</h5>
+            <AppTable<BehaviorAnomalyCustomRule>
+              rowKey="rule_id"
+              loading={rulesQuery.isLoading}
+              columns={ruleColumns}
+              dataSource={rulesQuery.data?.custom_rules ?? []}
+            />
+          </div>
+        </div>
       </Drawer>
-    </div>
+    </section>
   )
 }

@@ -133,7 +133,7 @@ describe('BehaviorAnomaliesPage', () => {
     renderPage()
 
     expect(await screen.findByText('10.151.135.29')).toBeInTheDocument()
-    expect(screen.getByText(/使用人账号：2023001841/)).toBeInTheDocument()
+    expect(screen.getByText('2023001841')).toBeInTheDocument()
     // 列表默认不直接展开详细推测说明，点击「推测说明」后按需展示
     expect(screen.queryByText('主机 10.151.135.29 访问临时内网穿透域名 5 次。')).not.toBeInTheDocument()
     fireEvent.click(screen.getByText('推测说明'))
@@ -146,7 +146,7 @@ describe('BehaviorAnomaliesPage', () => {
       expect(mocks.scan).toHaveBeenCalled()
     })
 
-    fireEvent.click(screen.getByText('误报加白'))
+    fireEvent.click(screen.getByText('加白'))
     await waitFor(() => {
       expect(mocks.review).toHaveBeenCalledWith(
         'ba-1',

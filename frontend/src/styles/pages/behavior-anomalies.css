@@ -1,88 +1,87 @@
 .behavior-anomaly-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-}
-
-.behavior-anomaly-kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
+  max-width: 1920px;
+  width: 100%;
+  margin-inline: auto;
 }
 
-@media (max-width: 1080px) {
-  .behavior-anomaly-kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.behavior-anomaly-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--ps-border-subtle);
 }
 
-@media (max-width: 600px) {
-  .behavior-anomaly-kpi-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-.behavior-anomaly-kpi-card {
-  cursor: pointer;
+.behavior-anomaly-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
   border: 1px solid var(--ps-border-color);
-  border-radius: var(--ps-radius-md);
   background: var(--ps-bg-surface);
-  padding: 14px 16px;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-  text-align: left;
-}
-
-.behavior-anomaly-kpi-card:hover {
-  border-color: var(--ps-primary-border);
-  box-shadow: var(--ps-shadow-card);
-}
-
-.behavior-anomaly-kpi-card-active {
-  border-color: var(--ps-primary-color);
-  background: var(--ps-primary-bg);
-}
-
-.behavior-anomaly-kpi-label {
-  font-size: 13px;
   color: var(--ps-text-secondary);
-  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.behavior-anomaly-kpi-value {
-  font-size: 26px;
+.behavior-anomaly-pill:hover {
+  border-color: var(--ps-primary-border);
+  color: var(--ps-primary-color);
+  background: var(--ps-bg-surface-subtle);
+}
+
+.behavior-anomaly-pill.is-active {
+  background: var(--ps-primary-color);
+  border-color: var(--ps-primary-color);
+  color: #ffffff;
+}
+
+.behavior-anomaly-pill strong {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.88;
+}
+
+.behavior-anomaly-pill.is-active strong {
+  color: #ffffff;
+  opacity: 1;
+}
+
+.behavior-anomaly-table .ant-table-tbody > tr.ant-table-row {
+  cursor: pointer;
+}
+
+.behavior-anomaly-phenomenon {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.behavior-anomaly-phenomenon-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.behavior-anomaly-phenomenon-title {
   font-weight: 600;
   color: var(--ps-text-primary);
-  line-height: 1.2;
-}
-
-.behavior-anomaly-kpi-meta {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--ps-text-muted);
-}
-
-.behavior-anomaly-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-
-.behavior-anomaly-filters {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.behavior-anomaly-search {
-  width: 240px;
-}
-
-.behavior-anomaly-select {
-  width: 168px;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .behavior-anomaly-evidence-chips {
@@ -90,7 +89,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 6px;
+}
+
+.behavior-anomaly-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
 }
 
 .behavior-anomaly-toggle-btn {
@@ -100,7 +103,7 @@
 }
 
 .behavior-anomaly-summary-box {
-  margin-top: 8px;
+  margin-top: 2px;
   padding: 8px 10px;
   border-radius: var(--ps-radius-sm);
   background: var(--ps-bg-surface-subtle);
@@ -110,20 +113,61 @@
   line-height: 1.55;
 }
 
-.behavior-anomaly-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
+.behavior-anomaly-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.behavior-anomaly-row-action-btn {
+  padding: 0 2px;
+  height: auto;
+}
+
+.behavior-anomaly-pagination {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 12px;
+}
+
+.behavior-anomaly-drawer-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.behavior-anomaly-drawer-section {
+  border: 1px solid var(--ps-border-color);
+  border-radius: var(--ps-radius-md);
+  padding: 12px 14px;
+  background: var(--ps-bg-surface);
+}
+
+.behavior-anomaly-drawer-section-title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ps-text-primary);
+}
+
+.behavior-anomaly-advice-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--ps-text-secondary);
+  font-size: 13px;
+  line-height: 1.7;
 }
 
 .behavior-anomaly-config-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 
-@media (max-width: 960px) {
+@media (max-width: 600px) {
   .behavior-anomaly-config-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
   }
 }
 
@@ -134,7 +178,7 @@
 }
 
 .behavior-anomaly-config-label {
-  font-size: 13px;
+  font-size: 12.5px;
   color: var(--ps-text-secondary);
 }
 
@@ -142,35 +186,21 @@
   width: 100%;
 }
 
-.behavior-anomaly-rules-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
 .behavior-anomaly-import-row {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
   margin-bottom: 10px;
 }
 
-@media (max-width: 900px) {
-  .behavior-anomaly-import-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.behavior-anomaly-drawer-stack {
+.behavior-anomaly-section-head {
   display: flex;
-  flex-direction: column;
-  gap: 14px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 
-.behavior-anomaly-advice-list {
-  margin: 0;
-  padding-left: 18px;
-  color: var(--ps-text-secondary);
-  font-size: 13px;
-  line-height: 1.7;
+.behavior-anomaly-filter-select {
+  min-width: 132px;
 }
