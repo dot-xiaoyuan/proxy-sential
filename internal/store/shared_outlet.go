@@ -140,16 +140,20 @@ func (s *DBStore) outletRouter(ctx context.Context, w sharedaccess.Window, l out
 	if w.Activity != nil {
 		at = w.Activity.At
 	}
+	authVLAN := ""
+	if authHasVLAN(l.vlan) {
+		authVLAN = strings.TrimSpace(l.vlan)
+	}
 	err := s.pg.db.QueryRowContext(ctx, `SELECT r.assessment_id,r.role,r.status,r.confidence,r.brand,r.model,
  CASE WHEN f.explicit_role THEN f.evidence_id ELSE '' END,f.rule_id,f.source_family,f.input,f.event_id,f.value_excerpt,f.rule_version
  FROM router_assessments r JOIN LATERAL (
  SELECT f.evidence_id,f.rule_id,f.rule_version,left(coalesce(f.data->>'raw_value',''),512) AS value_excerpt,f.source_family,coalesce(f.data->>'model','') AS model,coalesce(f.data->>'input','') AS input,coalesce(f.data->'event_ids'->>0,'') AS event_id,
  (f.rule_id IN ('ssdp-advertised-internet-gateway','first-hop-redundancy-router-role') OR
  (f.data->>'strength'='strong' AND coalesce(f.data->>'model','')<>'' AND
- (f.source_family='dhcp' AND f.data->>'input'='vendor_class' OR f.source_family IN ('lldp','cdp','snmp_management','ssdp') AND f.data->>'input' IN ('lldp_system_description','cdp_platform','cdp_software','http_server','software')))) IS TRUE AS explicit_role
+ (f.source_family='dhcp' AND f.data->>'input'='vendor_class' OR f.source_family IN ('lldp','cdp','snmp_management','ssdp') AND f.data->>'input' IN ('lldp_system_description','cdp_platform','cdp_software','http_server','software') OR f.source_family='http_management' AND f.data->>'input' IN ('http_server','http_title')))) IS TRUE AS explicit_role
  FROM router_evidence_facts f WHERE f.assessment_id=r.assessment_id AND f.data->>'sensor_id'=$3 AND f.data->>'role'='router'
  AND lower(f.mac)=lower(r.mac) AND f.data->>'association_quality' IN ('mac','endpoint')
- AND (f.vlan='' OR f.vlan=$4 OR f.vlan=$5) AND f.first_seen<=$2 AND f.expires_at>$2 AND NOT f.conflict AND NOT f.exclusion AND f.score>0
+ AND (f.vlan='' OR $4='' OR f.vlan=$4 OR f.vlan=$5) AND f.first_seen<=$2 AND f.expires_at>$2 AND NOT f.conflict AND NOT f.exclusion AND f.score>0
  AND f.source_family NOT IN ('shared_gateway_behavior','client_fingerprint','weak_stack') AND coalesce(f.data->>'brand_reference_only','false')<>'true'
  ORDER BY explicit_role DESC,f.score DESC,f.last_seen DESC,f.evidence_id LIMIT 1) f ON true
  WHERE r.device_key='mac:'||$1 AND r.mac<>'' AND r.role='router'
@@ -157,7 +161,7 @@ func (s *DBStore) outletRouter(ctx context.Context, w sharedaccess.Window, l out
  AND NOT r.ambiguous AND NOT r.brand_reference_only AND NOT r.infrastructure AND r.expires_at>$2 AND r.first_seen<=$2
  AND NOT EXISTS (SELECT 1 FROM router_evidence_facts x WHERE x.assessment_id=r.assessment_id AND (x.conflict OR x.exclusion)
  AND coalesce(x.data->>'conflict_code','')<>'ordinary_endpoint' AND x.first_seen<=$2 AND x.expires_at>$2)
- ORDER BY f.explicit_role DESC,r.status_rank DESC,r.confidence DESC,r.assessment_id LIMIT 1`, l.mac, at, w.SensorID, l.vlan, strconv.Itoa(int(w.ClientVLAN))).Scan(&r.AssessmentID, &r.Role, &r.Status, &r.Confidence, &r.Brand, &r.Model, &r.RoleEvidenceID, &r.RoleRule, &r.RoleSource, &r.RoleInput, &r.RoleEventID, &r.RoleValueExcerpt, &r.RoleRuleVersion)
+ ORDER BY f.explicit_role DESC,r.status_rank DESC,r.confidence DESC,r.assessment_id LIMIT 1`, l.mac, at, w.SensorID, authVLAN, strconv.Itoa(int(w.ClientVLAN))).Scan(&r.AssessmentID, &r.Role, &r.Status, &r.Confidence, &r.Brand, &r.Model, &r.RoleEvidenceID, &r.RoleRule, &r.RoleSource, &r.RoleInput, &r.RoleEventID, &r.RoleValueExcerpt, &r.RoleRuleVersion)
 	if err == sql.ErrNoRows {
 		return r, nil
 	}
@@ -254,7 +258,7 @@ func (s *DBStore) assessOutlet(ctx context.Context, cfg sharedaccess.Config, win
 			item.ReviewReason = "路由器角色证据缺少原始事件引用"
 		case w.Activity == nil:
 			item.ReviewReason = "缺少认证出口的镜像活动"
-		case l.vlan != "" && w.Activity.VLAN == 0:
+		case authHasVLAN(l.vlan) && w.Activity.VLAN == 0:
 			item.ReviewReason = "镜像活动缺少认证出口的 VLAN 标签"
 		default:
 			item.ReviewReason = "镜像活动与路由器证据待核验"
@@ -307,13 +311,20 @@ func (s *DBStore) excludeInfrastructureOutlet(ctx context.Context, w *sharedacce
 	return nil
 }
 
+// authHasVLAN 判断认证会话是否上报了有效 VLAN 编号；
+// 深澜 4K 等认证源在三层接入或未配置 VLAN 场景下常上报 "0"，应视为无 VLAN 而非有效编号。
+func authHasVLAN(auth string) bool {
+	trimmed := strings.TrimSpace(auth)
+	return trimmed != "" && trimmed != "0"
+}
+
 // NCU encodes a QinQ pair as outer*10000+inner. A single visible tag
 // cannot establish the missing outer domain of a double-tagged binding.
 func outletVLANMatches(source, auth string, outer, inner uint16) bool {
-	if auth == "" || inner == 0 {
+	if !authHasVLAN(auth) || inner == 0 {
 		return true
 	}
-	value, err := strconv.Atoi(auth)
+	value, err := strconv.Atoi(strings.TrimSpace(auth))
 	if err != nil || value <= 0 {
 		return false
 	}

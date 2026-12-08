@@ -201,8 +201,13 @@ def upsert_env_file(env_path: Path, updates: dict[str, str]) -> None:
     os.replace(tmp, env_path)
 
 
-def patch_systemd_execstart_flags(unit_path: Path, flags: dict[str, str], extra_env: dict[str, str] | None = None) -> bool:
-    """幂等为 systemd 单元的 ExecStart 补齐或更新指定长参数（支持多行 \\ 续行）。"""
+def patch_systemd_execstart_flags(
+    unit_path: Path,
+    flags: dict[str, str],
+    bool_flags: list[str] | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> bool:
+    """幂等为 systemd 单元的 ExecStart 补齐或更新指定长参数（支持多行 \\ 续行与布尔标志）。"""
     if not unit_path.is_file():
         return False
     original = unit_path.read_text(encoding="utf-8")
@@ -244,6 +249,11 @@ def patch_systemd_execstart_flags(unit_path: Path, flags: dict[str, str], extra_
             raw_cmd = new_cmd
             changed = True
 
+    for bflag in bool_flags or []:
+        if not re.search(rf"(?:^|\s){re.escape(bflag)}(?:\s|$)", raw_cmd):
+            raw_cmd = f"{raw_cmd} {bflag}".strip()
+            changed = True
+
     new_lines = lines[:start_idx] + [f"ExecStart={raw_cmd}"] + lines[end_idx + 1 :]
 
     # 2. 若需补齐 Environment= 或 EnvironmentFile=
@@ -269,6 +279,45 @@ def patch_systemd_execstart_flags(unit_path: Path, flags: dict[str, str], extra_
     return changed
 
 
+def write_router_prober_unit(
+    systemd_dir: Path,
+    root: Path,
+    runtime_env_path: Path,
+    capture_scope_path: Path,
+    probe_output_path: Path,
+) -> None:
+    """生成标准单机 router-prober systemd 单元（低配额只读 HTTP 管理页特征探测）。"""
+    probe_output_path.parent.mkdir(parents=True, exist_ok=True)
+    probe_output_path.touch(exist_ok=True)
+    os.chmod(probe_output_path, 0o640)
+    unit = f"""# Managed by proxy-sentinel configure-shared-observation.py
+[Unit]
+Description=Proxy Sentinel active router HTTP management interface prober
+After=network-online.target proxy-sentinel-recognition-materializer.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile={runtime_env_path}
+ExecStart={root}/current/bin/proxy-sentinel router-prober run --postgres-dsn ${{PROXY_SENTINEL_POSTGRES_DSN}} --sensor-id ${{PROXY_SENTINEL_SENSOR_ID}} --output {probe_output_path} --capture-scope-config {capture_scope_path} --controlled-interface ${{PROXY_SENTINEL_MIRROR_INTERFACE}}
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+CPUQuota=20%
+MemoryMax=128M
+LimitNOFILE=4096
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+"""
+    unit_path = systemd_dir / "proxy-sentinel-router-prober.service"
+    tmp = unit_path.with_suffix(unit_path.suffix + ".tmp")
+    tmp.write_text(unit, encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, unit_path)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="生成并可选应用 Proxy Sentinel 单机 A 链路（shared_observation）配置")
     parser.add_argument("--root", default="/opt/proxy-sentinel")
@@ -288,6 +337,7 @@ def main() -> int:
     parser.add_argument("--freshness-seconds", type=int, default=900)
     parser.add_argument("--runtime-env", default="")
     parser.add_argument("--apply-systemd", action="store_true", help="同时更新 runtime.env 与采集/入库 systemd 单元")
+    parser.add_argument("--enable-router-prober", action="store_true", help="同时启用只读路由器管理页 HTTP 特征探测（router-prober）")
     parser.add_argument("--systemd-dir", default="/etc/systemd/system")
     parser.add_argument("--print-env", action="store_true", help="输出 shell 可 eval 的变量赋值")
     args = parser.parse_args()
@@ -345,12 +395,15 @@ def main() -> int:
         "PROXY_SENTINEL_ACCESS_DOMAIN": access_domain,
         "PROXY_SENTINEL_COLLECTOR_INSTANCE_ID": collector_instance_id,
         "PROXY_SENTINEL_CAPTURE_SCOPE_CONFIG": str(capture_scope_path),
+        "PROXY_SENTINEL_DEVICE_SIGNAL_ROUTER_ONLY": "true",
     }
     if shared_enabled:
         env_updates["PROXY_SENTINEL_SHARED_ACCESS_CONFIG"] = shared_config_out
         env_updates["PROXY_SENTINEL_SHARED_OBSERVATION_ENABLED"] = "true"
         if identity_sources_path.is_file():
             env_updates["PROXY_SENTINEL_IDENTITY_SOURCES_CONFIG"] = str(identity_sources_path)
+    if args.enable_router_prober:
+        env_updates["PROXY_SENTINEL_MANAGE_ROUTER_PROBER"] = "true"
 
     if args.runtime_env:
         upsert_env_file(Path(args.runtime_env), env_updates)
@@ -361,13 +414,32 @@ def main() -> int:
             "--capture-scope-config": str(capture_scope_path),
             "--collector-instance-id": collector_instance_id,
         }
-        patch_systemd_execstart_flags(systemd_dir / "proxy-sentinel-device-signal.service", scope_flags)
+        # 将 device-signal 切换为 184 同款内核 BPF 隔离路由器协议采集（5s 周期），
+        # 避免全量 TTL 抓包打满单核 CPU 丢弃 SSDP/LLDP/CDP/IEEE1905 强证据。
+        device_signal_flags = dict(scope_flags)
+        device_signal_flags["--bucket"] = "5s"
+        patch_systemd_execstart_flags(
+            systemd_dir / "proxy-sentinel-device-signal.service",
+            device_signal_flags,
+            bool_flags=["--router-protocols-only"],
+        )
         patch_systemd_execstart_flags(
             systemd_dir / "proxy-sentinel-handshake-signal.service",
             scope_flags,
             extra_env={"PROXY_SENTINEL_HANDSHAKE_CAPTURE_V2": "true"},
         )
-        patch_systemd_execstart_flags(systemd_dir / "proxy-sentinel-ingest.service", scope_flags)
+        ingest_flags = dict(scope_flags)
+        if args.enable_router_prober:
+            probe_output = root / "data" / "device-signals" / "router-probe.jsonl"
+            ingest_flags["--router-probe-signals"] = str(probe_output)
+            write_router_prober_unit(
+                systemd_dir=systemd_dir,
+                root=root,
+                runtime_env_path=Path(args.runtime_env or str(root / "config" / "runtime.env")),
+                capture_scope_path=capture_scope_path,
+                probe_output_path=probe_output,
+            )
+        patch_systemd_execstart_flags(systemd_dir / "proxy-sentinel-ingest.service", ingest_flags)
 
     if args.print_env:
         for k, v in env_updates.items():

@@ -65,6 +65,7 @@ class ConfigureSharedObservationTest(unittest.TestCase):
                     "--runtime-env",
                     str(runtime_env),
                     "--apply-systemd",
+                    "--enable-router-prober",
                     "--systemd-dir",
                     str(systemd_dir),
                 ],
@@ -99,6 +100,8 @@ class ConfigureSharedObservationTest(unittest.TestCase):
 
             env_text = runtime_env.read_text(encoding="utf-8")
             self.assertIn("PROXY_SENTINEL_SHARED_OBSERVATION_ENABLED=true", env_text)
+            self.assertIn("PROXY_SENTINEL_DEVICE_SIGNAL_ROUTER_ONLY=true", env_text)
+            self.assertIn("PROXY_SENTINEL_MANAGE_ROUTER_PROBER=true", env_text)
             self.assertIn(f"PROXY_SENTINEL_SHARED_ACCESS_CONFIG={cfg_dir / 'shared-access-sources.json'}", env_text)
             self.assertIn(f"PROXY_SENTINEL_CAPTURE_SCOPE_CONFIG={cfg_dir / 'capture-scope.json'}", env_text)
 
@@ -110,8 +113,16 @@ class ConfigureSharedObservationTest(unittest.TestCase):
                 unit_text = (systemd_dir / name).read_text(encoding="utf-8")
                 self.assertIn("--capture-scope-config", unit_text)
                 self.assertIn("--collector-instance-id anti-proxy-219-collector", unit_text)
+            dev_sig_text = (systemd_dir / "proxy-sentinel-device-signal.service").read_text(encoding="utf-8")
+            self.assertIn("--router-protocols-only", dev_sig_text)
+            self.assertIn("--bucket 5s", dev_sig_text)
             handshake_text = (systemd_dir / "proxy-sentinel-handshake-signal.service").read_text(encoding="utf-8")
             self.assertIn("Environment=PROXY_SENTINEL_HANDSHAKE_CAPTURE_V2=true", handshake_text)
+            ingest_text = (systemd_dir / "proxy-sentinel-ingest.service").read_text(encoding="utf-8")
+            self.assertIn("--router-probe-signals", ingest_text)
+            prober_unit = systemd_dir / "proxy-sentinel-router-prober.service"
+            self.assertTrue(prober_unit.is_file())
+            self.assertIn("router-prober run", prober_unit.read_text(encoding="utf-8"))
 
             # 再次运行应保持幂等且保留原 valid_from
             first_valid_from = scope["valid_from"]

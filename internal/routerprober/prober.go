@@ -147,14 +147,28 @@ func fetchTargets(ctx context.Context, db *sql.DB, scope *normalized.CaptureScop
 SELECT DISTINCT ON (ip)
   r.assessment_id, r.ip::text, coalesce(r.mac,''), coalesce(r.endpoint_id,'')
 FROM router_assessments r
-WHERE r.status IN ('likely','confirmed') AND r.role='router'
+WHERE r.status IN ('candidate','likely','confirmed') AND r.role='router'
+  AND NOT r.infrastructure AND NOT r.ambiguous
   AND r.ip IS NOT NULL AND r.expires_at > now()
-  AND EXISTS (
-    SELECT 1 FROM stream_discovery_facts f
-    JOIN stream_source_cutovers c ON c.epoch=f.epoch AND c.state='active'
-    WHERE f.scope_id=$1 AND f.sensor_id=$2 AND f.site=$3 AND f.domain=$4
-      AND f.ip=host(r.ip) AND (r.mac='' OR f.mac='' OR lower(f.mac)=lower(r.mac))
-      AND f.address_binding AND NOT f.withdrawn AND f.valid_until>now()
+  AND (
+    EXISTS (
+      SELECT 1 FROM stream_discovery_facts f
+      JOIN stream_source_cutovers c ON c.epoch=f.epoch AND c.state='active'
+      WHERE f.scope_id=$1 AND f.sensor_id=$2 AND f.site=$3 AND f.domain=$4
+        AND f.ip=host(r.ip) AND (r.mac='' OR f.mac='' OR lower(f.mac)=lower(r.mac))
+        AND f.address_binding AND NOT f.withdrawn AND f.valid_until>now()
+    )
+    OR EXISTS (
+      SELECT 1 FROM shared_observation_mappings m
+      JOIN account_identity_session_projection p
+        ON p.source=m.identity_source AND p.sensor_id=m.identity_sensor_id
+       AND p.campus_id=m.identity_campus_id AND p.access_domain=m.identity_access_domain
+       AND coalesce(p.document->>'ended_at','')=''
+       AND p.ip=host(r.ip)
+       AND (r.mac='' OR coalesce(p.document->>'mac','')='' OR regexp_replace(lower(p.document->>'mac'),'[^0-9a-f]','','g')=replace(lower(r.mac),':',''))
+      WHERE m.active AND m.sensor_id=$2 AND m.campus_id=$3 AND m.access_domain=$4
+        AND m.valid_from<=now() AND m.valid_until>now()
+    )
   )
 ORDER BY ip, r.last_seen DESC
 LIMIT 500`, scope.ID(), scope.SensorID, scope.CampusID, scope.AccessDomain)

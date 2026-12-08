@@ -69,10 +69,13 @@ ingest_enabled="${PROXY_SENTINEL_INGEST_ENABLED:-true}"
 eve_path="${PROXY_SENTINEL_EVE_PATH:-/var/log/suricata/eve.json}"
 zeek_log_dir="${PROXY_SENTINEL_ZEEK_LOG_DIR:-$root/data/zeek/logs/current}"
 device_signal_path="${PROXY_SENTINEL_DEVICE_SIGNAL_PATH:-$root/data/device-signals/ttl.jsonl}"
-device_signal_bucket="${PROXY_SENTINEL_DEVICE_SIGNAL_BUCKET:-30s}"
+device_signal_router_only="${PROXY_SENTINEL_DEVICE_SIGNAL_ROUTER_ONLY:-true}"
+device_signal_bucket="${PROXY_SENTINEL_DEVICE_SIGNAL_BUCKET:-5s}"
 handshake_signal_path="${PROXY_SENTINEL_HANDSHAKE_SIGNAL_PATH:-$root/data/device-signals/handshake.jsonl}"
-handshake_signal_bucket="${PROXY_SENTINEL_HANDSHAKE_SIGNAL_BUCKET:-$device_signal_bucket}"
+handshake_signal_bucket="${PROXY_SENTINEL_HANDSHAKE_SIGNAL_BUCKET:-30s}"
 handshake_bucket_limit="${PROXY_SENTINEL_HANDSHAKE_BUCKET_LIMIT:-2000}"
+manage_router_prober="${PROXY_SENTINEL_MANAGE_ROUTER_PROBER:-false}"
+router_probe_signal_path="${PROXY_SENTINEL_ROUTER_PROBE_SIGNAL_PATH:-$root/data/device-signals/router-probe.jsonl}"
 fingerprint_bundle_path="${PROXY_SENTINEL_DEVICE_FINGERPRINT_BUNDLE:-}"
 capture_scope_path="${PROXY_SENTINEL_CAPTURE_SCOPE_CONFIG:-}"
 collector_instance_id="${PROXY_SENTINEL_COLLECTOR_INSTANCE_ID:-}"
@@ -491,6 +494,11 @@ if [[ "$auto_configure_shared_observation" == true && ( "$manage_device_signals"
     ingest_source_args+=" --capture-scope-config $capture_scope_path --collector-instance-id $collector_instance_id"
   fi
 fi
+if [[ "$manage_router_prober" == true && -n "$capture_scope_path" ]]; then
+  if [[ "$ingest_source_args" != *"--router-probe-signals"* ]]; then
+    ingest_source_args+=" --router-probe-signals $router_probe_signal_path"
+  fi
+fi
 
 grep -Ev '^(CODING_REGISTRY_(USERNAME|PASSWORD)|POSTGRES_(IMAGE|CPUS|MEMORY|SHARED_BUFFERS|EFFECTIVE_CACHE_SIZE)|CLICKHOUSE_(IMAGE|CPUS|MEMORY)|PROXY_SENTINEL_(IDENTITY_INGEST_KEY|ACTION_MASTER_KEY|SENSOR_ID|MIRROR_INTERFACE|CONTROL_ADDR|READ_ONLY|MANAGE_SURICATA|MANAGE_ZEEK|ZEEK_CAPTURE_MODE|MANAGE_DEVICE_SIGNALS|MANAGE_HANDSHAKE_SIGNALS|INGEST_ENABLED|EVE_PATH|ZEEK_LOG_DIR|DEVICE_SIGNAL_PATH|HANDSHAKE_SIGNAL_PATH|HANDSHAKE_SIGNAL_BUCKET|HANDSHAKE_BUCKET_LIMIT|DEVICE_FINGERPRINT_BUNDLE|CAPTURE_SCOPE_CONFIG|COLLECTOR_INSTANCE_ID|SHARED_ACCESS_CONFIG|SHARED_OBSERVATION_ENABLED|CAMPUS_ID|ACCESS_DOMAIN|OFFLINE|RESOURCE_PROFILE))=' "$env_file" > "$root/config/runtime.env.next"
 printf "POSTGRES_IMAGE='%s'\nCLICKHOUSE_IMAGE='%s'\nPOSTGRES_CPUS='%s'\nPOSTGRES_MEMORY='%s'\nPOSTGRES_SHARED_BUFFERS='%s'\nPOSTGRES_EFFECTIVE_CACHE_SIZE='%s'\nCLICKHOUSE_CPUS='%s'\nCLICKHOUSE_MEMORY='%s'\nPROXY_SENTINEL_RESOURCE_PROFILE='%s'\nPROXY_SENTINEL_IDENTITY_INGEST_KEY='%s'\nPROXY_SENTINEL_ACTION_MASTER_KEY='%s'\nPROXY_SENTINEL_SENSOR_ID='%s'\nPROXY_SENTINEL_MIRROR_INTERFACE='%s'\nPROXY_SENTINEL_CONTROL_ADDR='%s'\nPROXY_SENTINEL_READ_ONLY='%s'\nPROXY_SENTINEL_MANAGE_SURICATA='%s'\nPROXY_SENTINEL_MANAGE_ZEEK='%s'\nPROXY_SENTINEL_ZEEK_CAPTURE_MODE='%s'\nPROXY_SENTINEL_MANAGE_DEVICE_SIGNALS='%s'\nPROXY_SENTINEL_MANAGE_HANDSHAKE_SIGNALS='%s'\nPROXY_SENTINEL_INGEST_ENABLED='%s'\nPROXY_SENTINEL_EVE_PATH='%s'\nPROXY_SENTINEL_ZEEK_LOG_DIR='%s'\nPROXY_SENTINEL_DEVICE_SIGNAL_PATH='%s'\nPROXY_SENTINEL_HANDSHAKE_SIGNAL_PATH='%s'\nPROXY_SENTINEL_HANDSHAKE_SIGNAL_BUCKET='%s'\nPROXY_SENTINEL_HANDSHAKE_BUCKET_LIMIT='%s'\nPROXY_SENTINEL_OFFLINE='%s'\n" \
@@ -856,20 +864,50 @@ $device_signal_path {
   endscript
 }
 EOF
+  device_signal_mode_flag=""
+  if [[ "$device_signal_router_only" == true ]]; then
+    device_signal_mode_flag=" --router-protocols-only"
+  fi
   cat > /etc/systemd/system/proxy-sentinel-device-signal.service <<EOF
 # Managed by proxy-sentinel install-openeuler.sh
 [Unit]
-Description=Proxy Sentinel lightweight TTL and Hop-Limit collector
+Description=Proxy Sentinel lightweight router protocol and device signal collector
 After=network-online.target
 Wants=network-online.target
 [Service]
 Type=simple
-ExecStart=$root/current/bin/proxy-sentinel device-signal run --interface $interface --sensor-id $sensor_id --output $device_signal_path --bucket $device_signal_bucket${collector_instance_id:+ --collector-instance-id $collector_instance_id}${capture_scope_path:+ --capture-scope-config $capture_scope_path}
+ExecStart=$root/current/bin/proxy-sentinel device-signal run --interface $interface --sensor-id $sensor_id --output $device_signal_path --bucket $device_signal_bucket${device_signal_mode_flag}${collector_instance_id:+ --collector-instance-id $collector_instance_id}${capture_scope_path:+ --capture-scope-config $capture_scope_path}
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=15
 AmbientCapabilities=CAP_NET_RAW
 CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=true
+[Install]
+WantedBy=multi-user.target
+EOF
+fi
+
+if [[ "$manage_router_prober" == true && -n "$capture_scope_path" ]]; then
+  mkdir -p "$(dirname "$router_probe_signal_path")"
+  touch "$router_probe_signal_path"
+  chmod 0640 "$router_probe_signal_path"
+  cat > /etc/systemd/system/proxy-sentinel-router-prober.service <<EOF
+# Managed by proxy-sentinel install-openeuler.sh
+[Unit]
+Description=Proxy Sentinel active router HTTP management interface prober
+After=network-online.target proxy-sentinel-recognition-materializer.service
+Wants=network-online.target
+[Service]
+Type=simple
+EnvironmentFile=$runtime_env
+ExecStart=$root/current/bin/proxy-sentinel router-prober run --postgres-dsn \${PROXY_SENTINEL_POSTGRES_DSN} --sensor-id \${PROXY_SENTINEL_SENSOR_ID} --output $router_probe_signal_path --capture-scope-config $capture_scope_path --controlled-interface \${PROXY_SENTINEL_MIRROR_INTERFACE}
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+CPUQuota=20%
+MemoryMax=128M
+LimitNOFILE=4096
 NoNewPrivileges=true
 [Install]
 WantedBy=multi-user.target
@@ -1100,6 +1138,7 @@ else
   disable_installer_units proxy-sentinel-zeek.service proxy-sentinel-zeek-cluster.service proxy-sentinel-zeek-cleanup.timer proxy-sentinel-zeek-cleanup.service
 fi
 if [[ "$manage_device_signals" == true ]]; then systemctl enable --now proxy-sentinel-device-signal.service; else disable_installer_units proxy-sentinel-device-signal.service; fi
+if [[ "$manage_router_prober" == true && -n "$capture_scope_path" ]]; then systemctl enable --now proxy-sentinel-router-prober.service; else disable_installer_units proxy-sentinel-router-prober.service; fi
 if [[ "$manage_handshake_signals" == true ]]; then systemctl enable --now proxy-sentinel-handshake-signal.service; else disable_installer_units proxy-sentinel-handshake-signal.service; fi
 if [[ "$ingest_enabled" == true ]]; then systemctl enable --now proxy-sentinel-ingest.service; else disable_installer_units proxy-sentinel-ingest.service; fi
 systemctl disable --now proxy-sentinel-risk-materializer.service proxy-sentinel-shadow.timer >/dev/null 2>&1 || true
@@ -1110,6 +1149,7 @@ systemctl enable --now proxy-sentinel-read-model-realtime.service proxy-sentinel
 if [[ "$manage_suricata" == true ]]; then systemctl restart proxy-sentinel-suricata.service; fi
 if [[ "$manage_zeek" == true && "$manage_zeek_cluster" == true ]]; then systemctl restart proxy-sentinel-zeek-cluster.service; elif [[ "$manage_zeek" == true ]]; then systemctl restart proxy-sentinel-zeek.service; fi
 if [[ "$manage_device_signals" == true ]]; then systemctl restart proxy-sentinel-device-signal.service; fi
+if [[ "$manage_router_prober" == true && -n "$capture_scope_path" ]]; then systemctl restart proxy-sentinel-router-prober.service; fi
 if [[ "$manage_handshake_signals" == true ]]; then systemctl restart proxy-sentinel-handshake-signal.service; fi
 if [[ "$ingest_enabled" == true ]]; then systemctl restart proxy-sentinel-ingest.service; fi
 for unit in ${site_units[@]+"${site_units[@]}"}; do systemctl restart "$unit"; done

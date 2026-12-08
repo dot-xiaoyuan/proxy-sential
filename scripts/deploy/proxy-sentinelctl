@@ -238,6 +238,10 @@ enable_shared_observation() {
   [[ -n "${PROXY_SENTINEL_IDENTITY_SOURCES_CONFIG:-}" ]] && args+=(--identity-sources-path "$PROXY_SENTINEL_IDENTITY_SOURCES_CONFIG")
   python3 "$helper" "${args[@]}" "$@"
   systemctl daemon-reload
+  if [[ -f /etc/systemd/system/proxy-sentinel-router-prober.service ]]; then
+    systemctl enable proxy-sentinel-router-prober.service >/dev/null 2>&1 || true
+    systemctl restart proxy-sentinel-router-prober.service
+  fi
   for unit in \
     proxy-sentinel-device-signal.service \
     proxy-sentinel-handshake-signal.service \

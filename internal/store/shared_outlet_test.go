@@ -111,10 +111,18 @@ func TestOutletVLANUsesBothNCUTags(t *testing.T) {
 		ok           bool
 	}{
 		{"28090004", 2809, 4, true}, {"28090004", 2810, 4, false}, {"28090004", 2809, 5, false}, {"28090004", 0, 4, false}, {"4", 0, 4, true}, {"4", 0, 5, false},
+		// 认证源上报 "0" 或空串均表示未配置 VLAN，不应误拦确认共享。
+		{"0", 0, 0, true}, {"0", 0, 100, true}, {"", 0, 100, true},
 	} {
 		if got := outletVLANMatches("ncu-srun4k", tt.auth, tt.outer, tt.inner); got != tt.ok {
 			t.Fatalf("auth=%s tags=%d/%d got=%v", tt.auth, tt.outer, tt.inner, got)
 		}
+	}
+	if authHasVLAN("") || authHasVLAN("0") || authHasVLAN(" 0 ") {
+		t.Fatal("empty or zero auth VLAN must be treated as absent")
+	}
+	if !authHasVLAN("4") || !authHasVLAN("28090004") {
+		t.Fatal("positive auth VLAN must be treated as present")
 	}
 }
 
@@ -144,6 +152,8 @@ func TestOutletRequiresExplicitRouterRolePostgres(t *testing.T) {
 		{"dhcp", "hostname", "型号仅来自 DHCP 主机名，缺少独立路由器角色证据", false},
 		{"dhcp", "", "DHCP 型号记录缺少匹配字段，无法确认路由器角色", false},
 		{"http_management", "user_agent", "路由器角色证据不足", false},
+		{"http_management", "http_server", "", true},
+		{"http_management", "http_title", "", true},
 		{"dhcp", "vendor_class", "", true},
 		{"ssdp", "http_server", "", true},
 		{"cdp", "software", "", true},
