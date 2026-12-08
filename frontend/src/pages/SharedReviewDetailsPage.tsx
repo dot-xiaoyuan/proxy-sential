@@ -241,18 +241,22 @@ export function SharedReviewDetailsPage() {
             <article className="shared-access-item" key={item.version}>
               <strong>依据版本 {item.version}</strong>
               <p>{time(item.created_at)}</p>
-              {Object.entries(item.evidence.window.feature_samples ?? {}).map(
-                ([family, features]) => (
+              {Object.entries(item.evidence.window.feature_samples ?? {})
+                .filter(
+                  ([, features]) =>
+                    features && typeof features === 'object' && Object.keys(features).length > 0,
+                )
+                .map(([family, features]) => (
                   <div key={family}>
                     <strong>{signalLabels[family] ?? family}</strong>
-                    {Object.entries(features).map(([value, sample]) => (
+                    {Object.entries(features ?? {}).map(([value, sample]) => (
                       <p key={value}>
-                        {value}：共命中 {sample.count} 次（跨 {sample.buckets.length} 个观测时段）
+                        {value}：共命中 {sample?.count ?? 0} 次（跨{' '}
+                        {sample?.buckets?.length ?? 0} 个观测时段）
                       </p>
                     ))}
                   </div>
-                ),
-              )}
+                ))}
               {!!item.evidence.window.records?.length && (
                 <details className="shared-trace-tech-details">
                   <summary>原始事件索引（{item.evidence.window.records.length} 条）</summary>

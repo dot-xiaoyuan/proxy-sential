@@ -342,25 +342,31 @@ export function SharedBehaviorDetailsPage() {
       </Card>
       <details className="shared-trace-tech-details">
         <summary>技术取证详情（供运维/开发展开）</summary>
-        {Object.keys(item.feature_samples).length > 0 && (
-          <div className="shared-behavior-evidence">
-            {Object.entries(item.feature_samples).map(([family, values]) => (
-              <section key={family}>
-                <strong>{behaviorSignals[family] || family}</strong>
-                {Object.entries(values).map(([value, sample]) => (
-                  <p className="shared-access-id" key={value}>
-                    {value}（出现 {sample.count} 次）
-                  </p>
-                ))}
-              </section>
-            ))}
-          </div>
-        )}
+        {(() => {
+          const sampleEntries = Object.entries(item.feature_samples ?? {}).filter(
+            ([, values]) => values && typeof values === 'object' && Object.keys(values).length > 0,
+          )
+          if (sampleEntries.length === 0) return null
+          return (
+            <div className="shared-behavior-evidence">
+              {sampleEntries.map(([family, values]) => (
+                <section key={family}>
+                  <strong>{behaviorSignals[family] || family}</strong>
+                  {Object.entries(values ?? {}).map(([value, sample]) => (
+                    <p className="shared-access-id" key={value}>
+                      {value}（出现 {sample?.count ?? 0} 次）
+                    </p>
+                  ))}
+                </section>
+              ))}
+            </div>
+          )
+        })()}
         <p className="shared-access-muted">
           记录编号：{item.observation_id} · 规则版本：{item.rule_version}
           {item.action_id ? ` · 处置编号：${item.action_id}` : ''}
         </p>
-        <EventReferences ids={item.event_ids} />
+        <EventReferences ids={item.event_ids ?? []} />
       </details>
     </section>
   )

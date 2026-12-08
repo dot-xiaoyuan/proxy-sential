@@ -714,7 +714,9 @@ func (s *DBStore) materializeSharedBehavior(ctx context.Context, sensorID string
 		key := strings.Join([]string{window.SensorID, window.CampusID, window.AccessDomain, window.IP}, "\x00")
 		item, present := directItems[window.ID]
 		if !present {
-			window.Samples["device_model"] = modelSamples[key]
+			if len(modelSamples[key]) > 0 {
+				window.Samples["device_model"] = modelSamples[key]
+			}
 			appendSharedBehaviorModelRefs(&window, modelRowsByScope[key], key)
 			item, present = sharedaccess.AssessBehavior(window.ID, "", window, sharedaccess.BehaviorRouterContext{}, s.deviceBound())
 			if !present {
