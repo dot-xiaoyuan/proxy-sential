@@ -249,6 +249,18 @@ func TestSharedBehaviorCoverageSplitsUnifiedIngestHandshakeCheckpoint(t *testing
 	}
 }
 
+func TestSharedBehaviorTrafficVisibleMatchesMultiSignalCandidatesOnly(t *testing.T) {
+	if sharedBehaviorTrafficVisible(sharedaccess.BehaviorAssessment{SignalGroups: []string{"tcp_stack", "ttl_path"}}) {
+		t.Fatal("transport-only tcp_stack+ttl_path must not trigger per-IP router attribution")
+	}
+	if !sharedBehaviorTrafficVisible(sharedaccess.BehaviorAssessment{SignalGroups: []string{"ttl_path", "tls_stack"}}) {
+		t.Fatal("ttl_path+tls_stack traffic-visible candidate should resolve endpoint and router context")
+	}
+	if !sharedBehaviorTrafficVisible(sharedaccess.BehaviorAssessment{SignalGroups: []string{"ieee1905_association"}}) {
+		t.Fatal("ieee1905_association should resolve endpoint and router context")
+	}
+}
+
 func TestSharedBehaviorKnownDevicesKeepsOnlyRepeatedExplicitModels(t *testing.T) {
 	from := time.Date(2026, 9, 29, 1, 0, 0, 0, time.UTC)
 	rows := []sharedBehaviorKnownDeviceRow{

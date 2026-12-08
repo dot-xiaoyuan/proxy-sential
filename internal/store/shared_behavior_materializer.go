@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -720,11 +721,9 @@ func (s *DBStore) materializeSharedBehavior(ctx context.Context, sensorID string
 				continue
 			}
 		}
-		// Weak protocol candidates are intentionally independent from endpoint
-		// attribution. Resolving every ordinary campus IP made the hot pass an
-		// N+1 PostgreSQL workload. Only a strong, independently confirmed shared
-		// window pays the cost of attaching endpoint/router context.
-		if item.Status == "confirmed" {
+		// 仅对已确认窗口或已满足前台流量视图多维门槛（ttl_path+tls_stack / ieee1905）的高价值候选解析终端与路由器画像，
+		// 既避免对全校普通单栈 IP 产生 N+1 压力，也让标准单机链路的共享列表可展示关联路由器与终端信息。
+		if item.Status == "confirmed" || sharedBehaviorTrafficVisible(item) {
 			attribution, found, resolveErr := s.ResolveDeviceAt(ctx, DomainObservation{IP: window.IP, Timestamp: window.LastObservedAt.Format(time.RFC3339Nano), SensorID: window.SensorID, CampusID: window.CampusID})
 			if resolveErr != nil {
 				return written, resolveErr
@@ -788,6 +787,13 @@ func (s *DBStore) materializeSharedBehavior(ctx context.Context, sensorID string
 	_, err = s.pg.db.ExecContext(ctx, `INSERT INTO read_model_runtime_state(name,state,updated_at) VALUES('shared-behavior',$1,now())
 ON CONFLICT(name) DO UPDATE SET state=EXCLUDED.state,updated_at=now()`, state)
 	return written, err
+}
+
+func sharedBehaviorTrafficVisible(item sharedaccess.BehaviorAssessment) bool {
+	if slices.Contains(item.SignalGroups, "ieee1905_association") {
+		return true
+	}
+	return slices.Contains(item.SignalGroups, "ttl_path") && slices.Contains(item.SignalGroups, "tls_stack")
 }
 
 func sharedBehaviorPotentialWindow(window sharedaccess.Window, minBound int) bool {
