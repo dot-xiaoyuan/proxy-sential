@@ -1,12 +1,15 @@
 package behavioranomaly
 
 import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
 	_ "embed"
 	"strings"
 )
 
 // BuiltinPackVersion 表示当前离线内置开源情报与校园噪声校准规则包版本。
-const BuiltinPackVersion = "builtin-oss-2026.12.07-v2"
+const BuiltinPackVersion = "builtin-oss-2026.12.08-v3"
 
 //go:embed data/mining_domains.txt
 var embeddedMiningDomains string
@@ -19,6 +22,39 @@ var embeddedPornDomains string
 
 //go:embed data/overseas_media_domains.txt
 var embeddedOverseasMediaDomains string
+
+//go:embed data/malware_c2_domains.txt
+var embeddedMalwareC2Domains string
+
+//go:embed data/pcdn_domains.txt
+var embeddedPCDNDomains string
+
+//go:embed data/popular_safe_domains.txt.gz
+var embeddedPopularSafeDomainsGZ []byte
+
+// BuiltinPopularSafeDomains 为 Tranco Top 50K + MISP Warninglists 全球热门合法主域名库。
+// 仅用于过滤 RITA 心跳与高熵子域等纯统计型误报，不影响显式恶意/合规/矿池/PCDN 情报命中。
+var BuiltinPopularSafeDomains map[string]struct{}
+
+// IsPopularSafeDomain 判断域名或其父级主域是否属于全球热门合法域名榜（O(labels) 哈希查找）。
+func IsPopularSafeDomain(domain string) bool {
+	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
+	if d == "" || len(BuiltinPopularSafeDomains) == 0 {
+		return false
+	}
+	cur := d
+	for {
+		if _, ok := BuiltinPopularSafeDomains[cur]; ok {
+			return true
+		}
+		idx := strings.IndexByte(cur, '.')
+		if idx < 0 || idx+1 >= len(cur) {
+			break
+		}
+		cur = cur[idx+1:]
+	}
+	return false
+}
 
 // DomainIndicator 表示内置或自定义的域名威胁/合规特征。
 type DomainIndicator struct {
@@ -134,6 +170,26 @@ func init() {
 		}
 	}
 
+	// 开源活跃恶意软件与僵尸网络 C2 域名（Abuse.ch URLhaus online + DigitalSide + Botvrij）
+	appendPack(embeddedMalwareC2Domains, DomainIndicator{
+		Category: CategoryC2Tunnel,
+		RuleKey:  "malware_c2_domain",
+		RuleName: "命中开源恶意软件或僵尸网络地址",
+		Severity: SeverityCritical,
+		Score:    92,
+		Label:    "开源活跃木马/C2地址",
+		Source:   "oss-malware-c2",
+	})
+	// 校园网 PCDN 挂机占网边缘节点域名（网心云、甜糖、爱奇艺/点心云等）
+	appendPack(embeddedPCDNDomains, DomainIndicator{
+		Category: CategoryBaselineAbuse,
+		RuleKey:  "pcdn_bandwidth_abuse",
+		RuleName: "疑似私搭 PCDN 挂机占网赚钱节点",
+		Severity: SeverityMedium,
+		Score:    76,
+		Label:    "PCDN 边缘挂机节点",
+		Source:   "builtin-pcdn",
+	})
 	// 开源矿池与挖矿脚本域名
 	appendPack(embeddedMiningDomains, DomainIndicator{
 		Category: CategoryMalwareMining,
@@ -176,6 +232,21 @@ func init() {
 	})
 
 	BuiltinDomainIndicators = out
+
+	// 解压加载 Tranco Top 50K + MISP Warninglists 热门合法主域名库
+	pop := make(map[string]struct{}, 52000)
+	if gz, err := gzip.NewReader(bytes.NewReader(embeddedPopularSafeDomainsGZ)); err == nil {
+		sc := bufio.NewScanner(gz)
+		for sc.Scan() {
+			p := strings.ToLower(strings.TrimSpace(sc.Text()))
+			if p == "" || strings.HasPrefix(p, "#") {
+				continue
+			}
+			pop[p] = struct{}{}
+		}
+		_ = gz.Close()
+	}
+	BuiltinPopularSafeDomains = pop
 }
 
 // BuiltinHighRiskPorts 为高危矿池、反向控制、未授权容器与勒索病毒常扫描端口。

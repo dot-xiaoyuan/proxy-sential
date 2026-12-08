@@ -11,6 +11,8 @@ func TestEffectiveRootDomainAndEntropy(t *testing.T) {
 		"cho-areas-detailed.trycloudflare.com": "trycloudflare.com",
 		"sub.a.b.c.edu.cn":                     "c.edu.cn",
 		"example.com":                          "example.com",
+		"182.254.116.117":                      "182.254.116.117",
+		"240e:ff:e020:98c::1":                  "240e:ff:e020:98c::1",
 	}
 	for in, want := range cases {
 		if got := EffectiveRootDomain(in); got != want {
@@ -31,17 +33,38 @@ func TestBuiltinOpenSourcePacksAndFalsePositiveHygiene(t *testing.T) {
 	}
 	eval := NewEvaluator(DefaultConfig(), nil)
 
+	if len(BuiltinPopularSafeDomains) < 40000 {
+		t.Fatalf("expected Tranco Top 50K + MISP safe list (>40000 domains), got %d", len(BuiltinPopularSafeDomains))
+	}
+	for _, safe := range []string{
+		"sentry-lb.lenovo.com.cn",
+		"rp.hpplay.cn",
+		"account.kdocs.cn",
+		"api1.origin.com",
+		"autopatch.juno.ea.com",
+		"static.workbuddy.cn",
+		"notilo.kimi.com",
+		"aweme.snssdk.com",
+	} {
+		if !IsPopularSafeDomain(safe) {
+			t.Fatalf("expected %q suppressed by Tranco/MISP safe list", safe)
+		}
+	}
+
 	// 典型开源词库应精准命中对应分类与规则
 	expectHit := map[string]string{
-		"pool.f2pool.com":    "crypto_mining_domain",
-		"xmr.supportxmr.com": "crypto_mining_domain",
-		"www.pornhub.com":    "adult_porn_domain",
-		"e-hentai.org":       "adult_porn_domain",
-		"www.expressvpn.com": "circumvention_vpn_domain",
-		"sub.justmysocks.net": "circumvention_vpn_domain",
-		"api.x.com":          "restricted_overseas_media",
-		"web.telegram.org":   "restricted_overseas_media",
-		"www.bet365.com":     "gambling_domain",
+		"pool.f2pool.com":              "crypto_mining_domain",
+		"xmr.supportxmr.com":           "crypto_mining_domain",
+		"www.pornhub.com":              "adult_porn_domain",
+		"e-hentai.org":                 "adult_porn_domain",
+		"www.expressvpn.com":           "circumvention_vpn_domain",
+		"sub.justmysocks.net":          "circumvention_vpn_domain",
+		"api.x.com":                    "restricted_overseas_media",
+		"web.telegram.org":             "restricted_overseas_media",
+		"www.bet365.com":               "gambling_domain",
+		"report-miner.onethingpcs.com": "pcdn_bandwidth_abuse",
+		"agent.eipedge.com":            "pcdn_bandwidth_abuse",
+		"flux-sec.71edge.com":          "pcdn_bandwidth_abuse",
 	}
 	for dom, wantRule := range expectHit {
 		ind, ok := eval.matchDomainIndicator(dom)
@@ -130,6 +153,53 @@ func TestMiningPortTighteningAndDowngrade(t *testing.T) {
 	}
 	if byIPPort["10.202.0.50"].Severity != SeverityHigh {
 		t.Fatalf("port mining corroborated with mining domain should be high, got %s", byIPPort["10.202.0.50"].Severity)
+	}
+}
+
+func TestBeaconFourLayerNoiseReductionAndMADM(t *testing.T) {
+	now := time.Date(2026, 12, 8, 6, 0, 0, 0, time.UTC)
+	eval := NewEvaluator(DefaultConfig(), nil)
+
+	findings := eval.Evaluate(ObservationBatch{
+		Now: now,
+		Baselines: []BaselineObservation{
+			// 10.202.88.2 同时存在基线暴涨，用于验证多特征交叉升级
+			{SubjectIP: "10.202.88.2", ActiveHours: 60, MedianHits: 10, P90Hits: 50, Last24PeakHits: 800, LateNightHits: 200, Last24TotalHits: 1200},
+		},
+		Beacons: []BeaconObservation{
+			// 1) 联想遥测 -> Tranco Top 50K 自动屏蔽
+			{SubjectIP: "10.133.2.80", Domain: "sentry-lb.lenovo.com.cn", Count: 70, SpanHours: 11, AvgIntervalS: 600, MedianIntervalS: 600, MADMIntervalS: 1, CV: 0.01, CampusPrevalenceIPs7d: 1621, HostUniqueRoots24h: 130},
+			// 2) 腾讯公共裸 IP -> 7 天全校流行度(8016)自动屏蔽
+			{SubjectIP: "10.159.0.17", Domain: "182.254.116.117", Count: 70, SpanHours: 11, AvgIntervalS: 600, MedianIntervalS: 600, MADMIntervalS: 1, CV: 0.01, CampusPrevalenceIPs7d: 8016, HostUniqueRoots24h: 285},
+			// 3) 校园人脸门禁（24h 仅访问 1 个根域）-> 单用途 IoT 过滤器自动屏蔽
+			{SubjectIP: "210.35.249.1", Domain: "000158.face.ispt.com.cn", Count: 700, SpanHours: 12, AvgIntervalS: 30, MedianIntervalS: 30, MADMIntervalS: 0, CV: 0.0, CampusPrevalenceIPs7d: 2, HostUniqueRoots24h: 1},
+			// 4) 校内私网 IP -> 自动屏蔽
+			{SubjectIP: "10.133.5.5", Domain: "10.10.1.100", Count: 200, SpanHours: 8, AvgIntervalS: 60, MedianIntervalS: 60, MADMIntervalS: 0, CV: 0.0, CampusPrevalenceIPs7d: 1, HostUniqueRoots24h: 50},
+			// 5) PCDN 域名（已由 pcdn_bandwidth_abuse 专门规则覆盖）-> 不重复产生心跳误报
+			{SubjectIP: "210.35.148.131", Domain: "agent.eipedge.com", Count: 120, SpanHours: 10, AvgIntervalS: 300, MedianIntervalS: 300, MADMIntervalS: 1, CV: 0.01, CampusPrevalenceIPs7d: 1, HostUniqueRoots24h: 382},
+			// 6) MADM 离散度过大（> 30s）-> 过滤
+			{SubjectIP: "10.202.88.9", Domain: "jittery.rare-c2-test.xyz", Count: 60, SpanHours: 8, AvgIntervalS: 400, MedianIntervalS: 400, MADMIntervalS: 45, CV: 0.12, CampusPrevalenceIPs7d: 1, HostUniqueRoots24h: 80},
+			// 7) 孤立罕见域名稳定心跳 -> 保留但仅给 SeverityMedium（建议留意，不乱打 90 分）
+			{SubjectIP: "10.202.88.1", Domain: "c2.rare-solo-test.xyz", Count: 120, SpanHours: 10, AvgIntervalS: 60, MedianIntervalS: 60, MADMIntervalS: 1.0, CV: 0.02, CampusPrevalenceIPs7d: 1, HostUniqueRoots24h: 120},
+			// 8) 罕见域名稳定心跳 + 基线暴涨交叉印证 -> 升级为 SeverityHigh（重点关注）
+			{SubjectIP: "10.202.88.2", Domain: "c2.rare-combo-test.xyz", Count: 120, SpanHours: 10, AvgIntervalS: 60, MedianIntervalS: 60, MADMIntervalS: 1.0, CV: 0.02, CampusPrevalenceIPs7d: 1, HostUniqueRoots24h: 120},
+		},
+	})
+
+	beacons := map[string]Finding{}
+	for _, f := range findings {
+		if f.RuleKey == "rita_beaconing" {
+			beacons[f.SubjectIP] = f
+		}
+	}
+	if len(beacons) != 2 {
+		t.Fatalf("expected exactly 2 rare beacons (10.202.88.1 and 10.202.88.2), got %+v", beacons)
+	}
+	if beacons["10.202.88.1"].Severity != SeverityMedium || beacons["10.202.88.1"].Score >= 80 {
+		t.Fatalf("standalone rare beacon must be medium (<80), got sev=%s score=%d", beacons["10.202.88.1"].Severity, beacons["10.202.88.1"].Score)
+	}
+	if beacons["10.202.88.2"].Severity != SeverityHigh {
+		t.Fatalf("corroborated rare beacon should upgrade to high, got sev=%s", beacons["10.202.88.2"].Severity)
 	}
 }
 

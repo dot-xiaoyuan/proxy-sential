@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -153,11 +155,12 @@ FORMAT JSONEachRow`, lookback, cfg.DNSTunnelMinSubdomains, cfg.DNSTunnelMinLabel
 		})
 	}
 
-	// 3. RITA 风格周期性心跳信标（最近 12 小时）
+	// 3. RITA 风格周期性心跳信标（最近 12 小时，回传样本间隔由 Go 精确计算 RITA 原生 MADM）
 	beaconHours := lookback
 	if beaconHours > 12 {
 		beaconHours = 12
 	}
+	broadCV := math.Max(cfg.BeaconMaxCV*2.5, 0.35)
 	beaconSQL := fmt.Sprintf(`
 WITH intervals AS (
   SELECT
@@ -189,6 +192,7 @@ SELECT
   round(avg(dt), 1) AS avg_dt_s,
   round(stddevPop(dt), 2) AS std_dt_s,
   round(if(avg(dt) > 0, stddevPop(dt) / avg(dt), 99), 4) AS cv,
+  groupArray(512)(toInt64(dt)) AS sample_dts,
   formatDateTime(min(timestamp),'%%Y-%%m-%%dT%%H:%%i:%%SZ','UTC') AS first_seen,
   formatDateTime(max(timestamp),'%%Y-%%m-%%dT%%H:%%i:%%SZ','UTC') AS last_seen
 FROM intervals
@@ -198,7 +202,7 @@ HAVING beacons >= %d AND span_h >= %.2f AND cv <= %.4f
 ORDER BY cv ASC, beacons DESC
 LIMIT 200
 SETTINGS max_threads=2, max_memory_usage=268435456, max_execution_time=25
-FORMAT JSONEachRow`, beaconHours, cfg.BeaconMinCount, cfg.BeaconMinSpanHours, cfg.BeaconMaxCV)
+FORMAT JSONEachRow`, beaconHours, cfg.BeaconMinCount, cfg.BeaconMinSpanHours, broadCV)
 	if data, err := s.query(ctx, beaconSQL); err == nil {
 		_ = scanJSONLines(data, func(line []byte) error {
 			var row struct {
@@ -211,28 +215,35 @@ FORMAT JSONEachRow`, beaconHours, cfg.BeaconMinCount, cfg.BeaconMinSpanHours, cf
 				AvgDtS    float64 `json:"avg_dt_s"`
 				StdDtS    float64 `json:"std_dt_s"`
 				CV        float64 `json:"cv"`
+				SampleDts []int64 `json:"sample_dts"`
 				FirstSeen string  `json:"first_seen"`
 				LastSeen  string  `json:"last_seen"`
 			}
 			if err := json.Unmarshal(line, &row); err != nil {
 				return err
 			}
+			medDt, madmDt := computeMedianAndMADM(row.SampleDts)
 			batch.Beacons = append(batch.Beacons, behavioranomaly.BeaconObservation{
-				SubjectIP:    row.SubjectIP,
-				CampusID:     row.CampusID,
-				SensorID:     row.SensorID,
-				Domain:       row.Domain,
-				Count:        row.Beacons,
-				SpanHours:    row.SpanH,
-				AvgIntervalS: row.AvgDtS,
-				StdIntervalS: row.StdDtS,
-				CV:           row.CV,
-				FirstSeen:    parseRFCTime(row.FirstSeen, now),
-				LastSeen:     parseRFCTime(row.LastSeen, now),
+				SubjectIP:       row.SubjectIP,
+				CampusID:        row.CampusID,
+				SensorID:        row.SensorID,
+				Domain:          row.Domain,
+				Count:           row.Beacons,
+				SpanHours:       row.SpanH,
+				AvgIntervalS:    row.AvgDtS,
+				MedianIntervalS: medDt,
+				MADMIntervalS:   madmDt,
+				StdIntervalS:    row.StdDtS,
+				CV:              row.CV,
+				FirstSeen:       parseRFCTime(row.FirstSeen, now),
+				LastSeen:        parseRFCTime(row.LastSeen, now),
 			})
 			return nil
 		})
 	}
+
+	// 3b. 对未被 Tranco 热门库排除的少量心跳/乱码子域候选，补充 7 天全校流行度（uniq_ips_7d）与 24h 主机域名多样性（识别单用途 IoT）
+	s.enrichStatisticalContext(ctx, &batch)
 
 	// 4. 7 天个人历史基线偏离与深夜（01:00-05:00 Asia/Shanghai）爆发
 	baseSQL := fmt.Sprintf(`
@@ -652,4 +663,181 @@ func parseRFCTime(raw string, fallback time.Time) time.Time {
 		return t.UTC()
 	}
 	return fallback
+}
+
+// computeMedianAndMADM 按 RITA（Active Countermeasures）原生算法计算时间间隔的中位数及中位数绝对偏差（MADM）。
+func computeMedianAndMADM(samples []int64) (median float64, madm float64) {
+	if len(samples) == 0 {
+		return 0, 0
+	}
+	sorted := make([]float64, len(samples))
+	for i, v := range samples {
+		sorted[i] = float64(v)
+	}
+	sort.Float64s(sorted)
+	median = sortedMedian(sorted)
+	devs := make([]float64, len(sorted))
+	for i, v := range sorted {
+		devs[i] = math.Abs(v - median)
+	}
+	sort.Float64s(devs)
+	madm = sortedMedian(devs)
+	return median, madm
+}
+
+func sortedMedian(sorted []float64) float64 {
+	n := len(sorted)
+	if n == 0 {
+		return 0
+	}
+	mid := n / 2
+	if n%2 == 1 {
+		return sorted[mid]
+	}
+	return (sorted[mid-1] + sorted[mid]) / 2.0
+}
+
+// enrichStatisticalContext 为未被全球热门库（Tranco Top 50K）过滤的少量统计型候选补充：
+// 1. 过去 7 天全校访问该目标/根域的独立终端数（CampusPrevalenceIPs7d，RITA v5 / AC-Hunter Prevalence 核心降噪）；
+// 2. 该设备过去 24 小时访问的总不同根域数（HostUniqueRoots24h，自动识别单用途门禁/摄像头等 IoT 设备）。
+func (s *ClickHouseStore) enrichStatisticalContext(ctx context.Context, batch *behavioranomaly.ObservationBatch) {
+	if batch == nil || (len(batch.Beacons) == 0 && len(batch.SubdomainBursts) == 0) {
+		return
+	}
+	rootSeen := map[string]struct{}{}
+	roots := make([]string, 0, 32)
+	ipSeen := map[string]struct{}{}
+	ips := make([]string, 0, 32)
+
+	addCandidate := func(ip, rawDomain string) {
+		ip = strings.TrimSpace(ip)
+		d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(rawDomain)), ".")
+		if ip == "" || d == "" || behavioranomaly.IsPopularSafeDomain(d) {
+			return
+		}
+		root := behavioranomaly.EffectiveRootDomain(d)
+		if root != "" {
+			if _, ok := rootSeen[root]; !ok && len(roots) < 60 {
+				rootSeen[root] = struct{}{}
+				roots = append(roots, root)
+			}
+		}
+		if _, ok := ipSeen[ip]; !ok && len(ips) < 80 {
+			ipSeen[ip] = struct{}{}
+			ips = append(ips, ip)
+		}
+	}
+
+	for _, b := range batch.Beacons {
+		addCandidate(b.SubjectIP, b.Domain)
+	}
+	for _, sb := range batch.SubdomainBursts {
+		if len(sb.SampleDomains) > 0 {
+			addCandidate(sb.SubjectIP, sb.SampleDomains[0])
+		}
+	}
+
+	// 1. 查询 7 天全校精确根域/裸 IP 流行度（uniq_ips_7d）
+	if len(roots) > 0 {
+		wherePreds := make([]string, 0, len(roots))
+		multiIfArgs := make([]string, 0, len(roots)*2+1)
+		for _, r := range roots {
+			cond := fmt.Sprintf("(domain = %s OR endsWith(domain, %s))", chQuote(r), chQuote("."+r))
+			wherePreds = append(wherePreds, cond)
+			multiIfArgs = append(multiIfArgs, cond, chQuote(r))
+		}
+		multiIfArgs = append(multiIfArgs, "''")
+		prevSQL := fmt.Sprintf(`
+SELECT
+  matched_root,
+  uniq(subject_ip) AS uniq_ips_7d
+FROM (
+  SELECT
+    subject_ip,
+    multiIf(%s) AS matched_root
+  FROM (
+    SELECT
+      subject_ip,
+      lower(arrayJoin(arrayConcat(snis, hosts, if(dns_query != '', [dns_query], [])))) AS domain
+    FROM ai_relay_domain_candidates_v1
+    WHERE timestamp >= now() - INTERVAL 7 DAY
+  )
+  WHERE domain != '' AND (%s)
+)
+WHERE matched_root != ''
+GROUP BY matched_root
+SETTINGS max_threads=2, max_memory_usage=268435456, max_execution_time=25
+FORMAT JSONEachRow`, strings.Join(multiIfArgs, ", "), strings.Join(wherePreds, " OR "))
+		prevByRoot := make(map[string]int64, len(roots))
+		if data, err := s.query(ctx, prevSQL); err == nil {
+			_ = scanJSONLines(data, func(line []byte) error {
+				var row struct {
+					MatchedRoot string `json:"matched_root"`
+					UniqIPs7d   int64  `json:"uniq_ips_7d"`
+				}
+				if err := json.Unmarshal(line, &row); err != nil {
+					return err
+				}
+				prevByRoot[row.MatchedRoot] = row.UniqIPs7d
+				return nil
+			})
+			for i := range batch.Beacons {
+				r := behavioranomaly.EffectiveRootDomain(batch.Beacons[i].Domain)
+				if cnt, ok := prevByRoot[r]; ok {
+					batch.Beacons[i].CampusPrevalenceIPs7d = cnt
+				}
+			}
+			for i := range batch.SubdomainBursts {
+				if len(batch.SubdomainBursts[i].SampleDomains) == 0 {
+					continue
+				}
+				r := behavioranomaly.EffectiveRootDomain(batch.SubdomainBursts[i].SampleDomains[0])
+				if cnt, ok := prevByRoot[r]; ok {
+					batch.SubdomainBursts[i].CampusPrevalenceIPs7d = cnt
+				}
+			}
+		}
+	}
+
+	// 2. 查询候选主机过去 24h 访问的不同主域名总数（自动识别单用途门禁/IoT 设备）
+	if len(ips) > 0 {
+		quotedIPs := make([]string, 0, len(ips))
+		for _, ip := range ips {
+			quotedIPs = append(quotedIPs, chQuote(ip))
+		}
+		divSQL := fmt.Sprintf(`
+SELECT
+  subject_ip,
+  uniq(arrayStringConcat(arraySlice(splitByChar('.', lower(arrayJoin(arrayConcat(snis, hosts, if(dns_query != '', [dns_query], []))))), -2), '.')) AS uniq_roots_24h
+FROM ai_relay_domain_candidates_v1
+WHERE timestamp >= now() - INTERVAL 24 HOUR
+  AND subject_ip IN (%s)
+GROUP BY subject_ip
+SETTINGS max_threads=2, max_memory_usage=268435456, max_execution_time=15
+FORMAT JSONEachRow`, strings.Join(quotedIPs, ","))
+		rootsByIP := make(map[string]int64, len(ips))
+		if data, err := s.query(ctx, divSQL); err == nil {
+			_ = scanJSONLines(data, func(line []byte) error {
+				var row struct {
+					SubjectIP    string `json:"subject_ip"`
+					UniqRoots24h int64  `json:"uniq_roots_24h"`
+				}
+				if err := json.Unmarshal(line, &row); err != nil {
+					return err
+				}
+				rootsByIP[row.SubjectIP] = row.UniqRoots24h
+				return nil
+			})
+			for i := range batch.Beacons {
+				if cnt, ok := rootsByIP[batch.Beacons[i].SubjectIP]; ok {
+					batch.Beacons[i].HostUniqueRoots24h = cnt
+				}
+			}
+			for i := range batch.SubdomainBursts {
+				if cnt, ok := rootsByIP[batch.SubdomainBursts[i].SubjectIP]; ok {
+					batch.SubdomainBursts[i].HostUniqueRoots24h = cnt
+				}
+			}
+		}
+	}
 }

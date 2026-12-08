@@ -119,6 +119,18 @@ function translateMetricsToPlainRows(
   if (typeof metrics.avg_interval_s === 'number') {
     add('平均连接频率', `大约每隔 ${Math.round(metrics.avg_interval_s)} 秒连一次`)
   }
+  if (typeof metrics.madm_interval_s === 'number' && typeof metrics.median_interval_s === 'number' && metrics.median_interval_s > 0) {
+    add('间隔离散度（MADM）', `±${metrics.madm_interval_s} 秒（中位间隔 ${Math.round(metrics.median_interval_s)} 秒）`)
+  }
+  if (typeof metrics.campus_prevalence_ips_7d === 'number' && metrics.campus_prevalence_ips_7d > 0) {
+    add('过去 7 天全校访问设备数', `仅 ${formatNumber(metrics.campus_prevalence_ips_7d)} 台（极罕见外网目标）`)
+  }
+  if (typeof metrics.host_unique_roots_24h === 'number' && metrics.host_unique_roots_24h > 0) {
+    add('该设备 24h 访问总站点数', `${formatNumber(metrics.host_unique_roots_24h)} 个网站（非单用途物联网终端）`)
+  }
+  if (typeof metrics.corroborated === 'boolean') {
+    add('多特征交叉印证', metrics.corroborated ? '是（同时命中其他异常，需重点排查）' : '否（仅罕见规律外连，待核实）')
+  }
   if (typeof metrics.cv === 'number') {
     const level =
       metrics.cv <= 0.03 ? '极度规律（几乎分秒不差）' : metrics.cv <= 0.1 ? '高度规律' : '较为规律'
@@ -197,11 +209,20 @@ function translateMetricsToPlainRows(
 // 给出普通人看得懂的「为什么提醒我 & 建议怎么核查」指引。
 function getPlainAdvice(finding: BehaviorAnomalyFinding): string[] {
   switch (finding.rule_key) {
+    case 'malware_c2_domain':
+      return [
+        '该设备访问了开源实时威胁情报库（URLhaus / DigitalSide）收录的活跃恶意软件或僵尸网络控制地址，疑似已中病毒或正在拉取恶意载荷。',
+        '建议第一时间联系机主核查近期下载安装的可疑程序并全盘杀毒，必要时暂时断开网络。',
+      ]
+    case 'pcdn_bandwidth_abuse':
+      return [
+        '该设备持续连接网心云、甜糖或边缘计算等 PCDN 节点调度网址，疑似在校内私接挂机盒子或运行赚带宽程序。',
+        '此类程序会 24 小时占用大量上行带宽并产生海量并发连接，建议核实机主并按校网管理规范劝停。',
+      ]
     case 'rita_beaconing':
       return [
-        '正常人上网点击网页时间是不规律的，每隔固定几十秒准点发包，通常是后台自动程序或木马在“报到”。',
-        '第一步先确认这台设备是不是校园门禁、摄像头、电视盒子或考勤机；如果是这类专用设备，直接点击上方「误报加白」以后就不再提醒。',
-        '如果是师生个人电脑，建议通知机主检查后台开机自启软件或跑一次杀毒。',
+        '系统已自动排除了 Tranco 全球 Top 50K 热门软件/厂商遥测、过去 7 天全校超过 5 台访问的公共服务以及全天只连少数域名的门禁/物联网设备。',
+        '保留下来的目标属于全校极罕见且长期按固定间隔通信的冷门外网地址；建议核实是否为小众后台软件，若确认安全直接点「加白」。',
       ]
     case 'dns_tunnel_dga':
       return [

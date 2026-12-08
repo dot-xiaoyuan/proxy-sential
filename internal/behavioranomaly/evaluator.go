@@ -143,13 +143,12 @@ func (e *Evaluator) Evaluate(batch ObservationBatch) []Finding {
 	findings = append(findings, domainFindings...)
 
 	// 2. DNS 隧道 / 高熵长子域评估
-	findings = append(findings, e.evalSubdomainBursts(batch.SubdomainBursts, bucketDate, now)...)
+	subFindings := e.evalSubdomainBursts(batch.SubdomainBursts, bucketDate, now)
+	findings = append(findings, subFindings...)
 
-	// 3. RITA 风格周期心跳信标评估
-	findings = append(findings, e.evalBeacons(batch.Beacons, bucketDate, now)...)
-
-	// 4. 7 天个人历史基线偏离与深夜异常爆发
-	findings = append(findings, e.evalBaselines(batch.Baselines, bucketDate, now)...)
+	// 3. 7 天个人历史基线偏离与深夜异常爆发
+	baseFindings := e.evalBaselines(batch.Baselines, bucketDate, now)
+	findings = append(findings, baseFindings...)
 
 	// 汇总各主机 24h 端口扇出数，用于过滤 BT/P2P 高扇出主机造成的纯端口误报
 	hostPortFanout := make(map[string]int64, len(batch.PortFanouts))
@@ -160,11 +159,34 @@ func (e *Evaluator) Evaluate(batch ObservationBatch) []Finding {
 		}
 	}
 
-	// 5. 高危矿池/远控/横向移动端口访问（叠加高扇出排除、持续时段与目标 IP 收敛校验）
-	findings = append(findings, e.evalRiskPorts(batch.RiskPorts, miningDomainIPs, hostPortFanout, bucketDate, now)...)
+	// 4. 高危矿池/远控/横向移动端口访问（叠加高扇出排除、持续时段与目标 IP 收敛校验）
+	portFindings := e.evalRiskPorts(batch.RiskPorts, miningDomainIPs, hostPortFanout, bucketDate, now)
+	findings = append(findings, portFindings...)
 
-	// 6. 极端端口扇出 / P2P/扫描连接滥用
+	// 5. 极端端口扇出 / P2P/扫描连接滥用
 	findings = append(findings, e.evalPortFanouts(batch.PortFanouts, bucketDate, now)...)
+
+	// 收集已存在其他独立安全/基线异常的终端，用于对罕见定时外连做多特征交叉印证
+	corroboratedIPs := make(map[string]struct{})
+	for _, f := range domainFindings {
+		if f.Category == CategoryC2Tunnel || f.Category == CategoryMalwareMining {
+			corroboratedIPs[f.SubjectIP] = struct{}{}
+		}
+	}
+	for _, f := range subFindings {
+		corroboratedIPs[f.SubjectIP] = struct{}{}
+	}
+	for _, f := range baseFindings {
+		corroboratedIPs[f.SubjectIP] = struct{}{}
+	}
+	for _, f := range portFindings {
+		if f.Category == CategoryMalwareMining {
+			corroboratedIPs[f.SubjectIP] = struct{}{}
+		}
+	}
+
+	// 6. RITA 风格周期心跳信标评估（四层降噪：Tranco/MISP 热门排除 + 7 天全校流行度 + 单用途 IoT 排除 + MADM）
+	findings = append(findings, e.evalBeacons(batch.Beacons, corroboratedIPs, bucketDate, now)...)
 
 	sort.Slice(findings, func(i, j int) bool {
 		if findings[i].Score != findings[j].Score {
@@ -243,6 +265,10 @@ func (e *Evaluator) evalDomainIndicators(obs []DomainObservation, bucketDate str
 		}
 		summary := fmt.Sprintf("设备 %s 最近访问了 %d 个风险网址（共 %d 次），属于「%s」。建议核实是否为机主本人操作，或设备后台存在风险软件。", k.ip, len(g.domains), g.totalHits, g.indicator.Label)
 		switch g.indicator.RuleKey {
+		case "malware_c2_domain":
+			summary = fmt.Sprintf("设备 %s 最近访问了 %d 个开源活跃恶意软件/僵尸网络 C2 情报网址（共 %d 次），高度疑似电脑已感染木马或正在下载恶意载荷，建议立即联系机主断网查杀。", k.ip, len(g.domains), g.totalHits)
+		case "pcdn_bandwidth_abuse":
+			summary = fmt.Sprintf("设备 %s 最近持续连接 %d 个常见 PCDN 边缘挂机调度网址（共 %d 次），疑似私接网心云/甜糖/边缘计算盒子在校园网内挂机刷流量赚钱，易大量占用上行带宽。", k.ip, len(g.domains), g.totalHits)
 		case "crypto_mining_domain":
 			summary = fmt.Sprintf("设备 %s 最近访问了 %d 个已知矿池/挖矿网址（共 %d 次），高度疑似设备后台运行挖矿程序或感染挖矿木马，建议尽快排查电脑进程与浏览器插件。", k.ip, len(g.domains), g.totalHits)
 		case "circumvention_vpn_domain":
@@ -293,6 +319,14 @@ func (e *Evaluator) evalSubdomainBursts(obs []SubdomainBurstObservation, bucketD
 		}
 		root := EffectiveRootDomain(item.SampleDomains[0])
 		if root == "" || e.isNoiseWhitelistedDomain(root) {
+			continue
+		}
+		// 统计降噪：7 天全校 >= 10 台终端共同访问的根域属于公共/商用 CDN 或遥测服务，而非定向 DNS 隧道
+		if item.CampusPrevalenceIPs7d >= 10 {
+			continue
+		}
+		// 单用途物联网设备排除
+		if item.HostUniqueRoots24h > 0 && item.HostUniqueRoots24h <= 5 {
 			continue
 		}
 		if item.UniqueSubdomains < int64(e.cfg.DNSTunnelMinSubdomains) || item.MaxLabelLen < e.cfg.DNSTunnelMinLabelLen {
@@ -352,25 +386,98 @@ func (e *Evaluator) evalSubdomainBursts(obs []SubdomainBurstObservation, bucketD
 	return out
 }
 
-func (e *Evaluator) evalBeacons(obs []BeaconObservation, bucketDate string, now time.Time) []Finding {
+const (
+	// 过去 7 天全校访问某目标达到该终端数，即统计上判定为公共/商用软件服务，不再触发定时心跳误报
+	beaconCampusPrevalenceLimit = 5
+	// 单台设备 24h 访问总主域名数 <= 该阈值，视为门禁/摄像头/考勤机等单用途物联网终端
+	beaconMinHostUniqueRoots = 6
+	// RITA 原生 MADM 离散度上限（秒）
+	beaconMaxMADMSeconds = 30.0
+)
+
+func (e *Evaluator) evalBeacons(
+	obs []BeaconObservation,
+	corroboratedIPs map[string]struct{},
+	bucketDate string,
+	now time.Time,
+) []Finding {
 	var out []Finding
 	for _, item := range obs {
 		ip := strings.TrimSpace(item.SubjectIP)
-		domain := strings.ToLower(strings.TrimSpace(item.Domain))
-		if ip == "" || domain == "" || e.isIPWhitelisted(ip) || e.isNoiseWhitelistedDomain(domain) {
+		domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(item.Domain)), ".")
+		if ip == "" || domain == "" || e.isIPWhitelisted(ip) {
 			continue
 		}
-		if item.Count < int64(e.cfg.BeaconMinCount) || item.SpanHours < e.cfg.BeaconMinSpanHours || item.CV > e.cfg.BeaconMaxCV {
+		// 第一层：跳过私网/环回/链路本地裸 IP（校内业务轮询不属于外网被控）
+		isBareIP := false
+		if addr, err := netip.ParseAddr(strings.Trim(domain, "[]")); err == nil {
+			isBareIP = true
+			if addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsMulticast() {
+				continue
+			}
+		}
+		// 第二层：Tranco Top 50K + MISP Warninglists + 校园白名单过滤（彻底屏蔽联想/金山/EA/乐播等商业软件遥测）
+		if e.isNoiseWhitelistedDomain(domain) {
 			continue
 		}
-		// RITA 思路：CV 越趋近 0 且跨度越长，周期性得分越高
-		regularity := math.Max(0, 1.0-(item.CV/math.Max(e.cfg.BeaconMaxCV, 0.01)))
-		score := int(math.Round(68 + regularity*22))
+		// 若该域名已由更精准的显式规则（如 PCDN/木马情报/矿池/内网穿透/合规）命中，不重复生成模糊的心跳告警
+		if _, explicit := e.matchDomainIndicator(domain); explicit {
+			continue
+		}
+		// 第三层：全校 7 天流行度（Prevalence）过滤——全校 >= 5 台设备访问过的目标属于公共服务而非定点木马
+		if item.CampusPrevalenceIPs7d >= beaconCampusPrevalenceLimit {
+			continue
+		}
+		// 第四层：单用途物联网/门禁设备自动识别——全天只连 <= 5 个主域名的设备绝不当作电脑中毒
+		if item.HostUniqueRoots24h > 0 && item.HostUniqueRoots24h < beaconMinHostUniqueRoots {
+			continue
+		}
+		// 第五层：RITA 原生 MADM（中位数绝对偏差）与持续跨度校验
+		if item.Count < int64(e.cfg.BeaconMinCount) || item.SpanHours < e.cfg.BeaconMinSpanHours {
+			continue
+		}
+		intervalDisplay := item.AvgIntervalS
+		dispersionRatio := item.CV
+		if item.MedianIntervalS > 0 {
+			intervalDisplay = item.MedianIntervalS
+			dispersionRatio = item.MADMIntervalS / item.MedianIntervalS
+			if item.MADMIntervalS > beaconMaxMADMSeconds || dispersionRatio > e.cfg.BeaconMaxCV {
+				continue
+			}
+		} else if item.CV > e.cfg.BeaconMaxCV {
+			continue
+		}
+
+		// 严格分级：纯时间规律统计默认仅标「建议留意（中风险）」，只有与独立异常交叉印证时才升为「重点关注（高危）」
+		_, corroborated := corroboratedIPs[ip]
+		regularity := math.Max(0, 1.0-(dispersionRatio/math.Max(e.cfg.BeaconMaxCV, 0.01)))
+		score := int(math.Round(66 + regularity*8)) // 66 ~ 74
 		sev := SeverityMedium
-		if score >= 82 && item.SpanHours >= 6 {
+		ruleName := "罕见外网目标定时规律外连（待核实）"
+		if corroborated {
+			score = 84
 			sev = SeverityHigh
+			ruleName = "罕见外网目标规律外连（多特征交叉异常）"
 		}
+
 		root := EffectiveRootDomain(domain)
+		prevalenceNote := "极罕见目标"
+		if item.CampusPrevalenceIPs7d > 0 {
+			prevalenceNote = fmt.Sprintf("全校 7 天仅 %d 台访问", item.CampusPrevalenceIPs7d)
+		}
+		targetKind := "罕见外网域名"
+		if isBareIP {
+			targetKind = "罕见公网 IP"
+		}
+		title := fmt.Sprintf("每隔约 %.0f 秒固定连接%s %s（%s）", intervalDisplay, targetKind, domain, prevalenceNote)
+		summary := fmt.Sprintf("设备 %s 在 %.1f 小时内几乎每隔 %.0f 秒自动连接一次 %s（共 %d 次，离散度 MADM %.1f 秒）。该目标不在全球热门服务榜内，且%s；可能是冷门后台自动程序，也可能是木马心跳，建议结合机主用途核实，如为正常软件可一键加白。", ip, item.SpanHours, intervalDisplay, domain, item.Count, item.MADMIntervalS, prevalenceNote)
+		if corroborated {
+			summary = fmt.Sprintf("设备 %s 除在 %.1f 小时内按固定间隔（约 %.0f 秒）持续连接罕见目标 %s（%s）外，同时触发了其他独立异常信号，存在较高的后台失陷或恶意自动程序风险，建议优先排查。", ip, item.SpanHours, intervalDisplay, domain, prevalenceNote)
+		}
+		evidence := []string{domain}
+		if item.CampusPrevalenceIPs7d > 0 {
+			evidence = append(evidence, fmt.Sprintf("7 天全校仅 %d 台访问", item.CampusPrevalenceIPs7d))
+		}
 		out = append(out, Finding{
 			FindingID:    stableFindingID(bucketDate, ip, "rita_beaconing", domain),
 			BucketDate:   bucketDate,
@@ -379,20 +486,25 @@ func (e *Evaluator) evalBeacons(obs []BeaconObservation, bucketDate string, now 
 			SensorID:     item.SensorID,
 			Category:     CategoryC2Tunnel,
 			RuleKey:      "rita_beaconing",
-			RuleName:     "像定时闹钟一样固定频率反复外连",
+			RuleName:     ruleName,
 			Severity:     sev,
 			Score:        clampScore(score),
 			Status:       StatusOpen,
-			Title:        fmt.Sprintf("每隔约 %.0f 秒就自动连接一次 %s", item.AvgIntervalS, domain),
-			Summary:      fmt.Sprintf("设备 %s 在 %.1f 小时内，几乎每隔 %.0f 秒就自动向 %s 发一次请求（共 %d 次），规律性极强，像挂了后台自动程序或被木马控制；如果是门禁/摄像头/电视盒等专用设备，可直接点「误报加白」。", ip, item.SpanHours, item.AvgIntervalS, domain, item.Count),
+			Title:        title,
+			Summary:      summary,
 			PrimaryValue: root,
-			Evidence:     []string{domain},
+			Evidence:     evidence,
 			Metrics: map[string]any{
-				"domain":         domain,
-				"beacon_count":   item.Count,
-				"span_hours":     math.Round(item.SpanHours*100) / 100,
-				"avg_interval_s": math.Round(item.AvgIntervalS*10) / 10,
-				"cv":             math.Round(item.CV*10000) / 10000,
+				"domain":                   domain,
+				"beacon_count":             item.Count,
+				"span_hours":               math.Round(item.SpanHours*100) / 100,
+				"avg_interval_s":           math.Round(intervalDisplay*10) / 10,
+				"median_interval_s":        math.Round(item.MedianIntervalS*10) / 10,
+				"madm_interval_s":          math.Round(item.MADMIntervalS*100) / 100,
+				"cv":                       math.Round(item.CV*10000) / 10000,
+				"campus_prevalence_ips_7d": item.CampusPrevalenceIPs7d,
+				"host_unique_roots_24h":    item.HostUniqueRoots24h,
+				"corroborated":             corroborated,
 			},
 			FirstSeen: formatTimeOrNow(item.FirstSeen, now),
 			LastSeen:  formatTimeOrNow(item.LastSeen, now),
@@ -714,6 +826,12 @@ func (e *Evaluator) matchDomainIndicator(domain string) (DomainIndicator, bool) 
 
 func (e *Evaluator) isNoiseWhitelistedDomain(domain string) bool {
 	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if domain == "" {
+		return false
+	}
+	if IsPopularSafeDomain(domain) {
+		return true
+	}
 	for _, suffix := range e.whitelistDomains {
 		if domain == suffix || strings.HasSuffix(domain, "."+suffix) {
 			return true

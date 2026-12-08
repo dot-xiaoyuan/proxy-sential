@@ -290,11 +290,11 @@ func (m *behaviorAnomalyManager) upsertFindings(ctx context.Context, bucketDate 
 	if m.db == nil {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		// 同步清理当日已失效的未研判(open)线索，保留所有已人工研判记录及历史日期记录
+		// 同步清理不再活跃的未研判(open)线索（含跨天重复与规则升级后已失效的旧误报），永久保留所有已人工研判记录
 		filtered := make([]behavioranomaly.Finding, 0, len(m.doc.Findings)+len(findings))
 		index := make(map[string]int, len(m.doc.Findings))
 		for _, f := range m.doc.Findings {
-			if bucketDate != "" && f.BucketDate == bucketDate && f.Status == behavioranomaly.StatusOpen {
+			if bucketDate != "" && f.Status == behavioranomaly.StatusOpen {
 				if _, stillActive := activeIDs[f.FindingID]; !stillActive {
 					continue
 				}
@@ -380,13 +380,13 @@ func (m *behaviorAnomalyManager) upsertFindings(ctx context.Context, bucketDate 
 		}
 	}
 
-	// 同步清理当日规则收严或开关关闭后不再命中的未研判(open)线索，保留已研判与历史日期记录
+	// 同步清理不再活跃的未研判(open)线索（含跨天重复与规则升级后已失效的旧误报），永久保留 confirmed/false_positive/whitelisted 人工研判记录
 	if bucketDate != "" {
 		if len(findings) == 0 {
 			if _, err := tx.ExecContext(ctx, `
 				DELETE FROM behavior_anomaly_findings
-				WHERE bucket_date = $1 AND status = 'open'
-			`, bucketDate); err != nil {
+				WHERE status = 'open'
+			`); err != nil {
 				return err
 			}
 		} else {
@@ -397,10 +397,9 @@ func (m *behaviorAnomalyManager) upsertFindings(ctx context.Context, bucketDate 
 			keepJSON, _ := json.Marshal(keepIDs)
 			if _, err := tx.ExecContext(ctx, `
 				DELETE FROM behavior_anomaly_findings
-				WHERE bucket_date = $1
-				  AND status = 'open'
-				  AND NOT (finding_id = ANY(ARRAY(SELECT jsonb_array_elements_text($2::jsonb))))
-			`, bucketDate, string(keepJSON)); err != nil {
+				WHERE status = 'open'
+				  AND NOT (finding_id = ANY(ARRAY(SELECT jsonb_array_elements_text($1::jsonb))))
+			`, string(keepJSON)); err != nil {
 				return err
 			}
 		}
@@ -1067,7 +1066,7 @@ func (s *Server) handleBehaviorAnomalies(w http.ResponseWriter, r *http.Request,
 			BuiltinPackVersion: behavioranomaly.BuiltinPackVersion,
 			BuiltinDomains:     len(behavioranomaly.BuiltinDomainIndicators),
 			BuiltinPorts:       len(behavioranomaly.BuiltinHighRiskPorts),
-			BuiltinWhitelist:   len(behavioranomaly.BuiltinCampusNoiseWhitelist),
+			BuiltinWhitelist:   len(behavioranomaly.BuiltinCampusNoiseWhitelist) + len(behavioranomaly.BuiltinPopularSafeDomains),
 			CustomRules:        rules,
 			RecentRuns:         runs,
 		})

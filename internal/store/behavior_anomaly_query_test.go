@@ -33,3 +33,15 @@ func TestBuildDomainIndicatorPredicatesUsesFastHashSet(t *testing.T) {
 		t.Fatalf("expected expressvpn.com kept when EnableOverseasMedia=false")
 	}
 }
+
+func TestComputeMedianAndMADM(t *testing.T) {
+	// 绝大多数间隔为 60s，混入一个 3600s 离群值：标准差会爆炸，但 MADM 依然为 1.0s
+	samples := []int64{59, 60, 60, 61, 59, 60, 61, 60, 60, 3600}
+	med, madm := computeMedianAndMADM(samples)
+	if med != 60 {
+		t.Fatalf("expected median 60, got %v", med)
+	}
+	if madm > 1.0 {
+		t.Fatalf("expected robust MADM <= 1.0 despite outlier, got %v", madm)
+	}
+}

@@ -2,6 +2,7 @@ package behavioranomaly
 
 import (
 	"math"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -215,31 +216,37 @@ type DomainObservation struct {
 
 // SubdomainBurstObservation 表示单一根域下高频多子域访问候选（用于 DNS 隧道 / DGA 评分）。
 type SubdomainBurstObservation struct {
-	SubjectIP        string
-	CampusID         string
-	SensorID         string
-	SampleDomains    []string
-	TotalReqs        int64
-	UniqueSubdomains int64
-	AvgLength        float64
-	MaxLabelLen      int
-	FirstSeen        time.Time
-	LastSeen         time.Time
+	SubjectIP             string
+	CampusID              string
+	SensorID              string
+	SampleDomains         []string
+	TotalReqs             int64
+	UniqueSubdomains      int64
+	AvgLength             float64
+	MaxLabelLen           int
+	CampusPrevalenceIPs7d int64
+	HostUniqueRoots24h    int64
+	FirstSeen             time.Time
+	LastSeen              time.Time
 }
 
-// BeaconObservation 表示 RITA 风格的周期心跳候选。
+// BeaconObservation 表示 RITA 风格的周期心跳候选（含 MADM、7 天全校流行度与主机域名多样性）。
 type BeaconObservation struct {
-	SubjectIP    string
-	CampusID     string
-	SensorID     string
-	Domain       string
-	Count        int64
-	SpanHours    float64
-	AvgIntervalS float64
-	StdIntervalS float64
-	CV           float64
-	FirstSeen    time.Time
-	LastSeen     time.Time
+	SubjectIP             string
+	CampusID              string
+	SensorID              string
+	Domain                string
+	Count                 int64
+	SpanHours             float64
+	AvgIntervalS          float64
+	MedianIntervalS       float64
+	MADMIntervalS         float64
+	StdIntervalS          float64
+	CV                    float64
+	CampusPrevalenceIPs7d int64
+	HostUniqueRoots24h    int64
+	FirstSeen             time.Time
+	LastSeen              time.Time
 }
 
 // BaselineObservation 表示 7 天个人历史基线偏离与深夜活跃候选。
@@ -314,9 +321,16 @@ var multiPartPublicSuffixes = map[string]struct{}{
 	"com.hk": {}, "com.tw": {}, "edu.tw": {}, "com.au": {}, "com.sg": {}, "com.br": {},
 }
 
-// EffectiveRootDomain 提取规范化的 eTLD+1 根域名（正确处理 .com.cn/.edu.cn 等二级公共后缀）。
+// EffectiveRootDomain 提取规范化的 eTLD+1 根域名（正确处理 .com.cn/.edu.cn 等二级公共后缀，并原样保留裸 IP 地址）。
 func EffectiveRootDomain(domain string) string {
 	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
+	if d == "" {
+		return ""
+	}
+	// 若本身是 IPv4/IPv6 地址，直接原样返回，避免按点截断成 "116.117"
+	if _, err := netip.ParseAddr(strings.Trim(d, "[]")); err == nil {
+		return strings.Trim(d, "[]")
+	}
 	parts := strings.Split(d, ".")
 	if len(parts) <= 2 {
 		return d

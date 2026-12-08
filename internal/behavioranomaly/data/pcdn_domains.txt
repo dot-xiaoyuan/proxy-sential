@@ -1,0 +1,16 @@
+# 校园网 PCDN 挂机占网与边缘算力共享节点控制域名库（网心云、甜糖、爱奇艺/点心云等）
+# 维护说明：仅收录专用 PCDN 边缘节点调度/上报域，不含普通视频消费域名。
+71edge.com
+eipedge.com
+fogmeta.com
+niulinkcloud.com
+onethingcloud.com
+onethingpcs.com
+pcdn.xmcdn.com
+peiluyou.com
+saxysec.com
+szbdyd.com
+tiantime.com
+ttnode.com
+wxycdn.com
+xycdn.com
