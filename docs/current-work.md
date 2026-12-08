@@ -1,12 +1,18 @@
-# 当前工作（2026-12-07，北京时间）
+# 当前工作（2026-12-08，北京时间）
 
 本页仅维护当前现场基线版本、未完成缺口与下一步；历史发布与单次排障记录均保存在 Git 历史中。现场瞬时状态以当次只读检查为准。
 
 ## 当前现场基线
 - **184（`222.204.3.184`）**：运行 **`2026.12.07-fae82352`**（PG `267/267`、CH `78/78` 一致，单版本保留，旧包与 `previous` 已清理；已上线深澜 License 授权与大白话版用户异常上网行为分析模块）。
-- **109（`219.229.251.109`）**：运行 **`2026.12.07-e65d6180`**（PG `267/267`、CH `78/78` 一致，单版本保留，旧包与 `previous` 已清理；PG `4c/6g` + CH `8c/14g` + CH 系统日志 7 天 TTL，已恢复共享行为物化与报表秒级响应）。
+- **109（`219.229.251.109`）**：运行 **`2026.12.08-df9c067a`**（PG `267/267`、CH `79/79` 一致，单版本保留，旧包与 `previous` 已清理；PG `4c/6g` + CH `8c/14g` + CH 系统日志 7 天 TTL + 轻量过滤 Zeek 8.0.9 DHCP；标准单机链路共享上网、终端识别、总览与详情页全链路闭环验收通过）。
 - **已移除入口**：`/settings/rules` 已移除未使用的应用域名特征库入口，仅保留设备特征库与 AI 中转站域名库。
 - **采集配置**：开启镜像采集时默认启用轻量过滤 Zeek DHCP（`PROXY_SENTINEL_ZEEK_CAPTURE_MODE=dhcp`）、`device-signal`、`handshake-signal` 与 `128 MiB` 抓包内核缓冲。
+
+## 2026-12-08 标准单机链路对齐 184 展示与 109 全链路验收（`7a2351ba` / `9c771fd4` / `df9c067a`）
+- **补齐 `handshake-sidecar` 共享特征物化与路由器关联（`7a2351ba`）**：新增前向 ClickHouse 迁移 [079_shared_behavior_handshake_signals.sql](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/migrations/clickhouse/079_shared_behavior_handshake_signals.sql)，重建 `shared_behavior_signal_events_v1_mv` 与 `shared_behavior_device_model_events_v1_mv`，支持从标准单机 `handshake-sidecar` 批事件解析 `feature_samples`（仅 32 位 `ja3` → `tls_stack`）与 `user_agents`（→ `ua_os` / `device_model`）；[shared_behavior_materializer.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/shared_behavior_materializer.go) 对已满足前台展示门槛的高价值候选同步解析终端与路由器画像。
+- **根治设备识别汇总冷启动与过期秒回 503（`9c771fd4`）**：[statistics_cache.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/statistics_cache.go) 规范化 `/device-recognition/summary` 窗口缓存键（`""` 归一为 `15m`，跨已鉴权角色共享）并新增 `warmRecognitionSummary`；[server.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/controlplane/server.go) 与 [recognition_catalog_cache.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/recognition_catalog_cache.go) 在启动及后台保鲜周期内同步预热 `15m` 与 `1h` 窗口，使 `/overview`、`/reports`、`/devices` 冷启动与静置后均 1ms 命中 `200 OK`、零 `503`。
+- **修复共享详情页空特征样本渲染崩溃（`df9c067a`）**：[shared_behavior_materializer.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/shared_behavior_materializer.go) 仅在 `device_model` 样本非空时写入 `feature_samples`；[SharedBehaviorDetailsPage.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/pages/SharedBehaviorDetailsPage.tsx) 与 [SharedReviewDetailsPage.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/pages/SharedReviewDetailsPage.tsx) 增加空特征族安全过滤并新增回归测试 [SharedBehaviorDetailsPage.test.tsx](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/frontend/src/pages/SharedBehaviorDetailsPage.test.tsx)。
+- **109 现场验收（`2026.12.08-df9c067a`）**：13/13 应用进程切换并清理旧版本目录，`127.0.0.1:80/readyz` 全组件 `ready`，`18082/readyz` 为 `healthy`（`online_members=8769, online_sessions=8391`），宿主机负载稳定在 `4.08 / 3.98 / 3.76`；PG 活跃共享记录达 **`408` 条**（前台可见 **`388` 条**，含路由器型号 **`159` 条**）；Playwright 1440×900 登录态实测 `/overview`（在线终端 `12,087`、类型识别 `37.9%`、在线路由器 `532`）、`/shared-access`（满页 20 行真实路由器共享记录）、`/shared-access/observations/:id`（完整轨迹与技术取证展开）、`/reports`（9 项核心管道全绿）、`/devices`（实时在线 `3,732`）、`/behavior-anomalies`（`496` 条异常）全部零报错、零失败 API、零横向溢出。
 
 ## 2026-12-07 109 共享无记录与报表设备查询超时根治（`e65d6180`）
 - **根因定位**：① 109 为 30 GiB 内存 + 单块 7200 转机械盘，旧 `auto` 档将 `<32 GiB` 归为 `medium` 仅分配 ClickHouse `6g`（上限 `5.40 GiB`），导致 `shared behavior` 聚合查询 1 小时内 OOM 54 次（`Code 241`）并叠加 `11.16 GiB` 未收敛 `system.trace_log` 拖死磁盘 IO，造成报表维度查询超时（`Code 159` / `8s` 预热超时 / `503`）；② [shared_behavior_materializer.go](file:///Users/yuantong/Developer/Projects/work/proxy-sentinel/anti-proxy/internal/store/shared_behavior_materializer.go) 的覆盖校验仅认 `suricata`/`zeek-http`，未将原生轻量 `handshake-sidecar`（`handshake.jsonl`）计入应用层 HTTP/TLS 覆盖，导致所有关闭 Suricata 的轻量节点恒报 `application_checkpoint_missing` 而直接跳过共享产出。
