@@ -195,3 +195,59 @@ func TestRecognitionStatisticsExpiredCacheStartsOneRebuildWithoutServingOldData(
 		t.Fatalf("rebuilt summary unavailable: status=%d body=%s", response.Code, response.Body.String())
 	}
 }
+
+func TestRecognitionStatisticsKeyNormalizesWindowAndSharesAcrossRoles(t *testing.T) {
+	adminCtx := context.WithValue(context.Background(), sessionContextKey{}, Session{Role: "admin", Permissions: []string{"identity:read", "policies:write"}})
+	auditorCtx := context.WithValue(context.Background(), sessionContextKey{}, Session{Role: "auditor", Permissions: []string{"identity:read"}})
+	reqDefault := httptest.NewRequest(http.MethodGet, "/api/v1/device-recognition/summary", nil).WithContext(adminCtx)
+	req15m := httptest.NewRequest(http.MethodGet, "/api/v1/device-recognition/summary?window=15m", nil).WithContext(auditorCtx)
+	req1h := httptest.NewRequest(http.MethodGet, "/api/v1/device-recognition/summary?window=1h", nil).WithContext(adminCtx)
+
+	if gotA, gotB := statisticsKey(reqDefault, "/device-recognition/summary"), statisticsKey(req15m, "/device-recognition/summary"); gotA != gotB {
+		t.Fatalf("expected default and 15m summary keys to match across roles: %q vs %q", gotA, gotB)
+	}
+	if got15m, got1h := statisticsKey(req15m, "/device-recognition/summary"), statisticsKey(req1h, "/device-recognition/summary"); got15m == got1h {
+		t.Fatalf("expected distinct keys for 15m and 1h windows, both=%q", got15m)
+	}
+}
+
+func TestRecognitionStatisticsWarmPreventsCold503(t *testing.T) {
+	cache := newStatisticsCache()
+	var scans atomic.Int32
+	dispatch := func(w http.ResponseWriter, r *http.Request, _ string) {
+		scans.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"window":"` + r.URL.Query().Get("window") + `","total_endpoints":11323}`))
+	}
+
+	if ok := cache.warmRecognitionSummary(context.Background(), "15m", dispatch); !ok {
+		t.Fatal("warmRecognitionSummary(15m) failed")
+	}
+	if ok := cache.warmRecognitionSummary(context.Background(), "1h", dispatch); !ok {
+		t.Fatal("warmRecognitionSummary(1h) failed")
+	}
+	if got := scans.Load(); got != 2 {
+		t.Fatalf("warm scans = %d, want 2", got)
+	}
+	// 再次在刷新间隔内预热应直接跳过，不重复扫描。
+	if ok := cache.warmRecognitionSummary(context.Background(), "1h", dispatch); !ok || scans.Load() != 2 {
+		t.Fatalf("repeated warm within refresh window triggered extra scan: ok=%v scans=%d", ok, scans.Load())
+	}
+
+	adminCtx := context.WithValue(context.Background(), sessionContextKey{}, Session{Role: "admin", Permissions: []string{"identity:read"}})
+	for _, target := range []string{
+		"/api/v1/device-recognition/summary",
+		"/api/v1/device-recognition/summary?window=15m",
+		"/api/v1/device-recognition/summary?window=1h",
+	} {
+		req := httptest.NewRequest(http.MethodGet, target, nil).WithContext(adminCtx)
+		resp := httptest.NewRecorder()
+		cache.serve(resp, req, "/device-recognition/summary", dispatch)
+		if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), `"total_endpoints":11323`) {
+			t.Fatalf("warmed request %s failed: status=%d body=%s", target, resp.Code, resp.Body.String())
+		}
+	}
+	if got := scans.Load(); got != 2 {
+		t.Fatalf("warmed HTTP reads triggered extra scans: got=%d want=2", got)
+	}
+}

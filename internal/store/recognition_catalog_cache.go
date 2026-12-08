@@ -438,13 +438,22 @@ func (s *PostgresStore) awaitRecognitionSummaryFill(ctx context.Context, cache *
 }
 
 func (s *PostgresStore) WarmEndpointRecognitionCatalog(ctx context.Context) error {
+	return s.WarmEndpointRecognitionSummaryWindow(ctx, defaultRecognitionSummaryWindow)
+}
+
+// WarmEndpointRecognitionSummaryWindow 预热指定时间窗口的终端识别汇总快照缓存。
+func (s *PostgresStore) WarmEndpointRecognitionSummaryWindow(ctx context.Context, window string) error {
+	normalizedWindow, _, err := NormalizeRecognitionSummaryWindow(window)
+	if err != nil {
+		return err
+	}
 	snapshotCtx, err := s.domainSnapshot(ctx)
 	if err != nil {
 		return err
 	}
 	if s.db != nil {
 		snapshot := snapshotCtx.Value(domainReadKey{}).(domainReadSnapshot)
-		key := recognitionSummaryCacheKey(snapshot, defaultRecognitionSummaryWindow)
+		key := recognitionSummaryCacheKey(snapshot, normalizedWindow)
 		cache := &s.recognitionCatalog
 		cache.mu.Lock()
 		if cache.entries == nil {
@@ -471,7 +480,7 @@ func (s *PostgresStore) WarmEndpointRecognitionCatalog(ctx context.Context) erro
 		}
 		e.loading = make(chan struct{})
 		cache.mu.Unlock()
-		_, _, err = s.fillRecognitionSummary(snapshotCtx, snapshot, defaultRecognitionSummaryWindow, e)
+		_, _, err = s.fillRecognitionSummary(snapshotCtx, snapshot, normalizedWindow, e)
 		return err
 	}
 	_, _, err = s.endpointRecognitionCatalog(snapshotCtx)
@@ -481,6 +490,11 @@ func (s *PostgresStore) WarmEndpointRecognitionCatalog(ctx context.Context) erro
 // WarmEndpointRecognitionCatalog 为控制面预热终端识别目录汇总缓存。
 func (s *DBStore) WarmEndpointRecognitionCatalog(ctx context.Context) error {
 	return s.pg.WarmEndpointRecognitionCatalog(ctx)
+}
+
+// WarmEndpointRecognitionSummaryWindow 为控制面预热指定时间窗口的终端识别汇总缓存。
+func (s *DBStore) WarmEndpointRecognitionSummaryWindow(ctx context.Context, window string) error {
+	return s.pg.WarmEndpointRecognitionSummaryWindow(ctx, window)
 }
 
 func (s *PostgresStore) recognitionCatalogHealth(ctx context.Context) error {

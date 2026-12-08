@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"proxy-sentinel/internal/store"
 )
 
 type statisticsResponse struct {
@@ -52,6 +54,15 @@ func isStatisticsRoute(path string) bool {
 	return false
 }
 func statisticsKey(r *http.Request, path string) string {
+	// 设备识别汇总接口在进入统计缓存前已完成登录态与 identity:read 权限校验，
+	// 其返回内容仅与时间窗口有关、与具体操作者角色无关；归一化 window 并去角色化
+	// 可让后台预热与不同合法权限账号共享同一份热缓存，避免首次打开或切窗口误吃 503。
+	if path == "/device-recognition/summary" {
+		if normalizedWindow, _, err := store.NormalizeRecognitionSummaryWindow(r.URL.Query().Get("window")); err == nil {
+			return path + "?window=" + normalizedWindow
+		}
+		return path + "?" + r.URL.Query().Encode()
+	}
 	session := sessionFromContext(r.Context())
 	permissions := append([]string{}, session.Permissions...)
 	sort.Strings(permissions)
@@ -348,6 +359,94 @@ func (c *statisticsCache) serveRecognitionSummary(w http.ResponseWriter, r *http
 		return
 	}
 	writeError(w, http.StatusServiceUnavailable, "recognition_statistics_not_ready", "设备识别统计尚未就绪，请稍后重试")
+}
+
+// warmRecognitionSummary 在控制面启动及后台保鲜周期内预热指定窗口的识别汇总响应，
+// 避免总览（1h）与报表/终端（15m）在冷启动或静置超时后首次打开返回 503。
+func (c *statisticsCache) warmRecognitionSummary(ctx context.Context, window string, dispatch func(http.ResponseWriter, *http.Request, string)) bool {
+	if c == nil || dispatch == nil {
+		return false
+	}
+	normalizedWindow, _, err := store.NormalizeRecognitionSummaryWindow(window)
+	if err != nil {
+		return false
+	}
+	path := "/device-recognition/summary"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/api/v1"+path+"?window="+normalizedWindow, nil)
+	if err != nil {
+		return false
+	}
+	key := statisticsKey(req, path)
+	now := time.Now()
+	c.mu.Lock()
+	if c.entries == nil {
+		c.entries = make(map[string]*statisticsEntry)
+	}
+	entry := c.entries[key]
+	if entry == nil {
+		if len(c.entries) >= 256 {
+			var oldestKey string
+			var oldest time.Time
+			for candidateKey, candidate := range c.entries {
+				if candidate.loading == nil && (oldest.IsZero() || candidate.touched.Before(oldest)) {
+					oldestKey, oldest = candidateKey, candidate.touched
+				}
+			}
+			if oldestKey != "" {
+				delete(c.entries, oldestKey)
+			}
+		}
+		if len(c.entries) >= 256 {
+			c.mu.Unlock()
+			return false
+		}
+		entry = &statisticsEntry{}
+		c.entries[key] = entry
+	}
+	entry.touched = now
+	if entry.value.status == http.StatusOK && !entry.value.asOf.IsZero() && now.Sub(entry.value.asOf) < recognitionStatisticsRefreshAfter {
+		c.mu.Unlock()
+		return true
+	}
+	if entry.loading != nil {
+		done := entry.loading
+		c.mu.Unlock()
+		select {
+		case <-done:
+			c.mu.Lock()
+			ok := entry.value.status == http.StatusOK && !entry.value.asOf.IsZero() && time.Since(entry.value.asOf) < recognitionStatisticsMaxAge
+			c.mu.Unlock()
+			return ok
+		case <-ctx.Done():
+			return false
+		}
+	}
+	entry.loading = make(chan struct{})
+	entry.lastLoad = now
+	c.mu.Unlock()
+
+	result := c.load(req, path, dispatch)
+	for attempt := 1; attempt < recognitionCatalogRetryAttempts && recognitionCatalogPending(result); attempt++ {
+		select {
+		case <-time.After(recognitionCatalogRetryDelay):
+		case <-ctx.Done():
+			c.mu.Lock()
+			close(entry.loading)
+			entry.loading = nil
+			c.mu.Unlock()
+			return false
+		}
+		result = c.load(req, path, dispatch)
+	}
+	c.mu.Lock()
+	ok := result.status == http.StatusOK && !result.asOf.IsZero() && time.Since(result.asOf) < recognitionStatisticsMaxAge
+	if ok {
+		entry.value = result
+	}
+	close(entry.loading)
+	entry.loading = nil
+	c.mu.Unlock()
+	return ok
 }
 
 func recognitionCatalogPending(result statisticsResponse) bool {

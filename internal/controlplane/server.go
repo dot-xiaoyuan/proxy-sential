@@ -327,7 +327,7 @@ func Serve(opts Options) error {
 		}
 	}
 	if warmer, ok := server.reader.(store.EndpointRecognitionCatalogWarmer); ok {
-		go runRecognitionCatalogWarmer(ctx, warmer)
+		go server.runRecognitionCatalogWarmer(ctx, warmer)
 	}
 	if !opts.ReadOnly {
 		go server.runProxyProtocol(ctx)
@@ -924,8 +924,10 @@ func (s *Server) handleDeviceRecognitionSummary(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, result)
 }
 
-func runRecognitionCatalogWarmer(ctx context.Context, warmer store.EndpointRecognitionCatalogWarmer) {
-	warmOnce := func(logSuccess bool) {
+func (s *Server) runRecognitionCatalogWarmer(ctx context.Context, warmer store.EndpointRecognitionCatalogWarmer) {
+	windowWarmer, hasWindowWarmer := warmer.(store.EndpointRecognitionSummaryWindowWarmer)
+	warmWindows := []string{"15m", "1h"}
+	warmCatalogOnce := func(logSuccess bool) {
 		started := time.Now()
 		warmCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
@@ -933,11 +935,30 @@ func runRecognitionCatalogWarmer(ctx context.Context, warmer store.EndpointRecog
 			log.Printf("endpoint_recognition_catalog_warm_failed duration_ms=%d err=%v", time.Since(started).Milliseconds(), err)
 			return
 		}
+		if hasWindowWarmer {
+			if err := windowWarmer.WarmEndpointRecognitionSummaryWindow(warmCtx, "1h"); err != nil {
+				log.Printf("endpoint_recognition_catalog_warm_window_failed window=1h duration_ms=%d err=%v", time.Since(started).Milliseconds(), err)
+			}
+		}
 		if logSuccess {
 			log.Printf("endpoint_recognition_catalog_warmed duration_ms=%d", time.Since(started).Milliseconds())
 		}
 	}
-	warmOnce(true)
+	warmSummaryCaches := func() {
+		if s == nil || s.statistics == nil {
+			return
+		}
+		for _, window := range warmWindows {
+			if ctx.Err() != nil {
+				return
+			}
+			warmCtx, cancel := context.WithTimeout(ctx, statisticsLoadLimit)
+			s.statistics.warmRecognitionSummary(warmCtx, window, s.dispatchAPI)
+			cancel()
+		}
+	}
+	warmCatalogOnce(true)
+	warmSummaryCaches()
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -945,7 +966,8 @@ func runRecognitionCatalogWarmer(ctx context.Context, warmer store.EndpointRecog
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			warmOnce(false)
+			warmCatalogOnce(false)
+			warmSummaryCaches()
 		}
 	}
 }

@@ -33,6 +33,11 @@ type EndpointRecognitionCatalogWarmer interface {
 	WarmEndpointRecognitionCatalog(ctx context.Context) error
 }
 
+// EndpointRecognitionSummaryWindowWarmer 用于按指定活跃时间窗口预热终端识别汇总快照。
+type EndpointRecognitionSummaryWindowWarmer interface {
+	WarmEndpointRecognitionSummaryWindow(ctx context.Context, window string) error
+}
+
 type DomainRecognitionStarter interface {
 	StartDomainRecognition()
 }
