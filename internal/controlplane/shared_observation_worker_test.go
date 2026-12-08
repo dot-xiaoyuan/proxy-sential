@@ -286,7 +286,7 @@ func TestSharedObservationNewRevisionRejectsOldResult(t *testing.T) {
 
 func TestSharedObservationClaimLanes(t *testing.T) {
 	for _, tt := range []struct{ lane, group, order string }{
-		{"realtime_new", "realtime", "CASE WHEN last_dependency_at>=now()-interval '5 minutes' THEN 0 ELSE 1 END,last_dependency_at,job_id"},
+		{"realtime_new", "realtime", "CASE WHEN last_dependency_at>=now()-(GREATEST(10,$2::integer-10)*interval '1 second') THEN 0 ELSE 1 END,last_dependency_at,job_id"},
 		{"realtime_old", "realtime_old", "dirty_since,job_id"},
 		{"expiry", "expiry", "next_attempt_at,dirty_since,job_id"},
 	} {

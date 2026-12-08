@@ -489,8 +489,13 @@ func (s *Server) processSharedObservationWithLimit(ctx context.Context, now time
 		return failure(err)
 	}
 	defer tx.Rollback()
-	// Result, evidence, audit and ACK remain one synchronously durable commit.
-	if _, err = tx.ExecContext(ctx, `SET LOCAL synchronous_commit = on`); err != nil {
+	// 有效命中与豁免等审计决策保持同步刷盘；紧凑模式下不写策略审计记录的未命中/过期派生状态更新改为异步提交，
+	// 避免单机机械盘上高频过期/不足判定引发 WALWrite 队列阻塞。
+	syncCommitSQL := `SET LOCAL synchronous_commit = on`
+	if sharedObservationAsyncCommitEligible(decision.Result) {
+		syncCommitSQL = `SET LOCAL synchronous_commit = off`
+	}
+	if _, err = tx.ExecContext(ctx, syncCommitSQL); err != nil {
 		_ = tx.Rollback()
 		return failure(err)
 	}
@@ -679,11 +684,9 @@ func sharedObservationClaimOrder(lane string) (string, string) {
 	case "expiry", "expiry_borrowed":
 		return "expiry", "next_attempt_at,dirty_since,job_id"
 	default:
-		// Serve the oldest fresh dependency first. Newer handshake batches must
-		// not repeatedly overtake work that is approaching the 30-second target.
-		// Older work is selected when the recent queue empties, while the
-		// dedicated expiry lane makes progress even under sustained arrivals.
-		return "realtime", "CASE WHEN last_dependency_at>=now()-interval '5 minutes' THEN 0 ELSE 1 END,last_dependency_at,job_id"
+		// 优先消费仍在新鲜度窗口内（预留 10 秒读取与提交余量）的实时任务，按最早新鲜依赖优先，
+		// 避免积压越过 freshness_seconds 后持续消费已过期任务导致新鲜任务队头饥饿。
+		return "realtime", "CASE WHEN last_dependency_at>=now()-(GREATEST(10,$2::integer-10)*interval '1 second') THEN 0 ELSE 1 END,last_dependency_at,job_id"
 	}
 }
 
@@ -732,6 +735,12 @@ func sharedObservationNewDependency(lane string, marked bool) bool {
 // 开启后仅落库有效命中/豁免等业务决策，同时所有判定计数仍精确累加到 shared_decision_trend_buckets 供趋势报表使用。
 func compactPolicyDecisionsEnabled() bool {
 	return strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_COMPACT_POLICY_DECISIONS")), "true")
+}
+
+// sharedObservationAsyncCommitEligible 判断当前判定结果是否允许使用事务内异步提交：
+// 仅在紧凑模式且结果为不落审计表的 insufficient/expired 时放开，命中/豁免始终保持同步落盘。
+func sharedObservationAsyncCommitEligible(result string) bool {
+	return compactPolicyDecisionsEnabled() && (result == "insufficient" || result == "expired")
 }
 
 func recordSharedDecisionTrendBucket(ctx context.Context, tx *sql.Tx, d *sharedaccess.ObservationDecision) error {

@@ -70,3 +70,25 @@ func TestSharedDecisionTrendBufferAggregatesAndFlushesBatch(t *testing.T) {
 		t.Fatalf("unmet expectations: %v", err)
 	}
 }
+
+func TestSharedObservationAsyncCommitEligibility(t *testing.T) {
+	t.Run("default_mode_keeps_sync_commit", func(t *testing.T) {
+		t.Setenv("PROXY_SENTINEL_COMPACT_POLICY_DECISIONS", "")
+		for _, res := range []string{"matched", "whitelist_suppressed", "insufficient", "expired"} {
+			if sharedObservationAsyncCommitEligible(res) {
+				t.Fatalf("default mode should keep synchronous_commit=on for %s", res)
+			}
+		}
+	})
+	t.Run("compact_mode_allows_async_only_for_non_audit_results", func(t *testing.T) {
+		t.Setenv("PROXY_SENTINEL_COMPACT_POLICY_DECISIONS", "true")
+		if !sharedObservationAsyncCommitEligible("insufficient") || !sharedObservationAsyncCommitEligible("expired") {
+			t.Fatal("compact mode should allow async commit for insufficient and expired")
+		}
+		for _, res := range []string{"matched", "whitelist_suppressed", ""} {
+			if sharedObservationAsyncCommitEligible(res) {
+				t.Fatalf("compact mode must keep synchronous_commit=on for %q", res)
+			}
+		}
+	})
+}
