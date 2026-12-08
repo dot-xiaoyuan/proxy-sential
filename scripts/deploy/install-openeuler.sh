@@ -76,6 +76,11 @@ handshake_bucket_limit="${PROXY_SENTINEL_HANDSHAKE_BUCKET_LIMIT:-2000}"
 fingerprint_bundle_path="${PROXY_SENTINEL_DEVICE_FINGERPRINT_BUNDLE:-}"
 capture_scope_path="${PROXY_SENTINEL_CAPTURE_SCOPE_CONFIG:-}"
 collector_instance_id="${PROXY_SENTINEL_COLLECTOR_INSTANCE_ID:-}"
+shared_access_config_path="${PROXY_SENTINEL_SHARED_ACCESS_CONFIG:-}"
+shared_observation_enabled="${PROXY_SENTINEL_SHARED_OBSERVATION_ENABLED:-}"
+campus_id="${PROXY_SENTINEL_CAMPUS_ID:-}"
+access_domain="${PROXY_SENTINEL_ACCESS_DOMAIN:-mirror}"
+auto_configure_shared_observation="${PROXY_SENTINEL_AUTO_CONFIGURE_SHARED_OBSERVATION:-true}"
 offline_install="${PROXY_SENTINEL_OFFLINE:-false}"
 if [[ "$manage_zeek" == true ]]; then
   : "${PROXY_SENTINEL_ZEEK_DHCP_PATH:=$zeek_log_dir/dhcp.log}"
@@ -453,11 +458,51 @@ elif [[ "$had_storage" == true ]]; then
   PROXY_SENTINEL_ROOT="$root" PROXY_SENTINEL_ENV_FILE="$env_file" PROXY_SENTINEL_COMPOSE_FILE="$stage_dir/deploy/compose/storage.yml" "$stage_dir/scripts/proxy-sentinelctl" backup >/dev/null
 fi
 
-grep -Ev '^(CODING_REGISTRY_(USERNAME|PASSWORD)|POSTGRES_(IMAGE|CPUS|MEMORY|SHARED_BUFFERS|EFFECTIVE_CACHE_SIZE)|CLICKHOUSE_(IMAGE|CPUS|MEMORY)|PROXY_SENTINEL_(IDENTITY_INGEST_KEY|ACTION_MASTER_KEY|SENSOR_ID|MIRROR_INTERFACE|CONTROL_ADDR|READ_ONLY|MANAGE_SURICATA|MANAGE_ZEEK|ZEEK_CAPTURE_MODE|MANAGE_DEVICE_SIGNALS|MANAGE_HANDSHAKE_SIGNALS|INGEST_ENABLED|EVE_PATH|ZEEK_LOG_DIR|DEVICE_SIGNAL_PATH|HANDSHAKE_SIGNAL_PATH|HANDSHAKE_SIGNAL_BUCKET|HANDSHAKE_BUCKET_LIMIT|DEVICE_FINGERPRINT_BUNDLE|OFFLINE|RESOURCE_PROFILE))=' "$env_file" > "$root/config/runtime.env.next"
+if [[ "$auto_configure_shared_observation" == true && ( "$manage_device_signals" == true || "$manage_handshake_signals" == true ) && -f "$stage_dir/scripts/configure-shared-observation.py" ]]; then
+  # 统一标准单机 A 链路：自动生成规范 capture-scope.json；若存在 4K 认证源配置，
+  # 同步自动生成 shared-access-sources.json 并默认启用实时共享归因定性引擎。
+  _shared_cfg_args=(
+    --root "$root"
+    --sensor-id "$sensor_id"
+    --interface "$interface"
+    --access-domain "$access_domain"
+    --print-env
+  )
+  [[ -n "$campus_id" ]] && _shared_cfg_args+=(--campus-id "$campus_id")
+  [[ -n "$collector_instance_id" ]] && _shared_cfg_args+=(--collector-instance-id "$collector_instance_id")
+  [[ -n "$capture_scope_path" ]] && _shared_cfg_args+=(--capture-scope-path "$capture_scope_path")
+  [[ -n "$shared_access_config_path" ]] && _shared_cfg_args+=(--shared-access-config-path "$shared_access_config_path")
+  [[ -n "${PROXY_SENTINEL_IDENTITY_SOURCES_CONFIG:-}" ]] && _shared_cfg_args+=(--identity-sources-path "$PROXY_SENTINEL_IDENTITY_SOURCES_CONFIG")
+  [[ -n "${PROXY_SENTINEL_IDENTITY_HEALTH_BRIDGE_ID:-}" ]] && _shared_cfg_args+=(--health-bridge-id "$PROXY_SENTINEL_IDENTITY_HEALTH_BRIDGE_ID")
+  _generated_env="$(python3 "$stage_dir/scripts/configure-shared-observation.py" "${_shared_cfg_args[@]}")"
+  _explicit_shared_enabled="$shared_observation_enabled"
+  eval "$_generated_env"
+  capture_scope_path="${PROXY_SENTINEL_CAPTURE_SCOPE_CONFIG:-$capture_scope_path}"
+  collector_instance_id="${PROXY_SENTINEL_COLLECTOR_INSTANCE_ID:-$collector_instance_id}"
+  campus_id="${PROXY_SENTINEL_CAMPUS_ID:-$campus_id}"
+  access_domain="${PROXY_SENTINEL_ACCESS_DOMAIN:-$access_domain}"
+  shared_access_config_path="${PROXY_SENTINEL_SHARED_ACCESS_CONFIG:-$shared_access_config_path}"
+  if [[ -n "$_explicit_shared_enabled" ]]; then
+    shared_observation_enabled="$_explicit_shared_enabled"
+  else
+    shared_observation_enabled="${PROXY_SENTINEL_SHARED_OBSERVATION_ENABLED:-false}"
+  fi
+  if [[ -n "$capture_scope_path" && -n "$collector_instance_id" && "$ingest_source_args" != *"--capture-scope-config"* ]]; then
+    ingest_source_args+=" --capture-scope-config $capture_scope_path --collector-instance-id $collector_instance_id"
+  fi
+fi
+
+grep -Ev '^(CODING_REGISTRY_(USERNAME|PASSWORD)|POSTGRES_(IMAGE|CPUS|MEMORY|SHARED_BUFFERS|EFFECTIVE_CACHE_SIZE)|CLICKHOUSE_(IMAGE|CPUS|MEMORY)|PROXY_SENTINEL_(IDENTITY_INGEST_KEY|ACTION_MASTER_KEY|SENSOR_ID|MIRROR_INTERFACE|CONTROL_ADDR|READ_ONLY|MANAGE_SURICATA|MANAGE_ZEEK|ZEEK_CAPTURE_MODE|MANAGE_DEVICE_SIGNALS|MANAGE_HANDSHAKE_SIGNALS|INGEST_ENABLED|EVE_PATH|ZEEK_LOG_DIR|DEVICE_SIGNAL_PATH|HANDSHAKE_SIGNAL_PATH|HANDSHAKE_SIGNAL_BUCKET|HANDSHAKE_BUCKET_LIMIT|DEVICE_FINGERPRINT_BUNDLE|CAPTURE_SCOPE_CONFIG|COLLECTOR_INSTANCE_ID|SHARED_ACCESS_CONFIG|SHARED_OBSERVATION_ENABLED|CAMPUS_ID|ACCESS_DOMAIN|OFFLINE|RESOURCE_PROFILE))=' "$env_file" > "$root/config/runtime.env.next"
 printf "POSTGRES_IMAGE='%s'\nCLICKHOUSE_IMAGE='%s'\nPOSTGRES_CPUS='%s'\nPOSTGRES_MEMORY='%s'\nPOSTGRES_SHARED_BUFFERS='%s'\nPOSTGRES_EFFECTIVE_CACHE_SIZE='%s'\nCLICKHOUSE_CPUS='%s'\nCLICKHOUSE_MEMORY='%s'\nPROXY_SENTINEL_RESOURCE_PROFILE='%s'\nPROXY_SENTINEL_IDENTITY_INGEST_KEY='%s'\nPROXY_SENTINEL_ACTION_MASTER_KEY='%s'\nPROXY_SENTINEL_SENSOR_ID='%s'\nPROXY_SENTINEL_MIRROR_INTERFACE='%s'\nPROXY_SENTINEL_CONTROL_ADDR='%s'\nPROXY_SENTINEL_READ_ONLY='%s'\nPROXY_SENTINEL_MANAGE_SURICATA='%s'\nPROXY_SENTINEL_MANAGE_ZEEK='%s'\nPROXY_SENTINEL_ZEEK_CAPTURE_MODE='%s'\nPROXY_SENTINEL_MANAGE_DEVICE_SIGNALS='%s'\nPROXY_SENTINEL_MANAGE_HANDSHAKE_SIGNALS='%s'\nPROXY_SENTINEL_INGEST_ENABLED='%s'\nPROXY_SENTINEL_EVE_PATH='%s'\nPROXY_SENTINEL_ZEEK_LOG_DIR='%s'\nPROXY_SENTINEL_DEVICE_SIGNAL_PATH='%s'\nPROXY_SENTINEL_HANDSHAKE_SIGNAL_PATH='%s'\nPROXY_SENTINEL_HANDSHAKE_SIGNAL_BUCKET='%s'\nPROXY_SENTINEL_HANDSHAKE_BUCKET_LIMIT='%s'\nPROXY_SENTINEL_OFFLINE='%s'\n" \
   "$POSTGRES_IMAGE" "$CLICKHOUSE_IMAGE" "${POSTGRES_CPUS:-2.0}" "${POSTGRES_MEMORY:-6g}" "${POSTGRES_SHARED_BUFFERS:-3GB}" "${POSTGRES_EFFECTIVE_CACHE_SIZE:-12GB}" "${CLICKHOUSE_CPUS:-8.0}" "${CLICKHOUSE_MEMORY:-12g}" "${PROXY_SENTINEL_EFFECTIVE_RESOURCE_PROFILE:-${resource_size:-auto}}" \
   "$PROXY_SENTINEL_IDENTITY_INGEST_KEY" "$PROXY_SENTINEL_ACTION_MASTER_KEY" \
   "$sensor_id" "$interface" "$control_addr" "$read_only" "$manage_suricata" "$manage_zeek" "$zeek_capture_mode" "$manage_device_signals" "$manage_handshake_signals" "$ingest_enabled" "$eve_path" "$zeek_log_dir" "$device_signal_path" "$handshake_signal_path" "$handshake_signal_bucket" "$handshake_bucket_limit" "$offline_install" >> "$root/config/runtime.env.next"
+[[ -n "$campus_id" ]] && printf "PROXY_SENTINEL_CAMPUS_ID='%s'\n" "$campus_id" >> "$root/config/runtime.env.next"
+[[ -n "$access_domain" ]] && printf "PROXY_SENTINEL_ACCESS_DOMAIN='%s'\n" "$access_domain" >> "$root/config/runtime.env.next"
+[[ -n "$collector_instance_id" ]] && printf "PROXY_SENTINEL_COLLECTOR_INSTANCE_ID='%s'\n" "$collector_instance_id" >> "$root/config/runtime.env.next"
+[[ -n "$capture_scope_path" ]] && printf "PROXY_SENTINEL_CAPTURE_SCOPE_CONFIG='%s'\n" "$capture_scope_path" >> "$root/config/runtime.env.next"
+[[ -n "$shared_access_config_path" ]] && printf "PROXY_SENTINEL_SHARED_ACCESS_CONFIG='%s'\n" "$shared_access_config_path" >> "$root/config/runtime.env.next"
+[[ -n "$shared_observation_enabled" ]] && printf "PROXY_SENTINEL_SHARED_OBSERVATION_ENABLED='%s'\n" "$shared_observation_enabled" >> "$root/config/runtime.env.next"
 chmod 0600 "$root/config/runtime.env.next"
 mv -f "$root/config/runtime.env.next" "$runtime_env"
 

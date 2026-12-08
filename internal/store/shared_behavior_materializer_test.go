@@ -390,3 +390,21 @@ func TestConstrainUnanchoredSharedBehaviorKeepsIndependentDeviceAnchors(t *testi
 		t.Fatalf("independent confirmed router role was downgraded: %+v", got)
 	}
 }
+
+func TestRunSharedBehaviorMaterializerYieldsWhenSharedObservationEnabled(t *testing.T) {
+	t.Setenv("PROXY_SENTINEL_SHARED_OBSERVATION_ENABLED", "true")
+	// pg 与 ch 均为 nil：若批量共享物化未让位而尝试查询数据库，会立即 panic。
+	model := &DBStore{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		model.runSharedBehaviorMaterializer(ctx, "sensor-a")
+		close(done)
+	}()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("runSharedBehaviorMaterializer did not exit promptly after context cancel")
+	}
+}

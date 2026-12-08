@@ -28,7 +28,7 @@ ssh root@<target-host> 'bash -s' < .agents/skills/proxy-sentinel-install/scripts
 
 探针将自动返回：
 - **系统与架构**：`ID`、`VERSION_ID`、`arch`（支持 openEuler / Ubuntu / Debian / Rocky / Alma / CentOS / Kylin / Anolis / UOS 等 Linux x86_64）。
-- **内存与推荐档位**：`<16 GiB → small`、`16~31 GiB → medium`、`>=32 GiB → large`（对应 `--size auto|small|medium|large`）。
+- **内存与推荐档位**：`<16 GiB → small`、`16~27 GiB → medium`、`>=28 GiB → large`（对应 `--size auto|small|medium|large`）。
 - **磁盘余量**：根盘与 `/opt` 剩余空间（建议至少保留 50 GiB 以上；离线包 + 镜像需额外预留 10 GiB）。
 - **容器运行时**：`docker` 与 `docker compose` 版本及运行态。
 - **端口占用**：`80`、`443`、`18080`、`25432`、`28123`、`29000` 占用情况。
@@ -73,7 +73,8 @@ ssh root@<target-host> 'bash -s' < .agents/skills/proxy-sentinel-install/scripts
      --skip-backup
    ```
    - 镜像源要求使用 `@sha256:<64hex>` 固定（支持 `repo@sha256:...` 与 `repo:tag@sha256:...`，禁止 `:latest`）。
-   - `install-openeuler.sh` 开启镜像采集时默认联动开启：① 轻量过滤 Zeek（`PROXY_SENTINEL_ZEEK_CAPTURE_MODE=dhcp`，宿主机存在 `zeek` 时自动启用并仅抓 UDP 67/68 DHCP 供手机/平板/电脑/OS 主力识别，附 24 小时轮转清理）；② `device-signal` 与原生 `handshake-signal`（`--handshake-only` 接入 `ingest --handshake-signals`）；③ 生效 `/etc/sysctl.d/90-proxy-sentinel-capture-rmem.conf`（`128 MiB` 接收缓冲）。
+   - `install-openeuler.sh` 开启镜像采集时默认联动开启：① 轻量过滤 Zeek（`PROXY_SENTINEL_ZEEK_CAPTURE_MODE=dhcp`，宿主机存在 `zeek` 时自动启用并仅抓 UDP 67/68 DHCP 供手机/平板/电脑/OS 主力识别，附 24 小时轮转清理）；② `device-signal` 与原生 `handshake-signal`（`--handshake-only` 接入 `ingest --handshake-signals`）；③ 生效 `/etc/sysctl.d/90-proxy-sentinel-capture-rmem.conf`（`128 MiB` 接收缓冲）；④ 自动生成规范 `capture-scope.json`（`capture-scope/v1`），且当存在 `/opt/proxy-sentinel/config/identity-sources.json` 时自动生成 `shared-access-sources.json` 并默认开启实时共享认证出口归因与路由器强确认链路（`PROXY_SENTINEL_SHARED_OBSERVATION_ENABLED=true`，A 链路）。
+   - 若先装系统后接入深澜 4K 认证源，配好 `identity-sources.json` 与 4K 桥接后执行一条命令即可启用完整 A 链路：`proxy-sentinelctl enable-shared-observation`。
    - 传入 `PROXY_SENTINEL_DEVICE_FINGERPRINT_BUNDLE=/path/to/full-fingerprints.tar.gz` 可在安装时直接校验并激活完整离线设备指纹库（该临时路径不会残留至持久化 `runtime.env`）。
 
 #### 场景 B：完全离线一键安装（Airgap Bundle）

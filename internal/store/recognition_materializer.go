@@ -536,6 +536,13 @@ func (s *DBStore) RunRecognitionMaterializer(ctx context.Context) {
 }
 
 func (s *DBStore) runSharedBehaviorMaterializer(ctx context.Context, sensorID string) {
+	// 当流式/实时共享观测归因链路（A 链路）已启用时，由控制面内嵌的
+	// shared_observation_worker 独占维护 shared_behavior_observations 与认证出口定性，
+	// 此处旧批量扫描直接让位，避免两套管线互相覆盖并节省单机机械盘 ClickHouse 扫描开销。
+	if SharedObservationEnabled() {
+		<-ctx.Done()
+		return
+	}
 	for ctx.Err() == nil {
 		workCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
 		_, err := s.materializeSharedBehavior(workCtx, sensorID, time.Now().UTC())

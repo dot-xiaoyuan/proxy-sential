@@ -219,6 +219,39 @@ status() {
   echo
 }
 
+enable_shared_observation() {
+  local helper="$root/current/scripts/configure-shared-observation.py"
+  [[ -f "$helper" ]] || { echo "missing helper: $helper" >&2; exit 1; }
+  local sensor="${PROXY_SENTINEL_SENSOR_ID:-}"
+  [[ -n "$sensor" ]] || { echo "PROXY_SENTINEL_SENSOR_ID is missing in $env_file" >&2; exit 1; }
+  local iface="${PROXY_SENTINEL_MIRROR_INTERFACE:-}"
+  local args=(
+    --root "$root"
+    --sensor-id "$sensor"
+    --runtime-env "$env_file"
+    --apply-systemd
+  )
+  [[ -n "$iface" ]] && args+=(--interface "$iface")
+  [[ -n "${PROXY_SENTINEL_CAMPUS_ID:-}" ]] && args+=(--campus-id "$PROXY_SENTINEL_CAMPUS_ID")
+  [[ -n "${PROXY_SENTINEL_ACCESS_DOMAIN:-}" ]] && args+=(--access-domain "$PROXY_SENTINEL_ACCESS_DOMAIN")
+  [[ -n "${PROXY_SENTINEL_COLLECTOR_INSTANCE_ID:-}" ]] && args+=(--collector-instance-id "$PROXY_SENTINEL_COLLECTOR_INSTANCE_ID")
+  [[ -n "${PROXY_SENTINEL_IDENTITY_SOURCES_CONFIG:-}" ]] && args+=(--identity-sources-path "$PROXY_SENTINEL_IDENTITY_SOURCES_CONFIG")
+  python3 "$helper" "${args[@]}" "$@"
+  systemctl daemon-reload
+  for unit in \
+    proxy-sentinel-device-signal.service \
+    proxy-sentinel-handshake-signal.service \
+    proxy-sentinel-ingest.service \
+    proxy-sentinel-recognition-materializer.service \
+    proxy-sentinel-control-plane.service; do
+    if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+      systemctl restart "$unit"
+    fi
+  done
+  wait_ready || { echo "enable-shared-observation health check failed" >&2; exit 1; }
+  echo "shared observation A-chain enabled and verified"
+}
+
 case "${1:-}" in
   status) status ;;
   doctor) doctor ;;
@@ -226,6 +259,7 @@ case "${1:-}" in
   backup) backup ;;
   restore) restore "${2:-}" "${3:-}" ;;
   rollback) rollback ;;
+  enable-shared-observation) shift; enable_shared_observation "$@" ;;
   upgrade) shift; exec /usr/local/lib/proxy-sentinel/install-openeuler.sh "$@" ;;
-  *) echo "usage: proxy-sentinelctl {status|doctor|logs|backup|restore BACKUP --yes|upgrade ...|rollback}" >&2; exit 2 ;;
+  *) echo "usage: proxy-sentinelctl {status|doctor|logs|backup|restore BACKUP --yes|enable-shared-observation|upgrade ...|rollback}" >&2; exit 2 ;;
 esac
