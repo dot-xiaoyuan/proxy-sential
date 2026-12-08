@@ -64,7 +64,7 @@ func TestBuiltinOpenSourcePacksAndFalsePositiveHygiene(t *testing.T) {
 		"www.bet365.com":               "gambling_domain",
 		"report-miner.onethingpcs.com": "pcdn_bandwidth_abuse",
 		"agent.eipedge.com":            "pcdn_bandwidth_abuse",
-		"flux-sec.71edge.com":          "pcdn_bandwidth_abuse",
+		"node.ttnode.com":              "pcdn_bandwidth_abuse",
 	}
 	for dom, wantRule := range expectHit {
 		ind, ok := eval.matchDomainIndicator(dom)
@@ -92,6 +92,12 @@ func TestBuiltinOpenSourcePacksAndFalsePositiveHygiene(t *testing.T) {
 		"example.com.ru",
 		"connect.facebook.net",
 		"analytics.twitter.com",
+		"workbuddy-extensions-1328944842.cos.ap-guangzhou.myqcloud.com",
+		"dfs.glodon.com",
+		"jtt-win.55kantu.com",
+		"conf-darwin.xycdn.com",
+		"alicoccdncmnet-hd.inter.71edge.com",
+		"audiopay.pcdn.xmcdn.com",
 	}
 	for _, dom := range mustNotHit {
 		if ind, ok := eval.matchDomainIndicator(dom); ok {
