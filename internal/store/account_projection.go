@@ -108,6 +108,15 @@ func projectIdentitySnapshot(ctx context.Context, tx *sql.Tx, snapshot IdentityS
 	if !locked {
 		return errIdentityWriteBusy
 	}
+	// 全量快照投影包含数万条会话 upsert 与批量结束旧会话，按调用方上下文截止时间（2 分钟）设置 statement_timeout，
+	// 避免被小批次增量写入的 identityWorkBudget 提前取消（SQLSTATE 57014）。
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > 0 {
+			if _, err := tx.ExecContext(ctx, `SELECT set_config('statement_timeout',$1,true)`, strconv.FormatInt(max(1, remaining.Milliseconds()), 10)); err != nil {
+				return err
+			}
+		}
+	}
 	args := []any{snapshot.Source, snapshot.SensorID, snapshot.CampusID, snapshot.AccessDomain, snapshot.ObservedAt}
 	var latest bool
 	err := tx.QueryRowContext(ctx, `INSERT INTO account_identity_projection_sources VALUES($1,$2,$3,$4,$5) ON CONFLICT(source,sensor_id,campus_id,access_domain) DO UPDATE SET observed_at=EXCLUDED.observed_at WHERE account_identity_projection_sources.observed_at<=EXCLUDED.observed_at RETURNING true`, args...).Scan(&latest)
@@ -127,10 +136,10 @@ func projectIdentitySnapshot(ctx context.Context, tx *sql.Tx, snapshot IdentityS
 	// live event materialization while preserving account and router bindings.
 	keys := make([]string, 0, len(snapshot.Events))
 	projectedSessions := make([]AccountSession, 0, len(snapshot.Events))
-	sessionIDs := make([]string, 0, 2000)
-	ips := make([]string, 0, 2000)
-	accountIDs := make([]string, 0, 2000)
-	documents := make([]string, 0, 2000)
+	sessionIDs := make([]string, 0, 1000)
+	ips := make([]string, 0, 1000)
+	accountIDs := make([]string, 0, 1000)
+	documents := make([]string, 0, 1000)
 	changedIPs := make(map[string]struct{})
 	flush := func() error {
 		if len(sessionIDs) == 0 {
