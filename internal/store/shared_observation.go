@@ -131,11 +131,14 @@ func (s *DBStore) ReadSharedObservation(ctx context.Context, scope SharedObserva
 	} else {
 		// Raw column names must win over output aliases in PREWHERE and aggregates.
 		// ClickHouse otherwise substitutes min(timestamp) into the time predicate.
+		// 同时在 PREWHERE 中附加 first_received_at 下界（保留 1 小时时钟偏移余量），
+		// 触发 PARTITION BY toYYYYMM(first_received_at) 自带的 MinMax 索引裁剪历史多 GB 分片。
 		query := fmt.Sprintf(`SELECT formatDateTime(min(timestamp),'%%Y-%%m-%%dT%%H:%%i:%%S.%%fZ','UTC') AS timestamp,event_id,source,collector_instance_id,subject_ip,min(payload_json) AS payload_json,uniqExact(payload_json) AS payload_versions FROM shared_observation_events_v2
  PREWHERE sensor_id=%s AND campus_id=%s AND access_domain=%s AND subject_ip IN ('',%s)
+ AND first_received_at>=parseDateTime64BestEffort(%s,6)
  AND timestamp>=parseDateTime64BestEffort(%s,6) AND timestamp<=parseDateTime64BestEffort(%s,6)
  GROUP BY event_id,source,collector_instance_id,subject_ip ORDER BY event_id LIMIT 2001
- SETTINGS prefer_column_name_to_alias=1,max_threads=1,max_memory_usage=134217728,max_execution_time=10 FORMAT JSONEachRow`, chQuote(scope.SensorID), chQuote(scope.CampusID), chQuote(scope.AccessDomain), chQuote(scope.IP), chQuote(now.Add(-11*time.Minute).Format(time.RFC3339Nano)), chQuote(now.Format(time.RFC3339Nano)))
+ SETTINGS prefer_column_name_to_alias=1,max_threads=1,max_memory_usage=134217728,max_execution_time=25 FORMAT JSONEachRow`, chQuote(scope.SensorID), chQuote(scope.CampusID), chQuote(scope.AccessDomain), chQuote(scope.IP), chQuote(now.Add(-71*time.Minute).Format(time.RFC3339Nano)), chQuote(now.Add(-11*time.Minute).Format(time.RFC3339Nano)), chQuote(now.Format(time.RFC3339Nano)))
 		raw, err := s.ch.query(ctx, query)
 		if err != nil {
 			return sharedaccess.Window{}, sharedaccess.BehaviorAssessment{}, err

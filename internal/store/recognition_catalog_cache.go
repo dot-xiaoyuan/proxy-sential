@@ -212,9 +212,9 @@ func (s *PostgresStore) fillRecognitionSummary(ctx context.Context, snapshot dom
 	snapshot.now = started.UTC()
 	loadCtx = context.WithValue(loadCtx, domainReadKey{}, snapshot)
 	summary, err = s.loadEndpointRecognitionSummarySQL(loadCtx, normalizedWindow)
-	// 当测试库或未物化场景下 SQL 汇总失败或返回空且未显式启用 V1 标志时，
-	// 直接在同一次加载内回退到明细目录扫描，避免重复关闭 loading 通道。
-	if (err != nil || (summary.TotalEndpoints == 0 && !LoadRuntimeFlags().RecognitionSummaryV1)) && loadCtx.Err() == nil {
+	// 仅在 SQL 汇总失败，或全量口径("all")在未显式启用 V1 时返回空才回退明细全表扫描；
+	// 短时间窗口（如 15m/1h）在上游物化延迟期间合法返回 0 条时，严禁触发全表扫描压垮数据库。
+	if (err != nil || (normalizedWindow == "all" && summary.TotalEndpoints == 0 && !LoadRuntimeFlags().RecognitionSummaryV1)) && loadCtx.Err() == nil {
 		if fallbackItems, fallbackErr := s.loadEndpointRecognitionCatalog(loadCtx); fallbackErr == nil {
 			items = fallbackItems
 			summary = summarizeRecognitionCatalog(fallbackItems)

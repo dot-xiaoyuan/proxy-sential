@@ -286,3 +286,27 @@ func TestGetDeviceRecognitionSummaryMergesConcurrentClickHouseQueries(t *testing
 		t.Fatalf("unexpected concurrent ClickHouse aggregation: %+v", summary)
 	}
 }
+
+func TestWarmEndpointRecognitionShortWindowEmptySkipsFullCatalogFallback(t *testing.T) {
+	t.Setenv("PROXY_SENTINEL_RECOGNITION_SUMMARY_V1", "")
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery(`SELECT active_version,enabled FROM domain_recognition_state WHERE singleton`).
+		WillReturnRows(sqlmock.NewRows([]string{"active_version", "enabled"}).AddRow("v-live", true))
+	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*AND i\.last_seen >= \$1`).
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
+			AddRow(0, 0, 0, 0, 0, 0, 0, []byte(`[]`), []byte(`[]`), []byte(`[]`)))
+
+	s := &PostgresStore{db: db}
+	if err := s.WarmEndpointRecognitionCatalog(context.Background()); err != nil {
+		t.Fatalf("empty 15m window must not fall back to full catalog scan, got err=%v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
