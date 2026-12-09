@@ -1,0 +1,141 @@
+.onboarding-guide-trigger {
+  color: var(--ps-text-secondary);
+  font-weight: 500;
+}
+
+.onboarding-guide-trigger:hover {
+  color: var(--ps-brand);
+}
+
+.onboarding-guide-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.onboarding-flow-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--ps-radius-md);
+  background: var(--ps-brand-soft);
+  border: 1px solid var(--ps-primary-border);
+}
+
+.onboarding-flow-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ps-brand);
+}
+
+.onboarding-flow-arrow {
+  color: var(--ps-text-muted);
+  font-size: 11px;
+}
+
+.onboarding-guide-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.onboarding-guide-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.onboarding-step-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--ps-radius-md);
+  border: 1px solid var(--ps-border-color);
+  background: var(--ps-bg-surface);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.onboarding-step-card:hover {
+  border-color: var(--ps-primary-border);
+  background: var(--ps-bg-surface-subtle);
+}
+
+.onboarding-step-card-disabled {
+  opacity: 0.58;
+}
+
+.onboarding-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.onboarding-step-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.onboarding-step-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--ps-radius-sm);
+  background: var(--ps-brand-soft);
+  color: var(--ps-brand);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.onboarding-step-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ps-text-primary);
+}
+
+.onboarding-step-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ps-text-secondary);
+}
+
+.onboarding-step-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.onboarding-tour-desc {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.onboarding-tour-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ps-text-secondary);
+}
+
+.onboarding-tour-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

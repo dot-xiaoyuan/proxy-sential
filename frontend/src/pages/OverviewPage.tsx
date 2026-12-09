@@ -212,7 +212,11 @@ export function OverviewPage() {
         value={overview.data.statistics_as_of}
       />
 
-      <section className="metric-grid overview-metric-grid" aria-label="防代理核心实时指标">
+      <section
+        className="metric-grid overview-metric-grid"
+        aria-label="防代理核心实时指标"
+        data-guide="overview-metrics"
+      >
         {canReadIdentity ? (
           <Link className="overview-metric-link" to="/devices?tab=terminal">
             <AppMetricCard

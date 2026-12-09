@@ -27,6 +27,10 @@ import {
   SubjectIdentityCell,
 } from '../shared/ui'
 import {
+  GUIDE_CLOSE_TRACE_EVENT,
+  GUIDE_OPEN_TRACE_EVENT,
+} from '../features/guide/guideSteps'
+import {
   LatestPolicyActionCell,
   SharedTraceDrawer,
   formatDurationText,
@@ -209,7 +213,35 @@ function SharedAccessContent() {
     refetchInterval: 30000,
   })
 
-  const behaviorItems = behavior.data?.items ?? []
+  const [pendingGuideTrace, setPendingGuideTrace] = useState(false)
+  const behaviorItems = useMemo(() => behavior.data?.items ?? [], [behavior.data?.items])
+
+  useEffect(() => {
+    const handleOpen = () => setPendingGuideTrace(true)
+    const handleClose = () => {
+      setPendingGuideTrace(false)
+      setInspectObservationId(null)
+    }
+    window.addEventListener(GUIDE_OPEN_TRACE_EVENT, handleOpen)
+    window.addEventListener(GUIDE_CLOSE_TRACE_EVENT, handleClose)
+    return () => {
+      window.removeEventListener(GUIDE_OPEN_TRACE_EVENT, handleOpen)
+      window.removeEventListener(GUIDE_CLOSE_TRACE_EVENT, handleClose)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!pendingGuideTrace || behaviorItems.length === 0) return
+    // 优先展示已确认共享或已归因账号的典型记录，便于直观查看策略命中与打击时间线。
+    const preferred =
+      behaviorItems.find((item) => item.status === 'confirmed') ??
+      behaviorItems.find((item) => Boolean(item.account_id)) ??
+      behaviorItems[0]
+    if (preferred) {
+      setInspectObservationId(preferred.observation_id)
+      setPendingGuideTrace(false)
+    }
+  }, [pendingGuideTrace, behaviorItems])
 
   const inspectObservationIndex = inspectObservationId
     ? behaviorItems.findIndex((item) => item.observation_id === inspectObservationId)
@@ -433,7 +465,7 @@ function SharedAccessContent() {
           </Space>
         }
       />
-      <section className="surface">
+      <section className="surface" data-guide="shared-access-list">
         <AppListHeader
           title={isHistory ? '历史共享违规记录' : '实时共享上网监测与处置'}
           count={behavior.data ? `本页 ${behaviorItems.length} 条` : undefined}

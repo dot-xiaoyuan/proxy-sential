@@ -21,6 +21,7 @@ import { formatRoleLabel } from '../shared/auth/permissions'
 import { AppBrandLogo } from '../shared/ui/AppBrandLogo'
 import { canAccessRoute, routeOwner, visibleNavigation } from './navigation'
 import { prefetchRoute } from './routePages'
+import { OnboardingGuide } from '../features/guide/OnboardingGuide'
 import type { Session } from '../shared/api/types'
 
 const navigationIcons: Record<string, ReactNode> = {
@@ -171,6 +172,7 @@ export function AppShell() {
             )}
           </Space>
           <Space size="middle">
+            <OnboardingGuide session={sessionData} />
             <div className="user-session-badge">
               <UserOutlined className="text-primary-color" />
               <Typography.Text strong className="font-size-md">

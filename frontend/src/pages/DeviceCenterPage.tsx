@@ -27,7 +27,7 @@ export function DeviceCenterPage() {
   return (
     <main className="page device-center-page">
       {tab === 'network' ? (
-        <section className="device-center-network">
+        <section className="device-center-network" data-guide="devices-network">
           <RouterObservationsPanel />
         </section>
       ) : (

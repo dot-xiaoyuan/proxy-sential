@@ -70,7 +70,7 @@ export function NotificationsPage() {
   }
 
   return (
-    <main className="page notifications-page">
+    <main className="page notifications-page" data-guide="notifications-root">
       {flatItems.length > 1 && (
         <section className="surface">
           <Tabs activeKey={activeTab} onChange={handleTabChange} items={flatItems} />

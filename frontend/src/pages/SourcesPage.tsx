@@ -53,7 +53,7 @@ export function SourcesPage() {
   }
 
   return (
-    <main className="page sources-page">
+    <main className="page sources-page" data-guide="sources-root">
       {flatItems.length > 1 && (
         <section className="surface">
           <Tabs activeKey={activeTab} onChange={handleTabChange} items={flatItems} />

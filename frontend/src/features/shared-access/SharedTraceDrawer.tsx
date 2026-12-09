@@ -732,7 +732,7 @@ export function SharedTraceDrawer({
             </div>
           </section>
 
-          <section className="app-detail-section">
+          <section className="app-detail-section" data-guide="shared-trace-timeline">
             <h3 className="app-detail-section-title">共享与打击时间线</h3>
             <SharedTimelineList items={timelineItems} />
             {revocableActions.length > 0 && (

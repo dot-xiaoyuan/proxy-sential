@@ -284,7 +284,7 @@ export function PoliciesPage() {
           '支持“先消息提醒 → 再带宽降速 → 再强制下线 → 最后封禁账号”的阶梯处置与执行时段控制',
         ]}
       />
-      <section className="surface">
+      <section className="surface" data-guide="policies-table">
         <AppListHeader title="防代理策略" count={`${query.data?.items.length ?? 0} 条`} />
         {query.data?.items.length ? (
           <AppTable
