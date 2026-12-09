@@ -72,10 +72,7 @@ func TestMatchedSharedEpisodeContinuationRecordsReportForDecision(t *testing.T) 
 				mock.ExpectQuery("SELECT e.execution_id,coalesce").WillReturnRows(sqlmock.NewRows([]string{"execution_id", "case_id", "fresh", "closed"}).AddRow("existing-episode", "existing-case", true, false))
 				mock.ExpectExec("UPDATE shared_observation_executions SET evidence_version").WillReturnResult(sqlmock.NewResult(0, 1))
 			}
-			mock.ExpectExec("INSERT INTO policy_decision_records").WillReturnResult(sqlmock.NewResult(0, inserted))
-			if inserted != 0 {
-				mock.ExpectExec("INSERT INTO behavior_report_outbox").WillReturnResult(sqlmock.NewResult(0, 1))
-			}
+			mock.ExpectExec("INSERT INTO shared_decision_trend_buckets").WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectCommit()
 			tx, err := db.Begin()
 			if err != nil {
@@ -110,9 +107,7 @@ func TestMatchedSharedEpisodeFirstDecisionCreatesOneAction(t *testing.T) {
 	mock.ExpectQuery("SELECT case_id FROM risk_cases WHERE dedupe_key").WillReturnError(sql.ErrNoRows)
 	mock.ExpectExec("INSERT INTO shared_observation_executions").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO shared_observation_episode_index").WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("INSERT INTO policy_decision_records").WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("INSERT INTO enforcement_actions").WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("INSERT INTO behavior_report_outbox").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO shared_decision_trend_buckets").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	tx, err := db.Begin()
 	if err != nil {

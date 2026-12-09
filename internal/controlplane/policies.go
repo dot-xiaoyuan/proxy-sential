@@ -171,23 +171,18 @@ func (s *Server) handlePolicies(w http.ResponseWriter, r *http.Request, path str
 	if path == "/policies" && r.Method == http.MethodGet {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		items, err := s.operations.readPolicyDefinitions(ctx)
+		rawItems, err := s.operations.readPolicyDefinitions(ctx)
 		if err != nil {
 			writeError(w, 503, "policy_storage_failed", err.Error())
 			return
 		}
-		builtinFound := false
-		for i := range items {
-			if items[i].ID == sharedaccess.ObservationPolicyID {
-				items[i] = sharedaccess.ObservationPolicy()
-				items[i].Enabled = s.sharedObservationEnabled
-				builtinFound = true
+		// 过滤已下线的旧内置观察策略，仅返回用户实际管理的防代理策略。
+		items := make([]policy.Definition, 0, len(rawItems))
+		for _, item := range rawItems {
+			if item.ID == sharedaccess.ObservationPolicyID {
+				continue
 			}
-		}
-		if !builtinFound {
-			builtin := sharedaccess.ObservationPolicy()
-			builtin.Enabled = s.sharedObservationEnabled
-			items = append(items, builtin)
+			items = append(items, item)
 		}
 		sort.Slice(items, func(i, j int) bool {
 			if items[i].Priority != items[j].Priority {

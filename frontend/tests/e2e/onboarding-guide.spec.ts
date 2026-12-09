@@ -62,6 +62,13 @@ test('全流程交互式使用引导：从接入配置到共享打标、打击�
   // Step 06: 防代理策略条件与黑白名单（离开第 5 步后轨迹抽屉应自动关闭）
   await expect(page).toHaveURL(/\/policies/)
   await expect(tour).toContainText('06 · 防代理策略条件与黑白名单')
+  await expect(page.getByRole('button', { name: '新建防代理策略' })).toBeEnabled()
+  await expect(page.getByText('共享确认记录', { exact: true })).toHaveCount(0)
+  const recordOnlyPolicyRow = page
+    .locator('tr[data-row-key]')
+    .filter({ has: page.getByText('共享上网四级分级策略（仅记录）', { exact: true }) })
+  await expect(recordOnlyPolicyRow.getByRole('switch')).toBeEnabled()
+  await expect(recordOnlyPolicyRow.getByRole('button', { name: '编辑策略' })).toBeEnabled()
   await expect(tour.getByRole('button', { name: '前往白名单豁免' })).toBeVisible()
   await tour.getByRole('button', { name: '下一步' }).click()
 

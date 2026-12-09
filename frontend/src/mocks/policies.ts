@@ -82,13 +82,13 @@ items.push({
   ],
 })
 items.push({
-  policy_id: 'builtin:shared-access-observe',
-  name: '共享确认记录',
+  policy_id: 'shared-4stage-record-only',
+  name: '共享上网四级分级策略（仅记录）',
   enabled: true,
-  mode: 'manual',
+  mode: 'observe',
   record_only: true,
-  revision: 4,
-  priority: 0,
+  revision: 1,
+  priority: 10,
   trigger: 'shared_access',
   scope: {},
   exempt: {},

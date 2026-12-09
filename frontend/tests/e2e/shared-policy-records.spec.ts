@@ -111,14 +111,16 @@ for (const [width, height] of [
     await expect(page.getByRole('button', { name: '下一页', exact: true })).toBeDisabled()
     await expect(page.getByRole('button', { name: '上一页', exact: true })).toBeDisabled()
     await page.goto('/policies')
-    const builtin = page
+    const sharedRecordPolicy = page
       .locator('tr[data-row-key]')
-      .filter({ has: page.getByText('共享确认记录', { exact: true }) })
-    await expect(builtin.getByRole('switch')).toBeDisabled()
-    await builtin.locator('.ant-table-row-expand-icon').click()
+      .filter({ has: page.getByText('共享上网四级分级策略（仅记录）', { exact: true }) })
+    await expect(sharedRecordPolicy.getByRole('switch')).toBeEnabled()
+    await sharedRecordPolicy.locator('.ant-table-row-expand-icon').click()
     await expect(page.getByText('原定动作：下线', { exact: true })).toBeVisible()
-    await expect(page.getByText('此策略仅记录，不执行动作。', { exact: true })).toBeVisible()
-    await expect(builtin.getByRole('button', { name: '编辑策略' })).toHaveCount(0)
+    await expect(
+      page.getByText('当前处于仅记录模式：只记录策略命中，不实际下发处置动作。', { exact: true }),
+    ).toBeVisible()
+    await expect(sharedRecordPolicy.getByRole('button', { name: '编辑策略' })).toBeVisible()
     await page.screenshot({
       path: path.join(dir, `policy-${width}.png`),
       fullPage: true,

@@ -145,7 +145,7 @@ func replayAttributedTrafficWithoutAction(t *testing.T, signal string) {
 	mock.ExpectExec("UPDATE shared_behavior_observations").WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("INSERT INTO shared_behavior_observations").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO shared_device_profile_jobs").WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("INSERT INTO policy_decision_records").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO shared_decision_trend_buckets").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO shared_access_findings").
 		WithArgs(item.ObservationID, item.SensorID, item.CampusID, item.AccessDomain, item.IP, item.LastSeen, "alice", outcome, "", item.ReviewReason, "", "").
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -177,7 +177,18 @@ func TestSharedObservationCommitsOnlyRecordsAndRetriesFailedTransaction(t *testi
 		t.Fatal(err)
 	}
 	defer db.Close()
-	s := &Server{readOnly: true, sharedObservationEnabled: true, sharedConfig: cfg, operations: &operationsState{db: db}, reader: sharedReplayReader{window: w, item: item, sessions: sessions}, identitySources: []identitySourceRegistration{{IdentityScope: store.IdentityScope{Source: "auth", SensorID: "auth", CampusID: "ncu", AccessDomain: "auth"}, IntervalSeconds: 60}}}
+	s := &Server{readOnly: true, sharedObservationEnabled: true, sharedConfig: cfg, operations: &operationsState{db: db, doc: operationsDocument{Policies: map[string]policy.Definition{
+		"custom-shared-observe": {
+			ID:         "custom-shared-observe",
+			Name:       "自定义共享仅记录策略",
+			Enabled:    true,
+			Mode:       "observe",
+			RecordOnly: true,
+			Revision:   1,
+			Trigger:    "shared_access",
+			Stages:     []policy.Stage{{Action: "disconnect"}},
+		},
+	}}}, reader: sharedReplayReader{window: w, item: item, sessions: sessions}, identitySources: []identitySourceRegistration{{IdentityScope: store.IdentityScope{Source: "auth", SensorID: "auth", CampusID: "ncu", AccessDomain: "auth"}, IntervalSeconds: 60}}}
 	previousToken := newSharedObservationLeaseToken
 	newSharedObservationLeaseToken = func() (string, error) { return "test-lease", nil }
 	defer func() { newSharedObservationLeaseToken = previousToken }()
@@ -208,6 +219,7 @@ func TestSharedObservationCommitsOnlyRecordsAndRetriesFailedTransaction(t *testi
 		mock.ExpectQuery("SELECT case_id FROM risk_cases WHERE dedupe_key").WillReturnError(sql.ErrNoRows)
 		mock.ExpectExec("INSERT INTO shared_observation_executions").WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectExec("INSERT INTO shared_observation_episode_index").WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectExec("INSERT INTO shared_decision_trend_buckets").WillReturnResult(sqlmock.NewResult(0, 1))
 		expectation := mock.ExpectExec("INSERT INTO policy_decision_records")
 		if fail {
 			expectation.WillReturnError(errors.New("database unavailable"))
@@ -270,8 +282,8 @@ func TestSharedObservationNewRevisionRejectsOldResult(t *testing.T) {
 	mock.ExpectExec("SET LOCAL synchronous_commit = on").WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("(?s)INSERT INTO shared_behavior_observations.*SET current=false,.*jsonb_set").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO shared_device_profile_jobs").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO shared_decision_trend_buckets").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("UPDATE shared_observation_executions").WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("INSERT INTO policy_decision_records").WillReturnResult(sqlmock.NewResult(0, 1))
 
 	mock.ExpectQuery("(?s)SELECT j.revision,j.lease_token.*FOR UPDATE OF j").WillReturnRows(sqlmock.NewRows([]string{"revision", "lease_token", "generation_id", "canceled_epoch", "mode"}).AddRow(2, "new-lease", "", "", "async"))
 	mock.ExpectRollback()
@@ -471,8 +483,8 @@ func TestSharedObservationExpiryUsesStoredEvidence(t *testing.T) {
 	mock.ExpectExec("SET LOCAL synchronous_commit = on").WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("(?s)INSERT INTO shared_behavior_observations.*SET current=false,.*jsonb_set").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO shared_device_profile_jobs").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO shared_decision_trend_buckets").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("UPDATE shared_observation_executions").WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("INSERT INTO policy_decision_records").WillReturnResult(sqlmock.NewResult(0, 1))
 
 	mock.ExpectQuery("(?s)SELECT j.revision,j.lease_token.*FOR UPDATE OF j").WillReturnRows(sqlmock.NewRows([]string{"revision", "lease_token", "generation_id", "canceled_epoch", "mode"}).AddRow(1, "expiry-lease", "", "", "async"))
 	mock.ExpectExec("UPDATE shared_observation_jobs SET completed_revision").WillReturnResult(sqlmock.NewResult(0, 1))
@@ -552,8 +564,8 @@ func TestSharedObservationLostLeaseRejectsSameRevision(t *testing.T) {
 	mock.ExpectExec("SET LOCAL synchronous_commit = on").WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("(?s)INSERT INTO shared_behavior_observations.*SET current=false,.*jsonb_set").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO shared_device_profile_jobs").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO shared_decision_trend_buckets").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("UPDATE shared_observation_executions").WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("INSERT INTO policy_decision_records").WillReturnResult(sqlmock.NewResult(0, 1))
 
 	mock.ExpectQuery("(?s)SELECT j.revision,j.lease_token.*FOR UPDATE OF j").WillReturnRows(sqlmock.NewRows([]string{"revision", "lease_token", "generation_id", "canceled_epoch", "mode"}).AddRow(1, "replacement-lease", "", "", "async"))
 	mock.ExpectRollback()

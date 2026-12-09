@@ -193,7 +193,7 @@ func TestPostgresSessionCaseAcrossEvidenceExpiry(t *testing.T) {
 		if _, e = store.PersistSharedObservationTx(ctx, tx, a); e != nil {
 			t.Fatal(e)
 		}
-		if e = recordSharedFinding(ctx, tx, a, d); e != nil {
+		if e = recordSharedFinding(ctx, tx, a, d, ""); e != nil {
 			t.Fatal(e)
 		}
 		if e = tx.Commit(); e != nil {

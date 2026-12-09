@@ -43,5 +43,15 @@ func (s *operationsState) writePolicyDefinition(ctx context.Context, p policy.De
 	if err = savePolicyDocuments(ctx, tx, doc); err != nil {
 		return p, err
 	}
-	return p, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return p, err
+	}
+	// 落库成功后立即同步内存副本，确保共享策略评估与定时策略引擎实时读取最新策略配置。
+	s.mu.Lock()
+	if s.doc.Policies == nil {
+		s.doc.Policies = map[string]policy.Definition{}
+	}
+	s.doc.Policies[p.ID] = p
+	s.mu.Unlock()
+	return p, nil
 }

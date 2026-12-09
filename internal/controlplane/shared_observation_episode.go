@@ -123,9 +123,6 @@ func ensureSharedObservationEpisode(ctx context.Context, tx *sql.Tx, d *sharedac
 	p := sharedaccess.ObservationPolicy()
 	p.CooldownSeconds = d.CooldownSeconds
 	actionIDs := []string{}
-	if violationObservationOnly() {
-		actionIDs = append(actionIDs, "shared-record:"+d.ExecutionID)
-	}
 	execution := policy.Execution{ID: d.ExecutionID, PolicyID: d.PolicyID, AccountID: d.AccountID,
 		State: "recorded", Episode: 1, Episodes: []time.Time{d.EvaluatedAt}, StartedAt: d.EvaluatedAt,
 		LastEvaluated: d.EvaluatedAt, CooldownUntil: d.EvidenceExpiresAt,

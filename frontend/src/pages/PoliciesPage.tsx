@@ -148,7 +148,6 @@ export function PoliciesPage() {
     if (p.trigger === 'explicit_proxy') return '检测到可信明确代理协议'
     return p.record_only ? '观察模式（只记录、不实际执行）' : '按系统规则自动评估'
   }
-  const isBuiltinObservePolicy = (p: Policy) => p.policy_id === 'builtin:shared-access-observe'
   const policyColumns: ColumnsType<Policy> = [
     {
       title: '策略名称',
@@ -182,7 +181,7 @@ export function PoliciesPage() {
           <Switch
             aria-label={`${p.name}策略开关`}
             checked={p.enabled}
-            disabled={!writable || toggle.isPending || Boolean(p.origin) || isBuiltinObservePolicy(p)}
+            disabled={!writable || toggle.isPending || Boolean(p.origin)}
             onChange={(enabled) => toggle.mutate({ ...p, enabled })}
           />
           <Tag color={statusColor(p.enabled ? 'enabled' : 'disabled')}>
@@ -232,32 +231,29 @@ export function PoliciesPage() {
       title: '操作',
       key: 'actions',
       width: 180,
-      render: (_, p) =>
-        isBuiltinObservePolicy(p) ? (
-          <Link to="/shared-access">查看共享与打击记录</Link>
-        ) : (
-          <div className="policy-toolbar">
+      render: (_, p) => (
+        <div className="policy-toolbar">
+          <Button
+            size="small"
+            disabled={!writable || Boolean(p.origin)}
+            onClick={() => edit(p)}
+          >
+            编辑策略
+          </Button>
+          {p.record_only ? (
+            <Link to="/shared-access">查看记录</Link>
+          ) : (
             <Button
               size="small"
-              disabled={!writable || Boolean(p.origin)}
-              onClick={() => edit(p)}
+              disabled={!account.trim()}
+              loading={simulate.isPending}
+              onClick={() => simulate.mutate(p.policy_id)}
             >
-              编辑策略
+              试算账号
             </Button>
-            {p.record_only ? (
-              <Link to="/shared-access">查看记录</Link>
-            ) : (
-              <Button
-                size="small"
-                disabled={!account.trim()}
-                loading={simulate.isPending}
-                onClick={() => simulate.mutate(p.policy_id)}
-              >
-                试算账号
-              </Button>
-            )}
-          </div>
-        ),
+          )}
+        </div>
+      ),
     },
   ]
   const edit = (p: Policy, isNew = false) => {
@@ -336,19 +332,17 @@ export function PoliciesPage() {
                   )}
                   <p className="shared-access-muted">
                     {p.record_only
-                      ? '当前处于观察模式：只记录策略命中，不实际下发处置动作。'
+                      ? '当前处于仅记录模式：只记录策略命中，不实际下发处置动作。'
                       : p.origin
                         ? '此策略由校园网认证系统同步，当前页面仅供查看。'
-                        : p.trigger !== 'quota_exceeded'
-                          ? '系统内置共享检测策略，自动持续生效。'
-                          : '点击「编辑策略」可调整超限设备数、分级打击阶梯、延时与允许执行时段。'}
+                        : '点击「编辑策略」可调整触发条件、仅记录模式、分级打击阶梯、延时与允许执行时段。'}
                   </p>
                 </div>
               ),
             }}
           />
         ) : (
-          <AppEmptyState description="尚未配置防代理策略" />
+          <AppEmptyState description="尚未配置防代理策略（共享上网识别仍会独立产出，如需命中策略记录或分级打击请新建并启用策略）" />
         )}
       </section>
       {simulation && (

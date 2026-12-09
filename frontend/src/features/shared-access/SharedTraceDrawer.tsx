@@ -154,7 +154,11 @@ export function LatestPolicyActionCell({
         </div>
       )
     }
-    return null
+    return (
+      <div className="ps-enforcement-cell">
+        <Tag>未命中策略</Tag>
+      </div>
+    )
   }
   const isRecordOnly =
     actionMode === 'record_only' ||
