@@ -217,8 +217,9 @@ const timeSlotOptions = [
   { value: 1439, label: '23:59' },
 ]
 
-function buildPolicy(original: Policy, values: StrategyForm): Policy {
-  const action = values.actions || {}
+export function buildPolicyPayload(original: Policy, values: StrategyForm): Policy {
+  const { actions: formActions, ...restValues } = values
+  const action = formActions || {}
   const stages: Stage[] = [
     ...toStage(
       'notify',
@@ -274,39 +275,48 @@ function buildPolicy(original: Policy, values: StrategyForm): Policy {
     values.scope?.end_minute !== undefined && values.scope?.end_minute !== null
       ? values.scope.end_minute
       : null
-  const trigger = values.trigger || original.trigger || 'quota_exceeded'
-  const recordOnly = trigger === 'shared_access' ? Boolean(values.record_only) : false
+  const trigger = restValues.trigger || original.trigger || 'quota_exceeded'
+  const recordOnly = trigger === 'shared_access' ? Boolean(restValues.record_only) : false
+  const rawMode = restValues.mode || original.mode || 'observe'
+  const mode = recordOnly
+    ? 'observe'
+    : (trigger === 'shared_access' || trigger === 'explicit_proxy') && rawMode === 'automatic'
+      ? 'observe'
+      : rawMode
   return {
     ...original,
-    ...values,
+    ...restValues,
     trigger,
     record_only: recordOnly,
-    mode: recordOnly ? 'observe' : values.mode || original.mode || 'observe',
+    mode,
     action_model: 'dpi-strategy/v1',
-    sustain_seconds: Math.max(values.sustain_seconds ?? original.sustain_seconds ?? 0, 0),
-    recovery_seconds: Math.max(values.recovery_seconds ?? original.recovery_seconds ?? 0, 0),
-    cooldown_seconds: Math.max(values.cooldown_seconds ?? original.cooldown_seconds ?? 0, 0),
+    sustain_seconds: Math.max(restValues.sustain_seconds ?? original.sustain_seconds ?? 0, 0),
+    recovery_seconds: Math.max(restValues.recovery_seconds ?? original.recovery_seconds ?? 0, 0),
+    cooldown_seconds: Math.max(restValues.cooldown_seconds ?? original.cooldown_seconds ?? 0, 0),
     scope: {
-      accounts: values.scope?.accounts || [],
+      ...(original.scope || {}),
+      accounts: restValues.scope?.accounts || [],
       sources: directorySource(values, original),
-      products: values.scope?.products || [],
-      groups: values.scope?.groups || [],
-      vlans: values.scope?.vlans || [],
-      weekdays: values.scope?.weekdays?.length ? values.scope.weekdays : undefined,
+      products: restValues.scope?.products || [],
+      groups: restValues.scope?.groups || [],
+      vlans: restValues.scope?.vlans || [],
+      campuses: restValues.scope?.campuses ?? original.scope?.campuses ?? [],
+      cidrs: restValues.scope?.cidrs ?? original.scope?.cidrs ?? [],
+      weekdays: restValues.scope?.weekdays?.length ? restValues.scope.weekdays : undefined,
       start_minute: startMinute,
       end_minute: endMinute,
     },
     exempt: {
       ...(original.exempt || {}),
-      groups: values.exempt?.groups || [],
-      accounts: values.exempt?.accounts || [],
+      groups: restValues.exempt?.groups || [],
+      accounts: restValues.exempt?.accounts || [],
     },
     limits: {
-      total: trigger === 'quota_exceeded' ? (values.limits?.total ?? null) : null,
-      mobile: trigger === 'quota_exceeded' ? (values.limits?.mobile ?? null) : null,
-      pc: trigger === 'quota_exceeded' ? (values.limits?.pc ?? null) : null,
-      router: trigger === 'quota_exceeded' ? (values.limits?.router ?? null) : null,
-      sessions: trigger === 'session_quota_exceeded' ? (values.limits?.sessions ?? null) : null,
+      total: trigger === 'quota_exceeded' ? (restValues.limits?.total ?? null) : null,
+      mobile: trigger === 'quota_exceeded' ? (restValues.limits?.mobile ?? null) : null,
+      pc: trigger === 'quota_exceeded' ? (restValues.limits?.pc ?? null) : null,
+      router: trigger === 'quota_exceeded' ? (restValues.limits?.router ?? null) : null,
+      sessions: trigger === 'session_quota_exceeded' ? (restValues.limits?.sessions ?? null) : null,
     },
     stages,
   }
@@ -636,7 +646,9 @@ export function PolicyStrategyEditor({
       form.setFields([{ name: ['limits', 'sessions'], errors: ['请填写同时在线会话上限'] }])
       return
     }
+    const recordOnlyShared = activeTrigger === 'shared_access' && Boolean(values.record_only)
     if (
+      !recordOnlyShared &&
       !values.actions?.notify_enabled &&
       !values.actions?.rate_limit_enabled &&
       !values.actions?.disconnect_enabled &&
@@ -645,7 +657,7 @@ export function PolicyStrategyEditor({
       form.setFields([{ name: ['actions', 'notify_enabled'], errors: ['至少配置一项处理动作'] }])
       return
     }
-    onSave(buildPolicy(policy, values))
+    onSave(buildPolicyPayload(policy, values))
   }
 
   const currentTrigger = watched?.trigger || policy.trigger || 'quota_exceeded'

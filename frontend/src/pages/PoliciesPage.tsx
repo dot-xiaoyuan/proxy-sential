@@ -40,7 +40,7 @@ const emptyPolicy = (): Policy => ({
   name: '',
   enabled: false,
   priority: 0,
-  mode: 'automatic',
+  mode: 'observe',
   trigger: 'quota_exceeded',
   scope: {},
   exempt: {},
