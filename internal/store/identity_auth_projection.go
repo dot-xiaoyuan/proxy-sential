@@ -32,6 +32,10 @@ func (s *PostgresStore) commitAuthenticationEndpoints(ctx context.Context, event
 		return err
 	}
 	defer tx.Rollback()
+	// 衍生终端实体投影来自已持久化的认证收件箱分片，关闭事务内同步刷盘以消除多 worker WALWrite 排队。
+	if _, err = tx.ExecContext(ctx, `SET LOCAL synchronous_commit = off`); err != nil {
+		return err
+	}
 	if err = boundIdentityStatements(ctx, tx); err != nil {
 		return err
 	}

@@ -105,27 +105,15 @@ func TestLoadEndpointRecognitionSummarySQL(t *testing.T) {
 	}
 	defer db.Close()
 
-	mock.ExpectQuery(`SELECT\s+count\(\*\)[\s\S]*AND i\.last_seen >= \$1`).
+	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*AND i\.last_seen >= \$1`).
 		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco"}).
-			AddRow(20097, 6200, 1100, 1800, 4092, 5900, 3200))
-	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(lower\(r\.role\)`).
-		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"device_type", "brand", "cnt"}).
-			AddRow("desktop", "unknown", 2736).
-			AddRow("printer", "HP", 332).
-			AddRow("router", "TP-Link", 457).
-			AddRow("mobile", "Apple", 120))
-	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(r\.filter_brand`).
-		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"brand", "cnt"}).
-			AddRow("Apple", 1200).
-			AddRow("HP", 332))
-	mock.ExpectQuery(`SELECT\s+coalesce\(r\.os_family`).
-		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"os_family", "cnt"}).
-			AddRow("Windows", 4100).
-			AddRow("iOS", 464))
+		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
+			AddRow(
+				20097, 6200, 1100, 1800, 4092, 5900, 3200,
+				[]byte(`[{"device_type":"desktop","brand":"unknown","count":2736},{"device_type":"printer","brand":"HP","count":332},{"device_type":"router","brand":"TP-Link","count":457},{"device_type":"mobile","brand":"Apple","count":120}]`),
+				[]byte(`[{"brand":"Apple","count":1200},{"brand":"HP","count":332}]`),
+				[]byte(`[{"os":"Windows","count":4100},{"os":"iOS","count":464}]`),
+			))
 
 	s := &PostgresStore{db: db}
 	summary, err := s.loadEndpointRecognitionSummarySQL(context.Background(), "15m")
@@ -152,23 +140,15 @@ func TestWarmEndpointRecognitionCatalogUsesSQLWithoutV1Flag(t *testing.T) {
 
 	mock.ExpectQuery(`SELECT active_version,enabled FROM domain_recognition_state WHERE singleton`).
 		WillReturnRows(sqlmock.NewRows([]string{"active_version", "enabled"}).AddRow("v-live", true))
-	mock.ExpectQuery(`SELECT\s+count\(\*\)[\s\S]*AND i\.last_seen >= \$1`).
+	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*AND i\.last_seen >= \$1`).
 		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco"}).
-			AddRow(20034, 111, 3119, 103, 4084, 356, 0))
-	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(lower\(r\.role\)`).
-		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"device_type", "brand", "cnt"}).
-			AddRow("desktop", "unknown", 2736).
-			AddRow("printer", "HP", 332))
-	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(r\.filter_brand`).
-		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"brand", "cnt"}).
-			AddRow("HP", 332))
-	mock.ExpectQuery(`SELECT\s+coalesce\(r\.os_family`).
-		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"os_family", "cnt"}).
-			AddRow("Windows", 300))
+		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
+			AddRow(
+				20034, 111, 3119, 103, 4084, 356, 0,
+				[]byte(`[{"device_type":"desktop","brand":"unknown","count":2736},{"device_type":"printer","brand":"HP","count":332}]`),
+				[]byte(`[{"brand":"HP","count":332}]`),
+				[]byte(`[{"os":"Windows","count":300}]`),
+			))
 
 	s := &PostgresStore{db: db}
 	if err := s.WarmEndpointRecognitionCatalog(context.Background()); err != nil {
@@ -194,22 +174,15 @@ func TestRecognitionSummaryColdWindowWaitsForSQLFill(t *testing.T) {
 	}
 	defer db.Close()
 
-	mock.ExpectQuery(`SELECT\s+count\(\*\)[\s\S]*AND i\.last_seen >= \$1`).
+	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*AND i\.last_seen >= \$1`).
 		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco"}).
-			AddRow(8120, 420, 1200, 310, 5600, 4900, 0))
-	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(lower\(r\.role\)`).
-		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"device_type", "brand", "cnt"}).
-			AddRow("mobile", "Apple", 2100))
-	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(r\.filter_brand`).
-		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"brand", "cnt"}).
-			AddRow("Apple", 2100))
-	mock.ExpectQuery(`SELECT\s+coalesce\(r\.os_family`).
-		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"os_family", "cnt"}).
-			AddRow("iOS", 2100))
+		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
+			AddRow(
+				8120, 420, 1200, 310, 5600, 4900, 0,
+				[]byte(`[{"device_type":"mobile","brand":"Apple","count":2100}]`),
+				[]byte(`[{"brand":"Apple","count":2100}]`),
+				[]byte(`[{"os":"iOS","count":2100}]`),
+			))
 
 	s := &PostgresStore{db: db}
 	ctx := context.WithValue(context.Background(), domainReadKey{}, domainReadSnapshot{version: "v-live", enabled: true})
@@ -242,15 +215,9 @@ func TestNormalizeAndLoadRecognitionSummaryAllWindow(t *testing.T) {
 	defer db.Close()
 
 	// all 窗口不限制 i.last_seen，无时间绑定参数
-	mock.ExpectQuery(`SELECT\s+count\(\*\)[\s\S]*WHERE e\.entity_role = 'endpoint'`).
-		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco"}).
-			AddRow(47425, 111, 3119, 103, 8696, 356, 0))
-	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(lower\(r\.role\)`).
-		WillReturnRows(sqlmock.NewRows([]string{"device_type", "brand", "cnt"}))
-	mock.ExpectQuery(`SELECT\s+coalesce\(nullif\(r\.filter_brand`).
-		WillReturnRows(sqlmock.NewRows([]string{"brand", "cnt"}))
-	mock.ExpectQuery(`SELECT\s+coalesce\(r\.os_family`).
-		WillReturnRows(sqlmock.NewRows([]string{"os_family", "cnt"}))
+	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*WHERE e\.entity_role = 'endpoint'`).
+		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
+			AddRow(47425, 111, 3119, 103, 8696, 356, 0, []byte(`[]`), []byte(`[]`), []byte(`[]`)))
 
 	s := &PostgresStore{db: db}
 	summary, err := s.loadEndpointRecognitionSummarySQL(context.Background(), "all")

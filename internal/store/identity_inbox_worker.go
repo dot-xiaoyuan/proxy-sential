@@ -36,7 +36,7 @@ func nextInboxBatchSize(size int, elapsed time.Duration, err error, stable *int)
 		return max(identityInboxBatchMin, size/2)
 	}
 	*stable++
-	if elapsed < identityInboxWorkBudget/6 && *stable >= 2 {
+	if elapsed < identityInboxWorkBudget/3 && *stable >= 2 {
 		*stable = 0
 		return min(identityInboxBatchMax, size*2)
 	}

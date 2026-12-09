@@ -99,7 +99,7 @@ func (s *DBStore) ResolveSharedGateway(ctx context.Context, cfg sharedaccess.Con
 	defer func() {
 		if err != nil {
 			_ = tx.Rollback()
-			report, cancel := context.WithTimeout(context.Background(), time.Second)
+			report, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			_, reportErr := s.pg.db.ExecContext(report, `UPDATE shared_gateway_observation_jobs SET last_error='processing_failed',next_attempt_at=now()+interval '5 seconds' WHERE job_id=$1`, id)
 			if reportErr != nil {

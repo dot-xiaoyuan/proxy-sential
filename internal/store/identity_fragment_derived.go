@@ -101,6 +101,11 @@ func (s *DBStore) applyIdentityDerivedFragmentsMeasured(ctx context.Context, fra
 		return err
 	}
 	defer tx.Rollback()
+	// 仅处理已完成权威入箱的衍生分片投影；崩溃时未落盘分片会在租约到期后由就绪队列幂等重放，
+	// 关闭同步刷盘可避免 6 路衍生 worker 与主入箱争抢单机机械盘 WALWrite。
+	if _, err = tx.ExecContext(ctx, `SET LOCAL synchronous_commit = off`); err != nil {
+		return err
+	}
 	if authentication {
 		err = writeAuthenticationSessionsTx(ctx, tx, events)
 	} else if s.identitySkipHistory {

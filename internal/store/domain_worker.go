@@ -321,6 +321,14 @@ func domainReconcileHighWater(cursor time.Time, cursorID string, high time.Time,
 	return cursor, cursorID
 }
 
+// domainReconcileEmptyAdvance 计算空扫描结束后的持久化游标：
+// 本次查询已确认 [cursor, scanStarted] 内无匹配域名事件，因此将高水位推进至 scanStarted，
+// 防止无域名源（如关闭 Suricata）的节点游标永久停留在 7 天前并每 5 分钟全表重扫。
+func domainReconcileEmptyAdvance(scanStarted, cursor time.Time, cursorID string, high time.Time, highID string) (time.Time, string) {
+	keepAt, keepID := domainReconcileHighWater(cursor, cursorID, high, highID)
+	return domainReconcileHighWater(scanStarted, "", keepAt, keepID)
+}
+
 func (s *DBStore) reconcileDomainCursor(ctx context.Context, library *fingerprint.Library, kind string) error {
 	conn, err := s.pg.db.Conn(ctx)
 	if err != nil {
@@ -358,12 +366,13 @@ func (s *DBStore) reconcileDomainCursor(ctx context.Context, library *fingerprin
 	highCursor, highID := cursor, cursorID
 	cursor, cursorID = domainReconcileStart(kind, completed.Valid, cursor, cursorID, since)
 	for {
+		scanStarted := time.Now().UTC()
 		events, err := s.ch.ListDomainEventsAfter(ctx, s.pg.sensorID, since.Format(time.RFC3339Nano), cursor.Format(time.RFC3339Nano), cursorID, 10000)
 		if err != nil {
 			return err
 		}
 		if len(events) == 0 {
-			keepAt, keepID := domainReconcileHighWater(cursor, cursorID, highCursor, highID)
+			keepAt, keepID := domainReconcileEmptyAdvance(scanStarted, cursor, cursorID, highCursor, highID)
 			_, err = s.pg.db.ExecContext(ctx, `UPDATE domain_reconcile_cursors SET cursor_timestamp=$4,cursor_event_id=$5,completed_at=now() WHERE sensor_id=$1 AND rule_version=$2 AND kind=$3`, s.pg.sensorID, library.Version(), kind, keepAt, keepID)
 			return err
 		}

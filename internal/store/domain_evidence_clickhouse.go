@@ -23,26 +23,34 @@ func (s *ClickHouseStore) ListDomainEventsAfter(ctx context.Context, sensorID, s
 	if err != nil {
 		return nil, fmt.Errorf("invalid domain backfill start: %w", err)
 	}
-	clauses := []string{"timestamp >= parseDateTime64BestEffort(" + chQuote(start.UTC().Format(time.RFC3339Nano)) + ",6,'UTC')", "type IN ('dns','tls','quic','http')", "multiIf(type='dns',JSONExtractString(payload_json,'query'),type='http',JSONExtractString(payload_json,'host'),JSONExtractString(payload_json,'sni')) != ''"}
-	if strings.TrimSpace(sensorID) != "" {
-		clauses = append(clauses, "sensor_id="+chQuote(strings.TrimSpace(sensorID)))
+	// 将时间与事件类型条件前置至 PREWHERE，避免在关闭 Suricata 或非域名流量占比高的节点上
+	// 解压大体积 payload_json 列做全表扫描。
+	prewhere := []string{
+		"timestamp >= parseDateTime64BestEffort(" + chQuote(start.UTC().Format(time.RFC3339Nano)) + ",6,'UTC')",
+		"type IN ('dns','tls','quic','http')",
 	}
+	if strings.TrimSpace(sensorID) != "" {
+		prewhere = append(prewhere, "sensor_id="+chQuote(strings.TrimSpace(sensorID)))
+	}
+	clauses := []string{"multiIf(type='dns',JSONExtractString(payload_json,'query'),type='http',JSONExtractString(payload_json,'host'),JSONExtractString(payload_json,'sni')) != ''"}
 	if strings.TrimSpace(cursorTimestamp) != "" {
 		cursor, parseErr := time.Parse(time.RFC3339Nano, cursorTimestamp)
 		if parseErr != nil {
 			return nil, fmt.Errorf("invalid domain backfill cursor: %w", parseErr)
 		}
 		stamp := "parseDateTime64BestEffort(" + chQuote(cursor.UTC().Format(time.RFC3339Nano)) + ",6,'UTC')"
-		clauses = append(clauses, "timestamp>="+stamp,
+		prewhere = append(prewhere, "timestamp>="+stamp)
+		clauses = append(clauses,
 			"("+chAfterBound([]chBoundKey{{Expr: "timestamp", Value: stamp}, {Expr: "event_id", Value: chQuote(cursorEventID)}})+")")
 	}
 	data, err := s.query(ctx, fmt.Sprintf(`
 SELECT formatDateTime(timestamp,'%%Y-%%m-%%dT%%H:%%i:%%S.%%fZ','UTC') event_timestamp,event_id,schema_version,source,source_event_type,type,subject_ip,endpoint_id,auth_session_id,sensor_id,campus_id,payload_json,flow_json
 FROM normalized_events
+PREWHERE %s
 WHERE %s
 ORDER BY timestamp,event_id
 LIMIT %d
-FORMAT JSONEachRow`, strings.Join(clauses, " AND "), limit))
+FORMAT JSONEachRow`, strings.Join(prewhere, " AND "), strings.Join(clauses, " AND "), limit))
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -28,7 +29,7 @@ type recognitionCatalogCache struct {
 const (
 	recognitionCatalogFreshness     = 30 * time.Second
 	recognitionCatalogRefreshAfter  = 15 * time.Second
-	recognitionCatalogLoadLimit     = 8 * time.Second
+	recognitionCatalogLoadLimit     = 15 * time.Second
 	recognitionCatalogColdWait      = 2500 * time.Millisecond
 	recognitionCatalogRetryDelay    = 5 * time.Second
 	recognitionCatalogStaleLimit    = 5 * time.Minute
@@ -232,14 +233,14 @@ func (s *PostgresStore) fillRecognitionSummary(ctx context.Context, snapshot dom
 }
 
 // loadEndpointRecognitionSummarySQL 基于与终端列表一致的活跃索引视图（endpoint_inventory_lookup
-// 关联 endpoint_entities 与识别结果）直接执行结构化聚合，使“当前在线(15m)”与各时段口径完全统一。
+// 关联 endpoint_entities 与识别结果）通过单次物化 CTE 扫描完成覆盖率与 Top 维度汇总，
+// 避免重复 4 次全量表连接在单机械盘高峰期触发预热超时。
 func (s *PostgresStore) loadEndpointRecognitionSummarySQL(ctx context.Context, window string) (DeviceRecognitionSummary, error) {
 	result := DeviceRecognitionSummary{Coverage: map[string]RecognitionCoverage{}}
 	_, duration, err := NormalizeRecognitionSummaryWindow(window)
 	if err != nil {
 		return result, err
 	}
-	baseJoin := `FROM endpoint_inventory_lookup i JOIN endpoint_entities e USING (endpoint_id) LEFT JOIN endpoint_recognition_summary r USING (endpoint_id)`
 	whereClause := `WHERE e.entity_role = 'endpoint'`
 	var args []any
 	if duration > 0 {
@@ -247,17 +248,38 @@ func (s *PostgresStore) loadEndpointRecognitionSummarySQL(ctx context.Context, w
 		whereClause += ` AND i.last_seen >= $1`
 	}
 
-	var total, brandKnown, inferredBrandKnown, modelKnown, typeKnown, osKnown, ecoKnown int
-	err = s.db.QueryRowContext(ctx, `SELECT
- count(*),
- count(*) FILTER (WHERE NOT coalesce(r.conflict,false) AND coalesce(nullif(lower(r.brand),''),'unknown') <> 'unknown'),
- count(*) FILTER (WHERE coalesce(nullif(lower(r.filter_brand),''),'unknown') <> 'unknown' AND (coalesce(r.conflict,false) OR coalesce(nullif(lower(r.brand),''),'unknown') = 'unknown')),
- count(*) FILTER (WHERE NOT coalesce(r.conflict,false) AND coalesce(nullif(lower(r.model),''),'unknown') <> 'unknown'),
- count(*) FILTER (WHERE coalesce(nullif(lower(r.role),''),'unknown') <> 'unknown'),
- count(*) FILTER (WHERE coalesce(nullif(lower(r.os_family),''),'unknown') <> 'unknown'),
- count(*) FILTER (WHERE coalesce(r.ecosystem_hint,'') <> '')
-`+baseJoin+`
-`+whereClause, args...).Scan(&total, &brandKnown, &inferredBrandKnown, &modelKnown, &typeKnown, &osKnown, &ecoKnown)
+	var (
+		total, brandKnown, inferredBrandKnown, modelKnown, typeKnown, osKnown, ecoKnown int
+		typeBrandsRaw, brandsRaw, osRaw                                                 []byte
+	)
+	err = s.db.QueryRowContext(ctx, `WITH base AS MATERIALIZED (
+ SELECT
+  coalesce(r.conflict, false) AS conflict,
+  coalesce(nullif(lower(r.brand), ''), 'unknown') AS lower_brand,
+  coalesce(nullif(lower(r.filter_brand), ''), 'unknown') AS lower_filter_brand,
+  coalesce(nullif(r.filter_brand, ''), 'unknown') AS filter_brand,
+  coalesce(nullif(lower(r.model), ''), 'unknown') AS lower_model,
+  coalesce(nullif(lower(r.role), ''), 'unknown') AS lower_role,
+  coalesce(nullif(lower(r.os_family), ''), 'unknown') AS lower_os,
+  coalesce(r.os_family, '') AS os_family,
+  coalesce(r.ecosystem_hint, '') AS ecosystem_hint
+ FROM endpoint_inventory_lookup i
+ JOIN endpoint_entities e USING (endpoint_id)
+ LEFT JOIN endpoint_recognition_summary r USING (endpoint_id)
+ `+whereClause+`
+)
+SELECT
+ (SELECT count(*) FROM base),
+ (SELECT count(*) FROM base WHERE NOT conflict AND lower_brand <> 'unknown'),
+ (SELECT count(*) FROM base WHERE lower_filter_brand <> 'unknown' AND (conflict OR lower_brand = 'unknown')),
+ (SELECT count(*) FROM base WHERE NOT conflict AND lower_model <> 'unknown'),
+ (SELECT count(*) FROM base WHERE lower_role <> 'unknown'),
+ (SELECT count(*) FROM base WHERE lower_os <> 'unknown'),
+ (SELECT count(*) FROM base WHERE ecosystem_hint <> ''),
+ COALESCE((SELECT jsonb_agg(t) FROM (SELECT lower_role AS device_type, filter_brand AS brand, count(*) AS count FROM base WHERE lower_role <> 'unknown' GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2 LIMIT 32) t), '[]'::jsonb),
+ COALESCE((SELECT jsonb_agg(t) FROM (SELECT filter_brand AS brand, count(*) AS count FROM base WHERE lower_filter_brand <> 'unknown' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 24) t), '[]'::jsonb),
+ COALESCE((SELECT jsonb_agg(t) FROM (SELECT os_family AS os, count(*) AS count FROM base WHERE lower_os <> 'unknown' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 16) t), '[]'::jsonb)`,
+		args...).Scan(&total, &brandKnown, &inferredBrandKnown, &modelKnown, &typeKnown, &osKnown, &ecoKnown, &typeBrandsRaw, &brandsRaw, &osRaw)
 	if err != nil {
 		return result, err
 	}
@@ -270,74 +292,20 @@ func (s *PostgresStore) loadEndpointRecognitionSummarySQL(ctx context.Context, w
 	result.Coverage["os_family"] = coverage(osKnown, total)
 	result.Coverage["ecosystem"] = coverage(ecoKnown, total)
 
-	tbRows, err := s.db.QueryContext(ctx, `SELECT
- coalesce(nullif(lower(r.role),''),'unknown') AS device_type,
- coalesce(nullif(r.filter_brand,''),'unknown') AS brand,
- count(*) AS cnt
-`+baseJoin+`
-`+whereClause+` AND coalesce(nullif(lower(r.role),''),'unknown') <> 'unknown'
-GROUP BY 1, 2
-ORDER BY 3 DESC, 1, 2
-LIMIT 32`, args...)
-	if err != nil {
-		return result, err
-	}
-	defer tbRows.Close()
-	for tbRows.Next() {
-		var row RecognitionTypeBrandCount
-		if err = tbRows.Scan(&row.DeviceType, &row.Brand, &row.Count); err != nil {
+	if len(typeBrandsRaw) > 0 {
+		if err = json.Unmarshal(typeBrandsRaw, &result.TopTypeBrands); err != nil {
 			return result, err
 		}
-		result.TopTypeBrands = append(result.TopTypeBrands, row)
 	}
-	if err = tbRows.Err(); err != nil {
-		return result, err
-	}
-
-	bRows, err := s.db.QueryContext(ctx, `SELECT
- coalesce(nullif(r.filter_brand,''),'unknown') AS brand,
- count(*) AS cnt
-`+baseJoin+`
-`+whereClause+` AND coalesce(nullif(lower(r.filter_brand),''),'unknown') <> 'unknown'
-GROUP BY 1
-ORDER BY 2 DESC, 1
-LIMIT 24`, args...)
-	if err != nil {
-		return result, err
-	}
-	defer bRows.Close()
-	for bRows.Next() {
-		var row RecognitionBrandCount
-		if err = bRows.Scan(&row.Brand, &row.Count); err != nil {
+	if len(brandsRaw) > 0 {
+		if err = json.Unmarshal(brandsRaw, &result.TopBrands); err != nil {
 			return result, err
 		}
-		result.TopBrands = append(result.TopBrands, row)
 	}
-	if err = bRows.Err(); err != nil {
-		return result, err
-	}
-
-	oRows, err := s.db.QueryContext(ctx, `SELECT
- coalesce(r.os_family, '') AS os_family,
- count(*) AS cnt
-`+baseJoin+`
-`+whereClause+` AND coalesce(nullif(lower(r.os_family),''),'unknown') <> 'unknown'
-GROUP BY 1
-ORDER BY 2 DESC, 1
-LIMIT 16`, args...)
-	if err != nil {
-		return result, err
-	}
-	defer oRows.Close()
-	for oRows.Next() {
-		var row RecognitionOSCount
-		if err = oRows.Scan(&row.OS, &row.Count); err != nil {
+	if len(osRaw) > 0 {
+		if err = json.Unmarshal(osRaw, &result.TopOS); err != nil {
 			return result, err
 		}
-		result.TopOS = append(result.TopOS, row)
-	}
-	if err = oRows.Err(); err != nil {
-		return result, err
 	}
 	return result, nil
 }

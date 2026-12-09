@@ -97,7 +97,7 @@ func (s *Server) startSharedObservationWorker(parentCtx context.Context) error {
 	if resolver, ok := s.reader.(store.SharedGatewayResolver); ok {
 		go func() {
 			for parentCtx.Err() == nil {
-				ctx, cancel := context.WithTimeout(parentCtx, 2*time.Second)
+				ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 				did, err := resolver.ResolveSharedGateway(ctx, s.sharedConfig, time.Now().UTC())
 				cancel()
 				if err != nil && parentCtx.Err() == nil {

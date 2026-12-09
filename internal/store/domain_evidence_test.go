@@ -27,6 +27,7 @@ func TestClickHouseDomainEventCursorQueryIsBounded(t *testing.T) {
 		t.Fatalf("unexpected cursor result: %+v err=%v", events, err)
 	}
 	for _, required := range []string{
+		"PREWHERE ",
 		"type IN ('dns','tls','quic','http')",
 		"sensor_id='sensor-campus-a'",
 		// 续读点必须用可索引的析取式，元组比较会让 ClickHouse 放弃主键索引。

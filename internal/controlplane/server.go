@@ -929,7 +929,7 @@ func (s *Server) runRecognitionCatalogWarmer(ctx context.Context, warmer store.E
 	warmWindows := []string{"15m", "1h"}
 	warmCatalogOnce := func(logSuccess bool) {
 		started := time.Now()
-		warmCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		warmCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		defer cancel()
 		if err := warmer.WarmEndpointRecognitionCatalog(warmCtx); err != nil {
 			log.Printf("endpoint_recognition_catalog_warm_failed duration_ms=%d err=%v", time.Since(started).Milliseconds(), err)

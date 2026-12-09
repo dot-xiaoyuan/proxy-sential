@@ -37,3 +37,18 @@ func TestDomainReconcileHighWaterAdvancesWithProgress(t *testing.T) {
 		t.Fatalf("daily restart wrong: %s %s", at, id)
 	}
 }
+
+func TestDomainReconcileEmptyAdvanceMovesStaleCursorToScanStart(t *testing.T) {
+	sevenDaysAgo := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	scanStarted := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	at, id := domainReconcileEmptyAdvance(scanStarted, sevenDaysAgo, "", sevenDaysAgo, "")
+	if !at.Equal(scanStarted) || id != "" {
+		t.Fatalf("empty pass should advance stale cursor to scanStarted, got %s/%s", at, id)
+	}
+	// 如果高水位已经晚于 scanStarted，仍须保持单调不回退。
+	futureHigh := scanStarted.Add(time.Second)
+	at, id = domainReconcileEmptyAdvance(scanStarted, sevenDaysAgo, "", futureHigh, "evt-9")
+	if !at.Equal(futureHigh) || id != "evt-9" {
+		t.Fatalf("empty pass regressed future high-water mark: %s/%s", at, id)
+	}
+}
