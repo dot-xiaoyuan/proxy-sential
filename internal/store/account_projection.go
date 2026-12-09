@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"proxy-sentinel/internal/normalized"
 	"sort"
 	"strconv"
@@ -108,7 +109,7 @@ func projectIdentitySnapshot(ctx context.Context, tx *sql.Tx, snapshot IdentityS
 	if !locked {
 		return errIdentityWriteBusy
 	}
-	// 全量快照投影包含数万条会话 upsert 与批量结束旧会话，按调用方上下文截止时间（2 分钟）设置 statement_timeout，
+	// 全量快照投影包含数万条会话 upsert 与批量结束旧会话，按调用方上下文截止时间设置 statement_timeout，
 	// 避免被小批次增量写入的 identityWorkBudget 提前取消（SQLSTATE 57014）。
 	if deadline, ok := ctx.Deadline(); ok {
 		if remaining := time.Until(deadline); remaining > 0 {
@@ -130,12 +131,43 @@ func projectIdentitySnapshot(ctx context.Context, tx *sql.Tx, snapshot IdentityS
 	if _, err = tx.ExecContext(ctx, snapshotLogProjectedSQL, snapshot.Source, snapshot.SensorID, snapshot.CampusID, snapshot.AccessDomain, snapshot.SnapshotID); err != nil {
 		return err
 	}
+	startedAt := time.Now()
 	// Complete snapshots are authoritative membership projections, not a second
 	// copy of the realtime accounting/device-fact stream. Keeping them in the
 	// dedicated table avoids duplicate device evidence and lock contention with
 	// live event materialization while preserving account and router bindings.
-	keys := make([]string, 0, len(snapshot.Events))
-	projectedSessions := make([]AccountSession, 0, len(snapshot.Events))
+	type preparedSession struct {
+		session AccountSession
+		raw     string
+	}
+	prepared := make([]preparedSession, 0, len(snapshot.Events))
+	for _, event := range snapshot.Events {
+		state := BuildIdentityState([]normalized.Event{event})
+		if len(state.Sessions) != 1 {
+			return fmt.Errorf("snapshot event has no unique account session")
+		}
+		session := state.Sessions[0]
+		if strings.HasPrefix(snapshot.Source, "srun4k:") || snapshot.Source == "ncu-srun4k" {
+			generation := stringFromMap(event.Payload, "source_login_generation")
+			if seconds, e := strconv.ParseInt(generation, 10, 64); e == nil && seconds > 0 && strconv.FormatInt(seconds, 10) == generation && !time.Unix(seconds, 0).After(snapshot.ObservedAt) {
+				session.StartedAt = time.Unix(seconds, 0).UTC().Format(time.RFC3339Nano)
+			}
+		}
+		raw, e := json.Marshal(session)
+		if e != nil {
+			return e
+		}
+		prepared = append(prepared, preparedSession{session: session, raw: string(raw)})
+	}
+	// 按主键尾部 (session_id, ip) 排序后分批写入，显著减少大快照在机械盘 B-Tree 索引上的随机页抖动。
+	sort.Slice(prepared, func(i, j int) bool {
+		if prepared[i].session.SessionID != prepared[j].session.SessionID {
+			return prepared[i].session.SessionID < prepared[j].session.SessionID
+		}
+		return prepared[i].session.IP < prepared[j].session.IP
+	})
+	keys := make([]string, 0, len(prepared))
+	projectedSessions := make([]AccountSession, 0, len(prepared))
 	sessionIDs := make([]string, 0, 1000)
 	ips := make([]string, 0, 1000)
 	accountIDs := make([]string, 0, 1000)
@@ -166,28 +198,14 @@ func projectIdentitySnapshot(ctx context.Context, tx *sql.Tx, snapshot IdentityS
 		documents = documents[:0]
 		return execErr
 	}
-	for _, event := range snapshot.Events {
-		state := BuildIdentityState([]normalized.Event{event})
-		if len(state.Sessions) != 1 {
-			return fmt.Errorf("snapshot event has no unique account session")
-		}
-		session := state.Sessions[0]
-		if strings.HasPrefix(snapshot.Source, "srun4k:") || snapshot.Source == "ncu-srun4k" {
-			generation := stringFromMap(event.Payload, "source_login_generation")
-			if seconds, e := strconv.ParseInt(generation, 10, 64); e == nil && seconds > 0 && strconv.FormatInt(seconds, 10) == generation && !time.Unix(seconds, 0).After(snapshot.ObservedAt) {
-				session.StartedAt = time.Unix(seconds, 0).UTC().Format(time.RFC3339Nano)
-			}
-		}
-		raw, e := json.Marshal(session)
-		if e != nil {
-			return e
-		}
+	for _, item := range prepared {
+		session := item.session
 		projectedSessions = append(projectedSessions, session)
 		keys = append(keys, session.SessionID+"\x1f"+session.IP)
 		sessionIDs = append(sessionIDs, session.SessionID)
 		ips = append(ips, session.IP)
 		accountIDs = append(accountIDs, session.AccountID)
-		documents = append(documents, string(raw))
+		documents = append(documents, item.raw)
 		if len(sessionIDs) == cap(sessionIDs) {
 			if err = flush(); err != nil {
 				return err
@@ -247,6 +265,10 @@ func projectIdentitySnapshot(ctx context.Context, tx *sql.Tx, snapshot IdentityS
  WHERE origin_xid=txid_current() AND kind='snapshot_scope' AND source=$1 AND sensor_id=$2
  AND campus_id=$3 AND access_domain=$4 AND producer_mode IN ('shadow','async')`,
 		snapshot.Source, snapshot.SensorID, snapshot.CampusID, snapshot.AccessDomain)
+	if err == nil {
+		log.Printf("identity snapshot projected: snapshot_id=%s observed_at=%s events=%d changed_ips=%d elapsed_ms=%d",
+			snapshot.SnapshotID, snapshot.ObservedAt.UTC().Format(time.RFC3339), len(projectedSessions), len(changedIPs), time.Since(startedAt).Milliseconds())
+	}
 	return err
 }
 

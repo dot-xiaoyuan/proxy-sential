@@ -499,8 +499,8 @@ func (s *DBStore) runIdentitySnapshotMaterializer(ctx context.Context) {
 		if s.deferIdentitySnapshotWorkWithQuota(ctx) {
 			continue
 		}
-		work, cancel := context.WithTimeout(ctx, 10*time.Minute)
-		err := s.pg.projectPendingIdentitySnapshots(work, 10)
+		work, cancel := context.WithTimeout(ctx, 30*time.Minute)
+		err := s.pg.projectPendingIdentitySnapshots(work, 64)
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "identity snapshot materializer:", err)
@@ -566,7 +566,7 @@ func (s *DBStore) deferIdentityDerivedWorkOnPressure(ctx context.Context, quota 
 }
 
 func (s *DBStore) deferIdentityDerivedWorkOnPressureWithQuota(ctx context.Context, quota bool, pressure string, quotaAt *atomic.Int64) bool {
-	check, cancel := context.WithTimeout(ctx, time.Second)
+	check, cancel := context.WithTimeout(ctx, 3*time.Second)
 	var backlog bool
 	// Only this sensor's inbox gates its own derived work. The unscoped check let the NCU
 	// inbox backlog pause the router-pilot materializer and export as well, silently.
