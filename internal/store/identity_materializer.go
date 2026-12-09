@@ -499,7 +499,7 @@ func (s *DBStore) runIdentitySnapshotMaterializer(ctx context.Context) {
 		if s.deferIdentitySnapshotWorkWithQuota(ctx) {
 			continue
 		}
-		work, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		work, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		err := s.pg.projectPendingIdentitySnapshots(work, 10)
 		cancel()
 		if err != nil && ctx.Err() == nil {
