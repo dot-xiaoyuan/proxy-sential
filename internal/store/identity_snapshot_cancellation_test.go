@@ -20,12 +20,33 @@ func TestSnapshotProjectorExcludesAuditedCancellationBeforeLoadingRaw(t *testing
 	}
 	defer db.Close()
 	mock.ExpectBegin()
-	mock.ExpectQuery(`(?s)SELECT f.document.*NOT EXISTS\(SELECT 1 FROM identity_snapshot_projection_cancellations.*ORDER BY j.observed_at`).
+	mock.ExpectQuery(`(?s)SELECT f.document.*NOT EXISTS\(SELECT 1 FROM identity_snapshot_projection_cancellations.*ORDER BY j.observed_at DESC`).
 		WillReturnRows(sqlmock.NewRows([]string{"document"}))
 	mock.ExpectRollback()
 	store := &PostgresStore{db: db}
 	if err := store.projectPendingIdentitySnapshots(context.Background(), 1); err != nil {
 		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSnapshotProjectionUsesIndependentQuotaFromDerivedWorkers(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := &DBStore{pg: &PostgresStore{db: db, sensorID: "ncu-auth-redis"}}
+	// 即使其他 derived worker 刚消耗完公共配额，快照投影也应凭独立配额立即获得执行窗口。
+	s.identityDerivedQuotaAt.Store(time.Now().UnixNano())
+	s.identitySnapshotQuotaAt.Store(time.Now().Add(-time.Minute).UnixNano())
+	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM identity_pipeline_scopes.*pending_records>=5000`).
+		WithArgs("ncu-auth-redis").
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
+	if deferred := s.deferIdentitySnapshotWorkWithQuota(context.Background()); deferred {
+		t.Fatal("expected snapshot projector to use its independent quota slot rather than being starved by derived workers")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

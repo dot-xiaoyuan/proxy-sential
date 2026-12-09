@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"proxy-sentinel/internal/normalized"
@@ -495,11 +496,11 @@ func (s *DBStore) runIdentitySnapshotMaterializer(ctx context.Context) {
 		return
 	}
 	for ctx.Err() == nil {
-		if s.deferIdentityDerivedWorkWithQuota(ctx) {
+		if s.deferIdentitySnapshotWorkWithQuota(ctx) {
 			continue
 		}
 		work, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		err := s.pg.projectPendingIdentitySnapshots(work, 1)
+		err := s.pg.projectPendingIdentitySnapshots(work, 10)
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "identity snapshot materializer:", err)
@@ -554,7 +555,17 @@ func (s *DBStore) deferIdentityReadyWorkWithQuota(ctx context.Context) bool {
 	return s.deferIdentityDerivedWorkOnPressure(ctx, true, `pending_records>=1000`)
 }
 
+// deferIdentitySnapshotWorkWithQuota 为权威快照投影保留独立配额与较高背压阈值，
+// 避免在白天高峰期被 5 秒实时退让阈值及 fragment-derived 并发长期饿死。
+func (s *DBStore) deferIdentitySnapshotWorkWithQuota(ctx context.Context) bool {
+	return s.deferIdentityDerivedWorkOnPressureWithQuota(ctx, true, `pending_records>=5000`, &s.identitySnapshotQuotaAt)
+}
+
 func (s *DBStore) deferIdentityDerivedWorkOnPressure(ctx context.Context, quota bool, pressure string) bool {
+	return s.deferIdentityDerivedWorkOnPressureWithQuota(ctx, quota, pressure, &s.identityDerivedQuotaAt)
+}
+
+func (s *DBStore) deferIdentityDerivedWorkOnPressureWithQuota(ctx context.Context, quota bool, pressure string, quotaAt *atomic.Int64) bool {
 	check, cancel := context.WithTimeout(ctx, time.Second)
 	var backlog bool
 	// Only this sensor's inbox gates its own derived work. The unscoped check let the NCU
@@ -570,10 +581,10 @@ func (s *DBStore) deferIdentityDerivedWorkOnPressure(ctx context.Context, quota 
 		log.Printf("identity derived priority check failed; derived work deferred: error_type=%T sqlstate=%s", err, state)
 	}
 	if err == nil && !backlog {
-		s.identityDerivedQuotaAt.Store(0)
+		quotaAt.Store(0)
 		return false
 	}
-	if err == nil && quota && identityDerivedQuotaAllow(&s.identityDerivedQuotaAt, time.Now()) {
+	if err == nil && quota && identityDerivedQuotaAllow(quotaAt, time.Now()) {
 		return false
 	}
 	select {

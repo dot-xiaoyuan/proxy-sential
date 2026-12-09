@@ -37,7 +37,8 @@ func (s *PostgresStore) projectPendingIdentitySnapshots(ctx context.Context, lim
 		if s.identityDeltaEnabled {
 			query += ` AND NOT EXISTS(SELECT 1 FROM identity_delta_settings st WHERE st.mode IN ('shadow','delta') AND st.scope_key::jsonb->>'source'=j.source AND st.scope_key::jsonb->>'sensor_id'=j.sensor_id AND st.scope_key::jsonb->>'campus_id'=j.campus_id AND st.scope_key::jsonb->>'access_domain'=j.access_domain)`
 		}
-		query += ` ORDER BY j.observed_at,j.source,j.snapshot_id FOR UPDATE OF j SKIP LOCKED LIMIT 1`
+		// 优先投影最新权威快照；旧快照随后命中单调时间戳约束会自动跳过并清理待投影队列，原始快照始终保留。
+		query += ` ORDER BY j.observed_at DESC,j.source,j.snapshot_id DESC FOR UPDATE OF j SKIP LOCKED LIMIT 1`
 		err = tx.QueryRowContext(ctx, query).Scan(&raw)
 		if err == sql.ErrNoRows {
 			tx.Rollback()
@@ -87,9 +88,24 @@ func projectIdentitySnapshot(ctx context.Context, tx *sql.Tx, snapshot IdentityS
 	// stopped advancing while no error ever surfaced in the pages. Joining the identity
 	// write lock orders the two writers instead of interleaving them; this transaction
 	// never blocks on it because a busy writer is reported as errIdentityWriteBusy.
-	if locked, err := tryIdentityWriteLock(ctx, tx); err != nil {
-		return err
-	} else if !locked {
+	// 短时间有界非阻塞重试身份写锁（最多 1.5s），避免与实时小批次写锁瞬时碰撞导致快照投影长期空转，同时绝不形成跨事务死锁排队。
+	locked := false
+	for attempt := 0; attempt < 15; attempt++ {
+		var lockErr error
+		locked, lockErr = tryIdentityWriteLock(ctx, tx)
+		if lockErr != nil {
+			return lockErr
+		}
+		if locked {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return errIdentityWriteBusy
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	if !locked {
 		return errIdentityWriteBusy
 	}
 	args := []any{snapshot.Source, snapshot.SensorID, snapshot.CampusID, snapshot.AccessDomain, snapshot.ObservedAt}

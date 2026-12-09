@@ -32,6 +32,7 @@ type DBStore struct {
 	// gives derived/export work a bounded time slot while current inbox work is
 	// behind, without allowing every worker to bypass the realtime gate.
 	identityDerivedQuotaAt     atomic.Int64
+	identitySnapshotQuotaAt    atomic.Int64
 	identityDerivedGateErrorAt atomic.Int64
 	recognitionBeaconAt        atomic.Int64
 	skipCaptureVerification    bool
