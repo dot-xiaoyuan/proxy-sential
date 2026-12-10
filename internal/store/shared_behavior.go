@@ -15,6 +15,12 @@ import (
 	"proxy-sentinel/internal/sharedaccess"
 )
 
+const (
+	sharedBehaviorMaxPageOffset = 10000
+	sharedBehaviorCountCap      = 10000
+	sharedBehaviorHistorySlice  = 10000
+)
+
 type SharedBehaviorQuery struct {
 	From          time.Time `json:",omitempty"`
 	To            time.Time `json:",omitempty"`
@@ -31,6 +37,7 @@ type SharedBehaviorQuery struct {
 	Sort          string
 	SearchAccount bool `json:",omitempty"`
 	Limit         int
+	Page          int `json:",omitempty"`
 	Cursor        string
 }
 
@@ -40,9 +47,12 @@ type SharedBehaviorPage struct {
 }
 
 type SharedBehaviorCursorPage struct {
-	Limit      int     `json:"limit"`
-	NextCursor *string `json:"next_cursor"`
-	HasMore    bool    `json:"has_more"`
+	Limit       int     `json:"limit"`
+	Page        int     `json:"page,omitempty"`
+	Total       *int    `json:"total,omitempty"`
+	TotalCapped *bool   `json:"total_capped,omitempty"`
+	NextCursor  *string `json:"next_cursor"`
+	HasMore     bool    `json:"has_more"`
 }
 
 type sharedBehaviorCursor struct {
@@ -55,6 +65,7 @@ type sharedBehaviorCursor struct {
 func sharedBehaviorCursorScope(query SharedBehaviorQuery) string {
 	copy := query
 	copy.Limit = 0
+	copy.Page = 0
 	copy.Cursor = ""
 	raw, _ := json.Marshal(copy)
 	sum := sha256.Sum256(raw)
@@ -104,7 +115,8 @@ func sharedBehaviorWhere(query SharedBehaviorQuery) (string, []any, error) {
 		return "", nil, fmt.Errorf("invalid shared behavior view")
 	}
 	if query.View == "traffic" {
-		clauses[5] = "(" + clauses[5] + " OR (signal_groups @> ARRAY['router_identity']::text[] AND (observation ? 'authenticated_outlet' OR observation->'router'->>'assessment_id' <> '')) OR signal_groups @> ARRAY['ttl_path','tls_stack']::text[])"
+		// 除强锚点、路由器画像和 ttl_path+tls_stack 外，放开任意不少于 2 组独立信号的当前窗口进入流量视图。
+		clauses[5] = "(" + clauses[5] + " OR (signal_groups @> ARRAY['router_identity']::text[] AND (observation ? 'authenticated_outlet' OR observation->'router'->>'assessment_id' <> '')) OR signal_groups @> ARRAY['ttl_path','tls_stack']::text[] OR cardinality(signal_groups)>=2)"
 	}
 	structured := LoadRuntimeFlags().SharedBehaviorStructuredFilter
 	if query.View == "" || query.View == "current" {
@@ -209,10 +221,24 @@ func sharedBehaviorWhere(query SharedBehaviorQuery) (string, []any, error) {
 		// 在服务端精确筛选路由器相关共享观测，避免前端仅过滤当前页导致的分页不准或假空页。
 		clauses = append(clauses, `(confirmation_basis='authenticated_router' OR coalesce(router_assessment_id,'')<>'' OR coalesce(observation->'router'->>'status','')<>'' OR coalesce(observation->'router'->>'brand','')<>'' OR coalesce(observation->'router'->>'model','')<>'')`)
 	}
-	if query.Sort != "" && query.Sort != "last_seen" && query.Sort != "confidence" {
-		return "", nil, fmt.Errorf("invalid shared behavior sort")
+	if _, _, sortErr := sharedBehaviorOrderExpr(query.Sort); sortErr != nil {
+		return "", nil, sortErr
 	}
 	return "WHERE " + strings.Join(clauses, " AND "), args, nil
+}
+
+// sharedBehaviorOrderExpr 解析并校验共享行为列表的排序方式，返回 SQL ORDER BY 子句与规范化模式。
+func sharedBehaviorOrderExpr(sort string) (orderExpr string, sortMode string, err error) {
+	switch sort {
+	case "", "last_seen":
+		return "ORDER BY last_seen DESC,observation_id DESC", "last_seen", nil
+	case "confidence", "confidence_desc":
+		return "ORDER BY confidence DESC,last_seen DESC,observation_id DESC", "confidence_desc", nil
+	case "confidence_asc":
+		return "ORDER BY confidence ASC,last_seen DESC,observation_id DESC", "confidence_asc", nil
+	default:
+		return "", "", fmt.Errorf("invalid shared behavior sort")
+	}
 }
 
 type SharedBehaviorReport struct {
@@ -251,40 +277,105 @@ func (s *PostgresStore) ListSharedBehavior(ctx context.Context, query SharedBeha
 	if query.Limit <= 0 {
 		query.Limit = 20
 	}
-	if query.Limit > 100 {
+	if query.Limit > 100 || query.Page < 0 {
 		return SharedBehaviorPage{}, fmt.Errorf("invalid shared behavior pagination")
 	}
-	where, args, err := sharedBehaviorWhere(query)
+	if query.Page > 0 && query.Cursor != "" {
+		return SharedBehaviorPage{}, fmt.Errorf("invalid shared behavior pagination")
+	}
+	offset := 0
+	if query.Page > 0 {
+		if query.Page-1 > sharedBehaviorMaxPageOffset/query.Limit {
+			return SharedBehaviorPage{}, fmt.Errorf("invalid shared behavior pagination")
+		}
+		offset = (query.Page - 1) * query.Limit
+	}
+	baseWhere, baseArgs, err := sharedBehaviorWhere(query)
 	if err != nil {
 		return SharedBehaviorPage{}, err
 	}
-	// history 视图在 377 万级历史表上仅允许走 (last_seen DESC, observation_id DESC) 部分索引，
-	// 避免无索引置信度全表排序；当前在线与时段视图允许按高置信优先排序。
-	orderByConfidence := query.Sort == "confidence" && query.View != "history"
-	orderExpr := "ORDER BY last_seen DESC,observation_id DESC"
-	if orderByConfidence {
-		orderExpr = "ORDER BY confidence DESC,last_seen DESC,observation_id DESC"
+	orderExpr, sortMode, err := sharedBehaviorOrderExpr(query.Sort)
+	if err != nil {
+		return SharedBehaviorPage{}, err
 	}
+	var totalCount int
+	var totalCapped bool
+	if query.Page > 0 {
+		// 使用受限子查询避免在 377 万级历史表上执行无上限全表 COUNT(*)。
+		countSQL := fmt.Sprintf(`SELECT count(*) FROM (SELECT 1 FROM shared_behavior_observations %s LIMIT %d) t`, baseWhere, sharedBehaviorCountCap+1)
+		var rawCount int
+		if err = s.db.QueryRowContext(ctx, countSQL, baseArgs...).Scan(&rawCount); err != nil {
+			return SharedBehaviorPage{}, err
+		}
+		if rawCount > sharedBehaviorCountCap {
+			totalCount = sharedBehaviorCountCap
+			totalCapped = true
+		} else {
+			totalCount = rawCount
+		}
+	}
+
+	args := append([]any(nil), baseArgs...)
+	var cursorClause string
 	if query.Cursor != "" {
 		cursor, cursorErr := decodeSharedBehaviorCursor(query.Cursor, sharedBehaviorCursorScope(query))
 		if cursorErr != nil {
 			return SharedBehaviorPage{}, cursorErr
 		}
-		if orderByConfidence {
+		switch sortMode {
+		case "confidence_desc":
 			args = append(args, cursor.Confidence, cursor.At, cursor.ID)
-			where += fmt.Sprintf(" AND (confidence,last_seen,observation_id)<($%d,$%d,$%d)", len(args)-2, len(args)-1, len(args))
-		} else {
+			cursorClause = fmt.Sprintf("(confidence,last_seen,observation_id)<($%d,$%d,$%d)", len(args)-2, len(args)-1, len(args))
+		case "confidence_asc":
+			confPos := len(args) + 1
+			atPos := len(args) + 2
+			idPos := len(args) + 3
+			args = append(args, cursor.Confidence, cursor.At, cursor.ID)
+			cursorClause = fmt.Sprintf("(confidence>$%d OR (confidence=$%d AND (last_seen,observation_id)<($%d,$%d)))", confPos, confPos, atPos, idPos)
+		default:
 			args = append(args, cursor.At, cursor.ID)
-			where += fmt.Sprintf(" AND (last_seen,observation_id)<($%d,$%d)", len(args)-1, len(args))
+			cursorClause = fmt.Sprintf("(last_seen,observation_id)<($%d,$%d)", len(args)-1, len(args))
 		}
 	}
-	args = append(args, query.Limit+1)
-	// 先按索引有序分页取出最多 Limit+1 行，再仅对本页结果关联案件/处置文档，避免扫描阶段逐行执行相关子查询。
-	sqlQuery := `SELECT observation,last_seen,observation_id FROM shared_behavior_observations ` + where + ` ` + orderExpr + fmt.Sprintf(` LIMIT $%d`, len(args))
-	if query.View == "traffic" || query.Status == "confirmed" || query.View == "period" {
-		sqlQuery = `WITH paged AS (SELECT observation_id,observation,confidence,last_seen,current FROM shared_behavior_observations ` + where + ` ` + orderExpr + fmt.Sprintf(` LIMIT $%d) SELECT `, len(args)) +
-			strings.ReplaceAll(sharedFindingDocument, "shared_behavior_observations.observation_id", "paged.observation_id") +
-			`,last_seen,observation_id FROM paged ` + orderExpr
+	var limitClause string
+	if query.Page > 0 {
+		args = append(args, query.Limit+1, offset)
+		limitClause = fmt.Sprintf("LIMIT $%d OFFSET $%d", len(args)-1, len(args))
+	} else {
+		args = append(args, query.Limit+1)
+		limitClause = fmt.Sprintf("LIMIT $%d", len(args))
+	}
+
+	needFindingJoin := query.View == "traffic" || query.Status == "confirmed" || query.View == "period"
+	// history 视图按评分排序时先按 (last_seen DESC, observation_id DESC) 索引切片最新 10000 条，再在切片内排序分页。
+	useHistorySlice := query.View == "history" && sortMode != "last_seen"
+	var sqlQuery string
+	if useHistorySlice {
+		recentCTE := fmt.Sprintf(`WITH recent AS (SELECT observation_id,observation,confidence,last_seen,current FROM shared_behavior_observations %s ORDER BY last_seen DESC,observation_id DESC LIMIT %d)`, baseWhere, sharedBehaviorHistorySlice)
+		outerWhere := ""
+		if cursorClause != "" {
+			outerWhere = " WHERE " + cursorClause
+		}
+		if needFindingJoin {
+			sqlQuery = recentCTE + `,paged AS (SELECT observation_id,observation,confidence,last_seen,current FROM recent` + outerWhere + ` ` + orderExpr + ` ` + limitClause + `) SELECT ` +
+				strings.ReplaceAll(sharedFindingDocument, "shared_behavior_observations.observation_id", "paged.observation_id") +
+				`,last_seen,observation_id FROM paged ` + orderExpr
+		} else {
+			sqlQuery = recentCTE + ` SELECT observation,last_seen,observation_id FROM recent` + outerWhere + ` ` + orderExpr + ` ` + limitClause
+		}
+	} else {
+		where := baseWhere
+		if cursorClause != "" {
+			where += " AND " + cursorClause
+		}
+		// 先按索引有序分页取出最多 Limit+1 行，再仅对本页结果关联案件/处置文档，避免扫描阶段逐行执行相关子查询。
+		if needFindingJoin {
+			sqlQuery = `WITH paged AS (SELECT observation_id,observation,confidence,last_seen,current FROM shared_behavior_observations ` + where + ` ` + orderExpr + ` ` + limitClause + `) SELECT ` +
+				strings.ReplaceAll(sharedFindingDocument, "shared_behavior_observations.observation_id", "paged.observation_id") +
+				`,last_seen,observation_id FROM paged ` + orderExpr
+		} else {
+			sqlQuery = `SELECT observation,last_seen,observation_id FROM shared_behavior_observations ` + where + ` ` + orderExpr + ` ` + limitClause
+		}
 	}
 	rows, err := s.db.QueryContext(ctx, sqlQuery, args...)
 	if err != nil {
@@ -292,6 +383,11 @@ func (s *PostgresStore) ListSharedBehavior(ctx context.Context, query SharedBeha
 	}
 	defer rows.Close()
 	page := SharedBehaviorPage{Items: []sharedaccess.BehaviorAssessment{}, Page: SharedBehaviorCursorPage{Limit: query.Limit}}
+	if query.Page > 0 {
+		page.Page.Page = query.Page
+		page.Page.Total = &totalCount
+		page.Page.TotalCapped = &totalCapped
+	}
 	var lastConfidence int
 	var lastAt time.Time
 	var lastID string
@@ -347,9 +443,9 @@ func (s *PostgresStore) ListSharedBehavior(ctx context.Context, query SharedBeha
 		cancelEnrich()
 		applySummaryToSharedBehavior(page.Items, summaries)
 	}
-	if page.Page.HasMore {
+	if page.Page.HasMore && query.Page == 0 {
 		cur := sharedBehaviorCursor{At: lastAt, ID: lastID, Scope: sharedBehaviorCursorScope(query)}
-		if orderByConfidence {
+		if sortMode != "last_seen" {
 			cur.Confidence = lastConfidence
 		}
 		raw, _ := json.Marshal(cur)
@@ -480,7 +576,7 @@ func (s *PostgresStore) GetSharedBehavior(ctx context.Context, id string) (Share
 	result.BehaviorAssessment = one[0]
 	result.WindowStart, result.WindowEnd, result.ExpiresAt = windowStart.UTC(), windowEnd.UTC(), expires.UTC()
 	now := time.Now().UTC()
-	trafficEvidence := slices.Contains(result.SignalGroups, "router_identity") && (len(result.OutletEvidence) > 0 || result.Router.AssessmentID != "") || slices.Contains(result.SignalGroups, "ttl_path") && slices.Contains(result.SignalGroups, "tls_stack")
+	trafficEvidence := slices.Contains(result.SignalGroups, "router_identity") && (len(result.OutletEvidence) > 0 || result.Router.AssessmentID != "") || slices.Contains(result.SignalGroups, "ttl_path") && slices.Contains(result.SignalGroups, "tls_stack") || len(result.SignalGroups) >= 2
 	result.Current = (slices.Contains(result.SignalGroups, "ieee1905_association") || trafficEvidence) && current && result.RuleVersion == sharedaccess.BehaviorRuleVersion && expires.After(now) && windowEnd.After(now.Add(-20*time.Minute)) && !windowEnd.After(now)
 	rows, err := s.db.QueryContext(ctx, `SELECT h.status,h.confidence,array_to_json(h.signal_groups),h.coverage_state,h.rule_version,h.observed_at,h.created_at
 FROM shared_behavior_observation_history h

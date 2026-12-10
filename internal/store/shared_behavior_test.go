@@ -200,3 +200,185 @@ func TestSharedBehaviorWhereSupportsRouterOnlyAndCursorScope(t *testing.T) {
 		t.Fatal("router_only must alter cursor scope to avoid cross-filter pagination")
 	}
 }
+
+func TestSharedBehaviorTrafficViewAllowsTwoOrMoreSignalGroups(t *testing.T) {
+	where, _, err := sharedBehaviorWhere(SharedBehaviorQuery{View: "traffic"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"signal_groups @> ARRAY['ieee1905_association']::text[]",
+		"signal_groups @> ARRAY['ttl_path','tls_stack']::text[]",
+		"cardinality(signal_groups)>=2",
+		"last_seen>now()-interval '25 minutes'",
+	} {
+		if !strings.Contains(where, want) {
+			t.Fatalf("traffic view missing %q in %s", want, where)
+		}
+	}
+}
+
+func TestSharedBehaviorSupportsConfidenceAscAndDescSort(t *testing.T) {
+	for _, tc := range []struct {
+		sort string
+		want string
+	}{
+		{sort: "", want: "ORDER BY last_seen DESC,observation_id DESC"},
+		{sort: "last_seen", want: "ORDER BY last_seen DESC,observation_id DESC"},
+		{sort: "confidence", want: "ORDER BY confidence DESC,last_seen DESC,observation_id DESC"},
+		{sort: "confidence_desc", want: "ORDER BY confidence DESC,last_seen DESC,observation_id DESC"},
+		{sort: "confidence_asc", want: "ORDER BY confidence ASC,last_seen DESC,observation_id DESC"},
+	} {
+		if _, _, err := sharedBehaviorWhere(SharedBehaviorQuery{Sort: tc.sort}); err != nil {
+			t.Fatalf("sort=%q unexpected where err=%v", tc.sort, err)
+		}
+		got, _, err := sharedBehaviorOrderExpr(tc.sort)
+		if err != nil || got != tc.want {
+			t.Fatalf("sort=%q got=%q err=%v want=%q", tc.sort, got, err, tc.want)
+		}
+	}
+}
+
+func TestListSharedBehaviorPagePaginationAndCappedTotal(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := &PostgresStore{db: db}
+	at := time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)
+	raw := []byte(`{"observation_id":"item","sensor_id":"sensor-a","ip":"192.0.2.1","status":"candidate","confidence":72,"signal_groups":["tcp_stack","ua_os"],"reasons":[],"conflicts":[],"coverage_state":"verified","rule_version":"shared-behavior/v14","first_seen":"2026-12-10T03:50:00Z","last_seen":"2026-12-10T04:00:00Z","window_start":"2026-12-10T03:50:00Z","window_end":"2026-12-10T04:00:00Z","expires_at":"2026-12-20T04:00:00Z","router":{},"score_components":[],"feature_samples":{},"event_ids":[]}`)
+
+	// 未封顶场景：总数为 5，第 1 页返回 2 条且 has_more=true
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT count(*) FROM (SELECT 1 FROM shared_behavior_observations WHERE")).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(5))
+	mock.ExpectQuery(regexp.QuoteMeta("ORDER BY last_seen DESC,observation_id DESC LIMIT $1 OFFSET $2")).
+		WithArgs(3, 0).
+		WillReturnRows(sqlmock.NewRows([]string{"observation", "last_seen", "observation_id"}).
+			AddRow(raw, at, "item-3").AddRow(raw, at.Add(-time.Minute), "item-2").AddRow(raw, at.Add(-2*time.Minute), "item-1"))
+
+	page1, err := store.ListSharedBehavior(context.Background(), SharedBehaviorQuery{Limit: 2, Page: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page1.Page.Page != 1 || page1.Page.Total == nil || *page1.Page.Total != 5 || page1.Page.TotalCapped == nil || *page1.Page.TotalCapped || !page1.Page.HasMore || page1.Page.NextCursor != nil || len(page1.Items) != 2 {
+		t.Fatalf("unexpected page1 metadata: %+v", page1.Page)
+	}
+
+	// 封顶场景：受限子查询返回 10001 时截断为 total=10000, total_capped=true
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT count(*) FROM (SELECT 1 FROM shared_behavior_observations WHERE")).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(10001))
+	mock.ExpectQuery(regexp.QuoteMeta("ORDER BY last_seen DESC,observation_id DESC LIMIT $1 OFFSET $2")).
+		WithArgs(3, 2).
+		WillReturnRows(sqlmock.NewRows([]string{"observation", "last_seen", "observation_id"}).
+			AddRow(raw, at.Add(-3*time.Minute), "item-0"))
+
+	page2, err := store.ListSharedBehavior(context.Background(), SharedBehaviorQuery{Limit: 2, Page: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page2.Page.Page != 2 || page2.Page.Total == nil || *page2.Page.Total != 10000 || page2.Page.TotalCapped == nil || !*page2.Page.TotalCapped || page2.Page.HasMore || page2.Page.NextCursor != nil || len(page2.Items) != 1 {
+		t.Fatalf("unexpected capped page2 metadata: %+v", page2.Page)
+	}
+
+	// 越界页码 offset > 10000 及同时传 page+cursor 返回校验错误
+	if _, err = store.ListSharedBehavior(context.Background(), SharedBehaviorQuery{Limit: 20, Page: 502}); err == nil {
+		t.Fatal("expected error when offset exceeds 10000")
+	}
+	if _, err = store.ListSharedBehavior(context.Background(), SharedBehaviorQuery{Limit: 20, Page: 1, Cursor: "abc"}); err == nil {
+		t.Fatal("expected error when both page and cursor are provided")
+	}
+	if err = mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListSharedBehaviorConfidenceAscCursorPagination(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := &PostgresStore{db: db}
+	at := time.Date(2026, 12, 10, 5, 0, 0, 0, time.UTC)
+	rawLow := []byte(`{"observation_id":"low","sensor_id":"sensor-a","ip":"192.0.2.1","status":"candidate","confidence":45,"signal_groups":["tcp_stack","ua_os"],"reasons":[],"conflicts":[],"coverage_state":"verified","rule_version":"shared-behavior/v14","first_seen":"2026-12-10T04:50:00Z","last_seen":"2026-12-10T05:00:00Z","window_start":"2026-12-10T04:50:00Z","window_end":"2026-12-10T05:00:00Z","expires_at":"2026-12-20T05:00:00Z","router":{},"score_components":[],"feature_samples":{},"event_ids":[]}`)
+	rawMid := []byte(`{"observation_id":"mid","sensor_id":"sensor-a","ip":"192.0.2.2","status":"candidate","confidence":55,"signal_groups":["tcp_stack","ua_os"],"reasons":[],"conflicts":[],"coverage_state":"verified","rule_version":"shared-behavior/v14","first_seen":"2026-12-10T04:50:00Z","last_seen":"2026-12-10T04:59:00Z","window_start":"2026-12-10T04:50:00Z","window_end":"2026-12-10T05:00:00Z","expires_at":"2026-12-20T05:00:00Z","router":{},"score_components":[],"feature_samples":{},"event_ids":[]}`)
+	rawHigh := []byte(`{"observation_id":"high","sensor_id":"sensor-a","ip":"192.0.2.3","status":"confirmed","confidence":90,"signal_groups":["ieee1905_association"],"reasons":[],"conflicts":[],"coverage_state":"verified","rule_version":"shared-behavior/v14","first_seen":"2026-12-10T04:50:00Z","last_seen":"2026-12-10T04:58:00Z","window_start":"2026-12-10T04:50:00Z","window_end":"2026-12-10T05:00:00Z","expires_at":"2026-12-20T05:00:00Z","router":{},"score_components":[],"feature_samples":{},"event_ids":[]}`)
+
+	mock.ExpectQuery(regexp.QuoteMeta("ORDER BY confidence ASC,last_seen DESC,observation_id DESC LIMIT $1")).
+		WithArgs(3).
+		WillReturnRows(sqlmock.NewRows([]string{"observation", "last_seen", "observation_id"}).
+			AddRow(rawLow, at, "low").AddRow(rawMid, at.Add(-time.Minute), "mid").AddRow(rawHigh, at.Add(-2*time.Minute), "high"))
+
+	first, err := store.ListSharedBehavior(context.Background(), SharedBehaviorQuery{View: "traffic", Limit: 2, Sort: "confidence_asc"})
+	if err != nil || len(first.Items) != 2 || !first.Page.HasMore || first.Page.NextCursor == nil {
+		t.Fatalf("unexpected confidence_asc first page: %+v %v", first, err)
+	}
+
+	mock.ExpectQuery(regexp.QuoteMeta("(confidence>$1 OR (confidence=$1 AND (last_seen,observation_id)<($2,$3)))")).
+		WithArgs(55, at.Add(-time.Minute), "mid", 3).
+		WillReturnRows(sqlmock.NewRows([]string{"observation", "last_seen", "observation_id"}).
+			AddRow(rawHigh, at.Add(-2*time.Minute), "high"))
+
+	second, err := store.ListSharedBehavior(context.Background(), SharedBehaviorQuery{View: "traffic", Limit: 2, Sort: "confidence_asc", Cursor: *first.Page.NextCursor})
+	if err != nil || len(second.Items) != 1 || second.Page.HasMore {
+		t.Fatalf("unexpected confidence_asc second page: %+v %v", second, err)
+	}
+	if _, err = store.ListSharedBehavior(context.Background(), SharedBehaviorQuery{View: "traffic", Limit: 2, Sort: "confidence_desc", Cursor: *first.Page.NextCursor}); err == nil {
+		t.Fatal("confidence_asc cursor was accepted by confidence_desc")
+	}
+	if err = mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListSharedBehaviorHistoryConfidenceSliceSortAndPagination(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := &PostgresStore{db: db}
+	at := time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC)
+	raw := []byte(`{"observation_id":"hist-1","sensor_id":"sensor-a","ip":"192.0.2.9","status":"confirmed","confidence":88,"signal_groups":["ieee1905_association"],"reasons":[],"conflicts":[],"coverage_state":"verified","rule_version":"shared-behavior/v14","first_seen":"2026-12-10T05:50:00Z","last_seen":"2026-12-10T06:00:00Z","window_start":"2026-12-10T05:50:00Z","window_end":"2026-12-10T06:00:00Z","expires_at":"2026-12-20T06:00:00Z","router":{},"score_components":[],"feature_samples":{},"event_ids":[]}`)
+
+	// 历史视图评分排序 + 页码分页：先封顶计数，再从 recent 10000 切片内排序分页
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT count(*) FROM (SELECT 1 FROM shared_behavior_observations WHERE")).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(42))
+	mock.ExpectQuery(regexp.QuoteMeta("WITH recent AS (SELECT observation_id,observation,confidence,last_seen,current FROM shared_behavior_observations WHERE") + ".*" + regexp.QuoteMeta("ORDER BY last_seen DESC,observation_id DESC LIMIT 10000) SELECT observation,last_seen,observation_id FROM recent ORDER BY confidence ASC,last_seen DESC,observation_id DESC LIMIT $1 OFFSET $2")).
+		WithArgs(3, 2).
+		WillReturnRows(sqlmock.NewRows([]string{"observation", "last_seen", "observation_id"}).
+			AddRow(raw, at, "hist-1"))
+
+	page, err := store.ListSharedBehavior(context.Background(), SharedBehaviorQuery{View: "history", Sort: "confidence_asc", Page: 2, Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Page.Page != 2 || page.Page.Total == nil || *page.Page.Total != 42 || page.Page.TotalCapped == nil || *page.Page.TotalCapped || len(page.Items) != 1 || page.Items[0].Current {
+		t.Fatalf("unexpected history page result: %+v", page)
+	}
+
+	// 历史视图评分降序 + 游标分页：cursor 过滤作用于 recent 切片之上
+	mock.ExpectQuery(regexp.QuoteMeta("ORDER BY last_seen DESC,observation_id DESC LIMIT 10000) SELECT observation,last_seen,observation_id FROM recent ORDER BY confidence DESC,last_seen DESC,observation_id DESC LIMIT $1")).
+		WithArgs(2).
+		WillReturnRows(sqlmock.NewRows([]string{"observation", "last_seen", "observation_id"}).
+			AddRow(raw, at, "hist-1").AddRow(raw, at.Add(-time.Minute), "hist-0"))
+
+	firstCur, err := store.ListSharedBehavior(context.Background(), SharedBehaviorQuery{View: "history", Sort: "confidence_desc", Limit: 1})
+	if err != nil || !firstCur.Page.HasMore || firstCur.Page.NextCursor == nil {
+		t.Fatalf("unexpected history cursor first page: %+v %v", firstCur, err)
+	}
+
+	mock.ExpectQuery(regexp.QuoteMeta("FROM recent WHERE (confidence,last_seen,observation_id)<($1,$2,$3) ORDER BY confidence DESC,last_seen DESC,observation_id DESC LIMIT $4")).
+		WithArgs(88, at, "hist-1", 2).
+		WillReturnRows(sqlmock.NewRows([]string{"observation", "last_seen", "observation_id"}).
+			AddRow(raw, at.Add(-time.Minute), "hist-0"))
+
+	secondCur, err := store.ListSharedBehavior(context.Background(), SharedBehaviorQuery{View: "history", Sort: "confidence_desc", Limit: 1, Cursor: *firstCur.Page.NextCursor})
+	if err != nil || len(secondCur.Items) != 1 || secondCur.Page.HasMore {
+		t.Fatalf("unexpected history cursor second page: %+v %v", secondCur, err)
+	}
+	if err = mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

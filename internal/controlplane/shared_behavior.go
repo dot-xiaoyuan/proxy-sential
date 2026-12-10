@@ -64,6 +64,14 @@ func (s *Server) handleSharedBehavior(w http.ResponseWriter, r *http.Request, pa
 		}
 		query.Limit = parsed
 	}
+	if value := strings.TrimSpace(r.URL.Query().Get("page")); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 1 {
+			writeError(w, http.StatusBadRequest, "bad_pagination", "page 必须为正整数")
+			return
+		}
+		query.Page = parsed
+	}
 	if value := r.URL.Query().Get("cursor"); value != "" {
 		query.Cursor = value
 	}
