@@ -224,8 +224,12 @@ func NewManager(ctx context.Context, cfg Config) (*Manager, error) {
 			if mgr.record.Project == "" {
 				mgr.record.Project = project
 			}
-			if mgr.record.MachineID == "" {
-				mgr.record.MachineID = machine.ID
+			// 未激活或旧记录保存的是无效/占位主板 UUID 时，自动刷新并落库为当前真实唯一机器码。
+			if mgr.record.MachineID == "" || !isValidHardwareID(mgr.record.MachineID) || strings.TrimSpace(mgr.record.LicenseCode) == "" {
+				if mgr.record.MachineID != machine.ID {
+					mgr.record.MachineID = machine.ID
+					mgr.persistBestEffortLocked(ctx)
+				}
 			}
 		}
 	}

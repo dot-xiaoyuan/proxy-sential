@@ -109,14 +109,47 @@ func readDMIDecodeUUID() string {
 	return ""
 }
 
+// placeholderHardwareUUIDHex 记录常见主板 BIOS 未烧录时返回的出厂占位 UUID（去横杠、全小写）。
+var placeholderHardwareUUIDHex = map[string]struct{}{
+	"03000200040005000006000700080009": {}, // AMI / 通用白牌主板小端序占位 UUID
+	"00020003000400050006000700080009": {}, // AMI / 通用白牌主板大端序占位 UUID
+	"123456781234123412341234567890ab": {},
+	"123456781234567890abcd1234567890": {},
+	"0123456789abcdef0123456789abcdef": {},
+}
+
 func isValidHardwareID(id string) bool {
 	trimmed := strings.TrimSpace(id)
 	if trimmed == "" {
 		return false
 	}
 	lower := strings.ToLower(trimmed)
-	if lower == "not settable" || lower == "not present" || lower == "none" || lower == "unknown" {
+	switch lower {
+	case "not settable", "not present", "none", "unknown", "n/a", "default string", "to be filled by o.e.m.":
 		return false
+	}
+	compact := strings.ReplaceAll(lower, "-", "")
+	if _, isPlaceholder := placeholderHardwareUUIDHex[compact]; isPlaceholder {
+		return false
+	}
+	// 过滤全 0、全 f、全 1 等单一重复字符构成的无效 UUID（如 00000000-... / ffffffff-...）
+	if len(compact) == 32 && isAllSameHexChar(compact) {
+		return false
+	}
+	return true
+}
+
+func isAllSameHexChar(s string) bool {
+	if s == "" {
+		return false
+	}
+	first := s[0]
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+		if !isHex || c != first {
+			return false
+		}
 	}
 	return true
 }

@@ -300,3 +300,65 @@ func TestFormatClockStampMatchesDoc(t *testing.T) {
 		t.Fatalf("parse clock stamp failed: ts=%d err=%v", ts, err)
 	}
 }
+
+func TestIsValidHardwareIDFiltersPlaceholderUUIDs(t *testing.T) {
+	invalid := []string{
+		"",
+		"   ",
+		"Not Settable",
+		"To Be Filled By O.E.M.",
+		"Default string",
+		"03000200-0400-0500-0006-000700080009",
+		"03000200-0400-0500-0006-000700080009\n",
+		"00020003-0004-0005-0006-000700080009",
+		"00000000-0000-0000-0000-000000000000",
+		"FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF",
+		"11111111-1111-1111-1111-111111111111",
+		"12345678-1234-1234-1234-1234567890ab",
+	}
+	for _, id := range invalid {
+		if isValidHardwareID(id) {
+			t.Fatalf("expected placeholder hardware ID %q to be rejected", id)
+		}
+	}
+	valid := []string{
+		"177b8b44a79d4853b01a1385630307ab",
+		"91e1b7883c984ee4a6733535bf65ebcd",
+		"550e8400-e29b-41d4-a716-446655440000",
+	}
+	for _, id := range valid {
+		if !isValidHardwareID(id) {
+			t.Fatalf("expected valid hardware ID %q to be accepted", id)
+		}
+	}
+}
+
+func TestNewManagerRefreshesPlaceholderMachineID(t *testing.T) {
+	stateDir := t.TempDir()
+	fp := &FilePersistence{Path: filepath.Join(stateDir, "license-state.json")}
+	if err := fp.SaveLicenseRecord(context.Background(), Record{
+		Project:   "srun-dpi",
+		MachineID: "03000200-0400-0500-0006-000700080009",
+	}); err != nil {
+		t.Fatalf("seed placeholder record: %v", err)
+	}
+	mgr, err := NewManager(context.Background(), Config{
+		Project:           "srun-dpi",
+		MachineIDOverride: "177b8b44a79d4853b01a1385630307ab",
+		StateDir:          stateDir,
+		Persistence:       fp,
+	})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	if st := mgr.Status(); st.MachineID != "177b8b44a79d4853b01a1385630307ab" {
+		t.Fatalf("status machine_id = %q, want real machine id", st.MachineID)
+	}
+	reloaded, err := fp.LoadLicenseRecord(context.Background())
+	if err != nil || reloaded == nil {
+		t.Fatalf("reload record: %v", err)
+	}
+	if reloaded.MachineID != "177b8b44a79d4853b01a1385630307ab" {
+		t.Fatalf("persisted machine_id = %q, want refreshed real machine id", reloaded.MachineID)
+	}
+}
