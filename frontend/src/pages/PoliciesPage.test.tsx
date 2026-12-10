@@ -102,6 +102,7 @@ describe('PoliciesPage', () => {
     expect(await screen.findByText('学生宿舍跨天错峰观察策略')).toBeInTheDocument()
     expect(screen.getByText('延迟 2 天复验')).toBeInTheDocument()
     expect(screen.getByText('错峰 23:00–07:00')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /评分规则配置/ })).toBeInTheDocument()
   })
 
   it(

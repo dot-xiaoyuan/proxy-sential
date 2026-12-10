@@ -50,7 +50,7 @@ export function EndpointTrafficPanel({
         <Typography.Title level={4}>按 IP 核查流量观测</Typography.Title>
         <p>
           握手、TTL 和 IPv6 Hop Limit 属于 IP 观测。握手记录中的 MAC
-          可作为终端候选线索，SNI、Host、UA 也可能来自共享出口后的客户端。
+          可作为终端候选线索，SNI、Host、UA 也可能来自共享接入终端后的客户端。
         </p>
         <form className="endpoint-traffic-lookup-form" onSubmit={submit}>
           <Input

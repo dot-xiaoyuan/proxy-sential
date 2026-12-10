@@ -139,6 +139,9 @@ export function ActionHistory() {
         count={actions.data.items.length}
         nextCursor={actions.data.next_cursor}
         fetching={actions.isFetching}
+        visitedPages={pagination.visitedPages}
+        onFirst={pagination.first}
+        onPageChange={pagination.goToPage}
         onNext={() => pagination.next(actions.data.next_cursor)}
         onPrevious={pagination.previous}
         onPageSizeChange={pagination.changePageSize}

@@ -54,7 +54,7 @@ function formatBehaviorConflict(raw: string): string {
     case 'coverage_not_verified':
       return `${prefix}采集覆盖状态尚未核验`
     case 'identity_conflict':
-      return '该出口在同一时段存在多个认证账号关联冲突'
+      return '该接入地址在同一时段存在多个认证账号关联冲突'
     default:
       return raw
   }
@@ -67,10 +67,10 @@ function normalizeMac(raw?: string): string {
 
 function scoringBasisExplanation(item: SharedBehaviorDetail): string {
   if (item.confirmation_basis === 'authenticated_router') {
-    return '采用「认证出口路由器强确认」路径：深澜认证会话记录的出口 MAC 与镜像采集到的路由器角色证据一致，直接按确认档（95%）定性；下方列出本次命中的特征分项。'
+    return '采用「认证终端路由器直连确认」路径：深澜认证会话记录的终端 MAC 与镜像采集到的路由器角色证据一致，直接按确认档（95%）定性；下方列出本次命中的特征分项。'
   }
   if (item.strong_anchor === 'ieee1905_association') {
-    return '采用「多终端强锚点确认」路径：通过路由器组网协议（IEEE 1905 / EasyMesh）观测到多台下挂终端同时关联，按确认档定性。'
+    return '采用「多终端关联核心依据确认」路径：通过路由器组网协议（IEEE 1905 / EasyMesh）观测到多台下挂终端同时关联，按确认档定性。'
   }
   if (item.status === 'confirmed') {
     return '采用「多维特征交叉印证」路径：综合 TTL 路径差异、握手特征与同窗共现信号累计评分达到确认线（≥80%）。'
@@ -202,7 +202,7 @@ export function SharedBehaviorDetailsPage() {
       {item.strong_anchor === 'ieee1905_association' && item.device_lower_bound! > 1 && (
         <Card title={`至少确认 ${item.device_lower_bound} 台设备同时共享`}>
           <p className="shared-access-muted">
-            已通过多终端关联状态确认同一出口下存在多台设备同时使用。
+            已通过多终端关联状态确认同一接入下存在多台设备同时使用。
           </p>
         </Card>
       )}
@@ -227,6 +227,7 @@ export function SharedBehaviorDetailsPage() {
           <DeviceTypeChips
             mode="summary"
             devices={item.known_devices}
+            featureSamples={item.feature_samples}
             totalCount={totalDevices}
             hasRouterAuth={hasRouterAuth}
             routerDetail={routerInfo.detail}
@@ -259,7 +260,7 @@ export function SharedBehaviorDetailsPage() {
               </p>
               {item.authenticated_outlet?.gateway_mac && (
                 <p className="shared-access-id">
-                  认证出口 MAC：{item.authenticated_outlet.gateway_mac}
+                  认证终端 MAC：{item.authenticated_outlet.gateway_mac}
                   {item.authenticated_outlet.vlan ? ` · VLAN ${item.authenticated_outlet.vlan}` : ''}
                   {item.authenticated_outlet.started_at
                     ? ` · 会话开始 ${time(item.authenticated_outlet.started_at)}`

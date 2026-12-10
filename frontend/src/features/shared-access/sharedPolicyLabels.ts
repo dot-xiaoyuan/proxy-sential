@@ -1,7 +1,7 @@
 // 共享策略名称与判定原因文案映射（供 features 与 pages 共用，避免 FSD 反向与循环依赖）。
 
 const reasons: Record<string, string> = {
-  authenticated_router_access: '认证出口的设备承担路由器角色',
+  authenticated_router_access: '认证终端的设备承担路由器角色',
   whitelist_suppressed: '命中有效白名单',
   feature_value_limit: '特征数量达到采集上限',
   kernel_drops: '内核采集丢包',

@@ -129,7 +129,7 @@ export function IpTrafficObservations({
       <Typography.Title level={4}>IP 流量观察</Typography.Title>
       <p className="ip-traffic-description">
         查看该 IP 已入库的握手、TTL 和 IPv6 Hop Limit 摘要。SNI、Host、UA
-        可能来自共享出口后的客户端，需结合归属证据判断设备身份。
+        可能来自共享接入终端后的客户端，需结合归属证据判断设备身份。
       </p>
       <form className="ip-traffic-form" onSubmit={submit}>
         <label>

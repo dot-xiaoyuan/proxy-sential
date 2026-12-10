@@ -46,6 +46,7 @@ const transitionAllRe = /\btransition\s*:\s*all\b/i
 const lowContrastMutedRe = /(?:^|[;\s{])color\s*:\s*#94a3b8\b/i
 const fontSizePxRe = /\bfont-size\s*:\s*(\d+(?:\.\d+)?)px/i
 const forbiddenShadowTermRe = /影子/
+const forbiddenJargonTermRe = /(?:活跃出口|共享出口|认证出口|强锚点|本页观测对象)/
 const redTagColorRe = /\bcolor=(?:\{?\s*['"`](?:red|error|volcano)['"`]\s*\}?)/
 const descriptiveTagRe = /(?:地址已转移|设备类型|品牌推测|系统推测|虚拟设备)/
 const nonViolationTagFiles = [
@@ -81,6 +82,9 @@ for (const file of nonTestCodeFiles) {
     if (trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*')) continue
     if (forbiddenShadowTermRe.test(line)) {
       errors.push(`${rel}:${lineNo}: forbidden user-facing term "影子" detected; use "观察模式" or "观察评估"`)
+    }
+    if (forbiddenJargonTermRe.test(line)) {
+      errors.push(`${rel}:${lineNo}: forbidden internal jargon detected; use plain运维中文 instead`)
     }
   }
 }

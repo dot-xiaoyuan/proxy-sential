@@ -122,7 +122,14 @@ export type Review = {
 export type Page<T> = { items: T[]; next_cursor: string }
 export type CursorPage<T> = {
   items: T[]
-  page: { has_more: boolean; limit: number; next_cursor?: string | null }
+  page: {
+    has_more: boolean
+    limit: number
+    next_cursor?: string | null
+    page?: number
+    total?: number
+    total_capped?: boolean
+  }
 }
 export type Status = {
   checked_at: string

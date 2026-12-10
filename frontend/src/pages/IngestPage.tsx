@@ -463,6 +463,9 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
                             count={events.data?.events.length ?? 0}
                             nextCursor={events.data?.page.next_cursor ?? ''}
                             fetching={events.isFetching}
+                            visitedPages={eventPage.visitedPages}
+                            onFirst={eventPage.first}
+                            onPageChange={eventPage.goToPage}
                             onNext={() => eventPage.next(events.data?.page.next_cursor ?? '')}
                             onPrevious={eventPage.previous}
                             onPageSizeChange={eventPage.changePageSize}

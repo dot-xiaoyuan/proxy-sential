@@ -34,7 +34,7 @@ function sharedSummaryTitle(item: SharedPolicyDecision) {
   if (item.result === 'whitelist_suppressed') return '白名单豁免'
   if (item.evidence?.authenticated_router) return '确认接入路由器共享'
   const devices = item.evidence?.device_lower_bound ?? 0
-  if (devices > 1) return `${devices} 台设备共用同一出口`
+  if (devices > 1) return `${devices} 台设备共享接入`
   if (item.result === 'insufficient') return '未满足共享触发条件'
   if (item.result === 'expired') return '历史共享记录'
   return '多终端共享上网'
@@ -382,7 +382,11 @@ export function SharedPolicyRecords() {
           count={items.length}
           nextCursor={query.data?.next_cursor ?? ''}
           fetching={query.isFetching}
+          visitedPages={currentPaging.cursors.length}
           onFirst={firstPage}
+          onPageChange={(targetPage) =>
+            setPaging({ ...currentPaging, page: Math.max(1, targetPage) })
+          }
           onNext={nextPage}
           onPrevious={previousPage}
           onPageSizeChange={changePageSize}

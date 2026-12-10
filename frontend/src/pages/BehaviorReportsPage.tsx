@@ -619,6 +619,9 @@ export function BehaviorReportRecords({
         count={outbox.data?.items.length ?? 0}
         nextCursor={outbox.data?.next_cursor ?? ''}
         fetching={outbox.isFetching}
+        visitedPages={pagination.visitedPages}
+        onFirst={pagination.first}
+        onPageChange={pagination.goToPage}
         onNext={() => pagination.next(outbox.data?.next_cursor ?? '')}
         onPrevious={pagination.previous}
         onPageSizeChange={pagination.changePageSize}

@@ -4,7 +4,7 @@ import { Select } from 'antd'
 
 /**
  * 纯游标分页状态管理：按查询范围（scope）隔离页码与游标栈，
- * 切换筛选条件或每页条数时自动重置回第一页。
+ * 切换筛选条件或每页条数时自动重置回第一页，支持直达已访问的任意页码。
  */
 export function useRecordCursorPagination(scope: string) {
   const [pageSize, setPageSize] = useState(20)
@@ -14,8 +14,14 @@ export function useRecordCursorPagination(scope: string) {
     page: current.page,
     pageSize,
     cursor: current.cursors[current.page - 1] ?? '',
+    visitedPages: current.cursors.length,
     first: () => {
       if (current.page > 1) setPaging({ ...current, page: 1 })
+    },
+    goToPage: (targetPage: number) => {
+      if (targetPage >= 1 && targetPage <= current.cursors.length && targetPage !== current.page) {
+        setPaging({ ...current, page: targetPage })
+      }
     },
     next: (cursor: string) => {
       if (cursor)
@@ -41,15 +47,31 @@ export type RecordCursorPaginationProps = {
   count: number
   nextCursor: string
   fetching: boolean
+  visitedPages?: number
   onFirst?: () => void
+  onPageChange?: (page: number) => void
   onNext: () => void
   onPrevious: () => void
   onPageSizeChange: (size: number) => void
 }
 
+function buildVisitedPageTokens(currentPage: number, totalVisited: number): (number | 'ellipsis-left' | 'ellipsis-right')[] {
+  if (totalVisited <= 9) {
+    return Array.from({ length: totalVisited }, (_, index) => index + 1)
+  }
+  const tokens: (number | 'ellipsis-left' | 'ellipsis-right')[] = [1]
+  const windowStart = Math.max(2, currentPage - 2)
+  const windowEnd = Math.min(totalVisited - 1, currentPage + 2)
+  if (windowStart > 2) tokens.push('ellipsis-left')
+  for (let p = windowStart; p <= windowEnd; p += 1) tokens.push(p)
+  if (windowEnd < totalVisited - 1) tokens.push('ellipsis-right')
+  tokens.push(totalVisited)
+  return tokens
+}
+
 /**
  * 统一游标分页栏：视觉与 Ant Design Pagination 保持完全一致，
- * 左侧展示当前页与本页条数，右侧提供紧凑方块翻页按钮、高亮当前页码与每页条数选择。
+ * 左侧展示当前页与本页条数，右侧展示已访问页码数字按钮（可直接点击切回前面页码）、翻页与每页条数选择。
  */
 export function RecordCursorPagination({
   page,
@@ -57,13 +79,19 @@ export function RecordCursorPagination({
   count,
   nextCursor,
   fetching,
+  visitedPages,
   onFirst,
+  onPageChange,
   onNext,
   onPrevious,
   onPageSizeChange,
 }: RecordCursorPaginationProps) {
   const isFirstPage = page <= 1
-  const showFirstJump = Boolean(onFirst) && page > 2
+  const totalVisited = Math.max(page, visitedPages ?? page)
+  const showAllVisited = Boolean(onPageChange)
+  const showLegacyFirstJump = !showAllVisited && Boolean(onFirst) && page > 2
+  const tokens = showAllVisited ? buildVisitedPageTokens(page, totalVisited) : []
+
   return (
     <nav
       aria-busy={fetching}
@@ -84,29 +112,75 @@ export function RecordCursorPagination({
         >
           <LeftOutlined />
         </button>
-        {showFirstJump && (
+        {showAllVisited ? (
+          tokens.map((token) =>
+            typeof token === 'number' ? (
+              token === page ? (
+                <span
+                  key={token}
+                  aria-current="page"
+                  className="ps-pagination-item ps-pagination-item-active tabular-num"
+                >
+                  {token}
+                </span>
+              ) : (
+                <button
+                  key={token}
+                  aria-label={token === 1 ? '首页' : `第 ${token} 页`}
+                  className="ps-pagination-btn ps-pagination-item tabular-num"
+                  disabled={fetching}
+                  title={`第 ${token} 页`}
+                  type="button"
+                  onClick={() => onPageChange?.(token)}
+                >
+                  {token}
+                </button>
+              )
+            ) : (
+              <span key={token} aria-hidden="true" className="ps-pagination-ellipsis">
+                •••
+              </span>
+            ),
+          )
+        ) : (
           <>
-            <button
-              aria-label="首页"
-              className="ps-pagination-btn ps-pagination-item tabular-num"
-              disabled={fetching}
-              title="第 1 页"
-              type="button"
-              onClick={onFirst}
+            {!isFirstPage && onFirst && page === 2 && (
+              <button
+                aria-label="首页"
+                className="ps-pagination-btn ps-pagination-item tabular-num"
+                disabled={fetching}
+                title="第 1 页"
+                type="button"
+                onClick={onFirst}
+              >
+                1
+              </button>
+            )}
+            {showLegacyFirstJump && (
+              <>
+                <button
+                  aria-label="首页"
+                  className="ps-pagination-btn ps-pagination-item tabular-num"
+                  disabled={fetching}
+                  title="第 1 页"
+                  type="button"
+                  onClick={onFirst}
+                >
+                  1
+                </button>
+                <span aria-hidden="true" className="ps-pagination-ellipsis">
+                  •••
+                </span>
+              </>
+            )}
+            <span
+              aria-current="page"
+              className="ps-pagination-item ps-pagination-item-active tabular-num"
             >
-              1
-            </button>
-            <span aria-hidden="true" className="ps-pagination-ellipsis">
-              •••
+              {page}
             </span>
           </>
         )}
-        <span
-          aria-current="page"
-          className="ps-pagination-item ps-pagination-item-active tabular-num"
-        >
-          {page}
-        </span>
         <button
           aria-label="下一页"
           className="ps-pagination-btn ps-pagination-nav-btn"

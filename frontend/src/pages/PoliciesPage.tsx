@@ -4,10 +4,12 @@ import { reasonNames } from '../features/policies/reasonMeta'
 import { Link } from 'react-router-dom'
 import { PolicyExecutions } from './PolicyExecutions'
 import { PolicyStrategyEditor } from '../features/policies/PolicyStrategyEditor'
+import { SharedScoringConfigDrawer } from '../features/shared-access/SharedScoringConfigDrawer'
 import { ProxyProtocolView } from '../entities/evidence/ProxyProtocolView'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { App as AntApp, Button, Card, Input, Switch, Tag, Typography } from 'antd'
+import { SlidersOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { policiesAPI, type Policy, type Simulation } from '../features/policies/api'
 import { useActionConnectors, useGlobalReadOnly, useSession } from '../shared/api/queries'
@@ -65,6 +67,7 @@ export function PoliciesPage() {
   const [editing, setEditing] = useState<Policy | null>(null)
   const [creating, setCreating] = useState(false)
   const [showExecutions, setShowExecutions] = useState(false)
+  const [scoringDrawerOpen, setScoringDrawerOpen] = useState(false)
   const directory = useQuery({
     queryKey: ['four-k-directory'],
     queryFn: policiesAPI.fourKDirectory,
@@ -282,6 +285,12 @@ export function PoliciesPage() {
         />
         <Button type="primary" disabled={!writable} onClick={() => edit(emptyPolicy(), true)}>
           新建防代理策略
+        </Button>
+        <Button
+          icon={<SlidersOutlined aria-hidden="true" />}
+          onClick={() => setScoringDrawerOpen(true)}
+        >
+          评分规则配置
         </Button>
       </div>
       <AppFactBar
@@ -518,6 +527,10 @@ export function PoliciesPage() {
           onSave={(policy) => save.mutate(policy)}
         />
       )}
+      <SharedScoringConfigDrawer
+        open={scoringDrawerOpen}
+        onClose={() => setScoringDrawerOpen(false)}
+      />
     </main>
   )
 }

@@ -69,20 +69,23 @@ describe('AppServerPagination', () => {
 })
 
 describe('RecordCursorPagination', () => {
-  it('统一展示汇总、紧凑方块翻页按钮、首页跳回省略与每页条数', () => {
+  it('展示所有已访问页码数字按钮并支持直接点击切换与回退', () => {
     const onFirst = vi.fn()
+    const onPageChange = vi.fn()
     const onPrevious = vi.fn()
     const onNext = vi.fn()
     const onPageSizeChange = vi.fn()
 
     render(
       <RecordCursorPagination
-        page={3}
+        page={4}
+        visitedPages={4}
         pageSize={20}
         count={20}
-        nextCursor="cursor-4"
+        nextCursor="cursor-5"
         fetching={false}
         onFirst={onFirst}
+        onPageChange={onPageChange}
         onPrevious={onPrevious}
         onNext={onNext}
         onPageSizeChange={onPageSizeChange}
@@ -92,17 +95,24 @@ describe('RecordCursorPagination', () => {
     const nav = screen.getByRole('navigation', { name: '列表分页' })
     expect(nav).toHaveClass('ps-pagination-bar', 'ps-cursor-pagination')
     expect(nav).toHaveAttribute('aria-busy', 'false')
-    expect(screen.getByText('第 3 页 · 本页 20 条')).toBeVisible()
+    expect(screen.getByText('第 4 页 · 本页 20 条')).toBeVisible()
 
-    const currentPage = screen.getByText('3')
-    expect(currentPage).toHaveAttribute('aria-current', 'page')
-    expect(currentPage).toHaveClass('ps-pagination-item-active')
-    expect(screen.getByText('•••')).toBeVisible()
-
+    // 第 1~4 页数字按钮均直接呈现，不再折叠为 1 ... 4
+    expect(screen.queryByText('•••')).not.toBeInTheDocument()
     const firstBtn = screen.getByRole('button', { name: '首页' })
     expect(firstBtn).toHaveTextContent('1')
+    const page2Btn = screen.getByRole('button', { name: '第 2 页' })
+    const page3Btn = screen.getByRole('button', { name: '第 3 页' })
+    const currentPage = screen.getByText('4')
+    expect(currentPage).toHaveAttribute('aria-current', 'page')
+    expect(currentPage).toHaveClass('ps-pagination-item-active')
+
+    fireEvent.click(page2Btn)
+    expect(onPageChange).toHaveBeenCalledWith(2)
+    fireEvent.click(page3Btn)
+    expect(onPageChange).toHaveBeenCalledWith(3)
     fireEvent.click(firstBtn)
-    expect(onFirst).toHaveBeenCalledTimes(1)
+    expect(onPageChange).toHaveBeenCalledWith(1)
 
     fireEvent.click(screen.getByRole('button', { name: '上一页' }))
     expect(onPrevious).toHaveBeenCalledTimes(1)
@@ -115,7 +125,7 @@ describe('RecordCursorPagination', () => {
     expect(onPageSizeChange).toHaveBeenCalledWith(50, expect.anything())
   })
 
-  it('首页、第2页及加载态下正确控制首页跳回显示与按钮禁用', () => {
+  it('无 onPageChange 时保留旧式首页跳回与省略，并在加载态禁用按钮', () => {
     const { rerender } = render(
       <RecordCursorPagination
         page={1}
@@ -153,7 +163,7 @@ describe('RecordCursorPagination', () => {
       'aria-busy',
       'true',
     )
-    expect(screen.queryByRole('button', { name: '首页' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '首页' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '上一页' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled()
 

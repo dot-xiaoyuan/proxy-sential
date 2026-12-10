@@ -121,7 +121,9 @@ export function AuditPage() {
           count={logs.data?.logs.length ?? 0}
           nextCursor={nextCursor}
           fetching={logs.isFetching}
+          visitedPages={pagination.visitedPages}
           onFirst={pagination.first}
+          onPageChange={pagination.goToPage}
           onNext={() => pagination.next(nextCursor)}
           onPrevious={pagination.previous}
           onPageSizeChange={pagination.changePageSize}

@@ -483,7 +483,9 @@ function RouterRoleObservationsPanel() {
                 count={items.length}
                 nextCursor={observations.data?.page?.next_cursor ?? ''}
                 fetching={observations.isFetching}
+                visitedPages={pagination.visitedPages}
                 onFirst={pagination.first}
+                onPageChange={pagination.goToPage}
                 onNext={() => pagination.next(observations.data?.page?.next_cursor ?? '')}
                 onPrevious={pagination.previous}
                 onPageSizeChange={pagination.changePageSize}

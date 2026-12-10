@@ -30,7 +30,7 @@ export function SharedBehaviorFeatureSummary({
         <div className="shared-feature-ratio-stats">
           <div className="shared-feature-stat-item">
             <span className="shared-feature-stat-label">
-              {ratio.fromSummaryApi ? '今日活跃出口' : isHistory ? '本页历史记录' : '本页观测对象'}
+              {ratio.fromSummaryApi ? '今日监测总数' : isHistory ? '本页历史记录' : '本页监测总数'}
             </span>
             <strong className="shared-feature-stat-value">{ratio.totalOutlets}</strong>
           </div>

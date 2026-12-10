@@ -356,7 +356,11 @@ export function RouterAssetsPanel() {
                 count={items.length}
                 nextCursor={devices.data?.next_cursor ?? ''}
                 fetching={devices.isFetching}
-                onFirst={() => setPaging({ key: filterKey, page: 1, cursors: [''] })}
+                visitedPages={currentPaging.cursors.length}
+                onFirst={() => setPaging({ ...currentPaging, page: 1 })}
+                onPageChange={(targetPage) =>
+                  setPaging({ ...currentPaging, page: Math.max(1, targetPage) })
+                }
                 onNext={() => {
                   const next = devices.data?.next_cursor
                   if (next)

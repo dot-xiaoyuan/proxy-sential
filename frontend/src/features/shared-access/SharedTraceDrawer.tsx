@@ -338,10 +338,10 @@ export function useSharedTraceData({
         title: '首次发现共享行为',
         description:
           names.length > 0
-            ? `检测到多台设备共用同一出口：${names.join('、')}${extraCount}`
+            ? `检测到多台设备共享接入：${names.join('、')}${extraCount}`
             : deviceCount > 1
-              ? `检测到至少 ${deviceCount} 台设备共用同一出口`
-              : '检测到出口存在共享上网特征',
+              ? `检测到至少 ${deviceCount} 台设备共享接入`
+              : '检测到共享上网特征',
       })
     }
 
@@ -352,7 +352,7 @@ export function useSharedTraceData({
         color: routerInfo.color === 'red' || hasRouterAuth ? 'red' : 'orange',
         stage: '设备定性',
         title: hasRouterAuth
-          ? '确认出口接入路由器'
+          ? '确认终端接入路由器'
           : `${routerInfo.label}${routerInfo.detail ? `：${routerInfo.detail}` : ''}`,
         description: activeObservation?.router
           ? routerProfileLabel(activeObservation.router, true)
@@ -384,7 +384,7 @@ export function useSharedTraceData({
           color: 'gray',
           stage: '白名单',
           title: `命中白名单豁免（${policyName}）`,
-          description: '账号或出口在有效白名单内，系统已自动跳过打击动作',
+          description: '账号或接入地址在有效白名单内，系统已自动跳过打击动作',
         })
       } else if (dec.result === 'matched') {
         const triggerPrefix = elapsedAfterStart ? `满足共享条件持续 ${elapsedAfterStart} 后，` : ''

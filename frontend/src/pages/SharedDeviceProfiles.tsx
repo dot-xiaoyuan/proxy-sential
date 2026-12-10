@@ -171,10 +171,10 @@ export function SharedDeviceProfiles() {
           className="shared-profile-activity-alert"
           type="warning"
           showIcon
-          title="终端档案物化暂有延迟"
+          title="终端档案更新暂有延迟"
           description={
             profiles.data.materializer_error ||
-            `列表继续展示最后一次成功物化的数据${profiles.data.pending_jobs ? `，当前待处理 ${profiles.data.pending_jobs} 项` : ''}。`
+            `列表继续展示最后一次成功更新的数据${profiles.data.pending_jobs ? `，当前待处理 ${profiles.data.pending_jobs} 项` : ''}。`
           }
         />
       )}

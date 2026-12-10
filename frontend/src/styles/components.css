@@ -3519,6 +3519,63 @@ pre.wrap-code {
   flex-shrink: 0;
 }
 
+.ps-device-type-interactive {
+  cursor: pointer;
+}
+
+.ps-device-popover-content {
+  display: grid;
+  gap: 8px;
+  min-width: 260px;
+  max-width: 380px;
+}
+
+.ps-device-popover-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--ps-border-subtle);
+  font-size: 13px;
+}
+
+.ps-device-popover-count {
+  font-size: 12px;
+  color: var(--ps-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ps-device-popover-list {
+  display: grid;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.ps-device-popover-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--ps-bg-surface-subtle);
+}
+
+.ps-device-popover-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ps-text-primary);
+}
+
+.ps-device-popover-note {
+  font-size: 12px;
+  color: var(--ps-text-secondary);
+}
+
 .ps-enforcement-cell {
   display: flex;
   flex-direction: column;

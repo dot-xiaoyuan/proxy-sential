@@ -23,7 +23,7 @@ export const fullPolicyDemoBehavior = {
   confirmation_basis: 'authenticated_router',
   confidence: 96,
   signal_groups: ['router_identity', 'ua_os', 'ttl_path', 'tls_stack'],
-  reasons: ['认证出口已确认接入家用路由器，且持续观测到多终端共享特征'],
+  reasons: ['认证终端已确认接入家用路由器，且持续观测到多终端共享特征'],
   conflicts: [],
   coverage_state: 'verified',
   rule_version: 'shared-behavior/v13',
@@ -51,9 +51,9 @@ export const fullPolicyDemoBehavior = {
     model: 'TL-XDR3010',
   },
   score_components: [
-    { signal: 'router_identity', score: 45, explanation: '出口 MAC 与 DHCP/管理指纹确认接入 TP-Link TL-XDR3010 家用路由器' },
-    { signal: 'ua_os', score: 26, explanation: '同一出口持续共现 iOS 与 Windows 多类终端请求' },
-    { signal: 'ttl_path', score: 25, explanation: '同一出口持续观测到多组不同初始 TTL 路径（64 与 128）' },
+    { signal: 'router_identity', score: 45, explanation: '终端 MAC 与 DHCP/管理指纹确认接入 TP-Link TL-XDR3010 家用路由器' },
+    { signal: 'ua_os', score: 26, explanation: '同一接入地址持续共现 iOS 与 Windows 多类终端请求' },
+    { signal: 'ttl_path', score: 25, explanation: '同一接入地址持续观测到多组不同初始 TTL 路径（64 与 128）' },
   ],
   feature_samples: {},
   event_ids: ['evt-4stage-demo-01', 'evt-4stage-demo-02'],
@@ -117,9 +117,9 @@ export const sharedBehavior = {
   expires_at: '2026-10-28T10:10:00Z',
   router: {},
   score_components: [
-    { signal: 'ua_os', score: 30, explanation: '同一出口反复共现多个操作系统 User-Agent' },
-    { signal: 'ttl_path', score: 35, explanation: '同一出口反复共现多个归一化 TTL 路径' },
-    { signal: 'tcp_stack', score: 30, explanation: '同一出口反复共现多个 TCP SYN 协议栈指纹' },
+    { signal: 'ua_os', score: 30, explanation: '同一接入地址反复共现多个操作系统 User-Agent' },
+    { signal: 'ttl_path', score: 35, explanation: '同一接入地址反复共现多个归一化 TTL 路径' },
+    { signal: 'tcp_stack', score: 30, explanation: '同一接入地址反复共现多个 TCP SYN 协议栈指纹' },
   ],
   feature_samples: {
     ieee1905_association: {
@@ -174,6 +174,93 @@ export const sharedReview = {
   latest_result: sharedResult,
   coverage_state: 'unknown',
 }
+const createDefaultMockScoringConfig = () => ({
+  version: 1,
+  updated_at: '2026-12-10T00:00:00Z',
+  updated_by: 'system',
+  signals: [
+    {
+      key: 'ttl_path',
+      label: 'TTL 跳数特征',
+      category: 'protocol',
+      enabled: true,
+      weight: 35,
+      default_weight: 35,
+      min_weight: 0,
+      max_weight: 100,
+      description: '同一接入地址反复出现多组不同初始 TTL 与跳数路径。',
+    },
+    {
+      key: 'tls_stack',
+      label: 'TLS 指纹特征',
+      category: 'protocol',
+      enabled: true,
+      weight: 30,
+      default_weight: 30,
+      min_weight: 0,
+      max_weight: 100,
+      description: '同一接入地址观测到多套不同客户端 TLS 握手特征。',
+    },
+    {
+      key: 'tcp_stack',
+      label: 'TCP 协议栈特征',
+      category: 'protocol',
+      enabled: true,
+      weight: 30,
+      default_weight: 30,
+      min_weight: 0,
+      max_weight: 100,
+      description: '同一接入地址出现多组不同 TCP SYN 协议栈参数组合。',
+    },
+    {
+      key: 'ua_os',
+      label: '操作系统 UA 特征',
+      category: 'protocol',
+      enabled: true,
+      weight: 30,
+      default_weight: 30,
+      min_weight: 0,
+      max_weight: 100,
+      description: '同一接入地址同时出现多种不同操作系统 User-Agent 特征。',
+    },
+    {
+      key: 'dhcp_stack',
+      label: 'DHCP 协议栈特征',
+      category: 'protocol',
+      enabled: true,
+      weight: 25,
+      default_weight: 25,
+      min_weight: 0,
+      max_weight: 100,
+      description: '同一接入地址出现多种不同 DHCP 请求指纹或主机名特征。',
+    },
+    {
+      key: 'router_identity',
+      label: '路由器画像佐证',
+      category: 'device',
+      enabled: true,
+      weight: 30,
+      default_weight: 30,
+      min_weight: 0,
+      max_weight: 100,
+      description: '识别到路由器设备画像或认证终端直连路由器证据。',
+    },
+    {
+      key: 'ieee1905_association',
+      label: 'EasyMesh/1905 关联',
+      category: 'device',
+      enabled: true,
+      weight: 90,
+      default_weight: 90,
+      min_weight: 0,
+      max_weight: 100,
+      description: '通过组网协议直接关联到多台下挂终端设备。',
+    },
+  ],
+})
+
+let mockScoringConfigState = createDefaultMockScoringConfig()
+
 export const sharedAccessHandlers = [
   http.get('/api/v1/shared-access/devices', () =>
     HttpResponse.json({
@@ -214,7 +301,9 @@ export const sharedAccessHandlers = [
     const keyword = (url.searchParams.get('keyword') || '').trim().toLowerCase()
     const minConf = Number(url.searchParams.get('confidence_min') || 0)
     const maxConf = Number(url.searchParams.get('confidence_max') || 100)
-    const sort = url.searchParams.get('sort') || ''
+    const sort = url.searchParams.get('sort') || 'last_seen'
+    const page = Math.max(1, Number(url.searchParams.get('page') || 1) || 1)
+    const limit = Math.max(1, Number(url.searchParams.get('limit') || 20) || 20)
     let list = [fullPolicyDemoBehavior, sharedBehavior].filter((item) => {
       if (status && item.status !== status) return false
       if (item.confidence < minConf || item.confidence > maxConf) return false
@@ -230,13 +319,48 @@ export const sharedAccessHandlers = [
       }
       return true
     })
-    if (sort === 'confidence') {
+    if (sort === 'confidence' || sort === 'confidence_desc') {
       list = [...list].sort((a, b) => b.confidence - a.confidence)
+    } else if (sort === 'confidence_asc') {
+      list = [...list].sort((a, b) => a.confidence - b.confidence)
     }
+    const start = (page - 1) * limit
+    const paged = list.slice(start, start + limit)
     return HttpResponse.json({
-      items: list,
-      page: { limit: 20, has_more: false, next_cursor: null },
+      items: paged,
+      page: {
+        limit,
+        page,
+        total: list.length,
+        total_capped: false,
+        has_more: start + limit < list.length,
+        next_cursor: null,
+      },
     })
+  }),
+  http.get('/api/v1/shared-access/scoring-config', () =>
+    HttpResponse.json(mockScoringConfigState),
+  ),
+  http.put('/api/v1/shared-access/scoring-config', async ({ request }) => {
+    const body = (await request.json()) as {
+      signals?: { key: string; enabled: boolean; weight: number }[]
+    }
+    const patchMap = new Map((body.signals ?? []).map((item) => [item.key, item]))
+    mockScoringConfigState = {
+      ...mockScoringConfigState,
+      version: mockScoringConfigState.version + 1,
+      updated_at: new Date().toISOString(),
+      updated_by: 'admin',
+      signals: mockScoringConfigState.signals.map((sig) => {
+        const patch = patchMap.get(sig.key)
+        return patch ? { ...sig, enabled: patch.enabled, weight: patch.weight } : sig
+      }),
+    }
+    return HttpResponse.json(mockScoringConfigState)
+  }),
+  http.post('/api/v1/shared-access/scoring-config/reset', () => {
+    mockScoringConfigState = createDefaultMockScoringConfig()
+    return HttpResponse.json(mockScoringConfigState)
   }),
   http.get('/api/v1/shared-access/observations/summary', () =>
     HttpResponse.json({

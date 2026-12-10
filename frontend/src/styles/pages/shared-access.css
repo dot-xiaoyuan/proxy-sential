@@ -1821,3 +1821,102 @@
     gap: 14px;
   }
 }
+
+/* 共享评分规则配置抽屉 */
+.shared-scoring-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.shared-scoring-drawer-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.shared-scoring-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--ps-border-subtle);
+  border-radius: 8px;
+  background: var(--ps-bg-surface-subtle);
+  font-size: 13px;
+}
+
+.shared-scoring-hint {
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.shared-scoring-list {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.shared-scoring-item {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--ps-border-color);
+  border-radius: 8px;
+  background: var(--ps-bg-surface);
+  min-width: 0;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.shared-scoring-item.is-disabled {
+  background: var(--ps-bg-surface-subtle);
+  opacity: 0.78;
+}
+
+.shared-scoring-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.shared-scoring-item-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.shared-scoring-item-title strong {
+  font-size: 14px;
+  color: var(--ps-text-primary);
+}
+
+.shared-scoring-item-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ps-text-secondary);
+}
+
+.shared-scoring-weight-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  align-items: center;
+  gap: 12px;
+}
+
+.shared-scoring-weight-row .ant-input-number {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}

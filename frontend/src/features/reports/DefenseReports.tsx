@@ -386,7 +386,7 @@ export function SharedBehaviorReport() {
     >
       {(report) => {
         const secondaryRows = [
-          ['outlets', '疑似共享出口', report.outlets],
+          ['outlets', '疑似共享终端', report.outlets],
           ['accounts', '已关联认证账号', report.accounts],
           ['unattributed', '暂未关联账号', report.unattributed],
           ['router_pending', '待复核路由器', report.router_pending],

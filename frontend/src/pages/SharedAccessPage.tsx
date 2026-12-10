@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Drawer, Segmented, Select, Space, Switch, Tag, Typography } from 'antd'
-import { UnorderedListOutlined } from '@ant-design/icons'
+import { SlidersOutlined, UnorderedListOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { request } from '../shared/api/client'
 import { useSession } from '../shared/api/queries'
@@ -13,19 +13,18 @@ import { BehaviorReportRecords } from './BehaviorReportsPage'
 import { useUrlState } from '../shared/ui/useUrlState'
 import { detailPath } from '../shared/routing/returnTo'
 import {
-  RecordCursorPagination,
-  useRecordCursorPagination,
-} from '../shared/ui/RecordCursorPagination'
-import {
   AppListHeader,
   AppListSection,
+  AppServerPagination,
   AppTable,
   AppTableBar,
   ConfidenceBadge,
   CsvExportButton,
   DeviceTypeChips,
   SubjectIdentityCell,
+  useServerPagination,
 } from '../shared/ui'
+import { SharedScoringConfigDrawer } from '../features/shared-access/SharedScoringConfigDrawer'
 import {
   GUIDE_CLOSE_TRACE_EVENT,
   GUIDE_OPEN_TRACE_EVENT,
@@ -102,10 +101,15 @@ function SharedAccessContent() {
   const [sortOrder, setSortOrder] = useUrlState(
     'sort',
     'last_seen',
-    ['last_seen', 'confidence'],
+    ['last_seen', 'confidence_desc', 'confidence_asc', 'confidence'],
     ['observations_cursors', 'observations_page'],
   )
-  const effectiveSort = isHistory ? 'last_seen' : sortOrder
+  const normalizedSort =
+    sortOrder === 'confidence' || sortOrder === 'confidence_desc'
+      ? 'confidence_desc'
+      : sortOrder === 'confidence_asc'
+        ? 'confidence_asc'
+        : 'last_seen'
   const [behaviorKeyword, setBehaviorKeyword] = useUrlState('keyword', '', undefined, [
     'observations_cursors',
     'observations_page',
@@ -125,14 +129,14 @@ function SharedAccessContent() {
           outcome: period.get('outcome') ?? 'outlets',
         }).toString()
       : ''
-  const paginationKey = `${behaviorView}:${behaviorStatus}:${confidenceRange}:${effectiveSort}:${behaviorKeyword}:${routerOnly ? '1' : '0'}:${periodQuery}`
-  const behaviorPagination = useRecordCursorPagination(paginationKey)
+  const behaviorPagination = useServerPagination('observations_')
   const urlObservationId = searchParams.get('observation_id') || ''
   const urlReportsDrawer = searchParams.get('reports_drawer') === '1'
   const [inspectObservationId, setInspectObservationId] = useState<string | null>(
     urlObservationId || null,
   )
   const [reportsDrawerOpen, setReportsDrawerOpen] = useState<boolean>(urlReportsDrawer)
+  const [scoringDrawerOpen, setScoringDrawerOpen] = useState(false)
   const [behaviorSearchInput, setBehaviorSearchInput] = useState(behaviorKeyword)
 
   useEffect(() => {
@@ -184,11 +188,11 @@ function SharedAccessContent() {
   const behavior = useQuery({
     queryKey: [
       'shared-access-observations',
-      behaviorPagination.cursor,
+      behaviorPagination.page,
       behaviorPagination.pageSize,
       behaviorStatus,
       confidenceRange,
-      effectiveSort,
+      normalizedSort,
       behaviorKeyword,
       routerOnly,
       behaviorView,
@@ -197,7 +201,7 @@ function SharedAccessContent() {
     queryFn: () => {
       const qs = new URLSearchParams({
         limit: String(behaviorPagination.pageSize),
-        cursor: behaviorPagination.cursor,
+        page: String(behaviorPagination.page),
         view: isHistory ? 'history' : 'traffic',
       })
       if (isHistory) qs.set('history_basis', 'shared')
@@ -206,7 +210,7 @@ function SharedAccessContent() {
       if (confidenceBounds.min) qs.set('confidence_min', confidenceBounds.min)
       if (confidenceBounds.max) qs.set('confidence_max', confidenceBounds.max)
       if (routerOnly) qs.set('router_only', 'true')
-      if (effectiveSort === 'confidence') qs.set('sort', 'confidence')
+      qs.set('sort', normalizedSort)
       const base = qs.toString()
       const url = periodQuery
         ? `/shared-access/observations?${base}&view=period&${periodQuery}`
@@ -321,9 +325,9 @@ function SharedAccessContent() {
       },
     },
     {
-      title: '终端属性与多维特征',
+      title: '共享设备',
       key: 'devices',
-      width: 260,
+      width: 270,
       render: (_, item) => {
         const devices = item.known_devices ?? []
         const total = Math.max(
@@ -335,7 +339,10 @@ function SharedAccessContent() {
           item.confirmation_basis === 'authenticated_router' ||
           Boolean(routerSummaryInfo(item.router).label)
         const routerDetail = routerSummaryInfo(item.router).detail
-        const hasDeviceChips = devices.length > 0 || hasRouterAuth || total > 1
+        const hasSampleDevices =
+          Object.keys(item.feature_samples?.device_model ?? {}).length > 0 ||
+          Object.keys(item.feature_samples?.ua_os ?? {}).length > 0
+        const hasDeviceChips = devices.length > 0 || hasSampleDevices || hasRouterAuth || total > 1
         const signalLabels = (item.signal_groups ?? [])
           .slice(0, 2)
           .map((sig) => behaviorSignals[sig] || sig)
@@ -344,6 +351,7 @@ function SharedAccessContent() {
             {hasDeviceChips ? (
               <DeviceTypeChips
                 devices={devices}
+                featureSamples={item.feature_samples}
                 totalCount={total}
                 hasRouterAuth={hasRouterAuth}
                 routerDetail={routerDetail}
@@ -362,9 +370,17 @@ function SharedAccessContent() {
       },
     },
     {
-      title: '共享置信度',
+      title: '共享评分',
       key: 'confidence',
-      width: 145,
+      width: 155,
+      sorter: true,
+      sortDirections: ['descend', 'ascend'],
+      sortOrder:
+        normalizedSort === 'confidence_desc'
+          ? 'descend'
+          : normalizedSort === 'confidence_asc'
+            ? 'ascend'
+            : null,
       render: (_, item) => (
         <ConfidenceBadge
           value={item.confidence}
@@ -477,17 +493,18 @@ function SharedAccessContent() {
                     { value: 'low', label: '<60% 疑似线索' },
                   ]}
                 />
-                <Select
-                  aria-label="排序方式"
-                  value={sortOrder}
-                  onChange={(value) => setSortOrder(value)}
-                  options={[
-                    { value: 'last_seen', label: '最近活跃优先' },
-                    { value: 'confidence', label: '高置信优先' },
-                  ]}
-                />
               </>
             )}
+            <Select
+              aria-label="排序方式"
+              value={normalizedSort}
+              onChange={(value) => setSortOrder(value)}
+              options={[
+                { value: 'last_seen', label: '最近活跃优先' },
+                { value: 'confidence_desc', label: '评分从高到低' },
+                { value: 'confidence_asc', label: '评分从低到高' },
+              ]}
+            />
             <Space size={6}>
               <Switch size="small" checked={routerOnly} onChange={setRouterOnly} />
               <Typography.Text type="secondary">仅看接入路由器</Typography.Text>
@@ -503,10 +520,25 @@ function SharedAccessContent() {
       <section className="surface" data-guide="shared-access-list">
         <AppListHeader
           title={isHistory ? '历史共享违规记录' : '实时共享上网监测与处置'}
-          count={behavior.data ? `本页 ${behaviorItems.length} 条` : undefined}
+          count={
+            behavior.data
+              ? behavior.data.page.total_capped
+                ? '共 10,000+ 条'
+                : typeof behavior.data.page.total === 'number'
+                  ? `共 ${behavior.data.page.total.toLocaleString('zh-CN')} 条`
+                  : `本页 ${behaviorItems.length} 条`
+              : undefined
+          }
           actions={
             <Space wrap size={8}>
               <Tag color="blue">观察模式：仅记录，不自动断网</Tag>
+              <Button
+                size="small"
+                icon={<SlidersOutlined aria-hidden="true" />}
+                onClick={() => setScoringDrawerOpen(true)}
+              >
+                评分规则配置
+              </Button>
               {can(session.data, 'actions:read') && (
                 <CsvExportButton kind="actions" label="导出处置 CSV" />
               )}
@@ -546,19 +578,32 @@ function SharedAccessContent() {
             columns={behaviorColumns}
             dataSource={behaviorItems}
             tableLayout="fixed"
-            scroll={{ x: 1185 }}
+            scroll={{ x: 1205 }}
+            onChange={(_pagination, _filters, sorter) => {
+              const activeSorter = Array.isArray(sorter) ? sorter[0] : sorter
+              if (activeSorter?.order === 'descend') setSortOrder('confidence_desc')
+              else if (activeSorter?.order === 'ascend') setSortOrder('confidence_asc')
+              else setSortOrder('last_seen')
+            }}
           />
         </AppListSection>
-        <RecordCursorPagination
+        <AppServerPagination
+          disabled={behavior.isFetching}
           page={behaviorPagination.page}
           pageSize={behaviorPagination.pageSize}
-          count={behaviorItems.length}
-          nextCursor={behavior.data?.page.next_cursor ?? ''}
-          fetching={behavior.isFetching}
-          onFirst={behaviorPagination.first}
-          onNext={() => behaviorPagination.next(behavior.data?.page.next_cursor ?? '')}
-          onPrevious={behaviorPagination.previous}
-          onPageSizeChange={behaviorPagination.changePageSize}
+          total={
+            behavior.data?.page.total_capped
+              ? (behavior.data.page.total ?? 10000)
+              : behavior.data?.page.total
+          }
+          totalText={
+            behavior.isError
+              ? '数量读取失败'
+              : behavior.data?.page.total_capped
+                ? '共 10,000+ 条'
+                : undefined
+          }
+          onChange={behaviorPagination.update}
         />
       </section>
       <SharedTraceDrawer
@@ -590,6 +635,10 @@ function SharedAccessContent() {
           <BehaviorReportRecords recordOnly />
         </Drawer>
       )}
+      <SharedScoringConfigDrawer
+        open={scoringDrawerOpen}
+        onClose={() => setScoringDrawerOpen(false)}
+      />
     </section>
   )
 }
