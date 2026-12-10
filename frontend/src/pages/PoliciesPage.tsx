@@ -70,7 +70,6 @@ export function PoliciesPage() {
   const executions = useQuery({
     queryKey: ['policy-executions'],
     queryFn: policiesAPI.executions,
-    enabled: !licenseBlocked,
   })
   const cache = useQueryClient()
   const globalReadOnly = useGlobalReadOnly()
@@ -266,17 +265,11 @@ export function PoliciesPage() {
             编辑策略
           </Button>
           {p.record_only ? (
-            licenseBlocked ? (
-              <Button size="small" disabled>
-                查看记录
-              </Button>
-            ) : (
-              <Link to="/shared-access">查看记录</Link>
-            )
+            <Link to="/shared-access">查看记录</Link>
           ) : (
             <Button
               size="small"
-              disabled={!account.trim() || licenseBlocked}
+              disabled={!account.trim()}
               loading={simulate.isPending}
               onClick={() => simulate.mutate(p.policy_id)}
             >
@@ -522,21 +515,18 @@ export function PoliciesPage() {
         </Card>
       )}
       <Card title="执行摘要">
-        {licenseBlocked ? (
-          <Typography.Text type="secondary">
-            系统尚未激活有效授权，当前仅支持策略预配置与保存，激活授权后开始执行并记录命中结果。
-          </Typography.Text>
-        ) : (
-          <>
-            <Typography.Paragraph>
-              当前记录 {executions.data?.items.length ?? 0} 条
-            </Typography.Paragraph>
-            <details onToggle={(event) => setShowExecutions(event.currentTarget.open)}>
-              <summary>查看策略执行与审批记录</summary>
-              {showExecutions && <PolicyExecutions />}
-            </details>
-          </>
+        {licenseBlocked && (
+          <Typography.Paragraph type="warning">
+            系统尚未激活有效授权：策略配置与历史记录正常保留，自动下线、封禁与通知处置已暂停。
+          </Typography.Paragraph>
         )}
+        <Typography.Paragraph>
+          当前记录 {executions.data?.items.length ?? 0} 条
+        </Typography.Paragraph>
+        <details onToggle={(event) => setShowExecutions(event.currentTarget.open)}>
+          <summary>查看策略执行与审批记录</summary>
+          {showExecutions && <PolicyExecutions />}
+        </details>
       </Card>
       {editing && (
         <PolicyStrategyEditor

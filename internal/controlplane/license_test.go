@@ -107,55 +107,19 @@ func TestLicenseGateBlocksBusinessAPIAndAllowsActivationInReadOnlyMode(t *testin
 		}
 	}
 
-	// 1. 未激活时核心监测接口必须被 402 阻断
-	blockedCases := []struct {
-		method string
-		path   string
-	}{
-		{http.MethodGet, "/api/v1/overview"},
-		{http.MethodGet, "/api/v1/shared-access/observations"},
-		{http.MethodGet, "/api/v1/devices"},
-		{http.MethodGet, "/api/v1/policy-decisions"},
-		{http.MethodGet, "/api/v1/policy-executions"},
-		{http.MethodGet, "/api/v1/actions"},
-		{http.MethodGet, "/api/v1/ai-relay/usages"},
-		{http.MethodGet, "/api/v1/behavior-anomalies"},
-	}
-	for _, tc := range blockedCases {
-		req := httptest.NewRequest(tc.method, tc.path, nil)
-		addAuth(req)
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusPaymentRequired {
-			t.Fatalf("expected 402 for %s %s when license missing, got %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
-		}
-	}
-
-	// 1.1 在非只读生产模式下，POST /actions/execute 与 POST /policies/:id/simulate 必须同样被 402 阻断
-	if licenseGateAllowedPath(http.MethodPost, "/actions/execute") {
-		t.Fatal("POST /actions/execute must never bypass license gate")
-	}
-	if licenseGateAllowedPath(http.MethodPost, "/actions/a1/revoke") {
-		t.Fatal("POST /actions/:id/revoke must never bypass license gate")
-	}
-	if licenseGateAllowedPath(http.MethodPost, "/policies/p1/simulate") {
-		t.Fatal("POST /policies/:id/simulate must never bypass license gate")
-	}
-	if !licenseGateAllowedPath(http.MethodPost, "/actions/connectors") || !licenseGateAllowedPath(http.MethodPost, "/actions/connectors/c1/test") {
-		t.Fatal("action connector configuration and connectivity test must bypass license gate in Tier-A")
-	}
-	if !licenseGateAllowedPath(http.MethodPost, "/integrations/srun4k") || !licenseGateAllowedPath(http.MethodPost, "/integrations/srun4k/c1/test") {
-		t.Fatal("Srun 4K integration configuration and test must bypass license gate in Tier-A")
-	}
-	if !licenseGateAllowedPath(http.MethodPost, "/policies") || !licenseGateAllowedPath(http.MethodPut, "/policies/p1") {
-		t.Fatal("policy pre-configuration CRUD must bypass license gate in Tier-A")
-	}
-
-	// 2. 档位 A：部署期认证对接、系统运维与规则策略配置接口必须免授权放行（绝不返回 402）
+	// 1. 未激活时全站检测、记录、报表与部署配置接口均放行（不返回 402）
 	allowedPaths := []string{
 		"/api/v1/session",
 		"/api/v1/license",
 		"/api/v1/system/status",
+		"/api/v1/overview",
+		"/api/v1/shared-access/observations",
+		"/api/v1/devices",
+		"/api/v1/policy-decisions",
+		"/api/v1/policy-executions",
+		"/api/v1/actions",
+		"/api/v1/ai-relay/usages",
+		"/api/v1/behavior-anomalies",
 		"/api/v1/integrations/srun4k",
 		"/api/v1/ingest/status",
 		"/api/v1/actions/connectors",
@@ -176,7 +140,44 @@ func TestLicenseGateBlocksBusinessAPIAndAllowsActivationInReadOnlyMode(t *testin
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		if w.Code == http.StatusPaymentRequired {
-			t.Fatalf("expected %s to bypass license gate in Tier-A deployment mode, got 402: %s", path, w.Body.String())
+			t.Fatalf("expected %s to remain readable when unlicensed, got 402: %s", path, w.Body.String())
+		}
+	}
+
+	// 2. 仅策略执行与动作处置写接口必须被 402 阻断
+	blockedMutations := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/actions/execute"},
+		{http.MethodPost, "/actions/a1/revoke"},
+		{http.MethodPost, "/policy-executions/e1/approve"},
+		{http.MethodPost, "/policy-executions/e1/execute"},
+		{http.MethodPost, "/notifications/outbox/n1/retry"},
+		{http.MethodPost, "/behavior-reports/outbox/r1/retry"},
+	}
+	for _, tc := range blockedMutations {
+		if licenseGateAllowedPath(tc.method, tc.path) {
+			t.Fatalf("%s %s must be blocked by license gate", tc.method, tc.path)
+		}
+	}
+	// 部署期连接器测试、认证对接与策略预配置写接口保持放行
+	allowedMutations := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/actions/connectors"},
+		{http.MethodPost, "/actions/connectors/c1/test"},
+		{http.MethodPost, "/integrations/srun4k"},
+		{http.MethodPost, "/integrations/srun4k/c1/test"},
+		{http.MethodPost, "/policies"},
+		{http.MethodPut, "/policies/p1"},
+		{http.MethodPost, "/policies/p1/simulate"},
+		{http.MethodPost, "/behavior-anomalies/scan"},
+	}
+	for _, tc := range allowedMutations {
+		if !licenseGateAllowedPath(tc.method, tc.path) {
+			t.Fatalf("%s %s must remain allowed when unlicensed", tc.method, tc.path)
 		}
 	}
 
@@ -198,12 +199,8 @@ func TestLicenseGateBlocksBusinessAPIAndAllowsActivationInReadOnlyMode(t *testin
 		t.Fatalf("expected 200 on license activate, got %d: %s", actRec.Code, actRec.Body.String())
 	}
 
-	// 4. 激活后业务接口立即放行
-	reqAfter := httptest.NewRequest(http.MethodGet, "/api/v1/overview", nil)
-	addAuth(reqAfter)
-	recAfter := httptest.NewRecorder()
-	handler.ServeHTTP(recAfter, reqAfter)
-	if recAfter.Code == http.StatusPaymentRequired {
-		t.Fatalf("expected /overview unblocked after activation, still got 402: %s", recAfter.Body.String())
+	// 4. 激活后 isLicenseBlocked 立即解除
+	if srv.isLicenseBlocked() {
+		t.Fatal("expected license to be unblocked immediately after valid activation")
 	}
 }

@@ -1,7 +1,7 @@
 import { Notice as Alert } from '../shared/ui/Notice'
 import { OperationTaskProgress } from '../shared/ui/OperationTaskProgress'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   AlertOutlined,
   DashboardOutlined,
@@ -19,12 +19,7 @@ import { useLicenseStatus, useLogout, useSession } from '../shared/api/queries'
 import { LoginPage } from '../pages/LoginPage'
 import { formatRoleLabel } from '../shared/auth/permissions'
 import { AppBrandLogo } from '../shared/ui/AppBrandLogo'
-import {
-  canAccessRoute,
-  isLicenseExemptRoute,
-  routeOwner,
-  visibleNavigation,
-} from './navigation'
+import { canAccessRoute, routeOwner, visibleNavigation } from './navigation'
 import { prefetchRoute } from './routePages'
 import { OnboardingGuide } from '../features/guide/OnboardingGuide'
 import type { Session } from '../shared/api/types'
@@ -37,35 +32,29 @@ const navigationIcons: Record<string, ReactNode> = {
   system: <SettingOutlined />,
 }
 
-function buildNavItems(session: Session, licenseBlocked: boolean): MenuProps['items'] {
+function buildNavItems(session: Session): MenuProps['items'] {
   return visibleNavigation(session).map((group) => ({
     key: group.key,
     label: group.title,
     icon: navigationIcons[group.key],
-    children: group.items.map((entry) => {
-      const locked = licenseBlocked && !isLicenseExemptRoute(entry.to)
-      return {
-        key: entry.key,
-        disabled: locked,
-        label: locked ? (
-          <span>{entry.title}</span>
-        ) : (
-          <NavLink
-            to={entry.to}
-            onMouseEnter={() => prefetchRoute(entry.to)}
-            onFocus={() => prefetchRoute(entry.to)}
-            onClick={() => {
-              if (entry.to.split('?')[0] === '/devices') {
-                performance.clearMarks('device-inventory-enter')
-                performance.mark('device-inventory-enter')
-              }
-            }}
-          >
-            {entry.title}
-          </NavLink>
-        ),
-      }
-    }),
+    children: group.items.map((entry) => ({
+      key: entry.key,
+      label: (
+        <NavLink
+          to={entry.to}
+          onMouseEnter={() => prefetchRoute(entry.to)}
+          onFocus={() => prefetchRoute(entry.to)}
+          onClick={() => {
+            if (entry.to.split('?')[0] === '/devices') {
+              performance.clearMarks('device-inventory-enter')
+              performance.mark('device-inventory-enter')
+            }
+          }}
+        >
+          {entry.title}
+        </NavLink>
+      ),
+    })),
   }))
 }
 
@@ -102,10 +91,7 @@ export function AppShell() {
 
   const sessionData = session.data
   const licenseBlocked = Boolean(licenseStatus.data?.blocked)
-  const navItems = useMemo(
-    () => (sessionData ? buildNavItems(sessionData, licenseBlocked) : []),
-    [sessionData, licenseBlocked],
-  )
+  const navItems = useMemo(() => (sessionData ? buildNavItems(sessionData) : []), [sessionData])
 
   if (session.isLoading || (sessionData && licenseStatus.isLoading)) {
     return (
@@ -122,9 +108,7 @@ export function AppShell() {
 
   const allowedRoute = canAccessRoute(sessionData, location.pathname, location.search)
   const isLicensePage = location.pathname === '/settings/license'
-  const routeNeedsLicense =
-    licenseBlocked && !isLicenseExemptRoute(location.pathname, location.search)
-  const showLicenseBlockedNotice = Boolean(licenseBlocked && !isLicensePage && !routeNeedsLicense)
+  const showLicenseBlockedNotice = Boolean(licenseBlocked && !isLicensePage)
   const showLicenseWarning = Boolean(!licenseBlocked && licenseStatus.data?.warning)
 
   const menu = (
@@ -188,7 +172,7 @@ export function AppShell() {
             )}
           </Space>
           <Space size="middle">
-            {!licenseBlocked && <OnboardingGuide session={sessionData} />}
+            <OnboardingGuide session={sessionData} />
             <div className="user-session-badge">
               <UserOutlined className="text-primary-color" />
               <Typography.Text strong className="font-size-md">
@@ -215,7 +199,7 @@ export function AppShell() {
               <Alert
                 showIcon
                 type="warning"
-                title="系统尚未激活授权：当前仅开放部署配置、认证对接与策略预配置，监测与自动处置已暂停"
+                title="系统尚未激活有效授权：监测与记录功能正常开放，策略自动执行与手动处置已暂停"
                 action={
                   <Button
                     size="small"
@@ -248,11 +232,7 @@ export function AppShell() {
               />
             </div>
           )}
-          {routeNeedsLicense ? (
-            <Navigate replace to="/settings/license" />
-          ) : licenseBlocked && isLicensePage ? (
-            <Outlet />
-          ) : allowedRoute ? (
+          {allowedRoute || isLicensePage ? (
             <Outlet />
           ) : (
             <Alert

@@ -923,13 +923,11 @@ func (s *Server) startBehaviorAnomalyWorker(ctx context.Context) {
 				return
 			case <-timer.C:
 				interval := 15 * time.Minute
-				if !s.isLicenseBlocked() {
-					cfg, err := s.behaviorAnomalies.loadConfig(ctx)
-					if err == nil && cfg.Enabled {
-						interval = time.Duration(cfg.ScanIntervalMinutes) * time.Minute
-						if _, scanErr := s.runBehaviorAnomalyScan(ctx, "scheduled"); scanErr != nil {
-							log.Printf("behavior anomaly scheduled scan error: %v", scanErr)
-						}
+				cfg, err := s.behaviorAnomalies.loadConfig(ctx)
+				if err == nil && cfg.Enabled {
+					interval = time.Duration(cfg.ScanIntervalMinutes) * time.Minute
+					if _, scanErr := s.runBehaviorAnomalyScan(ctx, "scheduled"); scanErr != nil {
+						log.Printf("behavior anomaly scheduled scan error: %v", scanErr)
 					}
 				}
 				timer.Reset(interval)
