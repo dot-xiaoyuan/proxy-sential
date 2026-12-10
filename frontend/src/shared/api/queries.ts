@@ -778,7 +778,11 @@ export function useActivateLicense() {
     mutationFn: (licenseCode: string) => api.activateLicense(licenseCode),
     onSuccess: (next) => {
       client.setQueryData(['license-status'], next)
-      void client.invalidateQueries({ queryKey: ['license-status'] })
+      if (next.valid && !next.blocked) {
+        void client.invalidateQueries()
+      } else {
+        void client.invalidateQueries({ queryKey: ['license-status'] })
+      }
     },
   })
 }
@@ -789,7 +793,11 @@ export function useSyncLicenseOnline() {
     mutationFn: () => api.syncLicenseOnline(),
     onSuccess: (next) => {
       client.setQueryData(['license-status'], next)
-      void client.invalidateQueries({ queryKey: ['license-status'] })
+      if (next.valid && !next.blocked) {
+        void client.invalidateQueries()
+      } else {
+        void client.invalidateQueries({ queryKey: ['license-status'] })
+      }
     },
   })
 }

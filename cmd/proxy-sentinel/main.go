@@ -2042,8 +2042,8 @@ func runControlPlaneServe(args []string) error {
 	licensePublicKeyFile := fs.String("license-public-key-file", os.Getenv("PROXY_SENTINEL_LICENSE_PUBLIC_KEY_FILE"), "optional RSA public key PEM file override for license decryption")
 	licenseLegacySalt := fs.String("license-legacy-salt", os.Getenv("PROXY_SENTINEL_LICENSE_LEGACY_SALT"), "optional legacy generic-algorithm salt for backward compatibility")
 	licenseStateDir := fs.String("license-state-dir", os.Getenv("PROXY_SENTINEL_LICENSE_STATE_DIR"), "local state directory for license clock guard and fallback persistence")
-	licenseEnforce := fs.Bool("license-enforce", envBool("PROXY_SENTINEL_LICENSE_ENFORCE", false), "block business APIs and automated enforcement when license is missing, expired, revoked, or tampered")
-	licenseOnlineCheck := fs.Bool("license-online-check", envBool("PROXY_SENTINEL_LICENSE_ONLINE_CHECK", false), "enable periodic online license verification and revocation check against license.srun.com")
+	licenseEnforce := fs.Bool("license-enforce", envBool("PROXY_SENTINEL_LICENSE_ENFORCE", true), "block business APIs and automated enforcement when license is missing, expired, revoked, or tampered")
+	licenseOnlineCheck := fs.Bool("license-online-check", envBool("PROXY_SENTINEL_LICENSE_ONLINE_CHECK", true), "enable periodic online license verification and revocation check against license.srun.com")
 	licenseOnlineURL := fs.String("license-online-url", firstEnv("PROXY_SENTINEL_LICENSE_ONLINE_URL", "https://license.srun.com/query"), "online license query endpoint")
 	if err := fs.Parse(args); err != nil {
 		return err

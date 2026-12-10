@@ -32,29 +32,35 @@ const navigationIcons: Record<string, ReactNode> = {
   system: <SettingOutlined />,
 }
 
-function buildNavItems(session: Session): MenuProps['items'] {
+function buildNavItems(session: Session, licenseBlocked: boolean): MenuProps['items'] {
   return visibleNavigation(session).map((group) => ({
     key: group.key,
     label: group.title,
     icon: navigationIcons[group.key],
-    children: group.items.map((entry) => ({
-      key: entry.key,
-      label: (
-        <NavLink
-          to={entry.to}
-          onMouseEnter={() => prefetchRoute(entry.to)}
-          onFocus={() => prefetchRoute(entry.to)}
-          onClick={() => {
-            if (entry.to.split('?')[0] === '/devices') {
-              performance.clearMarks('device-inventory-enter')
-              performance.mark('device-inventory-enter')
-            }
-          }}
-        >
-          {entry.title}
-        </NavLink>
-      ),
-    })),
+    children: group.items.map((entry) => {
+      const locked = licenseBlocked && entry.to !== '/settings/license'
+      return {
+        key: entry.key,
+        disabled: locked,
+        label: locked ? (
+          <span>{entry.title}</span>
+        ) : (
+          <NavLink
+            to={entry.to}
+            onMouseEnter={() => prefetchRoute(entry.to)}
+            onFocus={() => prefetchRoute(entry.to)}
+            onClick={() => {
+              if (entry.to.split('?')[0] === '/devices') {
+                performance.clearMarks('device-inventory-enter')
+                performance.mark('device-inventory-enter')
+              }
+            }}
+          >
+            {entry.title}
+          </NavLink>
+        ),
+      }
+    }),
   }))
 }
 
@@ -90,24 +96,26 @@ export function AppShell() {
   }, [location.pathname, location.search])
 
   const sessionData = session.data
+  const licenseBlocked = Boolean(licenseStatus.data?.blocked)
   const navItems = useMemo(
-    () => (sessionData ? buildNavItems(sessionData) : []),
-    [sessionData],
+    () => (sessionData ? buildNavItems(sessionData, licenseBlocked) : []),
+    [sessionData, licenseBlocked],
   )
 
-  if (session.isLoading) {
+  if (session.isLoading || (sessionData && licenseStatus.isLoading)) {
     return (
       <main className="app-bootstrap-loading" aria-busy="true">
         <SentinelLogo />
         <Spin size="large" />
-        <Typography.Text type="secondary">正在恢复会话…</Typography.Text>
+        <Typography.Text type="secondary">
+          {session.isLoading ? '正在恢复会话…' : '正在检查授权状态…'}
+        </Typography.Text>
       </main>
     )
   }
   if (session.isError || !sessionData) return <LoginPage />
 
   const allowedRoute = canAccessRoute(sessionData, location.pathname, location.search)
-  const licenseBlocked = Boolean(licenseStatus.data?.blocked)
   const isLicensePage = location.pathname === '/settings/license'
   const showLicenseWarning = Boolean(!licenseBlocked && licenseStatus.data?.warning)
 
@@ -172,7 +180,7 @@ export function AppShell() {
             )}
           </Space>
           <Space size="middle">
-            <OnboardingGuide session={sessionData} />
+            {!licenseBlocked && <OnboardingGuide session={sessionData} />}
             <div className="user-session-badge">
               <UserOutlined className="text-primary-color" />
               <Typography.Text strong className="font-size-md">
@@ -193,7 +201,7 @@ export function AppShell() {
           </Space>
         </Layout.Header>
         <Layout.Content className="app-content" ref={contentRef}>
-          <OperationTaskProgress />
+          {!licenseBlocked && <OperationTaskProgress />}
           {showLicenseWarning && (
             <div className="license-banner-wrap">
               <Alert

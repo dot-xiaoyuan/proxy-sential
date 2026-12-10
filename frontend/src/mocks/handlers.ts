@@ -487,7 +487,7 @@ export const handlers = [
   }),
   http.get('/api/v1/license', () =>
     HttpResponse.json({
-      enforced: false,
+      enforced: true,
       valid: true,
       blocked: false,
       state: 'valid',

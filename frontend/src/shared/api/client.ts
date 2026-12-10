@@ -133,9 +133,14 @@ let csrfToken = ''
 
 const sessionEndpoints = new Set(['/session', '/auth/login', '/auth/logout'])
 let unauthorizedHandler: (() => void) | undefined
+let licenseBlockedHandler: (() => void) | undefined
 
 export function setUnauthorizedHandler(handler: () => void) {
   unauthorizedHandler = handler
+}
+
+export function setLicenseBlockedHandler(handler: () => void) {
+  licenseBlockedHandler = handler
 }
 
 export function getApiBase(): string {
@@ -200,6 +205,8 @@ export async function requestBlob(
         csrfToken = ''
         clearOperationTasks()
         unauthorizedHandler?.()
+      } else if (response.status === 402) {
+        licenseBlockedHandler?.()
       }
       const text = await response.text()
       throw new ApiError(response.status, text || `HTTP ${response.status}`)
@@ -239,6 +246,8 @@ export async function request<T>(
       csrfToken = ''
       clearOperationTasks()
       unauthorizedHandler?.()
+    } else if (response.status === 402) {
+      licenseBlockedHandler?.()
     }
     const text = await response.text()
     throw new ApiError(response.status, text || `HTTP ${response.status}`)

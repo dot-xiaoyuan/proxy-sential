@@ -1,9 +1,9 @@
 import { QueryClient } from '@tanstack/react-query'
 import { queryKeys } from '../shared/api/queries'
-import { ApiError, setUnauthorizedHandler } from '../shared/api/client'
+import { ApiError, setLicenseBlockedHandler, setUnauthorizedHandler } from '../shared/api/client'
 
-// 对客户端错误、超时与服务过载禁止自动重试，避免机械盘高负载场景下并发雪崩。
-const NON_RETRYABLE_STATUSES = new Set([400, 401, 403, 404, 408, 409, 422, 429, 503, 504])
+// 对客户端错误、授权阻断、超时与服务过载禁止自动重试，避免机械盘高负载场景下并发雪崩。
+const NON_RETRYABLE_STATUSES = new Set([400, 401, 402, 403, 404, 408, 409, 422, 429, 503, 504])
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -33,5 +33,17 @@ setUnauthorizedHandler(() => {
     .invalidateQueries({ queryKey: queryKeys.session })
     .finally(() => {
       unauthorizedResetInFlight = false
+    })
+})
+
+let licenseRefreshInFlight = false
+
+setLicenseBlockedHandler(() => {
+  if (licenseRefreshInFlight) return
+  licenseRefreshInFlight = true
+  void queryClient
+    .invalidateQueries({ queryKey: ['license-status'] })
+    .finally(() => {
+      licenseRefreshInFlight = false
     })
 })
