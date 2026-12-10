@@ -49,3 +49,5 @@ export const reasonNames: Record<string, string> = {
 }
 reasonNames.router_exceeded = '发现路由器数量超限'
 reasonNames.router_observation_unavailable = '路由发现证据暂不可用'
+reasonNames.defer_observation_pending = '处于跨天延迟观察期，继续积累复验'
+reasonNames.outside_execution_window = '当前不在错峰执行窗口内，已顺延'

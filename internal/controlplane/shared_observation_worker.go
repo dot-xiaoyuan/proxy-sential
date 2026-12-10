@@ -960,6 +960,54 @@ func persistSharedObservationDecisionWithBuffer(ctx context.Context, tx *sql.Tx,
 	return nil
 }
 
+type recordOnlyStageDecisionDoc struct {
+	sharedaccess.ObservationDecision
+	DeferObservationDays    int                     `json:"defer_observation_days"`
+	ObservedDays            []string                `json:"observed_days,omitempty"`
+	ObservedDayCount        int                     `json:"observed_day_count"`
+	RequiredObservationDays int                     `json:"required_observation_days"`
+	DeferSatisfied          bool                    `json:"defer_satisfied"`
+	ExecutionWindow         *policy.ExecutionWindow `json:"execution_window,omitempty"`
+	ExecutionWindowLabel    string                  `json:"execution_window_label,omitempty"`
+	InExecutionWindow       bool                    `json:"in_execution_window"`
+	EstimatedExecuteAt      *time.Time              `json:"estimated_execute_at,omitempty"`
+	RecordStatus            string                  `json:"record_status"`
+}
+
+func resolveSharedObservedDays(ctx context.Context, tx *sql.Tx, p policy.Definition, accountID string, evalAt time.Time) ([]string, time.Time, error) {
+	if p.DeferObservationDays <= 0 {
+		return []string{policy.LocalDateKey(evalAt)}, evalAt, nil
+	}
+	retentionDays := p.DeferObservationDays + 4
+	lookback := evalAt.AddDate(0, 0, -retentionDays)
+	rows, err := tx.QueryContext(ctx, `SELECT to_char(evaluated_at AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD'), min(evaluated_at)
+ FROM policy_decision_records
+ WHERE account_id=$1 AND policy_id=$2 AND trigger_type='shared_access' AND result='matched' AND evaluated_at>=$3
+ GROUP BY 1 ORDER BY 1`, accountID, p.ID, lookback)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer rows.Close()
+	var days []string
+	var firstAt time.Time
+	for rows.Next() {
+		var dayKey string
+		var earliest time.Time
+		if err = rows.Scan(&dayKey, &earliest); err != nil {
+			return nil, time.Time{}, err
+		}
+		days = append(days, dayKey)
+		if firstAt.IsZero() || earliest.Before(firstAt) {
+			firstAt = earliest
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return nil, time.Time{}, err
+	}
+	days, firstAt = policy.RecordObservedDay(days, firstAt, evalAt, retentionDays)
+	return days, firstAt, nil
+}
+
 func (s *Server) persistRecordOnlySharedStageDecisions(ctx context.Context, tx *sql.Tx, item sharedaccess.BehaviorAssessment, d sharedaccess.ObservationDecision, sessions []policy.Session) (string, error) {
 	if s == nil || s.operations == nil || d.Result != "matched" || !violationObservationOnly() || d.AccountID == "" {
 		return "", nil
@@ -1019,6 +1067,10 @@ func (s *Server) persistRecordOnlySharedStageDecisions(ctx context.Context, tx *
 		if p.SustainSeconds > 0 && sustained < time.Duration(p.SustainSeconds)*time.Second {
 			continue
 		}
+		observedDays, firstObservedAt, err := resolveSharedObservedDays(ctx, tx, p, d.AccountID, d.EvaluatedAt)
+		if err != nil {
+			return "", err
+		}
 		stages := p.Stages
 		if len(stages) == 0 {
 			stages = []policy.Stage{{Action: "record"}}
@@ -1033,6 +1085,12 @@ func (s *Server) persistRecordOnlySharedStageDecisions(ctx context.Context, tx *
 			if stageAt.After(d.EvaluatedAt) {
 				stageAt = d.EvaluatedAt
 			}
+			deferStatus := policy.EvaluateDeferWindow(p, observedDays, firstObservedAt, stageAt)
+			if deferStatus.EstimatedExecuteAt == nil {
+				est := stageAt
+				deferStatus.EstimatedExecuteAt = &est
+			}
+			deferStatus.RecordStatus = "仅记录、未执行"
 			stageDecisionID := policy.StableID("shared-stage", p.ID, strconv.Itoa(p.Revision), d.ExecutionID, strconv.Itoa(idx), st.Action)
 			stageDecision := d
 			stageDecision.DecisionID = stageDecisionID
@@ -1042,7 +1100,19 @@ func (s *Server) persistRecordOnlySharedStageDecisions(ctx context.Context, tx *
 			stageDecision.PlannedAction = st.Action
 			stageDecision.DeliveryStatus = "record_only"
 			stageDecision.EvaluatedAt = stageAt
-			raw, err := json.Marshal(stageDecision)
+			raw, err := json.Marshal(recordOnlyStageDecisionDoc{
+				ObservationDecision:     stageDecision,
+				DeferObservationDays:    deferStatus.DeferObservationDays,
+				ObservedDays:            deferStatus.ObservedDays,
+				ObservedDayCount:        deferStatus.ObservedDayCount,
+				RequiredObservationDays: deferStatus.RequiredObservationDays,
+				DeferSatisfied:          deferStatus.DeferSatisfied,
+				ExecutionWindow:         deferStatus.ExecutionWindow,
+				ExecutionWindowLabel:    deferStatus.ExecutionWindowLabel,
+				InExecutionWindow:       deferStatus.InExecutionWindow,
+				EstimatedExecuteAt:      deferStatus.EstimatedExecuteAt,
+				RecordStatus:            deferStatus.RecordStatus,
+			})
 			if err != nil {
 				return "", err
 			}
@@ -1066,19 +1136,29 @@ func (s *Server) persistRecordOnlySharedStageDecisions(ctx context.Context, tx *
 				actionAt = d.EvaluatedAt
 			}
 			paramsJSON, err := json.Marshal(map[string]any{
-				"execution_id":     stageDecision.ExecutionID,
-				"episode_id":       stageDecision.ExecutionID,
-				"policy_id":        stageDecision.PolicyID,
-				"decision_id":      stageDecision.DecisionID,
-				"policy_revision":  stageDecision.PolicyRevision,
-				"evidence_version": stageDecision.EvidenceVersion,
-				"observation_id":   stageDecision.ObservationID,
-				"stage_index":      idx,
-				"after_seconds":    st.AfterSeconds,
-				"rate_kbps":        st.RateKbps,
-				"duration_seconds": st.DurationSeconds,
-				"template":         st.Template,
-				"sync_notify":      st.SyncNotify,
+				"execution_id":              stageDecision.ExecutionID,
+				"episode_id":                stageDecision.ExecutionID,
+				"policy_id":                 stageDecision.PolicyID,
+				"decision_id":               stageDecision.DecisionID,
+				"policy_revision":           stageDecision.PolicyRevision,
+				"evidence_version":          stageDecision.EvidenceVersion,
+				"observation_id":            stageDecision.ObservationID,
+				"stage_index":               idx,
+				"after_seconds":             st.AfterSeconds,
+				"rate_kbps":                 st.RateKbps,
+				"duration_seconds":          st.DurationSeconds,
+				"template":                  st.Template,
+				"sync_notify":               st.SyncNotify,
+				"defer_observation_days":    deferStatus.DeferObservationDays,
+				"observed_days":             deferStatus.ObservedDays,
+				"observed_day_count":        deferStatus.ObservedDayCount,
+				"required_observation_days": deferStatus.RequiredObservationDays,
+				"defer_satisfied":           deferStatus.DeferSatisfied,
+				"execution_window":          deferStatus.ExecutionWindow,
+				"execution_window_label":    deferStatus.ExecutionWindowLabel,
+				"in_execution_window":       deferStatus.InExecutionWindow,
+				"estimated_execute_at":      deferStatus.EstimatedExecuteAt,
+				"record_status":             deferStatus.RecordStatus,
 			})
 			if err != nil {
 				return "", err
@@ -1104,19 +1184,29 @@ func (s *Server) persistRecordOnlySharedStageDecisions(ctx context.Context, tx *
 			if st.SyncNotify && st.Action != "notify" {
 				syncNotifyActionID := actionID + ":sync-notify"
 				syncParamsJSON, err := json.Marshal(map[string]any{
-					"execution_id":      stageDecision.ExecutionID,
-					"episode_id":        stageDecision.ExecutionID,
-					"policy_id":         stageDecision.PolicyID,
-					"decision_id":       stageDecision.DecisionID,
-					"policy_revision":   stageDecision.PolicyRevision,
-					"evidence_version":  stageDecision.EvidenceVersion,
-					"observation_id":    stageDecision.ObservationID,
-					"stage_index":       idx,
-					"after_seconds":     st.AfterSeconds,
-					"template":          st.Template,
-					"sync_notify":       true,
-					"parent_action_id":  actionID,
-					"triggered_by_type": st.Action,
+					"execution_id":              stageDecision.ExecutionID,
+					"episode_id":                stageDecision.ExecutionID,
+					"policy_id":                 stageDecision.PolicyID,
+					"decision_id":               stageDecision.DecisionID,
+					"policy_revision":           stageDecision.PolicyRevision,
+					"evidence_version":          stageDecision.EvidenceVersion,
+					"observation_id":            stageDecision.ObservationID,
+					"stage_index":               idx,
+					"after_seconds":             st.AfterSeconds,
+					"template":                  st.Template,
+					"sync_notify":               true,
+					"parent_action_id":          actionID,
+					"triggered_by_type":         st.Action,
+					"defer_observation_days":    deferStatus.DeferObservationDays,
+					"observed_days":             deferStatus.ObservedDays,
+					"observed_day_count":        deferStatus.ObservedDayCount,
+					"required_observation_days": deferStatus.RequiredObservationDays,
+					"defer_satisfied":           deferStatus.DeferSatisfied,
+					"execution_window":          deferStatus.ExecutionWindow,
+					"execution_window_label":    deferStatus.ExecutionWindowLabel,
+					"in_execution_window":       deferStatus.InExecutionWindow,
+					"estimated_execute_at":      deferStatus.EstimatedExecuteAt,
+					"record_status":             deferStatus.RecordStatus,
 				})
 				if err != nil {
 					return "", err

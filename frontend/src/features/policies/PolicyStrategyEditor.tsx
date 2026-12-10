@@ -275,6 +275,23 @@ export function buildPolicyPayload(original: Policy, values: StrategyForm): Poli
     values.scope?.end_minute !== undefined && values.scope?.end_minute !== null
       ? values.scope.end_minute
       : null
+  const execStart =
+    values.execution_window?.start_minute !== undefined &&
+    values.execution_window?.start_minute !== null
+      ? values.execution_window.start_minute
+      : null
+  const execEnd =
+    values.execution_window?.end_minute !== undefined &&
+    values.execution_window?.end_minute !== null
+      ? values.execution_window.end_minute
+      : null
+  const deferObservationDays = Math.min(
+    Math.max(
+      Math.trunc(restValues.defer_observation_days ?? original.defer_observation_days ?? 0),
+      0,
+    ),
+    3,
+  )
   const trigger = restValues.trigger || original.trigger || 'quota_exceeded'
   const recordOnly = trigger === 'shared_access' ? Boolean(restValues.record_only) : false
   const rawMode = restValues.mode || original.mode || 'observe'
@@ -293,6 +310,11 @@ export function buildPolicyPayload(original: Policy, values: StrategyForm): Poli
     sustain_seconds: Math.max(restValues.sustain_seconds ?? original.sustain_seconds ?? 0, 0),
     recovery_seconds: Math.max(restValues.recovery_seconds ?? original.recovery_seconds ?? 0, 0),
     cooldown_seconds: Math.max(restValues.cooldown_seconds ?? original.cooldown_seconds ?? 0, 0),
+    defer_observation_days: deferObservationDays,
+    execution_window:
+      execStart !== null && execEnd !== null
+        ? { start_minute: execStart, end_minute: execEnd }
+        : undefined,
     scope: {
       ...(original.scope || {}),
       accounts: restValues.scope?.accounts || [],
@@ -472,12 +494,22 @@ function policySummary(
     editor?.disconnect_enabled ? '强制下线' : '',
     editor?.disable_enabled ? '用户禁用' : '',
   ].filter(Boolean)
+  const deferDays = values?.defer_observation_days ?? 0
+  const execStart = values?.execution_window?.start_minute
+  const execEnd = values?.execution_window?.end_minute
+  const formatMin = (m: number) =>
+    `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
+  const deferParts = [
+    deferDays > 0 ? `延迟 ${deferDays} 天复验` : '',
+    execStart != null && execEnd != null ? `错峰 ${formatMin(execStart)}–${formatMin(execEnd)}` : '',
+  ].filter(Boolean)
   return [
     scope.length ? scope.join('、') : '全部账号',
     conditions.length ? conditions.join(' 或 ') : '未设置认定条件',
     actions.length
       ? `${actions.join('，')}${values?.record_only ? '（仅记录）' : ''}`
       : '仅记录',
+    ...deferParts,
   ].join(' · ')
 }
 
@@ -559,7 +591,12 @@ export function PolicyStrategyEditor({
   // 仅在切换编辑策略对象时重置表单与步骤，避免异步目录或连接器刷新清空用户正在填写的内容。
   useEffect(() => {
     const nextActions = actionValues(policy)
-    form.setFieldsValue({ ...policy, actions: nextActions })
+    form.setFieldsValue({
+      ...policy,
+      defer_observation_days: policy.defer_observation_days ?? 0,
+      execution_window: policy.execution_window ?? { start_minute: null, end_minute: null },
+      actions: nextActions,
+    })
     setStep(0)
   }, [form, policy])
 
@@ -593,7 +630,7 @@ export function PolicyStrategyEditor({
   // Each step is a fresh screen on a phone; keeping the previous scroll offset
   // hides the fields the operator just navigated to.
   useEffect(() => {
-    stepRef.current?.closest('.ant-modal-body')?.scrollTo({ top: 0 })
+    stepRef.current?.closest('.ant-modal-body')?.scrollTo?.({ top: 0 })
   }, [step])
 
   const next = async () => {
@@ -655,6 +692,26 @@ export function PolicyStrategyEditor({
       !values.actions?.disable_enabled
     ) {
       form.setFields([{ name: ['actions', 'notify_enabled'], errors: ['至少配置一项处理动作'] }])
+      return
+    }
+    const execStart = values.execution_window?.start_minute
+    const execEnd = values.execution_window?.end_minute
+    if ((execStart == null) !== (execEnd == null)) {
+      form.setFields([
+        {
+          name: ['execution_window', execStart == null ? 'start_minute' : 'end_minute'],
+          errors: ['请同时设置错峰开始与结束时间'],
+        },
+      ])
+      return
+    }
+    if (execStart != null && execEnd != null && execStart === execEnd) {
+      form.setFields([
+        {
+          name: ['execution_window', 'end_minute'],
+          errors: ['错峰结束时间不能与开始时间相同'],
+        },
+      ])
       return
     }
     onSave(buildPolicyPayload(policy, values))
@@ -1093,6 +1150,53 @@ export function PolicyStrategyEditor({
                   </Form.Item>
                 </>
               )}
+            </article>
+            <article className="policy-action-card">
+              <Typography.Title level={5}>延迟观察与错峰执行</Typography.Title>
+              <div className="policy-action-fields">
+                <Form.Item name="defer_observation_days" label="跨天延迟观察期">
+                  <Select
+                    options={[
+                      { value: 0, label: '不延迟（当次命中即进入处置）' },
+                      { value: 1, label: '延迟 1 天（跨天累计 2 个自然日复验）' },
+                      { value: 2, label: '延迟 2 天（跨天累计 3 个自然日复验）' },
+                      { value: 3, label: '延迟 3 天（跨天累计 4 个自然日复验）' },
+                    ]}
+                  />
+                </Form.Item>
+                <Form.Item label="错峰窗口快捷配置">
+                  <Space wrap>
+                    <Button
+                      size="small"
+                      onClick={() =>
+                        form.setFieldValue('execution_window', {
+                          start_minute: 23 * 60,
+                          end_minute: 7 * 60,
+                        })
+                      }
+                    >
+                      夜间错峰（23:00–07:00）
+                    </Button>
+                    <Button
+                      size="small"
+                      onClick={() =>
+                        form.setFieldValue('execution_window', {
+                          start_minute: null,
+                          end_minute: null,
+                        })
+                      }
+                    >
+                      全天执行
+                    </Button>
+                  </Space>
+                </Form.Item>
+                <Form.Item name={['execution_window', 'start_minute']} label="错峰开始时间">
+                  <Select allowClear placeholder="全天（不错峰）" options={timeSlotOptions} />
+                </Form.Item>
+                <Form.Item name={['execution_window', 'end_minute']} label="错峰结束时间">
+                  <Select allowClear placeholder="全天（不错峰）" options={timeSlotOptions} />
+                </Form.Item>
+              </div>
             </article>
             <article className="policy-action-card">
               <Typography.Title level={5}>允许执行时段与持续/恢复冷却</Typography.Title>

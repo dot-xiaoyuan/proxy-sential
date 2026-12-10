@@ -1,6 +1,10 @@
 import type { components } from '../../shared/api/generated'
 import type { ProxyProtocolEvidence } from '../../shared/api/types'
 import { request } from '../../shared/api/client'
+export interface ExecutionWindow {
+  start_minute?: number | null
+  end_minute?: number | null
+}
 export interface Scope {
   accounts?: string[]
   sources?: string[]
@@ -61,6 +65,8 @@ export interface Policy {
   revision?: number
   origin?: PolicyOrigin
   record_only?: boolean
+  defer_observation_days?: number
+  execution_window?: ExecutionWindow | null
 }
 export interface Quota {
   state: string
@@ -96,6 +102,11 @@ export interface Execution {
   state: string
   episode: number
   reasons: string[]
+  observed_days?: string[]
+  first_observed_at?: string
+  defer_satisfied?: boolean
+  in_execution_window?: boolean
+  estimated_execute_at?: string
   stages: { index: number; status: string; action_ids: string[] }[]
 }
 export interface ApprovalPreviewData {

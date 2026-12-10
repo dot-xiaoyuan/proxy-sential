@@ -2890,6 +2890,32 @@ paths:
                           enum: [rule_verified, pending_review, insufficient_evidence, unverified]
                         evidence_review_reason:
                           type: string
+                        defer_observation_days:
+                          type: integer
+                          minimum: 0
+                          maximum: 3
+                        observed_days:
+                          type: array
+                          items: { type: string }
+                        observed_day_count:
+                          type: integer
+                          minimum: 0
+                        required_observation_days:
+                          type: integer
+                          minimum: 0
+                        defer_satisfied:
+                          type: boolean
+                        execution_window:
+                          $ref: '#/components/schemas/PolicyExecutionWindow'
+                        execution_window_label:
+                          type: string
+                        in_execution_window:
+                          type: boolean
+                        estimated_execute_at:
+                          type: string
+                          format: date-time
+                        record_status:
+                          type: string
                         evidence:
                           type: object
                           additionalProperties: true
@@ -7529,6 +7555,14 @@ components:
         window_seconds: { type: integer, minimum: 1 }
         recovery_seconds: { type: integer, minimum: 0 }
         cooldown_seconds: { type: integer, minimum: 0 }
+        defer_observation_days:
+          type: integer
+          minimum: 0
+          maximum: 3
+          default: 0
+          description: 跨天延迟观察期天数（0 表示不延迟，1–3 表示需跨天复验积累的天数）
+        execution_window:
+          $ref: '#/components/schemas/PolicyExecutionWindow'
         stages:
           type: array
           items:
@@ -7604,6 +7638,12 @@ components:
         vlans: { type: array, items: { type: string } }
         cidrs: { type: array, items: { type: string } }
         weekdays: { type: array, items: { type: integer, minimum: 0, maximum: 6 } }
+        start_minute: { type: [integer, 'null'], minimum: 0, maximum: 1439 }
+        end_minute: { type: [integer, 'null'], minimum: 0, maximum: 1439 }
+    PolicyExecutionWindow:
+      type: object
+      description: 策略动作错峰执行时段窗口（基于 Asia/Shanghai 时区，例如 23:00–07:00）。
+      properties:
         start_minute: { type: [integer, 'null'], minimum: 0, maximum: 1439 }
         end_minute: { type: [integer, 'null'], minimum: 0, maximum: 1439 }
     Permission:
@@ -8057,6 +8097,16 @@ components:
             decision_id: { type: string }
             evidence_version: { type: string }
             observation_id: { type: string }
+            defer_observation_days: { type: integer, minimum: 0, maximum: 3 }
+            observed_days: { type: array, items: { type: string } }
+            observed_day_count: { type: integer, minimum: 0 }
+            required_observation_days: { type: integer, minimum: 0 }
+            defer_satisfied: { type: boolean }
+            execution_window: { $ref: '#/components/schemas/PolicyExecutionWindow' }
+            execution_window_label: { type: string }
+            in_execution_window: { type: boolean }
+            estimated_execute_at: { type: string, format: date-time }
+            record_status: { type: string }
         blockers: { type: array, items: { type: string } }
         last_error: { type: string }
         created_at: { type: string, format: date-time }

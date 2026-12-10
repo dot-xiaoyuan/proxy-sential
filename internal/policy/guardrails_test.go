@@ -58,4 +58,51 @@ func TestPolicySafetyGuardrails(t *testing.T) {
 			t.Fatalf("expected error for negative cooldown")
 		}
 	})
+
+	t.Run("defer observation days range enforced", func(t *testing.T) {
+		for _, days := range []int{-1, 4} {
+			def := Definition{
+				ID:                   "p-bad-defer",
+				Name:                 "Bad Defer",
+				Mode:                 "observe",
+				Trigger:              "shared_access",
+				DeferObservationDays: days,
+			}
+			if err := def.Validate(); err == nil {
+				t.Fatalf("expected error for defer_observation_days=%d", days)
+			}
+		}
+		def := Definition{
+			ID:                   "p-good-defer",
+			Name:                 "Good Defer",
+			Mode:                 "observe",
+			Trigger:              "shared_access",
+			DeferObservationDays: 3,
+			ExecutionWindow:      &ExecutionWindow{StartMinute: intp(23 * 60), EndMinute: intp(7 * 60)},
+		}
+		if err := def.Validate(); err != nil {
+			t.Fatalf("unexpected error for valid defer and overnight window: %v", err)
+		}
+	})
+
+	t.Run("execution window requires distinct valid bounds", func(t *testing.T) {
+		cases := []*ExecutionWindow{
+			{StartMinute: intp(23 * 60)},
+			{StartMinute: intp(-1), EndMinute: intp(420)},
+			{StartMinute: intp(1380), EndMinute: intp(1440)},
+			{StartMinute: intp(600), EndMinute: intp(600)},
+		}
+		for _, win := range cases {
+			def := Definition{
+				ID:              "p-bad-win",
+				Name:            "Bad Window",
+				Mode:            "observe",
+				Trigger:         "shared_access",
+				ExecutionWindow: win,
+			}
+			if err := def.Validate(); err == nil {
+				t.Fatalf("expected error for invalid execution_window %+v", win)
+			}
+		}
+	})
 }

@@ -1,9 +1,10 @@
 package policy
 
-// Execution and stage lifecycle states defined centrally to prevent implicit
-// string-literal drift across policy evaluation and action delivery.
+// 集中定义策略执行与阶段生命周期状态常量，避免判定与投递链路出现隐式字符串漂移。
 const (
 	StatusPending          = "pending"
+	StatusObserving        = "observing"
+	StatusWaitingWindow    = "waiting_window"
 	StatusAwaitingApproval = "awaiting_approval"
 	StatusRunning          = "running"
 	StatusSucceeded        = "succeeded"

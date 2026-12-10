@@ -64,7 +64,11 @@ export function PolicyExecutions() {
       title: '状态',
       dataIndex: 'state',
       width: 120,
-      render: (value: string) => <Tag color={statusColor(value)}>{statusText(value)}</Tag>,
+      render: (value: string) => (
+        <Tag color={value === 'waiting_window' ? 'gold' : statusColor(value)}>
+          {value === 'waiting_window' ? '等待错峰窗口' : statusText(value)}
+        </Tag>
+      ),
     },
     {
       title: '原因',
@@ -152,6 +156,20 @@ export function PolicyExecutions() {
                         <ProxyProtocolView key={proof.evidence_id} evidence={proof} />
                       ))}
                     </div>
+                  )}
+                  {(execution.observed_days?.length || execution.estimated_execute_at) && (
+                    <p>
+                      {[
+                        execution.observed_days?.length
+                          ? `跨天复验：${execution.observed_days.length} 天`
+                          : '',
+                        execution.estimated_execute_at
+                          ? `预计执行：${new Date(execution.estimated_execute_at).toLocaleString('zh-CN', { hour12: false })}`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
                   )}
                   {execution.stages.map((stage) => (
                     <p key={stage.index}>

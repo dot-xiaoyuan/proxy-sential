@@ -59,11 +59,13 @@ type Definition struct {
 	WindowSeconds   int     `json:"window_seconds"`
 	RecoverySeconds int     `json:"recovery_seconds"`
 	CooldownSeconds int     `json:"cooldown_seconds"`
-	Stages          []Stage `json:"stages"`
-	ActionModel     string  `json:"action_model,omitempty"`
-	Revision        int     `json:"revision"`
-	Origin          *Origin `json:"origin,omitempty"`
-	RecordOnly      bool    `json:"record_only,omitempty"`
+	Stages               []Stage          `json:"stages"`
+	ActionModel          string           `json:"action_model,omitempty"`
+	Revision             int              `json:"revision"`
+	Origin               *Origin          `json:"origin,omitempty"`
+	RecordOnly           bool             `json:"record_only,omitempty"`
+	DeferObservationDays int              `json:"defer_observation_days,omitempty"`
+	ExecutionWindow      *ExecutionWindow `json:"execution_window,omitempty"`
 }
 
 func (p *Definition) Validate() error {
@@ -115,6 +117,17 @@ func (p *Definition) Validate() error {
 	}
 	if p.SustainSeconds < 0 || p.RecoverySeconds < 0 || p.CooldownSeconds < 0 {
 		return fmt.Errorf("negative time interval")
+	}
+	if p.DeferObservationDays < 0 || p.DeferObservationDays > 3 {
+		return fmt.Errorf("defer_observation_days must be between 0 and 3")
+	}
+	if p.ExecutionWindow != nil {
+		if err := p.ExecutionWindow.Validate(); err != nil {
+			return err
+		}
+		if !p.ExecutionWindow.Configured() {
+			p.ExecutionWindow = nil
+		}
 	}
 	for _, scope := range []Scope{p.Scope, p.Exempt} {
 		for _, cidr := range scope.CIDRs {
@@ -326,23 +339,28 @@ type StageState struct {
 	CompletedAt             time.Time `json:"completed_at"`
 }
 type Execution struct {
-	PausedSince   time.Time    `json:"paused_since"`
-	PausedSeconds int64        `json:"paused_seconds"`
-	ID            string       `json:"execution_id"`
-	PolicyID      string       `json:"policy_id"`
-	AccountID     string       `json:"account_id"`
-	State         string       `json:"state"`
-	Episode       int          `json:"episode"`
-	Episodes      []time.Time  `json:"episodes"`
-	PendingAt     time.Time    `json:"pending_at"`
-	StartedAt     time.Time    `json:"started_at"`
-	ClearAt       time.Time    `json:"clear_at"`
-	CooldownUntil time.Time    `json:"cooldown_until"`
-	LastEvaluated time.Time    `json:"last_evaluated"`
-	Stages        []StageState `json:"stages"`
-	Reasons       []string     `json:"reasons"`
-	EvidenceIDs   []string     `json:"evidence_ids"`
-	Definition    Definition   `json:"definition"`
+	PausedSince        time.Time    `json:"paused_since"`
+	PausedSeconds      int64        `json:"paused_seconds"`
+	ID                 string       `json:"execution_id"`
+	PolicyID           string       `json:"policy_id"`
+	AccountID          string       `json:"account_id"`
+	State              string       `json:"state"`
+	Episode            int          `json:"episode"`
+	Episodes           []time.Time  `json:"episodes"`
+	PendingAt          time.Time    `json:"pending_at"`
+	StartedAt          time.Time    `json:"started_at"`
+	ClearAt            time.Time    `json:"clear_at"`
+	CooldownUntil      time.Time    `json:"cooldown_until"`
+	LastEvaluated      time.Time    `json:"last_evaluated"`
+	Stages             []StageState `json:"stages"`
+	Reasons            []string     `json:"reasons"`
+	EvidenceIDs        []string     `json:"evidence_ids"`
+	ObservedDays       []string     `json:"observed_days,omitempty"`
+	FirstObservedAt    time.Time    `json:"first_observed_at,omitempty"`
+	DeferSatisfied     bool         `json:"defer_satisfied,omitempty"`
+	InExecutionWindow  bool         `json:"in_execution_window,omitempty"`
+	EstimatedExecuteAt *time.Time   `json:"estimated_execute_at,omitempty"`
+	Definition         Definition   `json:"definition"`
 }
 type Intent struct {
 	Key        string `json:"idempotency_key"`
@@ -391,6 +409,13 @@ func applySafetyTightening(live Definition, frozen *Definition) bool {
 	}
 	if live.RecordOnly && !frozen.RecordOnly {
 		frozen.RecordOnly = true
+	}
+	if live.DeferObservationDays > frozen.DeferObservationDays {
+		frozen.DeferObservationDays = live.DeferObservationDays
+	}
+	if live.ExecutionWindow != nil && live.ExecutionWindow.Configured() && (frozen.ExecutionWindow == nil || !frozen.ExecutionWindow.Configured()) {
+		s, e := *live.ExecutionWindow.StartMinute, *live.ExecutionWindow.EndMinute
+		frozen.ExecutionWindow = &ExecutionWindow{StartMinute: &s, EndMinute: &e}
 	}
 	return !live.Enabled
 }
@@ -453,9 +478,15 @@ func Advance(p Definition, e Execution, in Input, now time.Time) Decision {
 		e.PausedSeconds += int64(now.Sub(e.PausedSince) / time.Second)
 		e.PausedSince = time.Time{}
 	}
+	retentionDays := p.DeferObservationDays + 4
 	if !in.Violated {
 		e.PendingAt = time.Time{}
 		if e.StartedAt.IsZero() {
+			e.ObservedDays, e.FirstObservedAt = PruneObservedDays(e.ObservedDays, e.FirstObservedAt, now, retentionDays)
+			dw := EvaluateDeferWindow(p, e.ObservedDays, e.FirstObservedAt, now)
+			e.DeferSatisfied = dw.DeferSatisfied
+			e.InExecutionWindow = dw.InExecutionWindow
+			e.EstimatedExecuteAt = dw.EstimatedExecuteAt
 			e.State = "normal"
 			return Decision{Execution: e}
 		}
@@ -466,6 +497,16 @@ func Advance(p Definition, e Execution, in Input, now time.Time) Decision {
 			e.State = "recovered"
 			e.StartedAt = time.Time{}
 			e.CooldownUntil = now.Add(time.Duration(p.CooldownSeconds) * time.Second)
+			if hasExecutedStages(e.Stages) {
+				// 已进入处置阶段后恢复，清空本轮跨天复验积累以开启下一周期观察。
+				e.ObservedDays = nil
+				e.FirstObservedAt = time.Time{}
+				e.DeferSatisfied = false
+				e.EstimatedExecuteAt = nil
+			} else {
+				// 仍在延迟观察期内恢复时保留跨天记录，供次日再次命中时累加复验天数。
+				e.ObservedDays, e.FirstObservedAt = PruneObservedDays(e.ObservedDays, e.FirstObservedAt, now, retentionDays)
+			}
 		}
 		return Decision{Execution: e}
 	}
@@ -482,18 +523,33 @@ func Advance(p Definition, e Execution, in Input, now time.Time) Decision {
 		e.Episode++
 		e.StartedAt = now
 		e.Stages = []StageState{}
-		e.Episodes = pruneExecutionEpisodes(append(e.Episodes, now), now, p.WindowSeconds)
+		episodeWindow := p.WindowSeconds
+		if p.DeferObservationDays > 0 && episodeWindow < (p.DeferObservationDays+2)*86400 {
+			episodeWindow = (p.DeferObservationDays + 2) * 86400
+		}
+		e.Episodes = pruneExecutionEpisodes(append(e.Episodes, now), now, episodeWindow)
 		e.Definition = p
 	}
 	p = e.Definition
-	e.Episodes = pruneExecutionEpisodes(e.Episodes, now, p.WindowSeconds)
+	episodeWindow := p.WindowSeconds
+	if p.DeferObservationDays > 0 && episodeWindow < (p.DeferObservationDays+2)*86400 {
+		episodeWindow = (p.DeferObservationDays + 2) * 86400
+	}
+	e.Episodes = pruneExecutionEpisodes(e.Episodes, now, episodeWindow)
+	if p.DeferObservationDays > 0 {
+		e.ObservedDays, e.FirstObservedAt = RecordObservedDay(e.ObservedDays, e.FirstObservedAt, now, p.DeferObservationDays+4)
+	}
+	dw := EvaluateDeferWindow(p, e.ObservedDays, e.FirstObservedAt, now)
+	e.DeferSatisfied = dw.DeferSatisfied
+	e.InExecutionWindow = dw.InExecutionWindow
+	e.EstimatedExecuteAt = dw.EstimatedExecuteAt
 	if p.ActionModel == "dpi-strategy/v1" {
-		return advanceDPIActions(p, e, now)
+		return advanceDPIActions(p, e, dw, now)
 	}
 	e.State = "violating"
 	recent := 0
 	for _, at := range e.Episodes {
-		if now.Sub(at) <= time.Duration(p.WindowSeconds)*time.Second {
+		if now.Sub(at) <= time.Duration(episodeWindow)*time.Second {
 			recent++
 		}
 	}
@@ -505,6 +561,14 @@ func Advance(p Definition, e Execution, in Input, now time.Time) Decision {
 				return Decision{Execution: e}
 			}
 			continue
+		}
+		if !dw.DeferSatisfied {
+			e.State = StatusObserving
+			return Decision{Execution: e}
+		}
+		if !dw.InExecutionWindow {
+			e.State = StatusWaitingWindow
+			return Decision{Execution: e}
 		}
 		base := e.StartedAt
 		paused := e.PausedSeconds
@@ -532,6 +596,11 @@ func Advance(p Definition, e Execution, in Input, now time.Time) Decision {
 		e.State = status
 		return Decision{e, &Intent{key, e.AccountID, i, stage, p.Mode}}
 	}
+	if !dw.DeferSatisfied {
+		e.State = StatusObserving
+	} else if !dw.InExecutionWindow {
+		e.State = StatusWaitingWindow
+	}
 	return Decision{Execution: e}
 }
 
@@ -540,7 +609,7 @@ func Advance(p Definition, e Execution, in Input, now time.Time) Decision {
 // dependent action waits for the configured number of completed predecessor
 // executions. Interval actions can run again without serializing unrelated
 // actions behind them.
-func advanceDPIActions(p Definition, e Execution, now time.Time) Decision {
+func advanceDPIActions(p Definition, e Execution, dw DeferWindowStatus, now time.Time) Decision {
 	if len(e.Stages) != len(p.Stages) {
 		e.Stages = make([]StageState, len(p.Stages))
 		for i := range p.Stages {
@@ -596,6 +665,18 @@ func advanceDPIActions(p Definition, e Execution, now time.Time) Decision {
 		if !ready {
 			continue
 		}
+		if !dw.DeferSatisfied {
+			if pendingState == "" {
+				pendingState = StatusObserving
+			}
+			continue
+		}
+		if !dw.InExecutionWindow {
+			if pendingState == "" {
+				pendingState = StatusWaitingWindow
+			}
+			continue
+		}
 		state.Key = StableID(e.AccountID, p.ID, fmt.Sprint(e.Episode), fmt.Sprint(i), fmt.Sprint(state.ExecuteCount))
 		state.Status = "pending_action"
 		if p.Mode == "manual" {
@@ -613,11 +694,24 @@ func advanceDPIActions(p Definition, e Execution, now time.Time) Decision {
 	}
 	if pendingState != "" {
 		e.State = pendingState
+	} else if !dw.DeferSatisfied {
+		e.State = StatusObserving
+	} else if !dw.InExecutionWindow {
+		e.State = StatusWaitingWindow
 	} else {
 		e.State = "violating"
 	}
 	return Decision{Execution: e}
 }
+func hasExecutedStages(stages []StageState) bool {
+	for _, st := range stages {
+		if st.ExecuteCount > 0 || (st.Status != "" && st.Status != "waiting") {
+			return true
+		}
+	}
+	return false
+}
+
 func Revoke(e Execution, now time.Time) Execution {
 	if e.State == "revoked" {
 		return e
@@ -626,6 +720,10 @@ func Revoke(e Execution, now time.Time) Execution {
 	e.CooldownUntil = now.Add(time.Duration(e.Definition.CooldownSeconds) * time.Second)
 	e.StartedAt = time.Time{}
 	e.PendingAt = time.Time{}
+	e.ObservedDays = nil
+	e.FirstObservedAt = time.Time{}
+	e.DeferSatisfied = false
+	e.EstimatedExecuteAt = nil
 	for i := range e.Stages {
 		if e.Stages[i].Status != "succeeded" {
 			e.Stages[i].Status = "cancelled"

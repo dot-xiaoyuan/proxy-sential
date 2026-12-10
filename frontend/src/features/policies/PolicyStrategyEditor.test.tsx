@@ -64,4 +64,36 @@ describe('buildPolicyPayload', () => {
     expect(payload.mode).toBe('observe')
     expect(payload.record_only).toBe(false)
   })
+
+  it('构建跨天延迟观察期与夜间错峰执行窗口载荷，并在未设置时省略空窗口', () => {
+    const withDeferAndWindow = buildPolicyPayload(basePolicy, {
+      ...basePolicy,
+      name: '跨天延迟与夜间错峰策略',
+      defer_observation_days: 2,
+      execution_window: { start_minute: 23 * 60, end_minute: 7 * 60 },
+      actions: {
+        disconnect_enabled: true,
+        disconnect_basis: 'duration',
+        disconnect_value: 300,
+      },
+    })
+    expect(withDeferAndWindow.defer_observation_days).toBe(2)
+    expect(withDeferAndWindow.execution_window).toEqual({
+      start_minute: 1380,
+      end_minute: 420,
+    })
+
+    const cleared = buildPolicyPayload(withDeferAndWindow, {
+      ...withDeferAndWindow,
+      defer_observation_days: 0,
+      execution_window: { start_minute: null, end_minute: null },
+      actions: {
+        disconnect_enabled: true,
+        disconnect_basis: 'duration',
+        disconnect_value: 300,
+      },
+    })
+    expect(cleared.defer_observation_days).toBe(0)
+    expect(cleared.execution_window).toBeUndefined()
+  })
 })

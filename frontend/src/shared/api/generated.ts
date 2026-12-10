@@ -7278,6 +7278,12 @@ export interface components {
             window_seconds?: number;
             recovery_seconds?: number;
             cooldown_seconds?: number;
+            /**
+             * @description 跨天延迟观察期天数（0 表示不延迟，1–3 表示需跨天复验积累的天数）
+             * @default 0
+             */
+            defer_observation_days: number;
+            execution_window?: components["schemas"]["PolicyExecutionWindow"];
             stages?: {
                 /** @enum {string} */
                 action: "record" | "notify" | "rate_limit" | "disconnect" | "disable_account";
@@ -7344,6 +7350,11 @@ export interface components {
             vlans?: string[];
             cidrs?: string[];
             weekdays?: number[];
+            start_minute?: number | null;
+            end_minute?: number | null;
+        };
+        /** @description 策略动作错峰执行时段窗口（基于 Asia/Shanghai 时区，例如 23:00–07:00）。 */
+        PolicyExecutionWindow: {
             start_minute?: number | null;
             end_minute?: number | null;
         };
@@ -7714,6 +7725,17 @@ export interface components {
                 decision_id?: string;
                 evidence_version?: string;
                 observation_id?: string;
+                defer_observation_days?: number;
+                observed_days?: string[];
+                observed_day_count?: number;
+                required_observation_days?: number;
+                defer_satisfied?: boolean;
+                execution_window?: components["schemas"]["PolicyExecutionWindow"];
+                execution_window_label?: string;
+                in_execution_window?: boolean;
+                /** Format: date-time */
+                estimated_execute_at?: string;
+                record_status?: string;
             };
             blockers?: string[];
             last_error?: string;
@@ -15526,6 +15548,17 @@ export interface operations {
                             /** @enum {string} */
                             evidence_review_status?: "rule_verified" | "pending_review" | "insufficient_evidence" | "unverified";
                             evidence_review_reason?: string;
+                            defer_observation_days?: number;
+                            observed_days?: string[];
+                            observed_day_count?: number;
+                            required_observation_days?: number;
+                            defer_satisfied?: boolean;
+                            execution_window?: components["schemas"]["PolicyExecutionWindow"];
+                            execution_window_label?: string;
+                            in_execution_window?: boolean;
+                            /** Format: date-time */
+                            estimated_execute_at?: string;
+                            record_status?: string;
                             evidence?: {
                                 [key: string]: unknown;
                             };

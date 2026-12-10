@@ -33,10 +33,18 @@ type PolicyActionParameters struct {
 	Template        string                   `json:"template"`
 	ChannelID       string                   `json:"channel_id,omitempty"`
 	Operation       string                   `json:"operation"`
-	DependsOn       []string                 `json:"depends_on,omitempty"`
-	IntervalSeconds int                      `json:"interval_seconds,omitempty"`
-	SyncNotify      bool                     `json:"sync_notify,omitempty"`
-	PutBlack        bool                     `json:"put_black,omitempty"`
+	DependsOn               []string `json:"depends_on,omitempty"`
+	IntervalSeconds         int      `json:"interval_seconds,omitempty"`
+	SyncNotify              bool     `json:"sync_notify,omitempty"`
+	PutBlack                bool     `json:"put_black,omitempty"`
+	DeferObservationDays    int      `json:"defer_observation_days,omitempty"`
+	ObservedDayCount        int      `json:"observed_day_count,omitempty"`
+	RequiredObservationDays int      `json:"required_observation_days,omitempty"`
+	DeferSatisfied          *bool    `json:"defer_satisfied,omitempty"`
+	ExecutionWindowLabel    string   `json:"execution_window_label,omitempty"`
+	InExecutionWindow       *bool    `json:"in_execution_window,omitempty"`
+	EstimatedExecuteAt      string   `json:"estimated_execute_at,omitempty"`
+	RecordStatus            string   `json:"record_status,omitempty"`
 }
 
 func (s *Server) processAccountPolicies(now time.Time) {
@@ -243,11 +251,33 @@ func (s *Server) refreshPolicyStagesLocked(e *policy.Execution, now time.Time) {
 
 func (s *Server) createPolicyActionsLocked(e *policy.Execution, index int, ss []policy.Session, now time.Time) {
 	st := &e.Stages[index]
+	dw := policy.EvaluateDeferWindow(e.Definition, e.ObservedDays, e.FirstObservedAt, now)
 	if e.Definition.RecordOnly {
 		st.Status = "shadow_succeeded"
 		st.CompletedAt = now
 		st.CompletedPausedSeconds = e.PausedSeconds
 		st.ExecuteCount++
+		e.DeferSatisfied = dw.DeferSatisfied
+		e.InExecutionWindow = dw.InExecutionWindow
+		e.EstimatedExecuteAt = dw.EstimatedExecuteAt
+		return
+	}
+	if !dw.DeferSatisfied {
+		st.Status = policy.StatusObserving
+		e.State = policy.StatusObserving
+		e.DeferSatisfied = false
+		e.InExecutionWindow = dw.InExecutionWindow
+		e.EstimatedExecuteAt = dw.EstimatedExecuteAt
+		e.Reasons = append(e.Reasons, "defer_observation_pending")
+		return
+	}
+	if !dw.InExecutionWindow {
+		st.Status = policy.StatusWaitingWindow
+		e.State = policy.StatusWaitingWindow
+		e.DeferSatisfied = true
+		e.InExecutionWindow = false
+		e.EstimatedExecuteAt = dw.EstimatedExecuteAt
+		e.Reasons = append(e.Reasons, "outside_execution_window")
 		return
 	}
 	if e.Definition.Trigger == "shared_access" {
@@ -385,7 +415,21 @@ func (s *Server) createPolicyActionsLocked(e *policy.Execution, index int, ss []
 		if native {
 			scope = "account"
 		}
-		action := EnforcementAction{ActionID: id, IdempotencyKey: key, ConnectorID: stage.ConnectorID, ActionType: scope + "." + stage.Action, SubjectType: scope, SubjectID: e.AccountID, AccountID: e.AccountID, SessionID: target.ID, CampusID: target.CampusID, IP: target.IP, EndpointID: target.EndpointID, Status: "pending", Mode: "active", DurationSeconds: duration, EvidenceIDs: e.EvidenceIDs, CreatedBy: "policy-engine", CreatedAt: formatDBTime(now), UpdatedAt: formatDBTime(now), PolicyParameters: PolicyActionParameters{ExecutionID: e.ID, LeaseID: st.Key, AccessDomain: target.AccessDomain, RateKbps: stage.RateKbps, Template: stage.Template, ChannelID: stage.ChannelID, Operation: stage.Action, DependsOn: append([]string{}, stage.DependsOn...), IntervalSeconds: stage.IntervalSeconds, SyncNotify: stage.SyncNotify, PutBlack: stage.PutBlack}}
+		params := PolicyActionParameters{ExecutionID: e.ID, LeaseID: st.Key, AccessDomain: target.AccessDomain, RateKbps: stage.RateKbps, Template: stage.Template, ChannelID: stage.ChannelID, Operation: stage.Action, DependsOn: append([]string{}, stage.DependsOn...), IntervalSeconds: stage.IntervalSeconds, SyncNotify: stage.SyncNotify, PutBlack: stage.PutBlack}
+		if e.Definition.DeferObservationDays > 0 || (e.Definition.ExecutionWindow != nil && e.Definition.ExecutionWindow.Configured()) {
+			deferOK := dw.DeferSatisfied
+			inWin := dw.InExecutionWindow
+			params.DeferObservationDays = dw.DeferObservationDays
+			params.ObservedDayCount = dw.ObservedDayCount
+			params.RequiredObservationDays = dw.RequiredObservationDays
+			params.DeferSatisfied = &deferOK
+			params.ExecutionWindowLabel = dw.ExecutionWindowLabel
+			params.InExecutionWindow = &inWin
+			if dw.EstimatedExecuteAt != nil {
+				params.EstimatedExecuteAt = dw.EstimatedExecuteAt.Format(time.RFC3339)
+			}
+		}
+		action := EnforcementAction{ActionID: id, IdempotencyKey: key, ConnectorID: stage.ConnectorID, ActionType: scope + "." + stage.Action, SubjectType: scope, SubjectID: e.AccountID, AccountID: e.AccountID, SessionID: target.ID, CampusID: target.CampusID, IP: target.IP, EndpointID: target.EndpointID, Status: "pending", Mode: "active", DurationSeconds: duration, EvidenceIDs: e.EvidenceIDs, CreatedBy: "policy-engine", CreatedAt: formatDBTime(now), UpdatedAt: formatDBTime(now), PolicyParameters: params}
 		if stage.DurationSeconds > 0 {
 			action.ExpiresAt = formatDBTime(now.Add(time.Duration(duration) * time.Second))
 		}
@@ -517,6 +561,13 @@ func (s *Server) validatePolicyDeliveryContext(parent context.Context, a Enforce
 	}
 	if err := validateCurrentPolicySelection(ex, definitions, ss, now); err != nil {
 		return err
+	}
+	dw := policy.EvaluateDeferWindow(ex.Definition, ex.ObservedDays, ex.FirstObservedAt, now)
+	if !dw.DeferSatisfied {
+		return fmt.Errorf("policy defer observation period not yet satisfied")
+	}
+	if !dw.InExecutionWindow {
+		return fmt.Errorf("outside policy execution window (%s)", dw.ExecutionWindowLabel)
 	}
 	if ex.Definition.Trigger == "quota_exceeded" {
 		q := s.evaluatePolicyQuota(ctx, a.AccountID, ss, ex.Definition.Scope, ex.Definition.Limits, now)

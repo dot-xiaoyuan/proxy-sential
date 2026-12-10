@@ -49,6 +49,7 @@ const emptyPolicy = (): Policy => ({
   window_seconds: 86400,
   recovery_seconds: 0,
   cooldown_seconds: 0,
+  defer_observation_days: 0,
   stages: [],
 })
 const EMPTY_CONNECTORS: ActionConnector[] = []
@@ -104,13 +105,19 @@ export function PoliciesPage() {
     if (sec >= 60 && sec % 60 === 0) return `${sec / 60} 分钟`
     return `${sec} 秒`
   }
+  const formatMinute = (m: number) =>
+    `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
   const formatTimeWindow = (p: Policy) => {
     const start = p.scope?.start_minute
     const end = p.scope?.end_minute
     if (start == null || end == null) return '全天'
-    const fmt = (m: number) =>
-      `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
-    return `${fmt(start)}–${fmt(end)}`
+    return `${formatMinute(start)}–${formatMinute(end)}`
+  }
+  const formatExecutionWindow = (p: Policy) => {
+    const start = p.execution_window?.start_minute
+    const end = p.execution_window?.end_minute
+    if (start == null || end == null) return ''
+    return `${formatMinute(start)}–${formatMinute(end)}`
   }
   const stageActionNames: Record<string, string> = {
     notify: '消息提醒',
@@ -223,6 +230,10 @@ export function PoliciesPage() {
           ) : (
             <Tag>仅记录</Tag>
           )}
+          {(p.defer_observation_days ?? 0) > 0 && (
+            <Tag color="gold">延迟 {p.defer_observation_days} 天复验</Tag>
+          )}
+          {formatExecutionWindow(p) && <Tag color="blue">错峰 {formatExecutionWindow(p)}</Tag>}
           <span className="shared-access-muted">时段：{formatTimeWindow(p)}</span>
         </div>
       ),
@@ -325,6 +336,20 @@ export function PoliciesPage() {
                       </p>
                     )
                   )}
+                  {(p.defer_observation_days ?? 0) > 0 || formatExecutionWindow(p) ? (
+                    <p>
+                      {[
+                        (p.defer_observation_days ?? 0) > 0
+                          ? `延迟观察期：${p.defer_observation_days} 天`
+                          : '',
+                        formatExecutionWindow(p)
+                          ? `错峰执行窗口：${formatExecutionWindow(p)}`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </p>
+                  ) : null}
                   {p.origin && (
                     <p>
                       来源：{p.origin.source} · 快照 {p.origin.snapshot_id}
