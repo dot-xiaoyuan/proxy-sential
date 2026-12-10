@@ -53,7 +53,7 @@
 ## 3. 全量错误码映射表（自动生成校验区）
 
 <!-- BEGIN GENERATED: ERROR_CODES_TABLE -->
-- **覆盖错误码总数**：`559` 个唯一业务/系统错误码（自动扫描自 `internal/controlplane/*.go`）
+- **覆盖错误码总数**：`561` 个唯一业务/系统错误码（自动扫描自 `internal/controlplane/*.go`）
 - **业务域分类数**：`15` 类
 
 ### 错误码域分布汇总
@@ -64,7 +64,7 @@
 | 北向处置与连接器 | 35 |
 | 防代理策略、白黑名单与例外 | 57 |
 | 风险快照、流量观察与分页 | 23 |
-| 共享上网排查与违规观察 | 41 |
+| 共享上网排查与违规观察 | 43 |
 | 认证、鉴权与核心查询 | 80 |
 | 身份接入与事件入箱 | 66 |
 | 深澜 4K 集成与原生对接 | 52 |
@@ -206,7 +206,7 @@
 | `product_policy_snapshot_not_found` | `404` | 产品策略快照不存在（产品策略快照不存在）。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `product_policy_integration.go:421` |
 | `product_policy_status_failed` | `503` | 产品策略状态失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `product_policy_integration.go:338` |
 | `product_policy_storage_unavailable` | `409 / 503` | 产品策略目录存储不可用（产品策略存储服务或存储暂不可用）。 | 刷新最新资源版本/状态，解决版本冲突或前置条件限制后重试。 | `product_policy_integration.go:204, product_policy_integration.go:330` |
-| `proxy_evidence_unavailable` | `503` | 代理取证服务或存储暂不可用。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `policies.go:132, policies.go:393, server.go:2184` |
+| `proxy_evidence_unavailable` | `503` | 代理取证服务或存储暂不可用。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `policies.go:132, policies.go:393, server.go:2190` |
 | `proxy_policy_changed` | `409` | 策略已变更或账号已豁免，请重新试算（代理策略已变更）。 | 刷新最新资源版本/状态，解决版本冲突或前置条件限制后重试。 | `policies.go:544` |
 | `proxy_review_invalid` | `409` | 证据已过期、身份变化或需重新复核（代理人工复核格式或取值无效）。 | 刷新最新资源版本/状态，解决版本冲突或前置条件限制后重试。 | `policies.go:550` |
 | `quota_review_invalid` | `409` | 当前配额违规无法确认（配额人工复核格式或取值无效）。 | 刷新最新资源版本/状态，解决版本冲突或前置条件限制后重试。 | `policies.go:513, policies.go:519` |
@@ -230,7 +230,7 @@
 | `bad_risk_evidence` | `400` | 风险取证参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `stream_risk_evidence_api.go:27` |
 | `bad_risk_level` | `400` | 风险级别参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `auxiliary_pagination.go:202, stream_risk_current_api.go:36` |
 | `bad_risk_subject` | `400` | 风险主体参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `stream_risk_subject_api.go:26` |
-| `bad_stream_query` | `400` | 流式查询参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `auxiliary_pagination.go:127, server.go:3043, server.go:3054` |
+| `bad_stream_query` | `400` | 流式查询参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `auxiliary_pagination.go:127, server.go:3049, server.go:3060` |
 | `bad_subject_type` | `400` | 主体类型参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `auxiliary_pagination.go:198, stream_risk_current_api.go:31` |
 | `bad_traffic_cursor` | `400` | 查询范围或来源已改变，请刷新后重试（流量分页游标参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `ip_traffic_observations_api.go:39` |
 | `bad_traffic_query` | `400` | 请选择本站采集器、有效来源和不超过 15 分钟的时间范围（流量查询参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `auxiliary_pagination.go:164, ip_traffic_observations_api.go:27` |
@@ -241,23 +241,24 @@
 | `read_stream_risk_subject_failed` | `500` | 读取流式风险主体失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `stream_risk_subject_api.go:31` |
 | `read_stream_risks_failed` | `500` | 读取流式风险失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `stream_risk_current_api.go:45` |
 | `risk_cutover_status_failed` | `500` | 风险切换状态失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `stream_risk_cutover_api.go:22` |
-| `stream_index_unavailable` | `503` | 流式索引服务或存储暂不可用。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `auxiliary_pagination.go:136, server.go:3035, server.go:3066` |
+| `stream_index_unavailable` | `503` | 流式索引服务或存储暂不可用。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `auxiliary_pagination.go:136, server.go:3041, server.go:3072` |
 | `stream_risk_evidence_not_current` | `404` | 流式风险取证未处于当前态状态。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `stream_risk_evidence_api.go:36` |
 | `stream_risk_unavailable` | `501 / 503` | 流式风险服务或存储暂不可用。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `auxiliary_pagination.go:210, stream_risk_current_api.go:18, stream_risk_evidence_api.go:17` |
 | `traffic_observations_failed` | `503` | 流量观察读取失败或超出查询预算，请缩小时间范围后重试（流量观察记录失败）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `ip_traffic_observations_api.go:43` |
 | `traffic_observations_unavailable` | `503` | 流量观察查询暂不可用（流量观察记录服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `auxiliary_pagination.go:172, ip_traffic_observations_api.go:32` |
 
-#### 共享上网排查与违规观察（41）
+#### 共享上网排查与违规观察（43）
 
 | 错误码（`code`） | HTTP 状态码 | 中文说明 | 客户端处置建议 | 源码位置 |
 | --- | --- | --- | --- | --- |
 | `bad_conclusion` | `400` | 需要有效依据版本、复核结论及理由（复核结论参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `shared_reviews.go:360` |
-| `bad_confidence` | `400` | confidence_min 必须为整数（置信度参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `shared_behavior.go:73, shared_behavior.go:81` |
+| `bad_confidence` | `400` | confidence_min 必须为整数（置信度参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `shared_behavior.go:81, shared_behavior.go:89` |
 | `bad_confirmation` | `400` | 下线确认格式错误（二次确认参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `shared_disconnect.go:248` |
-| `bad_pagination` | `400` | limit 必须为整数（分页参数参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `shared_behavior.go:62, shared_behavior.go:174, shared_pagination.go:40` |
+| `bad_pagination` | `400` | limit 必须为整数（分页参数参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `shared_behavior.go:62, shared_behavior.go:70, shared_behavior.go:182` |
 | `bad_reason` | `400` | 需填写复核原因（原因参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `violation_release.go:24` |
 | `bad_result` | `400` | 不支持的结果（结果参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `shared_policy_decisions.go:83` |
-| `bad_router_only` | `400` | router_only 必须为布尔值（路由器仅限参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `shared_behavior.go:89` |
+| `bad_router_only` | `400` | router_only 必须为布尔值（路由器仅限参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `shared_behavior.go:97` |
+| `bad_scoring_config` | `400` | 评分配置请求体格式无效（scoring配置参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `shared_scoring_config.go:91, shared_scoring_config.go:95, shared_scoring_config.go:123` |
 | `bad_time` | `400` | 时间需使用 RFC3339 格式（时间参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `shared_policy_decisions.go:115, shared_policy_decisions.go:124` |
 | `bad_trigger` | `400` | 不支持的策略类型（触发条件参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `shared_policy_decisions.go:68` |
 | `confirmation_changed` | `409` | 依据或会话已变化，请重新预览（二次确认已变更）。 | 刷新最新资源版本/状态，解决版本冲突或前置条件限制后重试。 | `shared_disconnect.go:275, shared_disconnect.go:306, shared_disconnect.go:312` |
@@ -281,11 +282,12 @@
 | `review_unavailable` | `503` | 复核记录读取失败（人工复核服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `shared_pagination.go:59, shared_reviews.go:266, shared_reviews.go:275` |
 | `reviews_unavailable` | `503` | 复核列表读取失败（人工复核服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `shared_reviews.go:234, shared_reviews.go:243, shared_reviews.go:254` |
 | `shared_behavior_not_found` | `404` | 共享行为观察不存在（共享上网异常行为不存在）。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `shared_behavior.go:32, shared_behavior.go:45` |
-| `shared_behavior_query_invalid` | `400` | 共享上网异常行为查询格式或取值无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `shared_behavior.go:103` |
-| `shared_behavior_timeout` | `http.StatusGatewayTimeout` | 共享行为观察查询超时，请缩小范围或稍后重试（共享上网异常行为超时）。 | 核对接口文档与请求参数后重试。 | `shared_behavior.go:99` |
-| `shared_behavior_unavailable` | `503` | 共享行为观察存储不可用（共享上网异常行为服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `shared_behavior.go:18, shared_behavior.go:28, shared_behavior.go:106` |
-| `shared_device_profile_not_found` | `404` | 设备档案不存在（共享上网终端设备画像不存在）。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `shared_behavior.go:135` |
-| `shared_device_profiles_unavailable` | `503` | 设备档案存储不可用（共享上网终端设备画像服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `shared_behavior.go:124, shared_behavior.go:131, shared_behavior.go:143` |
+| `shared_behavior_query_invalid` | `400` | 共享上网异常行为查询格式或取值无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `shared_behavior.go:111` |
+| `shared_behavior_timeout` | `http.StatusGatewayTimeout` | 共享行为观察查询超时，请缩小范围或稍后重试（共享上网异常行为超时）。 | 核对接口文档与请求参数后重试。 | `shared_behavior.go:107` |
+| `shared_behavior_unavailable` | `503` | 共享行为观察存储不可用（共享上网异常行为服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `shared_behavior.go:18, shared_behavior.go:28, shared_behavior.go:114` |
+| `shared_device_profile_not_found` | `404` | 设备档案不存在（共享上网终端设备画像不存在）。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `shared_behavior.go:143` |
+| `shared_device_profiles_unavailable` | `503` | 设备档案存储不可用（共享上网终端设备画像服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `shared_behavior.go:132, shared_behavior.go:139, shared_behavior.go:151` |
+| `shared_scoring_config_unavailable` | `503` | 共享上网scoring配置服务或存储暂不可用。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `shared_scoring_config.go:70, shared_scoring_config.go:79, shared_scoring_config.go:111` |
 | `shared_status_unavailable` | `503` | 共享任务状态读取失败（共享上网状态服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `shared_observation_status.go:26, shared_observation_status.go:34, shared_observation_status.go:70` |
 | `storage_unavailable` | `503` | 保存确认失败（存储服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `shared_disconnect.go:288, shared_disconnect.go:318` |
 | `subject_cooldown_active` | `409` | 目标账号处于 5 分钟处置冷却期内，禁止重复下发断开动作。 | 等待冷却期结束后再刷新复核状态。 | `shared_disconnect.go:322` |
@@ -297,86 +299,86 @@
 
 | 错误码（`code`） | HTTP 状态码 | 中文说明 | 客户端处置建议 | 源码位置 |
 | --- | --- | --- | --- | --- |
-| `account_identity_not_found` | `404` | 账号身份不存在。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `server.go:1729` |
+| `account_identity_not_found` | `404` | 账号身份不存在。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `server.go:1735` |
 | `activity_report_failed` | `503` | 活动态势报告失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1003` |
-| `apply_risk_exceptions_failed` | `500` | 应用执行风险例外失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2086, server.go:2163` |
+| `apply_risk_exceptions_failed` | `500` | 应用执行风险例外失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2092, server.go:2169` |
 | `authentication_required` | `401` | 未登录或会话已失效，需要重新登录认证。 | 引导用户跳转登录页，或检查 Cookie `proxy_sentinel_session` 是否有效。 | `server.go:842, server.go:1218` |
-| `bad_account_id` | `400` | 账号标识 ID参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1699` |
-| `bad_activity_as_of` | `400` | 活动态势作为参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2579` |
+| `bad_account_id` | `400` | 账号标识 ID参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1705` |
+| `bad_activity_as_of` | `400` | 活动态势作为参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2585` |
 | `bad_activity_report` | `400` | 活动态势报告参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:981, server.go:991, server.go:996` |
-| `bad_activity_window` | `400` | 活动态势时间窗口参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2574` |
-| `bad_device_id` | `400` | 终端设备标识 ID参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2504` |
-| `bad_device_query` | `400` | 终端设备查询参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2213, server.go:2229, server.go:2234` |
-| `bad_diagnostic_id` | `400` | 诊断标识 ID参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2912` |
-| `bad_dpi_flow_query` | `400` | 深度包检测流量查询参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2665, server.go:2675, server.go:2713` |
-| `bad_dpi_query` | `400` | 深度包检测查询参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2601, server.go:2617, server.go:2633` |
-| `bad_endpoint_registration_request` | `400` | 端点实名登记请求参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1845, server.go:1849` |
-| `bad_event_count_query` | `400` | 事件计数查询参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:3023` |
-| `bad_event_id` | `400` | 事件标识 ID参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:3091` |
-| `bad_event_query` | `400` | 事件查询参数无效（事件查询参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:3525, server.go:3522` |
-| `bad_fingerprint_bundle` | `400` | 设备指纹特征包参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1480, server.go:1602, tasks.go:173` |
-| `bad_flow_id` | `400` | 流量标识 ID参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2684` |
-| `bad_identity_query` | `400` | 身份查询参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1704, server.go:1766` |
-| `bad_ip` | `400` | IP 格式错误（IP 地址参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2098, server.go:2109, server.go:2116` |
-| `bad_label_request` | `400` | 标注标签请求参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1664, server.go:1668` |
+| `bad_activity_window` | `400` | 活动态势时间窗口参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2580` |
+| `bad_device_id` | `400` | 终端设备标识 ID参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2510` |
+| `bad_device_query` | `400` | 终端设备查询参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2219, server.go:2235, server.go:2240` |
+| `bad_diagnostic_id` | `400` | 诊断标识 ID参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2918` |
+| `bad_dpi_flow_query` | `400` | 深度包检测流量查询参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2671, server.go:2681, server.go:2719` |
+| `bad_dpi_query` | `400` | 深度包检测查询参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2607, server.go:2623, server.go:2639` |
+| `bad_endpoint_registration_request` | `400` | 端点实名登记请求参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1851, server.go:1855` |
+| `bad_event_count_query` | `400` | 事件计数查询参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:3029` |
+| `bad_event_id` | `400` | 事件标识 ID参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:3097` |
+| `bad_event_query` | `400` | 事件查询参数无效（事件查询参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:3531, server.go:3522` |
+| `bad_fingerprint_bundle` | `400` | 设备指纹特征包参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1486, server.go:1608, tasks.go:173` |
+| `bad_flow_id` | `400` | 流量标识 ID参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2690` |
+| `bad_identity_query` | `400` | 身份查询参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1710, server.go:1772` |
+| `bad_ip` | `400` | IP 格式错误（IP 地址参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2104, server.go:2115, server.go:2122` |
+| `bad_label_request` | `400` | 标注标签请求参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1670, server.go:1674` |
 | `bad_login_request` | `400` | 登录请求体 JSON 解析失败或缺少用户名/密码字段。 | 确认 Content-Type 为 `application/json` 且包含 `username`、`password`。 | `server.go:1190` |
-| `bad_overview_as_of` | `400` | 总览作为参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1970` |
-| `bad_overview_window` | `400` | 总览时间窗口参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1962` |
-| `bad_port` | `400` | 端口参数无效（端口参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:3523, server.go:3520` |
+| `bad_overview_as_of` | `400` | 总览作为参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1976` |
+| `bad_overview_window` | `400` | 总览时间窗口参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1968` |
+| `bad_port` | `400` | 端口参数无效（端口参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:3529, server.go:3520` |
 | `bad_proxy_review_window` | `400` | 代理人工复核时间窗口参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1015, server.go:1019, server.go:1066` |
-| `bad_risk_query` | `400` | 风险查询参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2080` |
-| `bad_risk_window` | `400` | 风险时间窗口参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2056` |
-| `bad_stream_ref` | `400` | 流式引用参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:3071` |
-| `case_summary_unavailable` | `503` | 案件汇总服务或存储暂不可用。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2005` |
+| `bad_risk_query` | `400` | 风险查询参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2086` |
+| `bad_risk_window` | `400` | 风险时间窗口参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:2062` |
+| `bad_stream_ref` | `400` | 流式引用参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:3077` |
+| `case_summary_unavailable` | `503` | 案件汇总服务或存储暂不可用。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2011` |
 | `cors_forbidden` | `403` | 请求的 `Origin` 不在控制面允许的跨域白名单中。 | 使用同源入口访问或将合规管理端域名加入跨域允许列表。 | `server.go:725` |
-| `create_label_failed` | `500` | 创建标注标签失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1684` |
+| `create_label_failed` | `500` | 创建标注标签失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1690` |
 | `csrf_failed` | `403` | 写请求缺少 `X-CSRF-Token` 请求头或与当前会话不匹配。 | 从 `/api/v1/auth/login` 或 `/api/v1/session` 获取 `csrf_token` 并在写请求头携带。 | `server.go:859, server.go:863, server.go:1222` |
-| `device_not_found` | `404` | 终端设备不存在。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `server.go:2523` |
-| `encode_device_inventory_failed` | `500` | 编码终端设备终端库存失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2464` |
-| `endpoint_identity_not_found` | `404` | 端点身份不存在。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `server.go:1787` |
-| `event_count_failed` | `503` | 事件计数失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:3023` |
-| `event_count_unavailable` | `501` | 事件计数服务或存储暂不可用。 | 核对接口文档与请求参数后重试。 | `server.go:3015` |
-| `invalid_fingerprint_bundle` | `422` | 设备指纹特征包格式或取值无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1487, server.go:1607` |
-| `inventory_position_unavailable` | `503` | 终端页码定位尚不可用（终端库存定位游标服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2439` |
+| `device_not_found` | `404` | 终端设备不存在。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `server.go:2529` |
+| `encode_device_inventory_failed` | `500` | 编码终端设备终端库存失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2470` |
+| `endpoint_identity_not_found` | `404` | 端点身份不存在。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `server.go:1793` |
+| `event_count_failed` | `503` | 事件计数失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:3029` |
+| `event_count_unavailable` | `501` | 事件计数服务或存储暂不可用。 | 核对接口文档与请求参数后重试。 | `server.go:3021` |
+| `invalid_fingerprint_bundle` | `422` | 设备指纹特征包格式或取值无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `server.go:1493, server.go:1613` |
+| `inventory_position_unavailable` | `503` | 终端页码定位尚不可用（终端库存定位游标服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2445` |
 | `local_auth_disabled` | `409` | 当前未启用本地账号密码认证（可能处于开发环境无认证或仅 OIDC 模式）。 | 改用 OIDC 单点登录或检查控制面认证启动参数。 | `server.go:1185` |
 | `login_failed` | `401` | 用户名/密码校验失败，或因连续失败触发登录速率限制。 | 提示用户核对凭据；若返回 `too many login attempts` 需等待限流窗口结束。 | `server.go:1200` |
-| `offline_update_required` | `409` | 当前节点启用了离线特征库模式（`--device-fingerprint-auto-update=false`），禁止在线联网更新。 | 请使用本地校验通过的离线特征包通过 `/api/v1/device-fingerprint-library/import` 导入。 | `server.go:1454, tasks.go:117` |
+| `offline_update_required` | `409` | 当前节点启用了离线特征库模式（`--device-fingerprint-auto-update=false`），禁止在线联网更新。 | 请使用本地校验通过的离线特征包通过 `/api/v1/device-fingerprint-library/import` 导入。 | `server.go:1460, tasks.go:117` |
 | `oidc_disabled` | `404` | 未启用 OIDC 单点登录认证。 | 改用本地登录或确认服务端 OIDC 参数已正确配置。 | `server.go:819, server.go:827` |
 | `oidc_login_failed` | `401` | OIDC 单点登录回调校验失败（state、nonce、签名或用户信息无效）。 | 重新发起 `/api/v1/auth/oidc/start` 登录流程并检查 IdP 时钟与回调地址。 | `server.go:832` |
-| `persist_fingerprint_version_failed` | `500` | 持久化设备指纹版本失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1466, server.go:1491` |
-| `read_account_identity_failed` | `500` | 读取账号身份失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1725` |
-| `read_activity_failed` | `500` | 读取活动态势失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2204, server.go:2592` |
-| `read_device_conflicts_failed` | `500` | 读取终端设备冲突失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2561` |
-| `read_device_failed` | `500` | 读取终端设备失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2519` |
-| `read_device_inventory_failed` | `500` | 读取终端设备终端库存失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2419` |
+| `persist_fingerprint_version_failed` | `500` | 持久化设备指纹版本失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1472, server.go:1497` |
+| `read_account_identity_failed` | `500` | 读取账号身份失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1731` |
+| `read_activity_failed` | `500` | 读取活动态势失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2210, server.go:2598` |
+| `read_device_conflicts_failed` | `500` | 读取终端设备冲突失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2567` |
+| `read_device_failed` | `500` | 读取终端设备失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2525` |
+| `read_device_inventory_failed` | `500` | 读取终端设备终端库存失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2425` |
 | `read_device_recognition_summary_failed` | `500` | 读取终端设备识别汇总失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:921` |
-| `read_device_signals_failed` | `500` | 读取终端设备信号失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2542` |
-| `read_devices_failed` | `500` | 读取终端设备失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2248` |
-| `read_dpi_fingerprint_conflicts_failed` | `500` | 读取深度包检测设备指纹冲突失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2656` |
-| `read_dpi_flow_failed` | `500` | 读取深度包检测流量失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2691` |
-| `read_dpi_flows_failed` | `503` | 读取深度包检测流量失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2675, server.go:2723` |
-| `read_dpi_overview_failed` | `500` | 读取深度包检测总览失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2608` |
-| `read_dpi_protocol_flows_failed` | `500` | 读取深度包检测协议流量失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2640` |
-| `read_dpi_trends_failed` | `500` | 读取深度包检测趋势失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2624` |
-| `read_endpoint_ecosystem_evidence_failed` | `500` | 读取端点生态协议取证失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1798` |
-| `read_endpoint_identity_failed` | `500` | 读取端点身份失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1783` |
-| `read_event_failed` | `500` | 读取事件失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:3098` |
-| `read_events_failed` | `500` | 读取事件失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2737` |
-| `read_evidence_failed` | `500` | 读取取证失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2179` |
-| `read_ingest_diagnostics_failed` | `500` | 读取采集入库诊断失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2893, server.go:2901, server.go:2920` |
-| `read_ingest_errors_failed` | `500` | 读取采集入库错误失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2969, server.go:2977` |
-| `read_ingest_event_types_failed` | `500` | 读取采集入库事件types失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2947` |
-| `read_ingest_status_failed` | `500` | 读取采集入库状态失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2871` |
-| `read_ip_devices_failed` | `500` | 读取IP 地址终端设备失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2220` |
-| `read_overview_activity_failed` | `500` | 读取总览活动态势失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1981` |
-| `read_overview_failed` | `500` | 读取总览失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1976` |
+| `read_device_signals_failed` | `500` | 读取终端设备信号失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2548` |
+| `read_devices_failed` | `500` | 读取终端设备失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2254` |
+| `read_dpi_fingerprint_conflicts_failed` | `500` | 读取深度包检测设备指纹冲突失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2662` |
+| `read_dpi_flow_failed` | `500` | 读取深度包检测流量失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2697` |
+| `read_dpi_flows_failed` | `503` | 读取深度包检测流量失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2681, server.go:2729` |
+| `read_dpi_overview_failed` | `500` | 读取深度包检测总览失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2614` |
+| `read_dpi_protocol_flows_failed` | `500` | 读取深度包检测协议流量失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2646` |
+| `read_dpi_trends_failed` | `500` | 读取深度包检测趋势失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2630` |
+| `read_endpoint_ecosystem_evidence_failed` | `500` | 读取端点生态协议取证失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1804` |
+| `read_endpoint_identity_failed` | `500` | 读取端点身份失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1789` |
+| `read_event_failed` | `500` | 读取事件失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:3104` |
+| `read_events_failed` | `500` | 读取事件失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2743` |
+| `read_evidence_failed` | `500` | 读取取证失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2185` |
+| `read_ingest_diagnostics_failed` | `500` | 读取采集入库诊断失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2899, server.go:2907, server.go:2926` |
+| `read_ingest_errors_failed` | `500` | 读取采集入库错误失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2975, server.go:2983` |
+| `read_ingest_event_types_failed` | `500` | 读取采集入库事件types失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2953` |
+| `read_ingest_status_failed` | `500` | 读取采集入库状态失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2877` |
+| `read_ip_devices_failed` | `500` | 读取IP 地址终端设备失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2226` |
+| `read_overview_activity_failed` | `500` | 读取总览活动态势失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1987` |
+| `read_overview_failed` | `500` | 读取总览失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1982` |
 | `read_proxy_review_failed` | `500` | 读取代理人工复核失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1073` |
 | `read_proxy_reviews_failed` | `500` | 读取代理人工复核失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1044` |
-| `read_risks_failed` | `500 / 503` | 读取风险失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2080, server.go:2158` |
-| `read_shadow_runs_failed` | `500` | 读取影子模式运行批次失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2761, server.go:2773` |
-| `stream_body_error` | `500` | 流式正文错误。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:3078` |
-| `stream_index_error` | `503` | 流式索引错误。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:3056` |
-| `update_endpoint_registration_failed` | `500` | 更新端点实名登记失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1872` |
+| `read_risks_failed` | `500 / 503` | 读取风险失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2086, server.go:2164` |
+| `read_shadow_runs_failed` | `500` | 读取影子模式运行批次失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:2767, server.go:2779` |
+| `stream_body_error` | `500` | 流式正文错误。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:3084` |
+| `stream_index_error` | `503` | 流式索引错误。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:3062` |
+| `update_endpoint_registration_failed` | `500` | 更新端点实名登记失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `server.go:1878` |
 
 #### 身份接入与事件入箱（66）
 
@@ -572,7 +574,7 @@
 | `endpoint_not_found` | `404` | 端点不存在。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `inventory_trace.go:92` |
 | `evidence_not_retained` | `404` | 原始会话不在保留库中，关联事实仍留存（取证未处于保留期状态）。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `inventory_trace.go:50, inventory_trace.go:69` |
 | `inventory_detail_failed` | `500` | 读取终端摘要失败（终端库存详情失败）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `inventory_trace.go:88` |
-| `inventory_projection_not_ready` | `503` | 终端库存读模型投影未处于就绪状态。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `inventory_trace.go:126, server.go:2416` |
+| `inventory_projection_not_ready` | `503` | 终端库存读模型投影未处于就绪状态。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `inventory_trace.go:126, server.go:2422` |
 | `observation_read_failed` | `500` | 读取溯源明细失败（观察记录读取失败）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `inventory_trace.go:130` |
 | `session_evidence_failed` | `400` | 会话证据引用无效或读取失败（会话取证失败）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `inventory_trace.go:46` |
 | `session_evidence_unavailable` | `503` | 会话证据入口不可用（会话取证服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `inventory_trace.go:39` |
@@ -583,7 +585,7 @@
 
 | 错误码（`code`） | HTTP 状态码 | 中文说明 | 客户端处置建议 | 源码位置 |
 | --- | --- | --- | --- | --- |
-| `bad_audit_id` | `400` | 审计日志标识 ID参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `audit_seek.go:43, server.go:2851` |
+| `bad_audit_id` | `400` | 审计日志标识 ID参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `audit_seek.go:43, server.go:2857` |
 | `bad_connector_task` | `400` | 北向连接器异步任务参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `tasks.go:127` |
 | `bad_export_kind` | `400` | 导出类别参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `exports.go:77` |
 | `bad_export_request` | `400` | 导出请求参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `exports.go:73` |
@@ -612,7 +614,7 @@
 | `notification_secret_unavailable` | `409` | 通知通道密钥不可用（通知密钥服务或存储暂不可用）。 | 刷新最新资源版本/状态，解决版本冲突或前置条件限制后重试。 | `notifications.go:822` |
 | `notification_template_not_found` | `400 / 404` | 通知模板不存在（通知模板不存在）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `notifications.go:497, notifications.go:517, notifications.go:540` |
 | `notifications_unavailable` | `503` | 通知配置存储不可用（通知服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `notifications.go:427, notifications.go:458, notifications.go:501` |
-| `read_audit_logs_failed` | `500 / 503` | 读取审计日志失败（读取审计日志日志失败）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `audit_seek.go:50, server.go:2810, server.go:2822` |
+| `read_audit_logs_failed` | `500 / 503` | 读取审计日志失败（读取审计日志日志失败）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `audit_seek.go:50, server.go:2816, server.go:2828` |
 | `recognition_statistics_not_ready` | `503` | 设备识别统计尚未就绪，请稍后重试（识别统计未处于就绪状态）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `statistics_cache.go:120, statistics_cache.go:320, statistics_cache.go:361` |
 | `router_report_unavailable` | `503` | 路由器统计不可用（路由器报告服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `defense_reports.go:18, defense_reports.go:25` |
 | `shared_behavior_report_unavailable` | `503` | 共享观测统计不可用（共享上网异常行为报告服务或存储暂不可用）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `defense_reports.go:38, defense_reports.go:73` |

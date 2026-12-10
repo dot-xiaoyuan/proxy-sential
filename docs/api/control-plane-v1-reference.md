@@ -141,14 +141,14 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 <!-- BEGIN GENERATED: OPENAPI_REFERENCE -->
 - **OpenAPI 契约版本**：`1.0.0`（OpenAPI `3.1.0`）
 - **服务基础路径**：`/api/v1`
-- **对外接口总数**：`294` 个 HTTP 操作
-- **公共 Schema / 响应组件数**：`265` 个模型定义，`5` 个公共错误响应
+- **对外接口总数**：`297` 个 HTTP 操作
+- **公共 Schema / 响应组件数**：`269` 个模型定义，`5` 个公共错误响应
 
 ### 业务域接口规模汇总
 
 | 业务域 | 接口数量 | 说明 |
 | --- | ---: | --- |
-| 共享上网检测与复核 | 37 | 共享上网观察记录、人工复核队列、共享终端画像与下线预览/执行 |
+| 共享上网检测与复核 | 40 | 共享上网观察记录、人工复核队列、共享终端画像与下线预览/执行 |
 | 网络发现与设备资产 | 34 | 主动/被动设备发现源、扫描任务、位置游标与候选关联 |
 | 北向处置连接器与深澜 4K 集成 | 49 | 北向动作提交、回调、紧急停止与连接器配置 |
 | 防代理策略、执行与黑白名单 | 22 | 防代理策略配置、延迟复验与错峰执行窗口、模拟试算 |
@@ -165,7 +165,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 
 ### 全量接口契约清单（与 `schemas/control-plane-v1.openapi.yaml` 同步）
 
-#### 共享上网检测与复核（37）
+#### 共享上网检测与复核（40）
 
 | 方法 | 路径（基于 `/api/v1`） | `operationId` | 参数 | 请求体 | 响应状态与模型 | 接口说明 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -186,9 +186,12 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `GET` | `/shared-access/status` | `getSharedAccessStatus` | 无 | 无 | 200:`object` | Requires identity:read. Explicit unknown or blocked states are returned until independently verified. Configured does not mean healthy. |
 | `GET` | `/shared-access/devices` | `listSharedDeviceProfiles` | keyword(query), role(query), identity_state(query), router_status(query), current_shared(query), account_conflict(query), has_account(query), limit(query), cursor(query) | 无 | 200:`SharedDeviceProfilePage`; 503 | Materialized shared/network device profiles; requires cases:read. The request reads only the durable PostgreSQL projection and never performs identity joins or traffic aggregation. |
 | `GET` | `/shared-access/devices/{profile_id}` | `getSharedDeviceProfile` | profile_id(path,必填) | 无 | 200:`SharedDeviceProfileDetail`; 404; 503 | Materialized current profile and its retained account, address, identity and sharing transitions; requires cases:read. |
-| `GET` | `/shared-access/observations` | `listSharedBehaviorObservations` | from(query), to(query), outcome(query), view(query), history_basis(query), keyword(query), ip(query), status(query), router_only(query), coverage_state(query), confidence_min(query), confidence_max(query), sort(query), limit(query), cursor(query) | 无 | 200:`SharedBehaviorPage`; 400 | Passive shared-gateway behavior observations; requires cases:read. Results are shadow-only and never authorize enforcement. |
+| `GET` | `/shared-access/observations` | `listSharedBehaviorObservations` | from(query), to(query), outcome(query), view(query), history_basis(query), keyword(query), ip(query), status(query), router_only(query), coverage_state(query), confidence_min(query), confidence_max(query), sort(query), limit(query), page(query), cursor(query) | 无 | 200:`SharedBehaviorPage`; 400 | Passive shared-gateway behavior observations; requires cases:read. Results are shadow-only and never authorize enforcement. |
 | `GET` | `/shared-access/observations/summary` | `getSharedBehaviorReport` | window(query) | 无 | 200:`SharedBehaviorReport`; 503 | Current mirror observations within the existing unexpired traffic view. Requires cases:read. |
 | `GET` | `/shared-access/observations/{observation_id}` | `getSharedBehaviorObservation` | observation_id(path,必填) | 无 | 200:`SharedBehaviorDetail`; 404 | Shared-gateway score, evidence references, router correlation and immutable decision history; requires cases:read. |
+| `GET` | `/shared-access/scoring-config` | `getSharedScoringConfig` | 无 | 无 | 200:`SharedScoringConfig`; 503 | Read active shared-access scoring weights and signal switches. Requires risks:read or policies:read. |
+| `PUT` | `/shared-access/scoring-config` | `updateSharedScoringConfig` | 无 | application/json (`UpdateSharedScoringConfigRequest`) | 200:`SharedScoringConfig`; 400; 503 | Update shared-access scoring weights or signal switches (partial or full). Requires policies:manage. Allowed in read-only observation mode. |
+| `POST` | `/shared-access/scoring-config/reset` | `resetSharedScoringConfig` | 无 | 无 | 200:`SharedScoringConfig`; 503 | Reset shared-access scoring weights and signal switches to default values. Requires policies:manage. Allowed in read-only observation mode. |
 | `GET` | `/cases` | `listCases` | limit(query), cursor(query), q(query), status(query), assignee_id(query), campus_id(query), department(query), person_type(query), ssid(query), vlan(query), ap(query), nas_ip(query), include_router_observations(query), window(query) | 无 | 200:`RiskCaseListResponse` | - |
 | `GET` | `/cases/{case_id}` | `getCase` | case_id(path,必填) | 无 | 200:`RiskCase`; 404:NotFound | - |
 | `GET` | `/cases/{case_id}/history/{kind}` | `getCaseHistory` | case_id(path,必填), kind(path,必填), limit(query), cursor(query) | 无 | 200:`CaseHistoryResponse`; 404:NotFound | - |
@@ -529,7 +532,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `GET` | `/application-activity/observations` | `-` | window(query), from(query), to(query), sensor_id(query), campus_id(query), ip(query), application_id(query), offset(query), limit(query), cursor(query) | 无 | 200:`ApplicationObservationPage`; 503 | 应用观测独立接口 |
 | `POST` | `/application-activity/unknown-domains` | `-` | window(query), from(query), to(query), sensor_id(query), campus_id(query), ip(query), application_id(query) | 无 | 202:`ExportJob` | 提交未知域名异步导出任务，完成后通过 exports 下载 JSONL |
 
-### OpenAPI 核心数据模型索引（共 265 个）
+### OpenAPI 核心数据模型索引（共 269 个）
 
 | 模型名称（`#/components/schemas/`） | 类型 | 必填字段 | 主要属性摘要 |
 | --- | --- | --- | --- |
@@ -782,6 +785,9 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `SharedDeviceProfilePage` | `object` | `items`, `page`, `checked_at`, `as_of`, `freshness_state`, `pending_jobs` | `items`, `checked_at`, `as_of`, `freshness_state`, `materialized_at`, `pending_jobs`, `oldest_pending_at`, `materializer_error` 等 9 项 |
 | `SharedDisconnectPreview` | `object` | `review_id`, `connector_id`, `evidence_version`, `identity_version`, `config_version`, `fingerprint`, `ready`, `blockers`, `plan` | `review_id`, `connector_id`, `evidence_version`, `identity_version`, `config_version`, `fingerprint`, `ready`, `blockers` 等 9 项 |
 | `SharedReviewHistoryPage` | `object` | `items`, `next_cursor` | `items`, `next_cursor`, `snapshot` |
+| `SharedScoringConfig` | `object` | `version`, `signals` | `version`, `updated_at`, `updated_by`, `signals` |
+| `SharedScoringSignal` | `object` | `key`, `label`, `category`, `enabled`, `weight`, `default_weight`, `min_weight`, `max_weight`, `description` | `key`, `label`, `category`, `enabled`, `weight`, `default_weight`, `min_weight`, `max_weight` 等 9 项 |
+| `SharedScoringSignalUpdate` | `object` | `key` | `key`, `enabled`, `weight` |
 | `SourceObservability` | `object` | `source_event_type`, `event_count`, `mac_attributed_count` | `source_event_type`, `event_count`, `mac_attributed_count` |
 | `StreamBodyRef` | `object` | `class`, `month`, `scope`, `key`, `sha256` | `epoch`, `class`, `month`, `scope`, `key`, `sha256` |
 | `StreamDiscoveryReceipt` | `object` | `generation`, `epoch`, `scope_id`, `event_key`, `content_sha256`, `first_accepted_at`, `projected_at`, `read_observed_at`, `result`, `archive_state`, `body_ref` | `generation`, `epoch`, `scope_id`, `event_key`, `content_sha256`, `first_accepted_at`, `projected_at`, `read_observed_at` 等 11 项 |
@@ -794,6 +800,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `StreamRouterHistoryGap` | `object` | `cancel_id`, `indexed_after`, `canceled_index_rows`, `prior_processed_events`, `audited_at` | `cancel_id`, `indexed_after`, `canceled_index_rows`, `prior_processed_events`, `audited_at` |
 | `StreamSourceHistoryGap` | `object` | `epoch`, `source_owner`, `canceled_records`, `canceled_bytes`, `audit_batches`, `manifest_sha256`, `cutoff_at` | `epoch`, `source_owner`, `canceled_records`, `canceled_bytes`, `audit_batches`, `manifest_sha256`, `cutoff_at` |
 | `UpdateEndpointRegistrationRequest` | `object` | `registration_status` | `registration_status`, `owner_account`, `owner_name`, `owner_department`, `asset_tag`, `ownership_class`, `registration_note`, `merge_status` 等 11 项 |
+| `UpdateSharedScoringConfigRequest` | `object` | `signals` | `signals` |
 | `UserMutation` | `object` | - | `username`, `display_name`, `role`, `password`, `disabled` |
 | `WhitelistEntry` | `object` | - | - |
 | `WhitelistMutation` | `object` | `type`, `value`, `reason`, `enabled`, `revision` | `type`, `value`, `reason`, `campus_id`, `access_domain`, `enabled`, `revision`, `valid_from` 等 9 项 |
