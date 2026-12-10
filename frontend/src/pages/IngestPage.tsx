@@ -190,7 +190,7 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
       render: (_, event) =>
         renderFlowPayloadSummary(event, () =>
           setInspectJson({
-            title: `标准事件元数据 #${event.event_id}`,
+            title: `事件详情 #${event.event_id}`,
             data: event,
           }),
         ),
@@ -333,7 +333,7 @@ export function IngestPage({ embedded = false }: { embedded?: boolean } = {}) {
                       <div className="ingest-event-type-bar" key={item.type}>
                         <span className="ingest-event-type-name">{item.type.toUpperCase()}</span>
                         <Tag className="dpi-badge-tag" color="blue">
-                          标准事件
+                          解析事件
                         </Tag>
                         <span className="ingest-event-type-count">
                           {formatCount(item.count)} msg

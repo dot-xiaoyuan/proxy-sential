@@ -449,7 +449,7 @@ export function SharingCoverageReport() {
       {({ collection, materialization, policy, attribution, checked_at }) => {
         const issues = [
           { label: '采集覆盖不足', value: policy?.coverage_partial },
-          { label: '身份归因不足', value: attribution?.insufficient },
+          { label: '暂未关联账号', value: attribution?.insufficient },
           { label: '判定待处理', value: materialization?.pending },
           { label: '判定处理失败', value: materialization?.failed },
         ].filter((item): item is { label: string; value: number } => item.value !== undefined)

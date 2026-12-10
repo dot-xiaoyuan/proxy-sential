@@ -49,14 +49,14 @@ const baseConfig: SharedScoringConfig = {
     },
     {
       key: 'tcp_stack',
-      label: 'TCP 协议栈特征',
+      label: 'TCP 流量特征',
       category: 'protocol',
       enabled: true,
       weight: 30,
       default_weight: 30,
       min_weight: 0,
       max_weight: 100,
-      description: '多套 TCP SYN 协议栈参数',
+      description: '同一 IP 反复出现多套 TCP 参数组合',
     },
     {
       key: 'ua_os',
@@ -71,7 +71,7 @@ const baseConfig: SharedScoringConfig = {
     },
     {
       key: 'dhcp_stack',
-      label: 'DHCP 协议栈特征',
+      label: 'DHCP 特征',
       category: 'protocol',
       enabled: true,
       weight: 25,
@@ -82,7 +82,7 @@ const baseConfig: SharedScoringConfig = {
     },
     {
       key: 'router_identity',
-      label: '路由器画像佐证',
+      label: '路由器设备识别',
       category: 'device',
       enabled: true,
       weight: 30,
@@ -156,10 +156,10 @@ describe('SharedScoringConfigDrawer', () => {
 
     expect(await screen.findByText('TTL 跳数特征')).toBeInTheDocument()
     expect(screen.getByText('TLS 指纹特征')).toBeInTheDocument()
-    expect(screen.getByText('TCP 协议栈特征')).toBeInTheDocument()
+    expect(screen.getByText('TCP 流量特征')).toBeInTheDocument()
     expect(screen.getByText('操作系统 UA 特征')).toBeInTheDocument()
-    expect(screen.getByText('DHCP 协议栈特征')).toBeInTheDocument()
-    expect(screen.getByText('路由器画像佐证')).toBeInTheDocument()
+    expect(screen.getByText('DHCP 特征')).toBeInTheDocument()
+    expect(screen.getByText('路由器设备识别')).toBeInTheDocument()
     expect(screen.getByText('EasyMesh/1905 关联')).toBeInTheDocument()
 
     const saveBtn = screen.getByRole('button', { name: /保存生效/ })

@@ -1,7 +1,6 @@
 import { http, HttpResponse } from 'msw'
 import type { DeviceFingerprintLibraryStatus } from '../shared/api/types'
 import fingerprintCatalog from './fingerprintCatalog.json'
-import { freshRecognition } from './freshRecognition'
 
 const mockFingerprintLibraryStatus: DeviceFingerprintLibraryStatus = {
   domain_available: true,
@@ -63,7 +62,6 @@ export const fingerprintLibraryHandlers = [
       status: 'ready',
       window: '24h',
       as_of: '2026-10-12T08:00:00Z',
-      fresh: freshRecognition,
       count_semantics: 'current_rule_endpoint_relationships',
       overlap_endpoints: 2,
       items: [

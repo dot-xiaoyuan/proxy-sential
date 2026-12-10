@@ -29,8 +29,8 @@ export function AssociationOverview({ detail }: { detail?: InventoryDetail }) {
       <Alert
         showIcon
         type="info"
-        title="关联概览回填中"
-        description="覆盖完成后显示历史关联数量；此时不将缺失结果显示为 0 条。"
+        title="关联概览整理中"
+        description="同步完成后将展示历史关联数量；当前暂不显示空统计。"
       />
     )
   const associations = [...(detail.associations ?? [])].sort(
@@ -67,7 +67,7 @@ export function AssociationOverview({ detail }: { detail?: InventoryDetail }) {
         <Typography.Title level={4}>关联概览</Typography.Title>
         <Typography.Text type="secondary">
           更新时间 {time(detail.state.as_of)}
-          {detail.state.updating ? ' · 物化更新中' : ''}
+          {detail.state.updating ? ' · 更新中' : ''}
         </Typography.Text>
       </div>
       <Typography.Paragraph type="secondary">
@@ -253,8 +253,8 @@ export function EndpointTracePanel({ endpointId }: { endpointId: string }) {
         <Alert
           showIcon
           type="info"
-          title="历史覆盖回填中"
-          description="当前结果尚不完整，不作为完整历史数量。"
+          title="历史记录同步中"
+          description="当前结果尚不完整，仅作阶段参考。"
         />
       )}
       {(page.isFetching || metadata.isFetching) && (
@@ -262,8 +262,8 @@ export function EndpointTracePanel({ endpointId }: { endpointId: string }) {
       )}
       {page.data?.state && (
         <Typography.Paragraph className="endpoint-trace-state" type="secondary">
-          明细投影更新时间 {time(page.data.state.as_of)}
-          {page.data.state.updating ? ' · 关联物化更新中' : ''}
+          数据更新时间 {time(page.data.state.as_of)}
+          {page.data.state.updating ? ' · 更新中' : ''}
         </Typography.Paragraph>
       )}
       <div

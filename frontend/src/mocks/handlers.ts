@@ -1065,7 +1065,7 @@ export const handlers = [
         suspected_device_count: 0,
         confidence: 0,
         status: 'insufficient_signal',
-        summary: '当前标准事件中没有足够设备识别信号，无法判断该 IP 背后设备数量或品牌',
+        summary: '当前流量记录中没有足够设备识别信号，无法判断该 IP 背后设备数量或品牌',
         devices: [],
         signals: [],
         conflicts: [],

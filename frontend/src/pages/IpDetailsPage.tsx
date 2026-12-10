@@ -89,7 +89,7 @@ export function IpDetailsPage() {
             {ip}
           </Typography.Title>
           <Typography.Text type="secondary">
-            风险解释、终端识别、访问画像、证据时间线和人工标注。
+            风险解释、终端识别、访问行为概览、证据时间线和人工标注。
           </Typography.Text>
         </div>
         <Space wrap>
@@ -132,7 +132,7 @@ export function IpDetailsPage() {
                             ttl_path: 'TTL 路径线索',
                             tls_client_stack: 'TLS 客户端线索',
                             ua_os: '软件系统线索',
-                            device_profile_reference: '设备画像线索',
+                            device_profile_reference: '设备特征线索',
                             identity_mac_reference: 'MAC 身份线索',
                             identity_access_reference: '接入身份线索',
                           } as Record<string, string>
@@ -211,7 +211,7 @@ export function IpDetailsPage() {
           onChange={setActiveTab}
           items={[
             { key: 'devices', label: '终端识别' },
-            { key: 'activity', label: '访问画像' },
+            { key: 'activity', label: '访问行为概览' },
             { key: 'applications', label: '应用访问' },
             { key: 'evidence', label: '证据与技术信息' },
           ]}
@@ -248,13 +248,13 @@ export function IpDetailsPage() {
 
       {activeTab === 'activity' && (
         <section className="surface">
-          <Typography.Title level={4}>访问画像</Typography.Title>
+          <Typography.Title level={4}>访问行为概览</Typography.Title>
           {activity.isLoading ? (
             <Skeleton active paragraph={{ rows: 4 }} />
           ) : activity.isError ? (
-            <Alert showIcon title="访问画像读取失败" type="warning" />
+            <Alert showIcon title="访问行为概览读取失败" type="warning" />
           ) : !profile || profile.event_count === 0 ? (
-            <Typography.Text type="secondary">暂无该 IP 的标准事件画像</Typography.Text>
+            <Typography.Text type="secondary">暂无该 IP 的近期访问行为统计</Typography.Text>
           ) : (
             <Space className="full-width" orientation="vertical" size="middle">
               <div className="metric-grid">
@@ -327,7 +327,7 @@ export function IpDetailsPage() {
                 <AppListHeader
                   title="最近访问样本"
                   count={`${recentAccesses.length} 条`}
-                  description="仅展示最近记录，完整明细见标准事件样本"
+                  description="仅展示最近记录，完整明细见流量记录样本"
                 />
                 <AppTable<ActivityAccess>
                   columns={[
@@ -408,11 +408,11 @@ export function IpDetailsPage() {
               },
               {
                 key: 'events',
-                label: `标准事件 ${eventItems.length}`,
+                label: `流量记录 ${eventItems.length}`,
                 children: events.isLoading ? (
                   <Skeleton active paragraph={{ rows: 4 }} />
                 ) : events.isError ? (
-                  <Alert showIcon title="标准事件样本读取失败" type="warning" />
+                  <Alert showIcon title="流量记录样本读取失败" type="warning" />
                 ) : (
                   renderEventSamples(eventItems)
                 ),
@@ -432,7 +432,7 @@ function renderNegativeEvidence(items: NegativeEvidence[]) {
   return (
     <div className="negative-evidence-list">
       <Typography.Text className="negative-evidence-title" strong>
-        负证据命中
+        排除依据命中
       </Typography.Text>
       {items.map((item) => (
         <div className="negative-evidence-item" key={`${item.source}-${item.type}`}>
@@ -582,7 +582,7 @@ function renderObservedDevice(device: ObservedDevice) {
       </div>
       {device.signals.some(historicalHint) && (
         <Typography.Paragraph className="device-summary" type="secondary">
-          下方系统、类型提示保留为历史推测，当前画像没有采用该结论。
+          下方系统、类型提示保留为历史参考，当前识别结果没有采用该结论。
         </Typography.Paragraph>
       )}
       <div className="device-signal-list">
@@ -662,7 +662,7 @@ function renderDeviceConflict(conflict: DeviceConflict) {
 
 function renderEventSamples(events: NormalizedEventSummary[]) {
   if (events.length === 0) {
-    return <Typography.Text type="secondary">暂无标准事件样本。</Typography.Text>
+    return <Typography.Text type="secondary">暂无流量记录样本。</Typography.Text>
   }
   const visibleEvents = events.slice(0, 6)
   const hiddenCount = events.length - visibleEvents.length
@@ -691,7 +691,7 @@ function renderEventSamples(events: NormalizedEventSummary[]) {
       ))}
       {hiddenCount > 0 && (
         <Typography.Text className="compact-muted-row" type="secondary">
-          已收起 {hiddenCount} 条标准事件样本，完整字段请在事件检索中查看。
+          已收起 {hiddenCount} 条流量记录样本，完整字段请在事件检索中查看。
         </Typography.Text>
       )}
     </div>

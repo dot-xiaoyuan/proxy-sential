@@ -116,7 +116,7 @@ export function ApplicationLibrary() {
       render: (_, job) => formatDateTime(job.last_success) || '尚无成功记录',
     },
     {
-      title: '游标距当前',
+      title: '同步延迟',
       key: 'lag',
       width: 110,
       render: (_, job) =>
@@ -132,7 +132,7 @@ export function ApplicationLibrary() {
   return (
     <section className="application-content">
       <Typography.Paragraph type="secondary">
-        配置运行开关和特征库服务地址，保存后即时生效。拉取时校验包内容，启用后自动回填最近七天；失败保留当前规则。
+        配置运行开关和特征库服务地址，保存后即时生效。拉取时校验包内容，启用后自动补查近 7 天记录；失败保留当前规则。
       </Typography.Paragraph>
       <div className="application-runtime-config">
         <label>
@@ -185,7 +185,7 @@ export function ApplicationLibrary() {
             loading={runtime.isPending}
             onClick={() => runtime.mutate('pull')}
           >
-            拉取并回填
+            拉取并更新
           </Button>
         </div>
         {!data.enabled && (
@@ -248,7 +248,7 @@ export function ApplicationLibrary() {
             }
           />
           <Typography.Paragraph type="secondary">
-            游标时间差用于判断处理进度，不等于精确积压条数；未产生新事件时也会增大。最近统计查询耗时{' '}
+            同步时间差用于参考处理进度，不等于积压条数；暂无新流量时该值也会自然增长。最近统计查询耗时{' '}
             {data.processing.query_millis} ms。
           </Typography.Paragraph>
         </>

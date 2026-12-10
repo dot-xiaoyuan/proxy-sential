@@ -633,7 +633,7 @@ export function EndpointDetailsPage() {
                 生态线索证据
               </Typography.Title>
               <Typography.Text className="surface-subtitle" type="secondary">
-                仅展示可审计的标准事件命中，不作为单独定性依据
+                仅展示已记录的生态特征命中，不作为单独定性依据
               </Typography.Text>
             </div>
             <div className="endpoint-tab-table-wrap">

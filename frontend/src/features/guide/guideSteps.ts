@@ -47,7 +47,7 @@ export const GUIDE_STEPS: GuideStepConfig[] = [
     title: '数据源与 4K 认证对接',
     summary: '核对镜像流量采集、4K 认证会话同步与运行诊断状态。',
     detail:
-      '系统通过镜像口采集路由器与多终端流量特征，并与 4K 认证源在线会话实时关联。在此确认采集源与认证对接状态正常，是后续共享识别与账号归因的前提。',
+      '系统通过镜像口采集路由器与多终端流量特征，并与 4K 认证源在线会话实时关联。在此确认采集源与认证对接状态正常，是后续共享识别与账号关联的前提。',
     route: '/settings/sources',
     selector: '[data-guide="sources-root"]',
     quickLinks: [{ label: '查看运行诊断', to: '/settings/sources?tab=diagnostics' }],
@@ -94,7 +94,7 @@ export const GUIDE_STEPS: GuideStepConfig[] = [
     title: '证据窗口、策略命中与打击时间线',
     summary: '展开单条共享轨迹抽屉，按时间顺序核验发现、定性、命中与处置记录。',
     detail:
-      '轨迹抽屉完整串联：首次发现共享 → 路由器/多设备定性 → 持续时长观测 → 命中哪条防代理策略及触发条件 → 阶梯处置动作（观察模式下明确标注“仅记录、未执行”）。若当前页暂无记录，可切换“历史记录”查看归档轨迹。',
+      '轨迹抽屉完整串联：首次发现共享 → 路由器/多设备定性 → 持续活跃时长 → 命中哪条防代理策略及触发条件 → 阶梯处置动作（观察模式下明确标注“仅记录、未执行”）。若当前页暂无记录，可切换“历史记录”查看归档轨迹。',
     route: '/shared-access',
     selector: '[data-guide="shared-trace-timeline"]',
     fallbackSelector: '[data-guide="shared-access-list"]',

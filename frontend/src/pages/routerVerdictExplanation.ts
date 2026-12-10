@@ -26,6 +26,6 @@ export function routerVerdictExplanation(item: VerdictFacts): string {
     reasons.push('存在设备角色排除证据')
   if (item.confidence < 80) reasons.push('证据匹配分未达确认线')
   if (item.independent_sources < 2) reasons.push('独立证据来源不足')
-  if (!reasons.length) reasons.push('强证据或其他确认条件仍不足')
+  if (!reasons.length) reasons.push('关键证据或其他确认条件仍不足')
   return reasons.join('；')
 }

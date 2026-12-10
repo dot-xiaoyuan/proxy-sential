@@ -129,9 +129,9 @@ export function RulesPage() {
       label: '域名处理状态',
       children: (
         <div className="brand-evidence-wrap">
-          生效 {fingerprintLibrary.data?.active_domain_version || ''} · 待重算{' '}
+          生效 {fingerprintLibrary.data?.active_domain_version || ''} · 待更新{' '}
           {fingerprintLibrary.data?.pending_domain_version || '无'} ·{' '}
-          {fingerprintLibrary.data?.domain_processing_error || '无处理错误'}
+          {fingerprintLibrary.data?.domain_processing_error || '运行正常'}
         </div>
       ),
     },
@@ -146,14 +146,14 @@ export function RulesPage() {
     },
     {
       key: 'domain-backfill',
-      label: '域名证据回填',
+      label: '域名历史补查',
       children: fingerprintLibrary.data?.domain_backfill_status
         ? `${statusText(fingerprintLibrary.data.domain_backfill_status)} · ${fingerprintLibrary.data?.domain_backfill_processed ?? ''} 条`
         : '',
     },
     {
       key: 'domain-error',
-      label: '域名回填错误',
+      label: '域名更新异常',
       children: fingerprintLibrary.data?.domain_backfill_last_error || '',
     },
     {
@@ -247,7 +247,7 @@ export function RulesPage() {
                           </div>
                         </div>
                         <details className="filter-disclosure">
-                          <summary>运行与回填详情</summary>
+                          <summary>运行详情</summary>
                           <Descriptions
                             bordered
                             column={1}

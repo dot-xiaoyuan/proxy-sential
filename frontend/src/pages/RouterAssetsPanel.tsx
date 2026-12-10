@@ -144,14 +144,14 @@ export function RouterAssetsPanel() {
   const freshnessMessage =
     freshness?.status === 'delayed'
       ? processingLag > 300
-        ? `设备投影处理延迟约 ${Math.ceil(processingLag / 60)} 分钟${processedAt ? `，最近完成于 ${processedAt}` : ''}；不具备来源追平证明，当前列表可能不是最新结果。`
-        : `设备投影${processedAt ? `最近完成于 ${processedAt}` : '完成时间已过期'}，可能存在处理延迟；不具备来源追平证明，当前列表可能不是最新结果。`
+        ? `设备汇总同步延迟约 ${Math.ceil(processingLag / 60)} 分钟${processedAt ? `，最近完成于 ${processedAt}` : ''}；当前列表可能略有滞后。`
+        : `设备汇总${processedAt ? `最近完成于 ${processedAt}` : '完成时间已过期'}，更新可能略有滞后。`
       : freshness?.status === 'initializing'
-        ? '设备投影正在初始化，当前列表尚未覆盖全部来源。'
+        ? '设备汇总正在初始化，部分来源数据仍在接入中。'
         : freshness?.status === 'failed'
-          ? '设备投影处理失败，当前列表可能不是最新结果。'
+          ? '设备汇总更新异常，当前列表可能不是最新结果。'
           : freshness?.status === 'unknown' || freshness?.source_progress_status === 'unverified'
-            ? `来源进度尚未核验，不具备来源追平证明${processedAt ? `；设备投影最近完成于 ${processedAt}` : ''}。`
+            ? `来源同步进度待核验${processedAt ? `；设备汇总最近完成于 ${processedAt}` : ''}。`
             : ''
   const emptyDescription =
     freshness &&
@@ -307,7 +307,7 @@ export function RouterAssetsPanel() {
       )}
       {devices.data?.network_type_coverage === 'new_observations' && (
         <div className="router-freshness-note" role="status">
-          类型线索读模型从新观测或到期处理逐步建立，旧事实尚未完成回填与核验；只有带有效设备类型的发现事实才会进入此列表，上方路由角色候选不会自动转为资产类型线索。
+          新识别到的设备类型将随实时流量持续补充；仅已确认具体类型的网络设备会进入此列表，上方路由器候选列表不会自动转入。
         </div>
       )}
       <section className="surface center-list-surface">

@@ -971,7 +971,7 @@ export function PolicyStrategyEditor({
                 type="info"
                 showIcon
                 title="明确代理协议触发"
-                description="当旁路检测到可信签名的明确代理协议事务并精确归属至在线账号时触发本策略（仅支持观察或人工确认模式）。"
+                description="当检测到可信签名的明确代理协议流量并精确关联至在线账号时触发本策略（仅支持观察或人工确认模式）。"
               />
             )}
           </section>

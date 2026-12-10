@@ -21,12 +21,12 @@ const SIGNAL_DIMENSION_MAP: Record<string, { dimension: FeatureDimensionKey; sho
   ieee1905_association: { dimension: 'network_access', short: '多端组网' },
   vendor_gateway_identity: { dimension: 'network_access', short: '网关厂商特征' },
   ttl_path: { dimension: 'protocol_stack', short: 'TTL 路径' },
-  tcp_stack: { dimension: 'protocol_stack', short: 'TCP 协议栈' },
+  tcp_stack: { dimension: 'protocol_stack', short: 'TCP 特征' },
   tls_stack: { dimension: 'protocol_stack', short: 'TLS 指纹' },
   dhcp_stack: { dimension: 'protocol_stack', short: 'DHCP 指纹' },
   ua_os: { dimension: 'terminal_behavior', short: '多系统 UA' },
   coexisting_device_models: { dimension: 'terminal_behavior', short: '多型号共现' },
-  confirmed_same_exit_endpoints: { dimension: 'terminal_behavior', short: '同出口多端' },
+  confirmed_same_exit_endpoints: { dimension: 'terminal_behavior', short: '同账号多端' },
   device_model: { dimension: 'terminal_behavior', short: '终端型号' },
 }
 

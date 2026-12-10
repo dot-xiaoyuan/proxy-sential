@@ -68,7 +68,7 @@ export function ApprovalPreview({ id, onComplete }: { id: string; onComplete: ()
       {approve.isError && (
         <AppErrorAlert
           title="确认未完成"
-          message="内容可能已变化或执行准入未满足，请刷新并重新核对。"
+          message="内容可能已变化或执行条件未满足，请刷新并重新核对。"
         />
       )}
       <div className="native-observation-controls">

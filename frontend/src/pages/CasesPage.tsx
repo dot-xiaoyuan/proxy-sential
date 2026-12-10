@@ -23,7 +23,6 @@ import {
 } from '../shared/ui'
 import { CaseAssessment } from '../entities/risk/CaseAssessment'
 import { can } from '../shared/auth/permissions'
-import { StreamRiskCutoverNotice } from '../widgets/StreamRiskCutoverNotice'
 import { StreamRiskCurrentPanel } from '../widgets/StreamRiskCurrentPanel'
 
 const statusNames: Record<string, string> = {
@@ -171,20 +170,6 @@ export function CasesPage() {
                 <Popover
                   trigger="click"
                   placement="bottomRight"
-                  content={
-                    <div className="list-popover">
-                      <StreamRiskCutoverNotice
-                        expanded
-                        fallback={<p className="list-popover-empty">当前没有历史缺口记录。</p>}
-                      />
-                    </div>
-                  }
-                >
-                  <Button size="small">历史缺口</Button>
-                </Popover>
-                <Popover
-                  trigger="click"
-                  placement="bottomRight"
                   destroyOnHidden
                   content={
                     <div className="list-popover">
@@ -192,7 +177,7 @@ export function CasesPage() {
                     </div>
                   }
                 >
-                  <Button size="small">新流风险</Button>
+                  <Button size="small">实时流风险</Button>
                 </Popover>
                 <Popover
                   trigger="click"

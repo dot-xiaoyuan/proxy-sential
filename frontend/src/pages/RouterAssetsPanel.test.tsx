@@ -96,15 +96,14 @@ function setupObservations(
 it('shows discovered routers without requiring a risk or router-assessment record', async () => {
   setup()
   expect(await screen.findByText('宿舍路由设备')).toBeVisible()
-  expect(screen.getByText(/来源进度尚未核验/)).toBeVisible()
-  expect(screen.getByText(/不具备来源追平证明/)).toBeVisible()
+  expect(screen.getByText(/来源同步进度待核验/)).toBeVisible()
   expect(
     screen.getByText(
       '被动协议公告提供设备类型线索，整机类型需核验；违规与共享行为由独立角色评估判断。',
     ),
   ).toBeVisible()
-  expect(screen.getByText(/旧事实尚未完成回填与核验/)).toBeVisible()
-  expect(screen.getByText(/只有带有效设备类型的发现事实才会进入此列表/)).toBeVisible()
+  expect(screen.getByText(/新识别到的设备类型将随实时流量持续补充/)).toBeVisible()
+  expect(screen.getByText(/仅已确认具体类型的网络设备会进入此列表/)).toBeVisible()
   expect(screen.getByText('路由器类型线索')).toBeVisible()
   const list = request.mock.calls.find(([path]) => String(path).startsWith('/discovery/devices?'))!
   const query = new URL(String(list[0]), 'http://localhost').searchParams
@@ -364,6 +363,6 @@ it('shows the stream projection watermark when device data is delayed', async ()
   })
   fireEvent.click(screen.getByRole('button', { name: '刷新设备' }))
   expect(
-    await screen.findByText(/设备投影处理延迟约 20 分钟.*最近完成于.*不具备来源追平证明/),
+    await screen.findByText(/设备汇总同步延迟约 20 分钟.*最近完成于.*当前列表可能略有滞后/),
   ).toBeVisible()
 })

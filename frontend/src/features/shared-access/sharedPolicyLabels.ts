@@ -7,10 +7,10 @@ const reasons: Record<string, string> = {
   kernel_drops: '内核采集丢包',
   parse_truncated: '报文解析截断',
   output_truncated: '采集输出裁剪',
-  gateway_ownership_unavailable: '网关 MAC 没有覆盖完整事件窗口的有效地址租约',
-  gateway_ownership_conflicting: '同一 IP 对应多个网关，地址归属存在冲突',
-  legacy_association_without_coverage: '接入关联摘要缺少有效的逐段采集覆盖证明',
-  association_same_time_conflict: '相同观测时间的接入快照内容冲突',
+  gateway_ownership_unavailable: '网关 MAC 未覆盖完整事件窗口的有效在线会话',
+  gateway_ownership_conflicting: '同一 IP 对应多个网关，设备归属存在冲突',
+  legacy_association_without_coverage: '接入记录缺少完整的分段采集覆盖',
+  association_same_time_conflict: '相同观测时间的接入信息冲突',
   association_payload_invalid: '接入关联报文结构不完整',
   confirmed_shared_observation: '共享证据已确认，事件窗口内账号归责可靠',
   shared_identity_mapping_unavailable: '观察窗口没有唯一且全程有效的身份范围映射',
@@ -30,7 +30,7 @@ const reasons: Record<string, string> = {
   identity_snapshot_index_pending: '身份快照索引尚未就绪，等待新快照',
   identity_processing_pending: '身份变化仍在处理，稍后复核',
   legacy_summary_without_timing: '旧摘要缺少逐特征时间，只作为线索',
-  shared_anchor_not_verified: '强证据复核未通过',
+  shared_anchor_not_verified: '关键证据复核未通过',
 }
 
 export function sharedReason(value: string) {

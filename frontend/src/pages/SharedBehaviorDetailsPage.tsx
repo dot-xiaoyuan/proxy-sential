@@ -50,7 +50,7 @@ function formatBehaviorConflict(raw: string): string {
     case 'capture_interval_incomplete':
       return `${prefix}观测时间窗覆盖不完整（仅按已采集到的有效证据判定）`
     case 'capture_unlocated_loss':
-      return `${prefix}存在未定位丢包（不作为加分项，不影响已确认的强证据）`
+      return `${prefix}存在未定位丢包（不作为加分项，不影响已确认的共享证据）`
     case 'coverage_not_verified':
       return `${prefix}采集覆盖状态尚未核验`
     case 'identity_conflict':
@@ -250,7 +250,7 @@ export function SharedBehaviorDetailsPage() {
           {(item.authenticated_outlet?.gateway_mac || item.endpoint_id || item.router?.role_source) && (
             <div className="shared-behavior-mac-match">
               <p>
-                <strong>MAC 与路由器画像匹配证据</strong>
+                <strong>MAC 与路由器设备匹配证据</strong>
                 {(() => {
                   const authMac = normalizeMac(item.authenticated_outlet?.gateway_mac)
                   const mirrorMac = normalizeMac(item.endpoint_id)
@@ -274,7 +274,7 @@ export function SharedBehaviorDetailsPage() {
               )}
               {item.router && (
                 <p>
-                  匹配路由器画像：
+                  匹配路由器设备：
                   {[item.router.brand, item.router.model].filter(Boolean).join(' ') || '路由器设备'}
                   {item.router.role_source
                     ? ` · 证据来源：${routerSourceLabels[item.router.role_source] || item.router.role_source}`

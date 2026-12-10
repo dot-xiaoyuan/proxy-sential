@@ -32,7 +32,7 @@ const signalLabels: Record<string, string> = {
   dhcp_stack: 'DHCP 特征差异',
   ieee1905_association: 'EasyMesh 拓扑关联',
   router_identity: '路由器特征识别',
-  confirmed_same_exit_endpoints: '同出口多终端',
+  confirmed_same_exit_endpoints: '同账号多终端',
 }
 
 export function SharedReviewDetailsPage() {

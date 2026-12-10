@@ -458,7 +458,7 @@
         }
       ],
       "status": "unsupported_input",
-      "reason": "协议字段尚未纳入标准设备事件",
+      "reason": "暂未采集该协议字段，规则未启用",
       "strength": "auxiliary",
       "examples": [
         {
@@ -485,7 +485,7 @@
         }
       ],
       "status": "unsupported_input",
-      "reason": "协议字段尚未纳入标准设备事件",
+      "reason": "暂未采集该协议字段，规则未启用",
       "strength": "auxiliary",
       "examples": [
         {
@@ -518,7 +518,7 @@
         }
       ],
       "status": "unsupported_input",
-      "reason": "协议字段尚未纳入标准设备事件",
+      "reason": "暂未采集该协议字段，规则未启用",
       "strength": "auxiliary",
       "examples": [
         {

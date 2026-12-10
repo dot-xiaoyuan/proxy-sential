@@ -119,7 +119,7 @@ export const sharedBehavior = {
   score_components: [
     { signal: 'ua_os', score: 30, explanation: '同一接入地址反复共现多个操作系统 User-Agent' },
     { signal: 'ttl_path', score: 35, explanation: '同一接入地址反复共现多个归一化 TTL 路径' },
-    { signal: 'tcp_stack', score: 30, explanation: '同一接入地址反复共现多个 TCP SYN 协议栈指纹' },
+    { signal: 'tcp_stack', score: 30, explanation: '同一接入地址反复共现多个 TCP 流量指纹' },
   ],
   feature_samples: {
     ieee1905_association: {
@@ -203,14 +203,14 @@ const createDefaultMockScoringConfig = () => ({
     },
     {
       key: 'tcp_stack',
-      label: 'TCP 协议栈特征',
+      label: 'TCP 流量特征',
       category: 'protocol',
       enabled: true,
       weight: 30,
       default_weight: 30,
       min_weight: 0,
       max_weight: 100,
-      description: '同一接入地址出现多组不同 TCP SYN 协议栈参数组合。',
+      description: '同一接入地址出现多组不同 TCP 参数组合。',
     },
     {
       key: 'ua_os',
@@ -225,7 +225,7 @@ const createDefaultMockScoringConfig = () => ({
     },
     {
       key: 'dhcp_stack',
-      label: 'DHCP 协议栈特征',
+      label: 'DHCP 特征',
       category: 'protocol',
       enabled: true,
       weight: 25,
@@ -236,14 +236,14 @@ const createDefaultMockScoringConfig = () => ({
     },
     {
       key: 'router_identity',
-      label: '路由器画像佐证',
+      label: '路由器设备识别',
       category: 'device',
       enabled: true,
       weight: 30,
       default_weight: 30,
       min_weight: 0,
       max_weight: 100,
-      description: '识别到路由器设备画像或认证终端直连路由器证据。',
+      description: '识别到路由器设备特征或认证终端直连路由器证据。',
     },
     {
       key: 'ieee1905_association',

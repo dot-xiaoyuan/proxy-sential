@@ -79,7 +79,7 @@ describe('共享设备持久化档案', () => {
     setup()
     expect(await screen.findByText('正在建立新的终端档案')).toBeInTheDocument()
     expect(screen.getByText('当前筛选下暂无终端档案')).toBeInTheDocument()
-    expect(screen.getByText(/本次上线不回填旧记录/)).toBeInTheDocument()
+    expect(screen.getByText(/新识别到的终端将在新流量到达后陆续展现/)).toBeInTheDocument()
   })
 
   it('直接展示最后观测和最新账号，不再展示请求时流量状态', async () => {

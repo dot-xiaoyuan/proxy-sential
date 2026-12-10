@@ -29,7 +29,7 @@ export function NativeObservations({ actionId }: { actionId: string }) {
       <p className="native-observation-id">动作：{actionId}</p>
       <AppFactBar
         label="执行记录口径"
-        items={['以下为发送与在线清单核验记录', '不代表整个账号已处置成功', '记录按入库顺序排列']}
+        items={['以下为发送与在线清单核验记录', '不代表整个账号已处置成功', '记录按生成时间排列']}
       />
       <div className="native-observation-controls">
         <Button
@@ -62,7 +62,7 @@ export function NativeObservations({ actionId }: { actionId: string }) {
               <p>{deliveries[item.result.delivery] ?? item.result.delivery}</p>
               <p>{observations[item.result.observation] ?? item.result.observation}</p>
               <p>登记时间：{formatDateTime(item.result.reserved_at)}</p>
-              <p>入库时间：{formatDateTime(item.recorded_at)}</p>
+              <p>记录时间：{formatDateTime(item.recorded_at)}</p>
             </article>
           ))}
           <div className="native-observation-controls">

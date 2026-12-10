@@ -50,10 +50,10 @@ export type SharedScoringConfigUpdateRequest = {
 const SIGNAL_FALLBACK_LABELS: Record<string, string> = {
   ttl_path: 'TTL 跳数特征',
   tls_stack: 'TLS 指纹特征',
-  tcp_stack: 'TCP 协议栈特征',
+  tcp_stack: 'TCP 流量特征',
   ua_os: '操作系统 UA 特征',
-  dhcp_stack: 'DHCP 协议栈特征',
-  router_identity: '路由器画像佐证',
+  dhcp_stack: 'DHCP 特征',
+  router_identity: '路由器设备识别',
   ieee1905_association: 'EasyMesh/1905 关联',
 }
 

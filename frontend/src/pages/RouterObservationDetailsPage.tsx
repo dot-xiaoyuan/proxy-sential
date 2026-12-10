@@ -140,7 +140,7 @@ export function RouterObservationDetailsPage() {
           description={
             isAccessPoint
               ? `${routerVerdictExplanation(item)}。接入点分类用于识别无线接入设备，不参与路由器确认。`
-              : `${routerVerdictExplanation(item)}。置信度衡量证据匹配程度；确认还要求路由角色、至少两类独立来源、强证据、唯一关联，且没有基础设施或排除标记。`
+              : `${routerVerdictExplanation(item)}。置信度衡量证据匹配程度；确认还要求路由角色、至少两类独立来源、关键依据、唯一关联，且没有基础设施或排除标记。`
           }
         />
       )}
@@ -151,7 +151,7 @@ export function RouterObservationDetailsPage() {
           title={
             isAccessPoint ? '仅为品牌参考，不足以确认接入点' : '仅为品牌参考，不足以确认路由器'
           }
-          description="当前观察只有厂商或 OUI 线索，没有满足型号、角色强证据和独立来源要求。"
+          description="当前观察只有厂商或 OUI 线索，没有满足型号、角色关键依据和独立来源要求。"
         />
       )}
       {!!evidenceConflicts.length && (

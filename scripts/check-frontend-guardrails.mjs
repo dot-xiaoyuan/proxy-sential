@@ -46,7 +46,7 @@ const transitionAllRe = /\btransition\s*:\s*all\b/i
 const lowContrastMutedRe = /(?:^|[;\s{])color\s*:\s*#94a3b8\b/i
 const fontSizePxRe = /\bfont-size\s*:\s*(\d+(?:\.\d+)?)px/i
 const forbiddenShadowTermRe = /影子/
-const forbiddenJargonTermRe = /(?:活跃出口|共享出口|认证出口|强锚点|本页观测对象)/
+const forbiddenJargonTermRe = /(?:活跃出口|共享出口|认证出口|强锚点|本页观测对象|新鲜输入|标准设备事件|标准发现事件|不启动回填|历史重算|读模型|物化更新|设备投影|明细投影|终端台账投影|追平证明|文件截止点|索引截止点|新存查链|字段待适配|语法待适配|回放样例|快照校验|上游标识|厂商类型先验|同出口|协议栈)/
 const redTagColorRe = /\bcolor=(?:\{?\s*['"`](?:red|error|volcano)['"`]\s*\}?)/
 const descriptiveTagRe = /(?:地址已转移|设备类型|品牌推测|系统推测|虚拟设备)/
 const nonViolationTagFiles = [

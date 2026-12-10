@@ -187,7 +187,7 @@ export const riskSnapshots: RiskSnapshot[] = [
     window: '10m0s',
     evidence_ids: ['evidence-ua-59', 'evidence-ja3-59', 'evidence-port-59'],
     summary:
-      'confirmed 级别风险由 multi_ja3_ja4、multi_user_agent、port_distribution 证据共同贡献；当前处于观察模式评估，需要结合负证据和人工复核',
+      'confirmed 级别风险由 multi_ja3_ja4、multi_user_agent、port_distribution 证据共同贡献；当前处于观察模式评估，需要结合排除依据和人工复核',
     recommended_action: 'shadow_confirm_review',
     updated_at: '2026-07-24T05:19:15Z',
     suspected_device_count: 2,
@@ -202,7 +202,7 @@ export const riskSnapshots: RiskSnapshot[] = [
     window: '10m0s',
     evidence_ids: ['evidence-ua-98', 'evidence-ja3-98'],
     summary:
-      'high 级别风险由 multi_ja3_ja4、multi_user_agent 证据共同贡献；当前处于观察模式评估，需要结合负证据和人工复核',
+      'high 级别风险由 multi_ja3_ja4、multi_user_agent 证据共同贡献；当前处于观察模式评估，需要结合排除依据和人工复核',
     recommended_action: 'shadow_manual_review',
     updated_at: '2026-07-24T05:18:44Z',
     suspected_device_count: 2,
@@ -217,7 +217,7 @@ export const riskSnapshots: RiskSnapshot[] = [
     window: '10m0s',
     evidence_ids: ['evidence-domain-v6', 'evidence-port-v6'],
     summary:
-      'suspicious 级别风险由 domain_diversity、port_distribution 证据共同贡献；弱证据不作为确认依据',
+      'suspicious 级别风险由 domain_diversity、port_distribution 证据共同贡献；辅助线索不作为确认依据',
     recommended_action: 'shadow_watch',
     updated_at: '2026-07-24T05:16:10Z',
     suspected_device_count: 1,
@@ -234,7 +234,7 @@ export const riskSnapshots: RiskSnapshot[] = [
     window: '1h0m0s',
     evidence_ids: ['evidence-normal-25'],
     summary:
-      'high 级别风险由 multi_ja3_ja4、multi_user_agent 证据共同贡献；已应用负证据降权：人工复核良性测试设备',
+      'high 级别风险由 multi_ja3_ja4、multi_user_agent 证据共同贡献；已结合排除依据降权：人工复核良性测试设备',
     recommended_action: 'record',
     updated_at: '2026-07-24T05:15:00Z',
     suspected_device_count: 1,
@@ -281,7 +281,7 @@ export const riskSnapshots: RiskSnapshot[] = [
     recommended_action: 'record',
     updated_at: '2026-07-24T05:15:00Z',
     suspected_device_count: 0,
-    device_summary: '当前标准事件中没有足够设备识别信号，无法判断该 IP 背后设备数量或品牌',
+    device_summary: '当前流量记录中没有足够设备识别信号，无法判断该 IP 背后设备数量或品牌',
     device_confidence: 0,
   },
 ]
@@ -582,7 +582,7 @@ export const evidenceByIp: Record<string, Evidence[]> = {
       score: 24,
       confidence: 0.65,
       severity: 'low',
-      reason: 'DNS/SNI/HTTP Host 多样性偏高，但该弱证据不能单独确认代理',
+      reason: 'DNS/SNI/HTTP Host 多样性偏高，但单一辅助线索不能单独确认代理',
       samples: [
         'updates.example.test',
         'cdn.example.test',
@@ -599,7 +599,7 @@ export const evidenceByIp: Record<string, Evidence[]> = {
       score: 21,
       confidence: 0.65,
       severity: 'low',
-      reason: '目的端口分布异常，需要结合负证据排除下载器或游戏加速器',
+      reason: '目的端口分布异常，需要结合排除依据排除下载器或游戏加速器',
       samples: ['80', '443', '3478', '5000', '5228'],
       created_at: '2026-07-24T05:17:31Z',
     },

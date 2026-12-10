@@ -65,7 +65,7 @@ export function AIRelayIndicatorLibrary() {
       setModalOpen(false)
       setEditing(null)
       form.resetFields()
-      message.success('自定义域名已保存并同步检测规则，近 7 天历史正在后台回填')
+      message.success('自定义域名已保存并同步检测规则，近 7 天历史正在后台自动补查')
     },
     onError: (err: unknown) => {
       message.error(err instanceof Error ? err.message : '保存自定义域名失败')
@@ -231,7 +231,7 @@ export function AIRelayIndicatorLibrary() {
       <Alert
         type="info"
         showIcon
-        title="域名指标是访问线索，命中不等于模型调用。支持按需新增自定义 AI 中转站域名，保存后实时更新流式匹配规则并在后台回填近 7 天记录。"
+        title="域名指标是访问线索，命中不等于模型调用。支持按需新增自定义 AI 中转站域名，保存后实时更新匹配规则并在后台自动补查近 7 天记录。"
       />
       <div className="ai-relay-library-meta">
         <Typography.Text strong>生效版本 {data?.version}</Typography.Text>

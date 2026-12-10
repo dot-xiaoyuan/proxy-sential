@@ -128,7 +128,7 @@ export function IpTrafficObservations({
     <section className="surface ip-traffic-observations" aria-label="IP 流量观察">
       <Typography.Title level={4}>IP 流量观察</Typography.Title>
       <p className="ip-traffic-description">
-        查看该 IP 已入库的握手、TTL 和 IPv6 Hop Limit 摘要。SNI、Host、UA
+        查看该 IP 已记录的握手、TTL 和 IPv6 跳数摘要。SNI、Host、UA
         可能来自共享接入终端后的客户端，需结合归属证据判断设备身份。
       </p>
       <form className="ip-traffic-form" onSubmit={submit}>
@@ -240,7 +240,7 @@ export function IpTrafficObservations({
           {page.status === 'ready' && (
             <>
               {page.events.length === 0 ? (
-                <p>该范围内没有已入库的观测摘要。</p>
+                <p>该范围内没有已记录的流量摘要。</p>
               ) : (
                 <p className="ip-traffic-page-count">本页 {page.events.length} 条观测摘要</p>
               )}
@@ -380,13 +380,13 @@ function TrafficObservationDetail({ event }: { event: NormalizedEventSummary }) 
                   <li key={i}>{value}</li>
                 ))}
               </ul>
-              {values.length > 8 && <p>显示前 8 项，其余可展开标准事件正文查看。</p>}
+              {values.length > 8 && <p>显示前 8 项，其余可展开事件原文查看。</p>}
             </div>
           )
         )
       })}
       <details className="ip-traffic-raw">
-        <summary>标准事件正文</summary>
+        <summary>事件原文</summary>
         <pre>{JSON.stringify(event, null, 2)}</pre>
       </details>
     </>

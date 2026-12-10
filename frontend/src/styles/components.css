@@ -2778,54 +2778,6 @@ pre.wrap-code {
   min-width: 0;
 }
 
-.risk-cutover-status {
-  border-color: #e2e8f0;
-  border-radius: 8px;
-  padding: 12px 20px;
-  background: var(--ps-bg-body);
-}
-
-.risk-cutover-status > summary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-  min-width: 0;
-  white-space: normal;
-}
-
-.risk-cutover-title {
-  color: #334155;
-  font-size: 14px;
-  font-weight: 600;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.risk-cutover-meta {
-  color: #64748b;
-  font-size: 12px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.risk-cutover-content {
-  margin-top: 8px;
-}
-
-.risk-cutover-status p {
-  margin: 6px 0 0;
-  color: #475569;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 560px) {
-  .risk-cutover-status {
-    padding: 10px 14px;
-  }
-}
-
 .list-surface {
   display: flex;
   flex-direction: column;
@@ -2917,12 +2869,6 @@ pre.wrap-code {
   max-width: min(560px, calc(100vw - 48px));
   max-height: 60vh;
   overflow: auto;
-}
-
-.list-popover .risk-cutover-status {
-  border: 0;
-  padding: 0;
-  background: transparent;
 }
 
 .list-popover-form {

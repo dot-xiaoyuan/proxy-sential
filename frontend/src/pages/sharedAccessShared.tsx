@@ -172,7 +172,7 @@ export const blockers: Record<string, string> = {
   shared_collection_stale: '流量采集数据已过期',
   shared_processing_failed: '数据处理失败，系统将自动重试',
   inventory_completeness_unproven: '资产清单完整性尚未验证',
-  capture_coverage_not_verified: '旁路流量采集完整性尚未验证',
+  capture_coverage_not_verified: '镜像流量采集完整性待验证',
   materialization_freshness_not_verified: '数据更新时效尚未验证',
   shared_review_gate_not_verified: '共享复核条件尚未就绪',
   manual_action_not_verified: '人工处置流程尚未验收',

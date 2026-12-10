@@ -16,13 +16,13 @@ const componentNames: Record<string, string> = {
   collector: '流量采集器',
   operations: '策略与处置引擎',
   operations_workers: '后台工作线程',
-  identity_ingest: '认证身份入库',
-  identity_pipeline: '身份流水线',
-  inventory_projection: '终端台账投影',
+  identity_ingest: '认证身份同步',
+  identity_pipeline: '身份关联服务',
+  inventory_projection: '终端台账更新',
   application_read_model: '应用识别汇总',
   statistics_read_model: '统计分析汇总',
-  discovery_pipeline: '设备发现流水线',
-  passive_stream_capture: '旁路实时抓包',
+  discovery_pipeline: '设备发现服务',
+  passive_stream_capture: '实时流量采集',
 }
 
 const componentStateText: Record<string, string> = {

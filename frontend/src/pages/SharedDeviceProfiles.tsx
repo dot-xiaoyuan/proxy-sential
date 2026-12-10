@@ -184,7 +184,7 @@ export function SharedDeviceProfiles() {
           type="info"
           showIcon
           title="正在建立新的终端档案"
-          description="本次上线不回填旧记录，新设备证据到达后会逐步出现。"
+          description="新识别到的终端将在新流量到达后陆续展现。"
         />
       )}
     </>

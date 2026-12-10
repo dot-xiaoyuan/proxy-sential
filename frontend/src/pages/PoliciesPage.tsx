@@ -488,7 +488,7 @@ export function PoliciesPage() {
                               ttl_path: 'TTL 路径差异',
                               tls_stack: 'TLS 特征差异',
                               dhcp_stack: 'DHCP 特征差异',
-                              confirmed_same_exit_endpoints: '同出口已确认终端',
+                              confirmed_same_exit_endpoints: '同账号已确认终端',
                             })[group] ?? group,
                         )
                         .join('、')}

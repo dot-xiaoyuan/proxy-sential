@@ -69,7 +69,7 @@ export function StreamRiskCurrentPanel() {
 
   return (
     <section className="stream-risk-panel" aria-label="实时风险结果">
-      <p>仅展示统计起点之后已处理且仍在有效窗口内的风险结果，上方状态条显示当前待处理数量。</p>
+      <p>展示当前有效窗口内的实时代理风险评估结果。</p>
       <div className="stream-risk-controls">
         <label>
           对象类型

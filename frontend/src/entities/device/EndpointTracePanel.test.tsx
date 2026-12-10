@@ -44,7 +44,7 @@ it('does not present incomplete coverage as zero observations', () => {
       <EndpointTracePanel endpointId="test" />
     </MemoryRouter>,
   )
-  expect(screen.getByText('历史覆盖回填中')).toBeInTheDocument()
+  expect(screen.getByText('历史记录同步中')).toBeInTheDocument()
   expect(screen.queryByText('所选条件没有观测记录')).not.toBeInTheDocument()
 })
 it('handles null arrays without crashing', () => {
@@ -80,6 +80,6 @@ it('keeps retained observations after raw payload expiry and invents no interval
 })
 it('distinguishes observation summaries from continuous occupancy', () => {
   render(<AssociationOverview />)
-  expect(screen.getByText('关联概览回填中')).toBeInTheDocument()
+  expect(screen.getByText('关联概览整理中')).toBeInTheDocument()
   expect(screen.queryByText('0')).not.toBeInTheDocument()
 })
