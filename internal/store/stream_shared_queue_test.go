@@ -145,3 +145,38 @@ func TestStreamSharedJobsSkipWithoutActiveGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStreamSharedJobsRetriesOnDeadlock(t *testing.T) {
+	at := time.Date(2026, 12, 10, 5, 0, 0, 0, time.UTC)
+	segment := streamlog.Segment{Epoch: "fresh", Source: "device-signals", SourcePath: "/signals/handshake.jsonl", AcceptedAt: at, Events: []normalized.Event{
+		{SchemaVersion: "v1", EventID: "one", Source: "handshake-sidecar", SourceEventType: "handshake", Type: "device", Timestamp: at.Format(time.RFC3339Nano), Observer: map[string]any{"sensor_id": "sensor", "capture_scope_id": "scope", "collector_instance_id": "collector"}, Subject: map[string]any{"campus_id": "campus", "ip": "10.0.0.2"}, Payload: map[string]any{"access_domain": "bond0"}},
+	}}
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	queue := StreamSharedJobQueue{DB: db}
+
+	// 第一次遇到 PostgreSQL 40P01 死锁后自动回滚并重试，第二次提交成功。
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT sensor_id,scope_id,cancel_id FROM stream_shared_source_cutovers").
+		WillReturnRows(sqlmock.NewRows([]string{"sensor_id", "scope_id", "cancel_id"}).AddRow("sensor", "scope", "gen-1"))
+	mock.ExpectExec("INSERT INTO stream_shared_segment_receipts").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO shared_observation_jobs").WillReturnError(errors.New("ERROR: deadlock detected (SQLSTATE 40P01)"))
+	mock.ExpectRollback()
+
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT sensor_id,scope_id,cancel_id FROM stream_shared_source_cutovers").
+		WillReturnRows(sqlmock.NewRows([]string{"sensor_id", "scope_id", "cancel_id"}).AddRow("sensor", "scope", "gen-1"))
+	mock.ExpectExec("INSERT INTO stream_shared_segment_receipts").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO shared_observation_jobs").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	if err = queue.MarkStreamSharedJobs(context.Background(), "seg-deadlock", segment); err != nil {
+		t.Fatalf("expected deadlock retry to succeed, got: %v", err)
+	}
+	if err = mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

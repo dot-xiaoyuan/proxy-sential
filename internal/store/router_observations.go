@@ -134,6 +134,25 @@ type RouterObservationWriter interface {
 }
 
 func (s *PostgresStore) WriteRouterObservations(ctx context.Context, result evidence.RouterResult) error {
+	// 写入 router_assessments 会触发 shared_wake_router_role() 更新 shared_observation_jobs，
+	// 并发下偶发与流式共享入队产生 40P01 死锁；按有界退避重试可透明恢复。
+	var err error
+	for attempt := 0; attempt < 4; attempt++ {
+		err = s.writeRouterObservationsTx(ctx, result)
+		if err == nil || !isPostgresDeadlock(err) || attempt == 3 {
+			return err
+		}
+		backoff := time.Duration(50<<attempt) * time.Millisecond
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+	}
+	return err
+}
+
+func (s *PostgresStore) writeRouterObservationsTx(ctx context.Context, result evidence.RouterResult) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

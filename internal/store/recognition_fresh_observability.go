@@ -14,14 +14,17 @@ import (
 // This lane only observes receipts. It cannot enqueue work or touch old facts.
 func (s *DBStore) runRecognitionFreshObserver(ctx context.Context) {
 	for ctx.Err() == nil {
-		work, cancel := context.WithTimeout(ctx, 5*time.Second)
+		// 机械盘 I/O 波动期 5 秒超时容易反复中断回滚，放宽至 20 秒并在失败后退避 5 秒降低抖动。
+		work, cancel := context.WithTimeout(ctx, 20*time.Second)
 		n, err := s.observeFreshRecognition(work)
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			fmt.Printf("fresh recognition observation failed: %v\n", err)
 		}
 		delay := time.Second
-		if n == 100 && err == nil {
+		if err != nil {
+			delay = 5 * time.Second
+		} else if n == 100 {
 			delay = 100 * time.Millisecond
 		}
 		timer := time.NewTimer(delay)

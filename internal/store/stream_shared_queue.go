@@ -185,6 +185,24 @@ func (q StreamSharedJobQueue) MarkStreamSharedJobs(ctx context.Context, id strin
 	if err != nil {
 		return err
 	}
+	// shared_observation_jobs 与 router_assessments 触发器 shared_wake_router_role() 并发更新时偶发 40P01 死锁；
+	// 整段事务幂等且原子回滚，遇死锁做有界退避重试即可无感恢复，避免暴露给流式采集主循环。
+	for attempt := 0; attempt < 4; attempt++ {
+		err = q.markStreamSharedJobsTx(ctx, id, segment, p)
+		if err == nil || !isPostgresDeadlock(err) || attempt == 3 {
+			return err
+		}
+		backoff := time.Duration(50<<attempt) * time.Millisecond
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+	}
+	return err
+}
+
+func (q StreamSharedJobQueue) markStreamSharedJobsTx(ctx context.Context, id string, segment streamlog.Segment, p preparedStreamSharedJobs) error {
 	tx, err := q.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
