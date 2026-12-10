@@ -142,7 +142,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 - **OpenAPI 契约版本**：`1.0.0`（OpenAPI `3.1.0`）
 - **服务基础路径**：`/api/v1`
 - **对外接口总数**：`294` 个 HTTP 操作
-- **公共 Schema / 响应组件数**：`264` 个模型定义，`5` 个公共错误响应
+- **公共 Schema / 响应组件数**：`265` 个模型定义，`5` 个公共错误响应
 
 ### 业务域接口规模汇总
 
@@ -529,7 +529,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `GET` | `/application-activity/observations` | `-` | window(query), from(query), to(query), sensor_id(query), campus_id(query), ip(query), application_id(query), offset(query), limit(query), cursor(query) | 无 | 200:`ApplicationObservationPage`; 503 | 应用观测独立接口 |
 | `POST` | `/application-activity/unknown-domains` | `-` | window(query), from(query), to(query), sensor_id(query), campus_id(query), ip(query), application_id(query) | 无 | 202:`ExportJob` | 提交未知域名异步导出任务，完成后通过 exports 下载 JSONL |
 
-### OpenAPI 核心数据模型索引（共 264 个）
+### OpenAPI 核心数据模型索引（共 265 个）
 
 | 模型名称（`#/components/schemas/`） | 类型 | 必填字段 | 主要属性摘要 |
 | --- | --- | --- | --- |
@@ -542,7 +542,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `AIRelayUsage` | `object` | `ip`, `first_seen`, `last_seen`, `event_count`, `domains`, `domain_names`, `events` | `ip`, `account_id`, `first_seen`, `last_seen`, `event_count`, `domains`, `domain_names`, `events` |
 | `AIRelayUsagePage` | `object` | `items`, `page`, `indicator_version` | `items`, `page`, `indicator_version` |
 | `AccountIdentityProfile` | `object` | `account_id`, `summary`, `endpoints`, `sessions`, `ip_history`, `access_history` | `account_id`, `summary`, `endpoints`, `sessions`, `ip_history`, `access_history`, `first_seen`, `last_seen` |
-| `AccountPolicy` | `object` | `name`, `trigger` | `policy_id`, `name`, `enabled`, `mode`, `trigger`, `action_model`, `priority`, `revision` 等 17 项 |
+| `AccountPolicy` | `object` | `name`, `trigger` | `policy_id`, `name`, `enabled`, `mode`, `trigger`, `action_model`, `priority`, `revision` 等 19 项 |
 | `AccountPolicyScope` | `object` | - | `accounts`, `sources`, `groups`, `products`, `campuses`, `vlans`, `cidrs`, `weekdays` 等 10 项 |
 | `AccountSession` | `object` | `session_id`, `account_id`, `endpoint_id`, `entity_role`, `started_at`, `ended_at`, `identity_confidence`, `source` | `session_id`, `account_id`, `endpoint_id`, `entity_role`, `started_at`, `ended_at`, `identity_confidence`, `source` |
 | `ActionConnector` | `object` | `connector_id`, `name`, `endpoint_url`, `action_mapping`, `mode`, `enabled`, `shadow_ready`, `updated_at` | `certificate_pem`, `connector_type`, `connector_id`, `name`, `endpoint_url`, `action_mapping`, `mode`, `enabled` 等 17 项 |
@@ -725,6 +725,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `Overview` | `object` | `level_counts`, `pending_reviews`, `latest_shadow_run`, `throughput`, `top_evidence` | `statistics_as_of`, `data_freshness`, `level_counts`, `pending_reviews`, `open_case_count`, `overdue_case_count`, `latest_shadow_run`, `throughput` 等 9 项 |
 | `Page` | `object` | `limit`, `next_cursor`, `total` | `limit`, `next_cursor`, `total` |
 | `Permission` | `string` | - | 枚举: `policies:read`, `policies:manage`, `policies:authorize`, `risks:read`, `evidence:read`, `events:read`, `labels:create`, `endpoints:write`, `shadow:read`, `audit:read`, `rules:reload`, `ingest:read`, `dpi:read`, `device-fingerprint-library:update`, `exports:read`, `exports:create`, `cases:read`, `cases:write`, `identity:read`, `organization:read`, `organization:write`, `actions:read`, `actions:execute`, `actions:revoke`, `integrations:write`, `users:manage`, `notifications:read`, `notifications:manage`, `destination-targets:read`, `destination-targets:manage`, `behavior-reports:read`, `behavior-reports:manage` |
+| `PolicyExecutionWindow` | `object` | - | `start_minute`, `end_minute` |
 | `PolicyIdentitySession` | `object` | `session_id`, `account_id`, `ip`, `source`, `last_confirmed_at`, `group_id`, `product_id` | `session_id`, `account_id`, `ip`, `source`, `sensor_id`, `campus_id`, `access_domain`, `last_confirmed_at` 等 14 项 |
 | `PolicyOrigin` | `object` | `source`, `snapshot_id`, `conversion_version`, `import_batch_id` | `source`, `snapshot_id`, `external_product_id`, `external_policy_ids`, `conversion_version`, `import_batch_id`, `reference_fields` |
 | `ProductPolicySnapshot` | `object` | `schema_version`, `source`, `instance_id`, `observed_at`, `complete`, `products`, `controls`, `content_hash` | `schema_version`, `source`, `instance_id`, `observed_at`, `complete`, `content_hash`, `products`, `controls` |
