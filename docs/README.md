@@ -18,6 +18,9 @@
 - [前端架构](frontend-architecture.md)
 - [前端设计系统](frontend-design-system.md)
 - [现场运维](university-production-operations.md)
+- [控制面 API 参考文档（v1）](api/control-plane-v1-reference.md)
+- [控制面统一错误码中文映射表（v1）](api/error-codes-v1.md)
+- [南昌大学双机热备与 A/B 无中断滚动升级方案](ha-ab-zero-downtime-upgrade.md)
 
 说明：
 
