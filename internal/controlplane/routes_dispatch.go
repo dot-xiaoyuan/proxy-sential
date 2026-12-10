@@ -20,6 +20,8 @@ func (s *Server) dispatchGovernanceAPI(w http.ResponseWriter, r *http.Request, p
 		s.handleSharedBehaviorReport(w, r)
 	case r.Method == http.MethodGet && (path == "/shared-access/observations" || strings.HasPrefix(path, "/shared-access/observations/")):
 		s.handleSharedBehavior(w, r, path)
+	case path == "/shared-access/scoring-config" || path == "/shared-access/scoring-config/reset":
+		s.handleSharedScoringConfig(w, r, path)
 	case path == "/shared-access/reviews" || strings.HasPrefix(path, "/shared-access/reviews/"):
 		s.handleSharedReviews(w, r, path)
 	case r.Method == http.MethodGet && path == "/shared-access/status":

@@ -676,9 +676,11 @@ func (s *DBStore) materializeSharedBehavior(ctx context.Context, sensorID string
 	// produce an observation, or that may become a strong model-backed result
 	// after the device-model join. This keeps PostgreSQL work proportional to
 	// shared-access leads instead of total campus address cardinality.
+	// 读取动态共享评分配置（5 秒缓存），用于本轮行为预筛与打分计算。
+	scoring := s.ActiveSharedScoringConfig(ctx)
 	potential := windows[:0]
 	for _, window := range windows {
-		if sharedBehaviorPotentialWindow(window, s.deviceBound()) {
+		if sharedBehaviorPotentialWindowWithConfig(window, scoring, s.deviceBound()) {
 			potential = append(potential, window)
 		}
 	}
@@ -686,7 +688,7 @@ func (s *DBStore) materializeSharedBehavior(ctx context.Context, sensorID string
 	directItems := map[string]sharedaccess.BehaviorAssessment{}
 	windowIPs := make([]string, 0, len(windows))
 	for _, window := range windows {
-		if item, present := sharedaccess.AssessBehavior(window.ID, "", window, sharedaccess.BehaviorRouterContext{}, s.deviceBound()); present && item.Status == "candidate" && len(item.SignalGroups) == 1 && item.SignalGroups[0] == "tcp_stack" {
+		if item, present := sharedaccess.AssessBehaviorWithConfig(window.ID, "", window, sharedaccess.BehaviorRouterContext{}, scoring, s.deviceBound()); present && item.Status == "candidate" && len(item.SignalGroups) == 1 && item.SignalGroups[0] == "tcp_stack" {
 			directItems[window.ID] = item
 			continue
 		}
@@ -718,12 +720,12 @@ func (s *DBStore) materializeSharedBehavior(ctx context.Context, sensorID string
 				window.Samples["device_model"] = modelSamples[key]
 			}
 			appendSharedBehaviorModelRefs(&window, modelRowsByScope[key], key)
-			item, present = sharedaccess.AssessBehavior(window.ID, "", window, sharedaccess.BehaviorRouterContext{}, s.deviceBound())
+			item, present = sharedaccess.AssessBehaviorWithConfig(window.ID, "", window, sharedaccess.BehaviorRouterContext{}, scoring, s.deviceBound())
 			if !present {
 				continue
 			}
 		}
-		// 仅对已确认窗口或已满足前台流量视图多维门槛（ttl_path+tls_stack / ieee1905）的高价值候选解析终端与路由器画像，
+		// 仅对已确认窗口或已满足前台流量视图多维门槛（ttl_path+tls_stack / ua_os 或 dhcp_stack 组合 / ieee1905）的高价值候选解析终端与路由器画像，
 		// 既避免对全校普通单栈 IP 产生 N+1 压力，也让标准单机链路的共享列表可展示关联路由器与终端信息。
 		if item.Status == "confirmed" || sharedBehaviorTrafficVisible(item) {
 			attribution, found, resolveErr := s.ResolveDeviceAt(ctx, DomainObservation{IP: window.IP, Timestamp: window.LastObservedAt.Format(time.RFC3339Nano), SensorID: window.SensorID, CampusID: window.CampusID})
@@ -742,7 +744,7 @@ func (s *DBStore) materializeSharedBehavior(ctx context.Context, sensorID string
 			if routerErr != nil {
 				return written, routerErr
 			}
-			item, present = sharedaccess.AssessBehavior(window.ID, endpointID, window, router, s.deviceBound())
+			item, present = sharedaccess.AssessBehaviorWithConfig(window.ID, endpointID, window, router, scoring, s.deviceBound())
 			if !present {
 				continue
 			}
@@ -792,24 +794,51 @@ ON CONFLICT(name) DO UPDATE SET state=EXCLUDED.state,updated_at=now()`, state)
 }
 
 func sharedBehaviorTrafficVisible(item sharedaccess.BehaviorAssessment) bool {
-	if slices.Contains(item.SignalGroups, "ieee1905_association") {
+	if slices.Contains(item.SignalGroups, sharedaccess.SharedScoringSignalIEEE1905Association) {
 		return true
 	}
-	return slices.Contains(item.SignalGroups, "ttl_path") && slices.Contains(item.SignalGroups, "tls_stack")
+	if slices.Contains(item.SignalGroups, sharedaccess.SharedScoringSignalTTLPath) &&
+		slices.Contains(item.SignalGroups, sharedaccess.SharedScoringSignalTLSStack) {
+		return true
+	}
+	// 当用户关闭 ttl_path 或 tls_stack 后，包含 ua_os 或 dhcp_stack 的任意 ≥2 组已启用协议信号仍须可见；
+	// 仅由 tcp_stack + ttl_path 组成的纯传输层组合保持原有过滤语义不触发逐 IP 路由器归因。
+	protocolCount := 0
+	hasHigherLayerAnchor := false
+	for _, group := range item.SignalGroups {
+		switch group {
+		case sharedaccess.SharedScoringSignalTTLPath,
+			sharedaccess.SharedScoringSignalTLSStack,
+			sharedaccess.SharedScoringSignalTCPStack:
+			protocolCount++
+		case sharedaccess.SharedScoringSignalUAOS,
+			sharedaccess.SharedScoringSignalDHCPStack:
+			protocolCount++
+			hasHigherLayerAnchor = true
+		}
+	}
+	return hasHigherLayerAnchor && protocolCount >= 2
 }
 
 func sharedBehaviorPotentialWindow(window sharedaccess.Window, minBound int) bool {
-	if _, present := sharedaccess.AssessBehavior("prefilter", "", window, sharedaccess.BehaviorRouterContext{}, minBound); present {
+	return sharedBehaviorPotentialWindowWithConfig(window, sharedaccess.DefaultBehaviorScoringConfig(), minBound)
+}
+
+func sharedBehaviorPotentialWindowWithConfig(window sharedaccess.Window, scoring sharedaccess.BehaviorScoringConfig, minBound int) bool {
+	if _, present := sharedaccess.AssessBehaviorWithConfig("prefilter", "", window, sharedaccess.BehaviorRouterContext{}, scoring, minBound); present {
 		return true
 	}
+	tcpSig, _ := scoring.Signal(sharedaccess.SharedScoringSignalTCPStack)
+	tlsSig, _ := scoring.Signal(sharedaccess.SharedScoringSignalTLSStack)
 	for _, source := range window.Sources {
 		if source == "shared-syn-sidecar" {
-			return window.HasRepeatedFeature("tls_stack")
+			return tlsSig.Enabled && window.HasRepeatedFeature("tls_stack")
 		}
 	}
 	// Explicit device models are joined in the next stage. Preserve windows
 	// where TCP/TLS diversity could corroborate two repeated concrete models.
-	return window.HasRepeatedFeature("tcp_stack") || window.HasRepeatedFeature("tls_stack")
+	return (tcpSig.Enabled && window.HasRepeatedFeature("tcp_stack")) ||
+		(tlsSig.Enabled && window.HasRepeatedFeature("tls_stack"))
 }
 
 // constrainUnanchoredSharedBehavior keeps protocol-stack diversity from being

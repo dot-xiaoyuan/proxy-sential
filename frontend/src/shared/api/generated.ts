@@ -1216,6 +1216,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/shared-access/scoring-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read active shared-access scoring weights and signal switches. Requires risks:read or policies:read. */
+        get: operations["getSharedScoringConfig"];
+        /** @description Update shared-access scoring weights or signal switches (partial or full). Requires policies:manage. Allowed in read-only observation mode. */
+        put: operations["updateSharedScoringConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shared-access/scoring-config/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Reset shared-access scoring weights and signal switches to default values. Requires policies:manage. Allowed in read-only observation mode. */
+        post: operations["resetSharedScoringConfig"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/policies": {
         parameters: {
             query?: never;
@@ -6297,7 +6332,39 @@ export interface components {
                 limit: number;
                 next_cursor: string | null;
                 has_more: boolean;
+                page?: number;
+                total?: number;
+                total_capped?: boolean;
             };
+        };
+        SharedScoringSignal: {
+            /** @enum {string} */
+            key: "ttl_path" | "tls_stack" | "tcp_stack" | "ua_os" | "dhcp_stack" | "router_identity" | "ieee1905_association";
+            label: string;
+            /** @enum {string} */
+            category: "protocol" | "device";
+            enabled: boolean;
+            weight: number;
+            default_weight: number;
+            min_weight: number;
+            max_weight: number;
+            description: string;
+        };
+        SharedScoringConfig: {
+            version: number;
+            /** Format: date-time */
+            updated_at?: string;
+            updated_by?: string;
+            signals: components["schemas"]["SharedScoringSignal"][];
+        };
+        SharedScoringSignalUpdate: {
+            /** @enum {string} */
+            key: "ttl_path" | "tls_stack" | "tcp_stack" | "ua_os" | "dhcp_stack" | "router_identity" | "ieee1905_association";
+            enabled?: boolean;
+            weight?: number;
+        };
+        UpdateSharedScoringConfigRequest: {
+            signals: components["schemas"]["SharedScoringSignalUpdate"][];
         };
         SharedReviewHistoryPage: {
             items: {
@@ -11588,8 +11655,10 @@ export interface operations {
                 coverage_state?: "unknown" | "partial" | "verified";
                 confidence_min?: number;
                 confidence_max?: number;
-                sort?: "last_seen" | "confidence";
+                sort?: "last_seen" | "confidence" | "confidence_desc" | "confidence_asc";
                 limit?: number;
+                /** @description 1-based page number */
+                page?: number;
                 /** @description Opaque keyset cursor scoped to the current filters */
                 cursor?: string;
             };
@@ -11668,6 +11737,98 @@ export interface operations {
             };
             /** @description Shared-gateway observation not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getSharedScoringConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active shared-access scoring configuration */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedScoringConfig"];
+                };
+            };
+            /** @description Shared scoring configuration unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    updateSharedScoringConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSharedScoringConfigRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated shared-access scoring configuration */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedScoringConfig"];
+                };
+            };
+            /** @description Invalid scoring configuration */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Shared scoring configuration unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    resetSharedScoringConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reset shared-access scoring configuration */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedScoringConfig"];
+                };
+            };
+            /** @description Shared scoring configuration unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

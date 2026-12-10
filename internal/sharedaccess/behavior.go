@@ -104,6 +104,19 @@ type BehaviorAssessment struct {
 // for enforcement; policy code still requires authoritative identity and all
 // existing shared-access gates.
 func AssessBehavior(id, endpointID string, w Window, router BehaviorRouterContext, minBound ...int) (BehaviorAssessment, bool) {
+	return AssessBehaviorWithConfig(id, endpointID, w, router, DefaultBehaviorScoringConfig(), minBound...)
+}
+
+// AssessBehaviorWithConfig 使用指定的动态评分配置评估共享网关行为。
+// 当某个信号被关闭（enabled=false）时，该信号不参与计分，也不计入 SignalGroups 与有效特征组计数；
+// 无 EasyMesh/1905 关联依据时无论自定义权重如何配置，均维持 candidate 与 59 分上限不变式。
+func AssessBehaviorWithConfig(id, endpointID string, w Window, router BehaviorRouterContext, scoring BehaviorScoringConfig, minBound ...int) (BehaviorAssessment, bool) {
+	scoring = NormalizeBehaviorScoringConfig(scoring)
+	signalCfg := func(key string) BehaviorScoringSignal {
+		sig, _ := scoring.Signal(key)
+		return sig
+	}
+
 	bound := 2
 	if len(minBound) > 0 && minBound[0] >= 1 {
 		bound = minBound[0]
@@ -124,28 +137,32 @@ func AssessBehavior(id, endpointID string, w Window, router BehaviorRouterContex
 	} else {
 		result.CoverageState = "unknown"
 	}
-	if diversity(w.AssociatedClients) >= bound {
-		result.Confidence = 90
-		result.SignalGroups = append(result.SignalGroups, "ieee1905_association")
+	ieeeCfg := signalCfg(SharedScoringSignalIEEE1905Association)
+	routerCfg := signalCfg(SharedScoringSignalRouterIdentity)
+	if ieeeCfg.Enabled && diversity(w.AssociatedClients) >= bound {
+		result.Confidence = ieeeCfg.Weight
+		result.SignalGroups = append(result.SignalGroups, SharedScoringSignalIEEE1905Association)
 		result.ScoreComponents = append(result.ScoreComponents, BehaviorScoreComponent{
-			Signal: "ieee1905_association", Score: 90,
+			Signal: SharedScoringSignalIEEE1905Association, Score: ieeeCfg.Weight,
 			Explanation: "IEEE 1905.1/EasyMesh 当前关联状态确认多个终端接入同一设备",
 		})
-		if (router.Status == "confirmed" || router.Status == "likely") && router.Role == "router" {
-			result.SignalGroups = append(result.SignalGroups, "router_identity")
+		if routerCfg.Enabled && (router.Status == "confirmed" || router.Status == "likely") && router.Role == "router" {
+			result.SignalGroups = append(result.SignalGroups, SharedScoringSignalRouterIdentity)
 			result.ScoreComponents = append(result.ScoreComponents, BehaviorScoreComponent{
-				Signal: "router_identity", Score: 0, Explanation: "被动路由器画像与 EasyMesh 接入设备一致",
+				Signal: SharedScoringSignalRouterIdentity, Score: 0, Explanation: "被动路由器画像与 EasyMesh 接入设备一致",
 			})
 		}
 		sort.Strings(result.SignalGroups)
 		if result.CoverageState != "verified" {
-			result.Confidence = 59
+			if result.Confidence > 59 {
+				result.Confidence = 59
+			}
 			result.Conflicts = append(result.Conflicts, "capture_coverage_incomplete")
 			result.Reasons = append(result.Reasons, "EasyMesh 关联可见，但采集连续性尚未验证")
 			return result, true
 		}
 		result.Status = "candidate"
-		result.StrongAnchor = "ieee1905_association"
+		result.StrongAnchor = SharedScoringSignalIEEE1905Association
 		result.DeviceLowerBound = diversity(w.AssociatedClients)
 		result.Reasons = append(result.Reasons, "同一接入设备关联多个终端，等待核对认证出口")
 		return result, true
@@ -154,36 +171,42 @@ func AssessBehavior(id, endpointID string, w Window, router BehaviorRouterContex
 	type signal struct {
 		name        string
 		values      []string
-		score       int
 		explanation string
 	}
 	signals := []signal{
-		{"ua_os", w.UAOS, 30, "同一出口反复共现多个操作系统 User-Agent"},
-		{"ttl_path", w.TTLPaths, 35, "同一方向反复共现不同推测初始 TTL 簇；仍需核验真实多终端接入"},
-		{"tcp_stack", w.TCPStacks, 30, "同一出口反复共现多个 TCP SYN 协议栈指纹"},
-		{"tls_stack", w.TLSStacks, 30, "同一出口反复共现多个 TLS 客户端指纹"},
-		{"dhcp_stack", w.DHCPProfiles, 25, "同一出口反复共现多个 DHCP 协议栈"},
+		{SharedScoringSignalUAOS, w.UAOS, "同一出口反复共现多个操作系统 User-Agent"},
+		{SharedScoringSignalTTLPath, w.TTLPaths, "同一方向反复共现不同推测初始 TTL 簇；仍需核验真实多终端接入"},
+		{SharedScoringSignalTCPStack, w.TCPStacks, "同一出口反复共现多个 TCP SYN 协议栈指纹"},
+		{SharedScoringSignalTLSStack, w.TLSStacks, "同一出口反复共现多个 TLS 客户端指纹"},
+		{SharedScoringSignalDHCPStack, w.DHCPProfiles, "同一出口反复共现多个 DHCP 协议栈"},
 	}
 	behaviorGroups := 0
+	enabledGroup := map[string]bool{}
 	for _, item := range signals {
+		cfg := signalCfg(item.name)
+		if !cfg.Enabled {
+			continue
+		}
 		if diversity(item.values) < 2 || !w.repeatedTogether(item.name, item.values) {
 			continue
 		}
 		behaviorGroups++
+		enabledGroup[item.name] = true
 		// TLS and TCP fingerprints vary across applications and operating-system
 		// updates on one endpoint. They corroborate sharing, but do not by
 		// themselves prove that multiple endpoint identities sit behind an IP.
-		result.Confidence += item.score
+		result.Confidence += cfg.Weight
 		result.SignalGroups = append(result.SignalGroups, item.name)
-		result.ScoreComponents = append(result.ScoreComponents, BehaviorScoreComponent{Signal: item.name, Score: item.score, Explanation: item.explanation})
+		result.ScoreComponents = append(result.ScoreComponents, BehaviorScoreComponent{Signal: item.name, Score: cfg.Weight, Explanation: item.explanation})
 	}
 	// The dedicated collector is kernel-filtered to payload-free initial SYNs.
 	// Its repeated TCP stack coexistence is useful as an operational lead, but
 	// it cannot establish physical device count or become likely/confirmed by
 	// itself. Ordinary packet-sidecar/application diversity keeps the stricter
 	// multi-family gate below.
-	dedicatedTCPClue := HasCapability(w.Sources, CapabilityDedicatedSynStack) &&
-		diversity(w.TCPStacks) >= 3 && w.repeatedTogether("tcp_stack", w.TCPStacks)
+	dedicatedTCPClue := enabledGroup[SharedScoringSignalTCPStack] &&
+		HasCapability(w.Sources, CapabilityDedicatedSynStack) &&
+		diversity(w.TCPStacks) >= 3
 	if behaviorGroups == 1 && dedicatedTCPClue {
 		result.Status = "candidate"
 		if result.Confidence > 40 {
@@ -199,19 +222,21 @@ func AssessBehavior(id, endpointID string, w Window, router BehaviorRouterContex
 			Explanation: "专属厂商控制面身份仅作为协议栈差异的路由设备佐证",
 		})
 	}
-	if behaviorGroups < 2 || !w.repeatedTogether("ua_os", w.UAOS) && !w.repeatedTogether("ttl_path", w.TTLPaths) && !w.repeatedTogether("dhcp_stack", w.DHCPProfiles) {
+	// 至少需命中两类已启用的独立信号，且必须包含 ua_os、ttl_path 或 dhcp_stack 之一，
+	// 防止仅由单端多应用引发的 tls_stack + tcp_stack 误报。
+	hasAnchorProtocol := enabledGroup[SharedScoringSignalUAOS] || enabledGroup[SharedScoringSignalTTLPath] || enabledGroup[SharedScoringSignalDHCPStack]
+	if behaviorGroups < 2 || !hasAnchorProtocol {
 		return BehaviorAssessment{}, false
 	}
-	switch router.Status {
-	case "confirmed":
-		result.Confidence += 30
-		result.SignalGroups = append(result.SignalGroups, "router_identity")
-		result.ScoreComponents = append(result.ScoreComponents, BehaviorScoreComponent{Signal: "router_identity", Score: 30, Explanation: "已确认路由器画像与共享出口一致"})
-	case "likely":
-		if router.Role == "router" {
-			result.Confidence += 20
-			result.SignalGroups = append(result.SignalGroups, "router_identity")
-			result.ScoreComponents = append(result.ScoreComponents, BehaviorScoreComponent{Signal: "router_identity", Score: 20, Explanation: "较可信路由器画像与共享出口一致"})
+	if routerCfg.Enabled {
+		if score, explanation, matched := routerIdentityScore(routerCfg.Weight, router.Status, router.Role); matched {
+			result.Confidence += score
+			result.SignalGroups = append(result.SignalGroups, SharedScoringSignalRouterIdentity)
+			result.ScoreComponents = append(result.ScoreComponents, BehaviorScoreComponent{
+				Signal:      SharedScoringSignalRouterIdentity,
+				Score:       score,
+				Explanation: explanation,
+			})
 		}
 	}
 	if result.Confidence > 100 {

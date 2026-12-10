@@ -8,6 +8,7 @@ import (
 	"proxy-sentinel/internal/normalized"
 	"proxy-sentinel/internal/policy"
 	"proxy-sentinel/internal/sharedaccess"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -150,13 +151,20 @@ func (s *DBStore) ReadSharedObservation(ctx context.Context, scope SharedObserva
 			return sharedaccess.Window{}, sharedaccess.BehaviorAssessment{}, fmt.Errorf("shared observation query exceeded bound")
 		}
 	}
-	w, item, err := buildHandshakeObservation(scope, cfg, rows, now)
+	scoring := s.ActiveSharedScoringConfig(ctx)
+	w, item, err := buildHandshakeObservationWithScoring(scope, cfg, scoring, rows, now)
 	if err != nil {
 		return w, item, err
 	}
 	w, item, err = s.includeSharedGateway(ctx, scope, cfg, w, item, now)
 	if err != nil {
 		return w, item, err
+	}
+	if w.GatewayMAC != "" || slices.Contains(w.Conflicts, "gateway_ownership_conflicting") {
+		w, item, err = finalizeSharedObservationWithScoring(w, cfg, scoring, now)
+		if err != nil {
+			return w, item, err
+		}
 	}
 	if handshakeEpoch != "" || packetEpoch != "" {
 		w.SourceEpochs = map[string]string{}
@@ -180,6 +188,10 @@ func (s *DBStore) ReadSharedObservation(ctx context.Context, scope SharedObserva
 }
 
 func buildHandshakeObservation(scope SharedObservationScope, cfg sharedaccess.Config, rows []sharedObservationEvent, now time.Time) (sharedaccess.Window, sharedaccess.BehaviorAssessment, error) {
+	return buildHandshakeObservationWithScoring(scope, cfg, sharedaccess.DefaultBehaviorScoringConfig(), rows, now)
+}
+
+func buildHandshakeObservationWithScoring(scope SharedObservationScope, cfg sharedaccess.Config, scoring sharedaccess.BehaviorScoringConfig, rows []sharedObservationEvent, now time.Time) (sharedaccess.Window, sharedaccess.BehaviorAssessment, error) {
 	w := sharedaccess.Window{SensorID: scope.SensorID, CampusID: scope.CampusID, AccessDomain: scope.AccessDomain, IP: scope.IP, RuleVersion: sharedaccess.RuleVersion, Samples: map[string]map[string]sharedaccess.FeatureSample{}, Records: []sharedaccess.RecordRef{}, EventIDs: []string{}, Conflicts: []string{}}
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
@@ -395,10 +407,14 @@ func buildHandshakeObservation(scope SharedObservationScope, cfg sharedaccess.Co
 	sort.Strings(w.Conflicts)
 	w.Complete = len(w.Conflicts) == 0
 	w.CoverageVerified = w.Complete
-	return finalizeSharedObservation(w, cfg, now)
+	return finalizeSharedObservationWithScoring(w, cfg, scoring, now)
 }
 
 func finalizeSharedObservation(w sharedaccess.Window, cfg sharedaccess.Config, now time.Time) (sharedaccess.Window, sharedaccess.BehaviorAssessment, error) {
+	return finalizeSharedObservationWithScoring(w, cfg, sharedaccess.DefaultBehaviorScoringConfig(), now)
+}
+
+func finalizeSharedObservationWithScoring(w sharedaccess.Window, cfg sharedaccess.Config, scoring sharedaccess.BehaviorScoringConfig, now time.Time) (sharedaccess.Window, sharedaccess.BehaviorAssessment, error) {
 	evidenceRaw, _ := json.Marshal(struct {
 		Samples   any
 		Records   any
@@ -419,7 +435,7 @@ func finalizeSharedObservation(w sharedaccess.Window, cfg sharedaccess.Config, n
 	if w.MixedClientVLAN {
 		evaluation.TTLPaths = nil
 	}
-	item, present := sharedaccess.AssessBehavior(w.ID, endpointID, evaluation, sharedaccess.BehaviorRouterContext{}, cfg.DeviceBound())
+	item, present := sharedaccess.AssessBehaviorWithConfig(w.ID, endpointID, evaluation, sharedaccess.BehaviorRouterContext{}, scoring, cfg.DeviceBound())
 	if !present {
 		item = sharedaccess.BehaviorAssessment{ObservationID: w.ID, SensorID: w.SensorID, CampusID: w.CampusID, AccessDomain: w.AccessDomain, IP: w.IP, Status: "candidate", RuleVersion: sharedaccess.BehaviorRuleVersion, WindowStart: w.From, WindowEnd: w.To, FirstSeen: w.From, LastSeen: w.To, ExpiresAt: now.Add(30 * 24 * time.Hour), FeatureSamples: w.Samples, SignalGroups: []string{}, Reasons: []string{"当前证据未满足确认共享标准"}, Conflicts: w.Conflicts, EventIDs: w.EventIDs, KnownDevices: []sharedaccess.KnownDevice{}, ScoreComponents: []sharedaccess.BehaviorScoreComponent{}, CoverageState: "partial"}
 	}

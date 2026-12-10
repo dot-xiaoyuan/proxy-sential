@@ -844,8 +844,9 @@ paths:
         - { name: coverage_state, in: query, schema: { type: string, enum: [unknown, partial, verified] } }
         - { name: confidence_min, in: query, schema: { type: integer, minimum: 0, maximum: 100 } }
         - { name: confidence_max, in: query, schema: { type: integer, minimum: 0, maximum: 100 } }
-        - { name: sort, in: query, schema: { type: string, enum: [last_seen, confidence] } }
+        - { name: sort, in: query, schema: { type: string, enum: [last_seen, confidence, confidence_desc, confidence_asc] } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: page, in: query, description: 1-based page number, schema: { type: integer, minimum: 1 } }
         - { name: cursor, in: query, description: Opaque keyset cursor scoped to the current filters, schema: { type: string } }
       responses:
         '200':
@@ -880,6 +881,44 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SharedBehaviorDetail' }
         '404': { description: Shared-gateway observation not found }
+  /shared-access/scoring-config:
+    get:
+      operationId: getSharedScoringConfig
+      description: Read active shared-access scoring weights and signal switches. Requires risks:read or policies:read.
+      responses:
+        '200':
+          description: Active shared-access scoring configuration
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SharedScoringConfig' }
+        '503': { description: Shared scoring configuration unavailable }
+    put:
+      operationId: updateSharedScoringConfig
+      description: Update shared-access scoring weights or signal switches (partial or full). Requires policies:manage. Allowed in read-only observation mode.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateSharedScoringConfigRequest' }
+      responses:
+        '200':
+          description: Updated shared-access scoring configuration
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SharedScoringConfig' }
+        '400': { description: Invalid scoring configuration }
+        '503': { description: Shared scoring configuration unavailable }
+  /shared-access/scoring-config/reset:
+    post:
+      operationId: resetSharedScoringConfig
+      description: Reset shared-access scoring weights and signal switches to default values. Requires policies:manage. Allowed in read-only observation mode.
+      responses:
+        '200':
+          description: Reset shared-access scoring configuration
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SharedScoringConfig' }
+        '503': { description: Shared scoring configuration unavailable }
   /policies:
     get:
       operationId: listAccountPolicies
@@ -6655,6 +6694,42 @@ components:
             limit: { type: integer }
             next_cursor: { type: [string, 'null'] }
             has_more: { type: boolean }
+            page: { type: integer, minimum: 1 }
+            total: { type: integer, minimum: 0 }
+            total_capped: { type: boolean }
+    SharedScoringSignal:
+      type: object
+      required: [key, label, category, enabled, weight, default_weight, min_weight, max_weight, description]
+      properties:
+        key: { type: string, enum: [ttl_path, tls_stack, tcp_stack, ua_os, dhcp_stack, router_identity, ieee1905_association] }
+        label: { type: string }
+        category: { type: string, enum: [protocol, device] }
+        enabled: { type: boolean }
+        weight: { type: integer, minimum: 0, maximum: 100 }
+        default_weight: { type: integer, minimum: 0, maximum: 100 }
+        min_weight: { type: integer }
+        max_weight: { type: integer }
+        description: { type: string }
+    SharedScoringConfig:
+      type: object
+      required: [version, signals]
+      properties:
+        version: { type: integer, minimum: 1 }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+        signals: { type: array, items: { $ref: '#/components/schemas/SharedScoringSignal' } }
+    SharedScoringSignalUpdate:
+      type: object
+      required: [key]
+      properties:
+        key: { type: string, enum: [ttl_path, tls_stack, tcp_stack, ua_os, dhcp_stack, router_identity, ieee1905_association] }
+        enabled: { type: boolean }
+        weight: { type: integer, minimum: 0, maximum: 100 }
+    UpdateSharedScoringConfigRequest:
+      type: object
+      required: [signals]
+      properties:
+        signals: { type: array, minItems: 1, items: { $ref: '#/components/schemas/SharedScoringSignalUpdate' } }
     SharedReviewHistoryPage:
       type: object
       required:

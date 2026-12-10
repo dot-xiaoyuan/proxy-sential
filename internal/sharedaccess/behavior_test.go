@@ -1,6 +1,7 @@
 package sharedaccess
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -202,5 +203,136 @@ func TestAssessBehaviorUsesPassiveIEEE1905Associations(t *testing.T) {
 	item, present = AssessBehavior("easy-mesh-partial", "endpoint", w, BehaviorRouterContext{})
 	if !present || item.Status != "candidate" || item.Confidence != 59 || item.CoverageState != "partial" {
 		t.Fatalf("incomplete capture bypassed the passive association gate: %+v present=%t", item, present)
+	}
+}
+
+func TestAssessBehaviorWithConfigDisablesSignalsAndKeepsOtherCombinations(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	w := repeatedBehaviorWindow(now, map[string][]string{
+		"ttl_path":  {"initial=64,hops=1", "initial=128,hops=1"},
+		"tls_stack": {"ja4:a", "ja4:b"},
+		"ua_os":     {"Android", "Windows"},
+		"tcp_stack": {"stack-a", "stack-b"},
+	})
+	disabled := false
+	cfg, err := DefaultBehaviorScoringConfig().ApplyUpdates([]BehaviorScoringSignalUpdate{
+		{Key: SharedScoringSignalTTLPath, Enabled: &disabled},
+		{Key: SharedScoringSignalTLSStack, Enabled: &disabled},
+	}, "admin", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, present := AssessBehaviorWithConfig("no-ttl-tls", "endpoint", w, BehaviorRouterContext{}, cfg)
+	if !present || item.Status != "candidate" || item.Confidence != 59 {
+		t.Fatalf("expected ua_os+tcp_stack to remain valid candidate: %+v present=%t", item, present)
+	}
+	if slices.Contains(item.SignalGroups, "ttl_path") || slices.Contains(item.SignalGroups, "tls_stack") {
+		t.Fatalf("disabled signals leaked into SignalGroups: %+v", item.SignalGroups)
+	}
+	if !slices.Contains(item.SignalGroups, "ua_os") || !slices.Contains(item.SignalGroups, "tcp_stack") {
+		t.Fatalf("enabled signals missing from SignalGroups: %+v", item.SignalGroups)
+	}
+}
+
+func TestAssessBehaviorWithConfigDisabledAnchorProtocolBlocksTLSAndTCPAlone(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	w := repeatedBehaviorWindow(now, map[string][]string{
+		"ttl_path":  {"initial=64,hops=1", "initial=128,hops=1"},
+		"tls_stack": {"ja4:a", "ja4:b"},
+		"tcp_stack": {"stack-a", "stack-b"},
+	})
+	disabled := false
+	cfg, err := DefaultBehaviorScoringConfig().ApplyUpdates([]BehaviorScoringSignalUpdate{
+		{Key: SharedScoringSignalTTLPath, Enabled: &disabled},
+	}, "admin", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item, present := AssessBehaviorWithConfig("blocked", "endpoint", w, BehaviorRouterContext{}, cfg); present {
+		t.Fatalf("disabled ttl_path allowed tls_stack+tcp_stack alone to pass: %+v", item)
+	}
+}
+
+func TestAssessBehaviorWithConfigCustomWeightsAndRouterScalingKeepSafetyCap(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	w := repeatedBehaviorWindow(now, map[string][]string{
+		"ua_os":     {"Android", "Windows"},
+		"tcp_stack": {"stack-a", "stack-b"},
+	})
+	w10 := 10
+	w15 := 15
+	w100 := 100
+	lowCfg, err := DefaultBehaviorScoringConfig().ApplyUpdates([]BehaviorScoringSignalUpdate{
+		{Key: SharedScoringSignalUAOS, Weight: &w10},
+		{Key: SharedScoringSignalTCPStack, Weight: &w10},
+		{Key: SharedScoringSignalRouterIdentity, Weight: &w15},
+	}, "admin", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, present := AssessBehaviorWithConfig("scaled", "endpoint", w, BehaviorRouterContext{Role: "router", Status: "likely"}, lowCfg)
+	if !present || item.Status != "candidate" || item.Confidence != 30 {
+		t.Fatalf("expected 10+10+10=30, got %+v present=%t", item, present)
+	}
+	itemConfirmed, present := AssessBehaviorWithConfig("scaled-confirmed", "endpoint", w, BehaviorRouterContext{Role: "router", Status: "confirmed"}, lowCfg)
+	if !present || itemConfirmed.Status != "candidate" || itemConfirmed.Confidence != 35 {
+		t.Fatalf("expected 10+10+15=35, got %+v present=%t", itemConfirmed, present)
+	}
+
+	highCfg, err := DefaultBehaviorScoringConfig().ApplyUpdates([]BehaviorScoringSignalUpdate{
+		{Key: SharedScoringSignalUAOS, Weight: &w100},
+		{Key: SharedScoringSignalTCPStack, Weight: &w100},
+		{Key: SharedScoringSignalRouterIdentity, Weight: &w100},
+	}, "admin", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capped, present := AssessBehaviorWithConfig("capped", "endpoint", w, BehaviorRouterContext{Role: "router", Status: "confirmed"}, highCfg)
+	if !present || capped.Status != "candidate" || capped.Confidence != 59 {
+		t.Fatalf("unanchored observation exceeded 59 cap: %+v present=%t", capped, present)
+	}
+
+	disabled := false
+	noRouterCfg, err := lowCfg.ApplyUpdates([]BehaviorScoringSignalUpdate{
+		{Key: SharedScoringSignalRouterIdentity, Enabled: &disabled},
+	}, "admin", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noRouter, present := AssessBehaviorWithConfig("no-router", "endpoint", w, BehaviorRouterContext{Role: "router", Status: "confirmed"}, noRouterCfg)
+	if !present || noRouter.Confidence != 20 || slices.Contains(noRouter.SignalGroups, "router_identity") {
+		t.Fatalf("disabled router_identity still contributed: %+v present=%t", noRouter, present)
+	}
+}
+
+func TestAssessBehaviorWithConfigSupportsDisabledOrCustomIEEE1905(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	w := repeatedBehaviorWindow(now, nil)
+	w.AssociatedClients = []string{"10:20:30:40:50:60", "10:20:30:40:50:61"}
+	w.Samples["ieee1905_association"] = map[string]FeatureSample{
+		"10:20:30:40:50:60": {Count: 1, Buckets: []int64{now.Unix() / 5}},
+		"10:20:30:40:50:61": {Count: 1, Buckets: []int64{now.Unix() / 5}},
+	}
+	w75 := 75
+	cfg, err := DefaultBehaviorScoringConfig().ApplyUpdates([]BehaviorScoringSignalUpdate{
+		{Key: SharedScoringSignalIEEE1905Association, Weight: &w75},
+	}, "admin", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, present := AssessBehaviorWithConfig("mesh-custom", "endpoint", w, BehaviorRouterContext{Role: "router", Status: "confirmed"}, cfg)
+	if !present || item.Confidence != 75 || item.StrongAnchor != SharedScoringSignalIEEE1905Association {
+		t.Fatalf("custom ieee1905 weight mismatch: %+v present=%t", item, present)
+	}
+
+	disabled := false
+	disabledCfg, err := cfg.ApplyUpdates([]BehaviorScoringSignalUpdate{
+		{Key: SharedScoringSignalIEEE1905Association, Enabled: &disabled},
+	}, "admin", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item, present := AssessBehaviorWithConfig("mesh-off", "endpoint", w, BehaviorRouterContext{}, disabledCfg); present {
+		t.Fatalf("disabled ieee1905_association still matched: %+v", item)
 	}
 }

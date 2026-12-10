@@ -842,12 +842,12 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "authentication_required", "login is required")
 		return
 	}
-	if permission := requiredPermission(r.Method, path); permission != "" && !sessionHasPermission(session, permission) {
+	if permission := requiredPermission(r.Method, path); permission != "" && !sessionAllowsRoutePermission(session, r.Method, path, permission) {
 		writeError(w, http.StatusForbidden, "permission_denied", "required permission: "+permission)
 		return
 	}
 	localObservationPost := r.Method == http.MethodPost && strings.HasPrefix(path, "/violation-cases/") && strings.HasSuffix(path, "/release-preview")
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.readOnly && !(r.Method == http.MethodPut && path == "/integrations/identity/bridge") && !(r.Method == http.MethodPost && path == "/integrations/identity/bridge/quarantine/clear") && !srun4KReadOnlyMutationAllowed(r.Method, path) && !organizationConfigurationAllowed(r.Method, path) && !endpointRegistrationAllowed(r.Method, path) && !licenseMutationAllowedInReadOnly(r.Method, path) && !behaviorAnomalyMutationAllowedInReadOnly(r.Method, path) && !localObservationPost && !(path == "/mcp" && r.Method == http.MethodPost) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.readOnly && !(r.Method == http.MethodPut && path == "/integrations/identity/bridge") && !(r.Method == http.MethodPost && path == "/integrations/identity/bridge/quarantine/clear") && !srun4KReadOnlyMutationAllowed(r.Method, path) && !organizationConfigurationAllowed(r.Method, path) && !endpointRegistrationAllowed(r.Method, path) && !licenseMutationAllowedInReadOnly(r.Method, path) && !behaviorAnomalyMutationAllowedInReadOnly(r.Method, path) && !sharedScoringConfigMutationAllowedInReadOnly(r.Method, path) && !localObservationPost && !(path == "/mcp" && r.Method == http.MethodPost) {
 		writeError(w, http.StatusForbidden, "read_only", "mutating operations are disabled by the global read-only switch")
 		return
 	}
@@ -1273,6 +1273,12 @@ func requiredPermission(method, path string) string {
 	}
 	if method == http.MethodPost && sharedDisconnectPath(path) {
 		return "actions:execute"
+	}
+	if path == "/shared-access/scoring-config" || path == "/shared-access/scoring-config/reset" {
+		if method == http.MethodGet {
+			return "risks:read"
+		}
+		return "policies:manage"
 	}
 	if path == "/shared-access/reviews" || strings.HasPrefix(path, "/shared-access/reviews/") {
 		if method == http.MethodGet {
