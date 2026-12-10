@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"github.com/DATA-DOG/go-sqlmock"
 	"testing"
 	"time"
@@ -150,14 +151,17 @@ func TestInventoryCursorIsBoundToFilters(t *testing.T) {
 }
 
 func TestDeviceInventorySupportsDeviceTypeAndConfidenceLevelFilters(t *testing.T) {
+	if sqlExpr := uncorrelatedRouterMatchSQL("high") + uncorrelatedRouterMatchSQL("any"); strings.Contains(sqlExpr, "i.endpoint_id =") || strings.Contains(sqlExpr, "= i.endpoint_id") || strings.Contains(sqlExpr, "= i.mac_key") {
+		t.Fatalf("router confidence filter must remain uncorrelated: %s", sqlExpr)
+	}
 	for _, tc := range []struct {
 		level     string
 		wantRegex string
 	}{
-		{"high", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*device_type_confidence.*router_assessments ra.*>= 0\.85`},
-		{"medium", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*>= 0\.65 AND.*< 0\.85`},
-		{"low", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*> 0 AND.*< 0\.65`},
-		{"unidentified", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*<= 0`},
+		{"high", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*device_type_confidence.*>= 0\.85 OR .*i\.endpoint_id IN \(SELECT ra\.endpoint_id FROM router_assessments ra.*i\.mac_key IN \(SELECT regexp_replace.*'confirmed', 'likely'`},
+		{"medium", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*NOT \(i\.endpoint_id IN \(SELECT ra\.endpoint_id FROM router_assessments ra.*< 0\.85 AND .*>= 0\.65 OR .*i\.endpoint_id IN \(SELECT ra\.endpoint_id FROM router_assessments ra`},
+		{"low", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*> 0 AND .*< 0\.65 AND NOT \(i\.endpoint_id IN \(SELECT ra\.endpoint_id FROM router_assessments ra`},
+		{"unidentified", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*<= 0 AND NOT \(i\.endpoint_id IN \(SELECT ra\.endpoint_id FROM router_assessments ra`},
 	} {
 		t.Run(tc.level, func(t *testing.T) {
 			db, mock, err := sqlmock.New()

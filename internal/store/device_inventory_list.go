@@ -144,16 +144,19 @@ func (s *PostgresStore) ListDeviceInventory(ctx context.Context, query Query) (D
 		}
 		where = append(where, expr+" IN ("+strings.Join(placeholders, ",")+")")
 	}
-	if effConf := effectiveDeviceConfidenceSQL(); query.ConfidenceLevel != "" {
+	if query.ConfidenceLevel != "" {
+		baseConf := baseDeviceConfidenceSQL()
+		highRouter := uncorrelatedRouterMatchSQL("high")
+		anyRouter := uncorrelatedRouterMatchSQL("any")
 		switch query.ConfidenceLevel {
 		case "high":
-			where = append(where, effConf+" >= 0.85")
+			where = append(where, "("+baseConf+" >= 0.85 OR "+highRouter+")")
 		case "medium":
-			where = append(where, effConf+" >= 0.65 AND "+effConf+" < 0.85")
+			where = append(where, "(NOT "+highRouter+" AND "+baseConf+" < 0.85 AND ("+baseConf+" >= 0.65 OR "+anyRouter+"))")
 		case "low":
-			where = append(where, effConf+" > 0 AND "+effConf+" < 0.65")
+			where = append(where, "("+baseConf+" > 0 AND "+baseConf+" < 0.65 AND NOT "+anyRouter+")")
 		case "unidentified":
-			where = append(where, effConf+" <= 0")
+			where = append(where, "("+baseConf+" <= 0 AND NOT "+anyRouter+")")
 		}
 	}
 	if ip := net.ParseIP(strings.TrimSpace(query.SrcIP)); ip != nil {
@@ -374,55 +377,48 @@ func (s *PostgresStore) deviceInventoryUpdating(ctx context.Context, conn *sql.C
 	return updating, nil
 }
 
-// effectiveDeviceConfidenceSQL 与前端 deviceRecognitionConfidence 及后端路由协议提权口径严格同构，
-// 确保终端列表「设备识别度」筛选项（高可信/较可信/特征推测/空值）与页面实际渲染百分数 100% 一致。
-func effectiveDeviceConfidenceSQL() string {
-	return `GREATEST(
-		CASE
-			WHEN coalesce(nullif(lower(i.list_item->>'device_type'),''),'unknown') NOT IN ('unknown','未知','未识别')
-			     AND coalesce(NULLIF(i.list_item->>'device_type_confidence','')::double precision, 0) > 0
-				THEN (i.list_item->>'device_type_confidence')::double precision
-			WHEN coalesce(nullif(lower(i.list_item->>'brand'),''),'unknown') NOT IN ('unknown','未知','未识别')
-			     AND coalesce(NULLIF(i.list_item->>'brand_confidence','')::double precision, 0) > 0
-				THEN (i.list_item->>'brand_confidence')::double precision
-			WHEN coalesce(NULLIF(i.list_item->'brand_inference'->>'confidence','')::double precision, 0) > 0
-				THEN (i.list_item->'brand_inference'->>'confidence')::double precision
-			WHEN coalesce(nullif(lower(i.list_item->>'os_family'),''),'unknown') NOT IN ('unknown','未知','未识别')
-			     AND coalesce(NULLIF(i.list_item->>'os_family_confidence','')::double precision, 0) > 0
-				THEN (i.list_item->>'os_family_confidence')::double precision
-			ELSE 0
-		END,
-		COALESCE((
-			SELECT MAX(score) FROM (
-				SELECT CASE
-						WHEN ra.status = 'confirmed' THEN LEAST(0.99, GREATEST(0.95, ra.confidence::double precision / 100.0))
-						WHEN ra.status = 'likely' THEN LEAST(0.99, GREATEST(0.88, ra.confidence::double precision / 100.0))
-						WHEN ra.status = 'candidate' AND (ra.brand <> '' OR ra.model <> '') THEN LEAST(0.99, GREATEST(0.85, ra.confidence::double precision / 100.0))
-						WHEN ra.status = 'candidate' THEN LEAST(0.99, GREATEST(0.75, ra.confidence::double precision / 100.0))
-						ELSE 0
-					END AS score
-				FROM router_assessments ra
-				WHERE ra.endpoint_id = i.endpoint_id AND ra.endpoint_id <> ''
-				  AND ra.expires_at > now() AND ra.brand_reference_only = false
-				  AND ra.infrastructure = false AND ra.ambiguous = false
-				  AND ra.role IN ('router', 'access_point', 'gateway')
-				  AND EXISTS (SELECT 1 FROM router_evidence_facts f WHERE f.assessment_id = ra.assessment_id AND f.expires_at > now() AND f.conflict = false AND f.exclusion = false AND COALESCE(f.data->>'brand_reference_only', 'false') = 'false' AND f.data->>'role' = ra.role)
-				UNION ALL
-				SELECT CASE
-						WHEN ra.status = 'confirmed' THEN LEAST(0.99, GREATEST(0.95, ra.confidence::double precision / 100.0))
-						WHEN ra.status = 'likely' THEN LEAST(0.99, GREATEST(0.88, ra.confidence::double precision / 100.0))
-						WHEN ra.status = 'candidate' AND (ra.brand <> '' OR ra.model <> '') THEN LEAST(0.99, GREATEST(0.85, ra.confidence::double precision / 100.0))
-						WHEN ra.status = 'candidate' THEN LEAST(0.99, GREATEST(0.75, ra.confidence::double precision / 100.0))
-						ELSE 0
-					END AS score
-				FROM router_assessments ra
-				WHERE i.mac_key <> '' AND ra.mac <> ''
-				  AND regexp_replace(lower(ra.mac), '[^0-9a-f]', '', 'g') = i.mac_key
-				  AND ra.expires_at > now() AND ra.brand_reference_only = false
-				  AND ra.infrastructure = false AND ra.ambiguous = false
-				  AND ra.role IN ('router', 'access_point', 'gateway')
-				  AND EXISTS (SELECT 1 FROM router_evidence_facts f WHERE f.assessment_id = ra.assessment_id AND f.expires_at > now() AND f.conflict = false AND f.exclusion = false AND COALESCE(f.data->>'brand_reference_only', 'false') = 'false' AND f.data->>'role' = ra.role)
-			) router_scores
-		), 0)
-	)`
+// baseDeviceConfidenceSQL 读取终端摘要投影中的原始识别置信度（纯行内计算，零子查询），
+// 与前端 deviceRecognitionConfidence 的基础回退顺序保持一致。
+func baseDeviceConfidenceSQL() string {
+	return `(CASE
+		WHEN coalesce(nullif(lower(i.list_item->>'device_type'),''),'unknown') NOT IN ('unknown','未知','未识别')
+		     AND coalesce(NULLIF(i.list_item->>'device_type_confidence','')::double precision, 0) > 0
+			THEN (i.list_item->>'device_type_confidence')::double precision
+		WHEN coalesce(nullif(lower(i.list_item->>'brand'),''),'unknown') NOT IN ('unknown','未知','未识别')
+		     AND coalesce(NULLIF(i.list_item->>'brand_confidence','')::double precision, 0) > 0
+			THEN (i.list_item->>'brand_confidence')::double precision
+		WHEN coalesce(NULLIF(i.list_item->'brand_inference'->>'confidence','')::double precision, 0) > 0
+			THEN (i.list_item->'brand_inference'->>'confidence')::double precision
+		WHEN coalesce(nullif(lower(i.list_item->>'os_family'),''),'unknown') NOT IN ('unknown','未知','未识别')
+		     AND coalesce(NULLIF(i.list_item->>'os_family_confidence','')::double precision, 0) > 0
+			THEN (i.list_item->>'os_family_confidence')::double precision
+		ELSE 0
+	END)`
+}
+
+// uncorrelatedRouterMatchSQL 构造不依赖外层表 i 的非关联哈希子查询，与后端路由协议提权逻辑等价：
+// - tier == "high"：提权后 >= 0.85（confirmed / likely，或带品牌/型号/原始分 >= 85 的 candidate）；
+// - 其余（"any"）：所有有效活跃路由协议评估（candidate 起步 >= 0.75，不会落入 low/unidentified）。
+// 子查询内通过 endpoint_id <> '' 与 mac <> '' 过滤 NULL，外层使用 coalesce(i.mac_key,'') <> ''
+// 避免 NOT (...) 触发 SQL 三值逻辑漏行，使 4 档筛选严格互斥完备且 PostgreSQL 可单次物化哈希表。
+func uncorrelatedRouterMatchSQL(tier string) string {
+	validCond := `ra.expires_at > now() AND ra.brand_reference_only = false
+		AND ra.infrastructure = false AND ra.ambiguous = false
+		AND ra.role IN ('router', 'access_point', 'gateway')
+		AND EXISTS (
+			SELECT 1 FROM router_evidence_facts f
+			WHERE f.assessment_id = ra.assessment_id
+			  AND f.expires_at > now()
+			  AND f.conflict = false
+			  AND f.exclusion = false
+			  AND COALESCE(f.data->>'brand_reference_only', 'false') = 'false'
+			  AND f.data->>'role' = ra.role
+		)`
+	if tier == "high" {
+		validCond += ` AND (ra.status IN ('confirmed', 'likely') OR (ra.status = 'candidate' AND (ra.brand <> '' OR ra.model <> '' OR ra.confidence >= 85)))`
+	} else {
+		validCond += ` AND ra.status IN ('confirmed', 'likely', 'candidate')`
+	}
+	return `(i.endpoint_id IN (SELECT ra.endpoint_id FROM router_assessments ra WHERE ra.endpoint_id <> '' AND ` + validCond + `)
+		OR (coalesce(i.mac_key,'') <> '' AND i.mac_key IN (SELECT regexp_replace(lower(ra.mac), '[^0-9a-f]', '', 'g') FROM router_assessments ra WHERE ra.mac <> '' AND ` + validCond + `)))`
 }
