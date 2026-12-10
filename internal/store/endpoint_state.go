@@ -603,3 +603,23 @@ func (s *PostgresStore) markRecognitionForSessions(ctx context.Context, changed 
 	_, err := s.db.ExecContext(ctx, `SELECT mark_endpoint_recognition_dirty(id) FROM unnest($1::text[]) AS t(id) ORDER BY id`, ids)
 	return err
 }
+
+// TouchSharedEndpointEntity 同步刷新当前共享活跃终端的最近在线时间并触发缺失建档，
+// 避免共享列表中的在线终端因长时间未收发新 DHCP 报文而从终端台账消失。
+func TouchSharedEndpointEntity(ctx context.Context, db *sql.DB, endpointID string, seenAt time.Time) {
+	if db == nil || !strings.HasPrefix(endpointID, "mac:") || seenAt.IsZero() {
+		return
+	}
+	mac := strings.TrimPrefix(endpointID, "mac:")
+	touchCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	_, _ = db.ExecContext(touchCtx, `
+INSERT INTO endpoint_entities(endpoint_id, primary_mac, entity_role, first_seen, last_seen, updated_at)
+VALUES($1, $2, 'endpoint', $3, $3, now())
+ON CONFLICT(endpoint_id) DO UPDATE SET
+  last_seen = GREATEST(endpoint_entities.last_seen, EXCLUDED.last_seen),
+  updated_at = now()
+WHERE endpoint_entities.last_seen IS NULL
+   OR endpoint_entities.last_seen < EXCLUDED.last_seen - interval '3 minutes'`,
+		endpointID, mac, seenAt.UTC())
+}

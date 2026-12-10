@@ -99,14 +99,10 @@ func TestDeviceInventoryExactIPSearchIncludesCurrentSnapshot(t *testing.T) {
 			s := &PostgresStore{db: db}
 			now := time.Now().UTC()
 			mock.ExpectQuery(`SELECT bootstrap_complete,last_error,last_success_at,updated_at FROM endpoint_state_watermark`).WillReturnRows(sqlmock.NewRows([]string{"complete", "error", "success", "at"}).AddRow(true, "", now, now))
-			// The shared parameter is inferred as inet by the lease/session branches.
-			// Projection IP is text: host(inet) strips the mask without casting the
-			// indexed column or losing IPv4/IPv6 matches. Assert both query paths.
+			// Exact IP lookups intentionally bypass the 15-minute recent time cutoff
+			// so IP searches always bind $1 across both recent and history views.
 			ipArg := `\$1`
-			if tc.query.View == "recent" {
-				ipArg = `\$3`
-			}
-			predicate := `.*h.ip=` + ipArg + `::inet.*s.ip=` + ipArg + `::inet.*JOIN LATERAL \(SELECT 1 FROM account_identity_session_projection p JOIN account_identity_projection_sources src.*p.ip=host\(` + ipArg + `::inet\).*src.observed_at>=now\(\).*LIMIT 1\) snapshot ON true WHERE candidate.current_ip=` + ipArg + `::inet`
+			predicate := `.*h.ip=` + ipArg + `::inet.*s.ip=` + ipArg + `::inet.*candidate.current_ip=` + ipArg + `::inet.*JOIN LATERAL \(SELECT 1 FROM account_identity_session_projection p JOIN account_identity_projection_sources src.*p.ip=host\(` + ipArg + `::inet\).*src.observed_at>=now\(\).*LIMIT 1\) snapshot ON true WHERE candidate.current_ip=` + ipArg + `::inet`
 			if tc.query.InventoryMetadataOnly {
 				mock.ExpectQuery(`SELECT DISTINCT coalesce`).WillReturnRows(sqlmock.NewRows([]string{"brand", "os", "count"}).AddRow("Dell", "Windows", 0))
 				mock.ExpectQuery(`(?s)SELECT count\(\*\)` + predicate).WillReturnRows(sqlmock.NewRows([]string{"total"}).AddRow(0))
@@ -206,5 +202,36 @@ func TestDeviceInventoryMatchedIPEvidenceUsesTextProjectionIP(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestDeviceInventoryExactSearchBypassesRecent15mCutoff(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := &PostgresStore{db: db}
+	now := time.Now().UTC()
+	mock.ExpectQuery(`SELECT bootstrap_complete,last_error,last_success_at,updated_at FROM endpoint_state_watermark`).WillReturnRows(sqlmock.NewRows([]string{"complete", "error", "success", "at"}).AddRow(true, "", now, now))
+	mock.ExpectQuery(`(?s)SELECT i.list_item,i.updated_at.*WHERE e.entity_role='endpoint' AND i.endpoint_id IN\(`).
+		WithArgs("10.202.2.170", 21, 0).
+		WillReturnRows(sqlmock.NewRows([]string{"list_item", "updated_at"})).
+		RowsWillBeClosed()
+	mock.ExpectQuery(`SELECT\s+EXISTS\(SELECT 1 FROM endpoint_recognition_jobs`).WillReturnRows(sqlmock.NewRows([]string{"updating"}).AddRow(false))
+
+	page, err := s.ListDeviceInventory(context.Background(), Query{
+		Q:                     "10.202.2.170",
+		InventorySearchType:   "all",
+		View:                  "recent",
+		Window:                "15m",
+		InventorySkipMetadata: true,
+		Limit:                 20,
+	})
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("exact IP search under 15m failed: %+v %v", page, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

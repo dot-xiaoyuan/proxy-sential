@@ -11,10 +11,12 @@ import type { SharedBehavior } from './sharedAccessShared'
 export function SharedBehaviorFeatureSummary({
   items,
   summary,
+  todaySummary,
   isHistory,
 }: {
   items: SharedBehavior[]
   summary?: SharedBehaviorReport
+  todaySummary?: SharedBehaviorReport
   isHistory: boolean
 }) {
   const ratio = computeSuspiciousRatioSummary(items, isHistory ? undefined : summary)
@@ -30,9 +32,20 @@ export function SharedBehaviorFeatureSummary({
         <div className="shared-feature-ratio-stats">
           <div className="shared-feature-stat-item">
             <span className="shared-feature-stat-label">
-              {ratio.fromSummaryApi ? '今日监测总数' : isHistory ? '本页历史记录' : '本页监测总数'}
+              {ratio.fromSummaryApi
+                ? '当前在线（15 分钟）'
+                : isHistory
+                  ? '本页历史记录'
+                  : '本页监测总数'}
             </span>
-            <strong className="shared-feature-stat-value">{ratio.totalOutlets}</strong>
+            <strong className="shared-feature-stat-value">
+              {ratio.totalOutlets}
+              {ratio.fromSummaryApi && typeof todaySummary?.outlets === 'number' && (
+                <span className="shared-feature-stat-pct">
+                  （今日累计 {todaySummary.outlets.toLocaleString('zh-CN')}）
+                </span>
+              )}
+            </strong>
           </div>
           <div className="shared-feature-stat-item">
             <span className="shared-feature-stat-label">已确认共享</span>

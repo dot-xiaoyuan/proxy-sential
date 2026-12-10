@@ -124,7 +124,7 @@ func Evaluate(w Window, cfg Config, ss []policy.Session, now time.Time, lookback
 	}
 	freshness := time.Duration(cfg.FreshnessSeconds) * time.Second
 	if freshness <= 0 {
-		freshness = 3 * time.Minute
+		freshness = 15 * time.Minute
 	}
 	if now.Sub(w.LastObservedAt) > freshness {
 		return fail("stale_or_invalid_shared_window")

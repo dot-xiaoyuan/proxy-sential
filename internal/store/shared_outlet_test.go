@@ -90,7 +90,7 @@ func TestGatewayResolvesFromMappedAuthenticationWithoutDHCP(t *testing.T) {
 	const mac = "02:00:00:00:00:01"
 	const ip = "10.157.2.191"
 	first := from.Add(-time.Hour)
-	mock.ExpectQuery("SELECT p.ip,coalesce").WithArgs(m.Source, m.IdentitySensorID, m.IdentityCampusID, m.IdentityAccessDomain, "020000000001").WillReturnRows(sqlmock.NewRows([]string{"ip", "mac", "vlan", "period"}).AddRow(ip, mac, "4", 1800))
+	mock.ExpectQuery("SELECT p.ip,coalesce").WithArgs(m.Source, m.IdentitySensorID, m.IdentityCampusID, m.IdentityAccessDomain, "020000000001").WillReturnRows(sqlmock.NewRows([]string{"ip", "mac", "vlan", "period", "account"}).AddRow(ip, mac, "4", 1800, "acct"))
 	log := sqlmock.NewRows([]string{"id", "at", "applied"}).AddRow("snapshot1", first, true).AddRow("snapshot2", from.Add(-time.Minute), true)
 	raw, _ := json.Marshal(map[string]any{"session_id": "active", "account_id": "acct", "ip": ip, "mac": mac, "vlan": "4", "first_confirmed_at": first})
 	members := sqlmock.NewRows([]string{"confirmed", "document"}).AddRow(first, raw)
@@ -205,6 +205,72 @@ func TestAuthenticatedRouterSamplingKeysUsesMaterializedCTE(t *testing.T) {
 	}
 	if len(keys) != 1 {
 		t.Fatalf("want 1 valid unicast key, got %d (%+v)", len(keys), keys)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAssessOutletPreservesDisplayAccountOnBridgeInterruption(t *testing.T) {
+	db, mock := newReconcileMock(t)
+	to := reconcileObserved
+	from := to.Add(-time.Minute)
+	m := sharedMapping()
+	m.SensorID, m.CampusID, m.AccessDomain = "mirror", "ncu", "bond0"
+	m.HealthBridgeID = "ncu-legacy-4k"
+	m.ValidFrom, m.ValidUntil = from.Add(-time.Hour), to.Add(time.Hour)
+	cfg := sharedaccess.Config{FreshnessSeconds: 900, IdentityMappings: []sharedaccess.IdentityMapping{m}}
+	const mac = "02:00:00:00:00:01"
+	const ip = "10.157.2.191"
+	w := sharedaccess.Window{
+		ID:             "obs-interrupted",
+		IP:             ip,
+		SensorID:       m.SensorID,
+		CampusID:       m.CampusID,
+		AccessDomain:   m.AccessDomain,
+		From:           from,
+		To:             to,
+		LastObservedAt: to,
+		EventIDs:       []string{"evt-1"},
+		TLSStacks:      []string{"ja3-1", "ja3-2"},
+		StrongAnchor:   "ieee1905_association",
+	}
+	item := sharedaccess.BehaviorAssessment{
+		ObservationID: w.ID,
+		Current:       true,
+		Status:        "candidate",
+		Confidence:    59,
+		SignalGroups:  []string{"tls_stack", "ttl_path"},
+	}
+
+	// locateOutlet 返回唯一 4K 在线账号与 MAC
+	mock.ExpectQuery("SELECT p.ip,coalesce").
+		WithArgs(m.Source, m.IdentitySensorID, m.IdentityCampusID, m.IdentityAccessDomain, ip).
+		WillReturnRows(sqlmock.NewRows([]string{"ip", "mac", "vlan", "period", "account"}).AddRow(ip, mac, "4", 1800, "2024001001"))
+	// outletRouter 无路由器记录
+	mock.ExpectQuery("FROM router_assessments r").WillReturnRows(sqlmock.NewRows([]string{"assessment_id", "role", "status", "confidence", "brand", "model", "eid", "rule_id", "source_family", "input", "event_id", "excerpt", "rule_version"}))
+	// SharedIdentitySessions 完整查询，最后因 health interval 缺失触发 identity_source_interrupted
+	first := from.Add(-time.Hour)
+	log := sqlmock.NewRows([]string{"id", "at", "applied"}).AddRow("snapshot1", first, true)
+	raw, _ := json.Marshal(map[string]any{"session_id": "active", "account_id": "2024001001", "ip": ip, "mac": mac, "vlan": "4", "first_confirmed_at": first})
+	members := sqlmock.NewRows([]string{"confirmed", "document"}).AddRow(first, raw)
+	expectSharedIdentityReads(mock, from, to, log, members)
+	mock.ExpectQuery("FROM shared_identity_health_intervals").
+		WithArgs(m.HealthBridgeID, from, to).
+		WillReturnRows(sqlmock.NewRows([]string{"valid_from", "valid_to"}))
+
+	assessed, err := (&DBStore{pg: &PostgresStore{db: db}}).assessOutlet(context.Background(), cfg, &w, item)
+	if err != nil {
+		t.Fatalf("assessOutlet err=%v", err)
+	}
+	if assessed.AccountID != "2024001001" || assessed.EndpointID != "mac:"+mac {
+		t.Fatalf("expected preserved display account & endpoint, got account=%q endpoint=%q", assessed.AccountID, assessed.EndpointID)
+	}
+	if !strings.Contains(assessed.ReviewReason, "暂不自动处置") {
+		t.Fatalf("expected deferral reason, got %q", assessed.ReviewReason)
+	}
+	if len(assessed.OutletEvidence) != 0 || assessed.Status == "confirmed" || w.RouterProof != nil {
+		t.Fatalf("must not relax confirmation or enforcement gate: status=%s outlet=%s proof=%+v", assessed.Status, string(assessed.OutletEvidence), w.RouterProof)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

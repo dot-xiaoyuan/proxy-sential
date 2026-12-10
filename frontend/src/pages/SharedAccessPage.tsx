@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Drawer, Segmented, Select, Space, Switch, Tag, Typography } from 'antd'
-import { SlidersOutlined, UnorderedListOutlined } from '@ant-design/icons'
+import { ReloadOutlined, SlidersOutlined, UnorderedListOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { request } from '../shared/api/client'
 import { useSession } from '../shared/api/queries'
@@ -100,8 +100,8 @@ function SharedAccessContent() {
   )
   const [sortOrder, setSortOrder] = useUrlState(
     'sort',
-    'last_seen',
-    ['last_seen', 'confidence_desc', 'confidence_asc', 'confidence'],
+    'confidence_desc',
+    ['confidence_desc', 'confidence_asc', 'last_seen', 'confidence'],
     ['observations_cursors', 'observations_page'],
   )
   const normalizedSort =
@@ -228,17 +228,33 @@ function SharedAccessContent() {
         : `/shared-access/observations?${base}`
       return request<CursorPage<SharedBehavior>>(url)
     },
-    refetchInterval: 30000,
   })
 
   const summaryQuery = useQuery({
-    queryKey: ['shared-access-observations-summary'],
+    queryKey: ['shared-access-observations-summary', '15m'],
     queryFn: ({ signal }) =>
-      request<SharedBehaviorReport>('/shared-access/observations/summary?window=today', { signal }),
-    enabled: !isHistory && can(session.data, 'cases:read'),
+      request<SharedBehaviorReport>('/shared-access/observations/summary?window=15m', { signal }),
+    enabled: !isHistory && !isPeriodDrilldown && can(session.data, 'cases:read'),
     staleTime: 60_000,
     retry: 0,
   })
+
+  const todaySummaryQuery = useQuery({
+    queryKey: ['shared-access-observations-summary', 'today'],
+    queryFn: ({ signal }) =>
+      request<SharedBehaviorReport>('/shared-access/observations/summary?window=today', { signal }),
+    enabled: !isHistory && !isPeriodDrilldown && can(session.data, 'cases:read'),
+    staleTime: 60_000,
+    retry: 0,
+  })
+
+  const refreshAll = () => {
+    void behavior.refetch()
+    if (!isHistory && !isPeriodDrilldown && can(session.data, 'cases:read')) {
+      void summaryQuery.refetch()
+      void todaySummaryQuery.refetch()
+    }
+  }
 
   const [pendingGuideTrace, setPendingGuideTrace] = useState(false)
   const behaviorItems = useMemo(() => behavior.data?.items ?? [], [behavior.data?.items])
@@ -281,13 +297,30 @@ function SharedAccessContent() {
       title: '上网账号 / IP',
       key: 'identity',
       width: 170,
-      render: (_, item) => (
-        <SubjectIdentityCell
-          accountId={item.account_id}
-          ip={item.ip}
-          endpointId={item.endpoint_id}
-        />
-      ),
+      render: (_, item) => {
+        const deviceTarget = item.endpoint_id
+          ? detailPath(
+              `/devices/${encodeURIComponent(item.endpoint_id)}`,
+              location.pathname + location.search,
+            )
+          : item.ip
+            ? `/devices?tab=terminal&q=${encodeURIComponent(item.ip)}`
+            : ''
+        return (
+          <SubjectIdentityCell
+            accountId={item.account_id}
+            ip={item.ip}
+            endpointId={item.endpoint_id}
+            extra={
+              deviceTarget ? (
+                <Link className="shared-access-device-link" to={deviceTarget}>
+                  查看终端档案
+                </Link>
+              ) : undefined
+            }
+          />
+        )
+      },
     },
     {
       title: '接入方式',
@@ -535,6 +568,7 @@ function SharedAccessContent() {
       <SharedBehaviorFeatureSummary
         items={behaviorItems}
         summary={summaryQuery.data}
+        todaySummary={todaySummaryQuery.data}
         isHistory={isHistory}
       />
       <section className="surface" data-guide="shared-access-list">
@@ -558,6 +592,19 @@ function SharedAccessContent() {
           actions={
             <Space wrap size={8}>
               <Tag color="blue">观察模式：仅记录，不自动断网</Tag>
+              {behavior.dataUpdatedAt > 0 && (
+                <Typography.Text type="secondary">
+                  更新于 {time(new Date(behavior.dataUpdatedAt).toISOString())}
+                </Typography.Text>
+              )}
+              <Button
+                size="small"
+                icon={<ReloadOutlined aria-hidden="true" />}
+                loading={behavior.isFetching || summaryQuery.isFetching}
+                onClick={refreshAll}
+              >
+                刷新
+              </Button>
               <Button
                 size="small"
                 icon={<SlidersOutlined aria-hidden="true" />}

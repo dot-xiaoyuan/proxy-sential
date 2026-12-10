@@ -915,14 +915,19 @@ func updateQueueMetrics(ctx context.Context, client *redis.Client, cfg config, s
 }
 
 func markEventFailure(state *runtimeState, err error) {
+	category := errorType(err)
+	transient := category == "remote_http_503" || category == "deadline_exceeded"
 	state.mu.Lock()
 	state.lastErrorAt = time.Now().UTC()
-	state.lastErrorType = errorType(err)
+	state.lastErrorType = category
 	state.eventConsecutiveFailures++
-	state.eventChannelState = "failed"
-	state.overallState = "degraded"
+	// 偶发 503 或超时的前 2 次保留通道健康态，防止共享认证窗口被短暂抖动误判中断；连续 3 次再降级。
+	if !transient || state.eventConsecutiveFailures >= 3 {
+		state.eventChannelState = "failed"
+		state.overallState = "degraded"
+	}
 	state.mu.Unlock()
-	logStatus("operation_failed", map[string]any{"error_type": errorType(err)})
+	logStatus("operation_failed", map[string]any{"error_type": category})
 }
 
 func markEventHealthy(state *runtimeState) {

@@ -632,6 +632,9 @@ func (s *Server) processSharedObservationWithLimit(ctx context.Context, now time
 		sharedObservationFailures.Add(1)
 		return true, err
 	}
+	if item.Current && item.EndpointID != "" {
+		store.TouchSharedEndpointEntity(ctx, s.operations.db, item.EndpointID, item.LastSeen)
+	}
 	if s.trendBuckets != nil {
 		s.trendBuckets.add(&decision)
 	}

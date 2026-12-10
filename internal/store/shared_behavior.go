@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -466,7 +467,7 @@ func (s *PostgresStore) ListSharedBehavior(ctx context.Context, query SharedBeha
 		page.Page.Total = &totalCount
 		page.Page.TotalCapped = &totalCapped
 	}
-	// 并发补充关联终端与处置动作摘要并设定 2 秒硬上限，避免附加信息拖慢列表主响应。
+	// 并发补充关联终端、处置动作摘要与在线展示账号，并设定 2 秒硬上限，避免附加信息拖慢列表主响应。
 	if len(page.Items) > 0 {
 		enrichCtx, cancelEnrich := context.WithTimeout(ctx, 2*time.Second)
 		obsIDs := make([]string, len(page.Items))
@@ -488,6 +489,13 @@ func (s *PostgresStore) ListSharedBehavior(ctx context.Context, query SharedBeha
 			defer wg.Done()
 			summaries = loadLatestEnforcementByObservationIDs(enrichCtx, s.db, obsIDs, actIDs)
 		}()
+		if query.View != "history" {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s.enrichSharedBehaviorDisplayIdentity(enrichCtx, page.Items)
+			}()
+		}
 		wg.Wait()
 		cancelEnrich()
 		applySummaryToSharedBehavior(page.Items, summaries)
@@ -589,6 +597,82 @@ func (s *PostgresStore) enrichSharedBehaviorKnownDevices(ctx context.Context, it
 	}
 }
 
+// enrichSharedBehaviorDisplayIdentity 针对活跃视图中尚无账号或终端标识的本页共享记录，
+// 按 IP 批量读取当前在线认证快照的唯一账号与 MAC（仅用于界面展示与终端跳转，不改写判定结论或自动处置证据）。
+func (s *PostgresStore) enrichSharedBehaviorDisplayIdentity(ctx context.Context, items []sharedaccess.BehaviorAssessment) {
+	if s == nil || s.db == nil || len(items) == 0 {
+		return
+	}
+	ipSet := make(map[string]struct{}, len(items))
+	ips := make([]string, 0, len(items))
+	for i := range items {
+		if strings.TrimSpace(items[i].AccountID) != "" && strings.TrimSpace(items[i].EndpointID) != "" {
+			continue
+		}
+		ip := strings.TrimSpace(items[i].IP)
+		if ip == "" {
+			continue
+		}
+		if _, ok := ipSet[ip]; !ok {
+			ipSet[ip] = struct{}{}
+			ips = append(ips, ip)
+		}
+	}
+	if len(ips) == 0 {
+		return
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT ip, account_id, coalesce(document->>'mac', '')
+		FROM account_identity_session_projection
+		WHERE COALESCE(document->>'ended_at', '') = ''
+		  AND ip = ANY($1::text[])
+	`, ips)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	type displayBinding struct {
+		account  string
+		mac      string
+		conflict bool
+	}
+	byIP := make(map[string]*displayBinding, len(ips))
+	for rows.Next() {
+		var ip, account, mac string
+		if scanErr := rows.Scan(&ip, &account, &mac); scanErr != nil {
+			continue
+		}
+		account = strings.TrimSpace(account)
+		if account == "" {
+			continue
+		}
+		entry, exists := byIP[ip]
+		if !exists {
+			byIP[ip] = &displayBinding{account: account, mac: strings.TrimSpace(mac)}
+			continue
+		}
+		if entry.account != account {
+			entry.conflict = true
+		} else if entry.mac == "" && strings.TrimSpace(mac) != "" {
+			entry.mac = strings.TrimSpace(mac)
+		}
+	}
+	for i := range items {
+		binding := byIP[strings.TrimSpace(items[i].IP)]
+		if binding == nil || binding.conflict {
+			continue
+		}
+		if strings.TrimSpace(items[i].AccountID) == "" {
+			items[i].AccountID = binding.account
+		}
+		if strings.TrimSpace(items[i].EndpointID) == "" && binding.mac != "" {
+			if hw, parseErr := net.ParseMAC(binding.mac); parseErr == nil && validUnicastMAC(hw.String()) {
+				items[i].EndpointID = "mac:" + hw.String()
+			}
+		}
+	}
+}
+
 func (s *PostgresStore) enrichSharedBehaviorEnforcement(ctx context.Context, items []sharedaccess.BehaviorAssessment) {
 	if s == nil || s.db == nil || len(items) == 0 {
 		return
@@ -645,6 +729,11 @@ func (s *PostgresStore) GetSharedBehavior(ctx context.Context, id string) (Share
 	now := time.Now().UTC()
 	trafficEvidence := slices.Contains(result.SignalGroups, "router_identity") && (result.ConfirmationBasis == sharedaccess.AuthenticatedRouter || len(result.OutletEvidence) > 0 || result.Router.AssessmentID != "") || slices.Contains(result.SignalGroups, "ttl_path") && slices.Contains(result.SignalGroups, "tls_stack") || len(result.SignalGroups) >= 2
 	result.Current = (slices.Contains(result.SignalGroups, "ieee1905_association") || trafficEvidence) && current && result.RuleVersion == sharedaccess.BehaviorRuleVersion && expires.After(now) && windowEnd.After(now.Add(-20*time.Minute)) && !windowEnd.After(now)
+	if result.Current {
+		one := []sharedaccess.BehaviorAssessment{result.BehaviorAssessment}
+		s.enrichSharedBehaviorDisplayIdentity(ctx, one)
+		result.BehaviorAssessment = one[0]
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT h.status,h.confidence,array_to_json(h.signal_groups),h.coverage_state,h.rule_version,h.observed_at,h.created_at
 FROM shared_behavior_observation_history h
 JOIN shared_behavior_observations o ON o.observation_id=h.observation_id

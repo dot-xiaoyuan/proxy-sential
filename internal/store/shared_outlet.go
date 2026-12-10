@@ -59,8 +59,8 @@ func uniqueOutletSession(w sharedaccess.Window, cfg sharedaccess.Config, session
 }
 
 type outletLocator struct {
-	ip, mac, vlan string
-	period        int
+	ip, mac, vlan, account string
+	period                 int
 }
 
 // A gateway can have multiple addresses. Ambiguous matches are kept out of the
@@ -73,7 +73,7 @@ func (s *DBStore) locateOutlet(ctx context.Context, m sharedaccess.IdentityMappi
 		pred = "regexp_replace(lower(coalesce(p.document->>'mac','')),'[^0-9a-f]','','g')=$5"
 		key = strings.ReplaceAll(strings.ToLower(mac), ":", "")
 	}
-	rows, err := s.pg.db.QueryContext(ctx, `SELECT p.ip,coalesce(p.document->>'mac',''),coalesce(p.document->>'vlan',''),coalesce(nullif(p.document->>'reconcile_interval_seconds','')::int,0)
+	rows, err := s.pg.db.QueryContext(ctx, `SELECT p.ip,coalesce(p.document->>'mac',''),coalesce(p.document->>'vlan',''),coalesce(nullif(p.document->>'reconcile_interval_seconds','')::int,0),coalesce(p.account_id,'')
  FROM account_identity_session_projection p WHERE p.source=$1 AND p.sensor_id=$2 AND p.campus_id=$3 AND p.access_domain=$4 AND `+pred+`
  AND coalesce(p.document->>'ended_at','')='' AND coalesce(p.document->>'mac','')<>'' LIMIT 2`, m.Source, m.IdentitySensorID, m.IdentityCampusID, m.IdentityAccessDomain, key)
 	if err != nil {
@@ -84,7 +84,7 @@ func (s *DBStore) locateOutlet(ctx context.Context, m sharedaccess.IdentityMappi
 	count := 0
 	for rows.Next() {
 		count++
-		if err = rows.Scan(&found.ip, &found.mac, &found.vlan, &found.period); err != nil {
+		if err = rows.Scan(&found.ip, &found.mac, &found.vlan, &found.period, &found.account); err != nil {
 			return outletLocator{}, false, err
 		}
 	}
@@ -244,7 +244,18 @@ func (s *DBStore) assessOutlet(ctx context.Context, cfg sharedaccess.Config, win
 	}
 	b, issue, err := s.verifyOutlet(ctx, cfg, identityWindow, m, l)
 	if err != nil || b == nil {
-		item.ReviewReason = outletBindingReviewReason(issue)
+		reason := outletBindingReviewReason(issue)
+		if err == nil && l.account != "" {
+			// 展示与处置分层：4K 快照已有唯一在线账号时保留展示标识，同时保持零自动处置。
+			item.AccountID = l.account
+			item.EndpointID = "mac:" + l.mac
+			if issue == "identity_source_interrupted" || issue == "identity_window_uncovered" {
+				reason = "认证同步曾有短暂波动，暂不自动处置"
+			} else {
+				reason = reason + "，暂不自动处置"
+			}
+		}
+		item.ReviewReason = reason
 		return item, err
 	}
 	item.AccountID = b.Account

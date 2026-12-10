@@ -62,3 +62,21 @@ func TestQuarantineMessagesDoNotDegradeHealthyBridge(t *testing.T) {
 		t.Fatalf("expected healthy with occasional quarantined messages, got %s", got)
 	}
 }
+
+func TestTransient503RequiresThreeFailuresBeforeDegrading(t *testing.T) {
+	state := &runtimeState{
+		eventChannelState: "healthy",
+		snapshotState:     "healthy",
+		overallState:      "healthy",
+	}
+	transientErr := errors.New("endpoint returned 503: busy")
+	markEventFailure(state, transientErr)
+	markEventFailure(state, transientErr)
+	if state.eventConsecutiveFailures != 2 || state.eventChannelState != "healthy" || state.overallState != "healthy" {
+		t.Fatalf("transient 503 degraded too early: %+v", state)
+	}
+	markEventFailure(state, transientErr)
+	if state.eventConsecutiveFailures != 3 || state.eventChannelState != "failed" || state.overallState != "degraded" {
+		t.Fatalf("third consecutive 503 must degrade bridge: %+v", state)
+	}
+}

@@ -99,12 +99,13 @@ beforeEach(() => {
   vi.mocked(request).mockImplementation(async (path) => {
     const url = String(path)
     if (url.startsWith('/shared-access/observations/summary')) {
+      const isToday = url.includes('window=today')
       return {
         as_of: '2026-12-10T02:10:00Z',
-        outlets: 12,
-        confirmed: 4,
-        pending_review: 5,
-        router: 3,
+        outlets: isToday ? 86 : 12,
+        confirmed: isToday ? 14 : 4,
+        pending_review: isToday ? 22 : 5,
+        router: isToday ? 9 : 3,
         router_pending: 1,
         exempt: 1,
       }
@@ -149,17 +150,30 @@ afterEach(() => {
 })
 
 describe('SharedAccessPage', () => {
-  it('使用统一数字页码分页、封顶总数展示与清晰运维中文（无黑话）', async () => {
+  it('使用统一数字页码分页、封顶总数展示、15 分钟实时汇总与终端直达链接', async () => {
     renderSharedAccessPage()
 
-    expect(await screen.findByText('今日监测总数')).toBeInTheDocument()
+    expect(await screen.findByText('当前在线（15 分钟）')).toBeInTheDocument()
+    expect(screen.getByText(/今日累计 86/)).toBeInTheDocument()
     expect(screen.queryByText(/活跃出口|共享出口|认证出口|强锚点|本页观测对象/)).not.toBeInTheDocument()
     expect(screen.getAllByText('共 10,000+ 条').length).toBeGreaterThanOrEqual(2)
+    expect(request).toHaveBeenCalledWith(expect.stringContaining('sort=confidence_desc'))
+    expect(request).toHaveBeenCalledWith('/shared-access/observations/summary?window=15m', expect.anything())
+    expect(request).toHaveBeenCalledWith('/shared-access/observations/summary?window=today', expect.anything())
 
-    // 直接展示具体设备芯片与 +1 台 Popover
+    // 直接展示具体设备芯片与 +1 台 Popover，并提供直达终端档案链接
     expect(screen.getByText('荣耀 MAA-AN00')).toBeInTheDocument()
     expect(screen.getByText('vivo V2454DA')).toBeInTheDocument()
     expect(screen.getByText('+1 台')).toBeInTheDocument()
+    const deviceLinks = screen.getAllByRole('link', { name: '查看终端档案' })
+    expect(deviceLinks[0]).toHaveAttribute('href', expect.stringMatching(/^\/devices\//))
+
+    // 点击手动刷新按钮触发列表与汇总重查
+    const callsBeforeRefresh = vi.mocked(request).mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: /刷新/ }))
+    await waitFor(() =>
+      expect(vi.mocked(request).mock.calls.length).toBeGreaterThan(callsBeforeRefresh),
+    )
 
     // 点击第 3 页触发 page=3 请求
     fireEvent.click(screen.getByTitle('3'))

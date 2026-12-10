@@ -153,5 +153,5 @@ func (c Config) Freshness() time.Duration {
 	if c.FreshnessSeconds > 0 {
 		return time.Duration(c.FreshnessSeconds) * time.Second
 	}
-	return 3 * time.Minute
+	return 15 * time.Minute
 }
