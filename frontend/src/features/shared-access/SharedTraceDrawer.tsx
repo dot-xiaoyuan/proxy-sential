@@ -644,13 +644,19 @@ export function SharedTraceDrawer({
     [canRevoke, matchedActions],
   )
 
-  const detailHref =
-    observationId && canReadCases
+  const targetDetailId = detailQuery.data?.latest_active_observation_id || observationId
+  const baseDetailHref =
+    targetDetailId && canReadCases
       ? detailPath(
-          `/shared-access/observations/${encodeURIComponent(observationId)}`,
+          `/shared-access/observations/${encodeURIComponent(targetDetailId)}`,
           `${location.pathname}${location.search}`,
         )
       : undefined
+  const detailHref = baseDetailHref
+    ? detailQuery.data?.current !== false || Boolean(detailQuery.data?.latest_active_observation_id)
+      ? `${baseDetailHref}&live=1`
+      : baseDetailHref
+    : undefined
   const typeSummary = summarizeDeviceTypes(knownDevices)
   const confidenceValue = activeObservation?.confidence
 

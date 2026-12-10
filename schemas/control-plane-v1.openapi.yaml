@@ -6681,6 +6681,7 @@ components:
         - type: object
           required: [history]
           properties:
+            latest_active_observation_id: { type: string }
             history: { type: array, items: { $ref: '#/components/schemas/SharedBehaviorHistory' } }
     SharedBehaviorPage:
       type: object

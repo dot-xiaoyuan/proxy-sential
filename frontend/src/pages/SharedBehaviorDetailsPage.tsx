@@ -1,6 +1,7 @@
 import '../styles/pages/devices.css'
 import '../styles/pages/shared-access.css'
-import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
+import { useEffect } from 'react'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Card, Space, Tag } from 'antd'
 import { request } from '../shared/api/client'
@@ -84,7 +85,9 @@ function scoringBasisExplanation(item: SharedBehaviorDetail): string {
 export function SharedBehaviorDetailsPage() {
   const [params] = useSearchParams()
   const location = useLocation()
+  const navigate = useNavigate()
   const { observationId = '' } = useParams()
+  const isLiveFollow = params.get('live') === '1'
   const detail = useQuery({
     queryKey: ['shared-access-observation', observationId],
     queryFn: () =>
@@ -93,14 +96,37 @@ export function SharedBehaviorDetailsPage() {
       ),
   })
   const item = detail.data
+  const latestActiveId = item?.latest_active_observation_id
+  const shouldRedirectToLatest = Boolean(
+    isLiveFollow &&
+      item &&
+      item.current === false &&
+      latestActiveId &&
+      latestActiveId !== item.observation_id,
+  )
+  useEffect(() => {
+    if (!shouldRedirectToLatest || !latestActiveId) return
+    const nextParams = new URLSearchParams(params)
+    nextParams.set('live', '1')
+    void navigate(
+      `/shared-access/observations/${encodeURIComponent(latestActiveId)}?${nextParams.toString()}`,
+      { replace: true },
+    )
+  }, [shouldRedirectToLatest, latestActiveId, navigate, params])
   const trace = useSharedTraceData({
-    open: Boolean(item),
+    open: Boolean(item) && !shouldRedirectToLatest,
     observationId,
     observation: item ?? null,
   })
 
-  if (detail.isLoading) return <AppLoadingState rows={5} />
+  if (detail.isLoading || shouldRedirectToLatest) return <AppLoadingState rows={5} />
   if (detail.isError || !item) return <AppErrorAlert title="共享上网记录读取失败" />
+  const latestParams = new URLSearchParams(params)
+  latestParams.set('live', '1')
+  const latestHref =
+    latestActiveId && latestActiveId !== item.observation_id
+      ? `/shared-access/observations/${encodeURIComponent(latestActiveId)}?${latestParams.toString()}`
+      : undefined
   const routerInfo = routerSummaryInfo(item.router)
   const hasRouterAuth =
     item.confirmation_basis === 'authenticated_router' || Boolean(routerInfo.label)
@@ -131,12 +157,21 @@ export function SharedBehaviorDetailsPage() {
           </Space>
         }
       />
-      {item.current === false && (
+      {item.current === false && latestHref && (
+        <Alert
+          type="info"
+          showIcon
+          title="当前查看的是历史快照，该地址目前仍在线共享"
+          description="该记录为历史监测窗口留档，当前已有最新在线监测记录。"
+          action={<Link to={latestHref}>查看最新在线记录</Link>}
+        />
+      )}
+      {item.current === false && !latestHref && (
         <Alert
           type="warning"
           showIcon
-          title="历史记录，当前状态已下线"
-          description="下方保留历史判定结论与取证信息，仅供追溯，不代表当前仍在共享上网。"
+          title="该条共享监测窗口已结束（历史留档）"
+          description="近 20 分钟未再观测到该地址持续共享流量，下方保留当时判定结论与取证信息，仅供追溯。"
         />
       )}
       <AppFactBar

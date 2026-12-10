@@ -6324,6 +6324,7 @@ export interface components {
             created_at: string;
         };
         SharedBehaviorDetail: components["schemas"]["SharedBehaviorAssessment"] & {
+            latest_active_observation_id?: string;
             history: components["schemas"]["SharedBehaviorHistory"][];
         };
         SharedBehaviorPage: {

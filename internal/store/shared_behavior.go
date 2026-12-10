@@ -99,7 +99,8 @@ type SharedBehaviorHistory struct {
 
 type SharedBehaviorDetail struct {
 	sharedaccess.BehaviorAssessment
-	History []SharedBehaviorHistory `json:"history"`
+	LatestActiveObservationID string                  `json:"latest_active_observation_id,omitempty"`
+	History                   []SharedBehaviorHistory `json:"history"`
 }
 
 type SharedBehaviorReader interface {
@@ -107,21 +108,39 @@ type SharedBehaviorReader interface {
 	GetSharedBehavior(context.Context, string) (SharedBehaviorDetail, bool, error)
 }
 
+// sharedBehaviorActiveBaseClauses 返回当前活跃窗口的公共索引过滤条件，确保列表查询与活跃快照定位口径一致。
+func sharedBehaviorActiveBaseClauses() []string {
+	return []string{
+		"current=true",
+		"rule_version='" + sharedaccess.BehaviorRuleVersion + "'",
+		"expires_at>now()",
+		"window_end>now()-interval '20 minutes'",
+		"window_end<=now()",
+		"signal_groups @> ARRAY['ieee1905_association']::text[]",
+		"generation_id=COALESCE((SELECT min(cancel_id) FROM stream_shared_source_cutovers c WHERE c.sensor_id=shared_behavior_observations.sensor_id AND c.state='active'),'')",
+		"last_seen>now()-interval '25 minutes'",
+	}
+}
+
+// sharedBehaviorTrafficSignalGate 返回列表流量视图与最新活跃定位共用的多信号/路由器判定条件。
+func sharedBehaviorTrafficSignalGate(structured bool) string {
+	if structured {
+		return "signal_groups @> ARRAY['ieee1905_association']::text[] OR (signal_groups @> ARRAY['router_identity']::text[] AND (confirmation_basis='authenticated_router' OR router_assessment_id<>'')) OR signal_groups @> ARRAY['ttl_path','tls_stack']::text[] OR cardinality(signal_groups)>=2"
+	}
+	return "signal_groups @> ARRAY['ieee1905_association']::text[] OR (signal_groups @> ARRAY['router_identity']::text[] AND (observation ? 'authenticated_outlet' OR observation->'router'->>'assessment_id' <> '')) OR signal_groups @> ARRAY['ttl_path','tls_stack']::text[] OR cardinality(signal_groups)>=2"
+}
+
 func sharedBehaviorWhere(query SharedBehaviorQuery) (string, []any, error) {
 	// 当前与流量视图的 window_end 与 last_seen 保持同步，显式补充 last_seen 窗口条件
 	// 可直接命中 shared_behavior_structured_current_v2_idx 部分索引，避免扫描全量 current 行。
-	clauses := []string{"current=true", "rule_version='" + sharedaccess.BehaviorRuleVersion + "'", "expires_at>now()", "window_end>now()-interval '20 minutes'", "window_end<=now()", "signal_groups @> ARRAY['ieee1905_association']::text[]", "generation_id=COALESCE((SELECT min(cancel_id) FROM stream_shared_source_cutovers c WHERE c.sensor_id=shared_behavior_observations.sensor_id AND c.state='active'),'')", "last_seen>now()-interval '25 minutes'"}
+	clauses := sharedBehaviorActiveBaseClauses()
 	if query.View != "" && query.View != "current" && query.View != "traffic" && query.View != "history" && query.View != "period" {
 		return "", nil, fmt.Errorf("invalid shared behavior view")
 	}
 	structured := LoadRuntimeFlags().SharedBehaviorStructuredFilter
 	if query.View == "traffic" {
 		// 除 EasyMesh/1905 关联、路由器画像和 ttl_path+tls_stack 外，放开任意不少于 2 组独立信号的当前窗口进入流量视图。
-		if structured {
-			clauses[5] = "(" + clauses[5] + " OR (signal_groups @> ARRAY['router_identity']::text[] AND (confirmation_basis='authenticated_router' OR router_assessment_id<>'')) OR signal_groups @> ARRAY['ttl_path','tls_stack']::text[] OR cardinality(signal_groups)>=2)"
-		} else {
-			clauses[5] = "(" + clauses[5] + " OR (signal_groups @> ARRAY['router_identity']::text[] AND (observation ? 'authenticated_outlet' OR observation->'router'->>'assessment_id' <> '')) OR signal_groups @> ARRAY['ttl_path','tls_stack']::text[] OR cardinality(signal_groups)>=2)"
-		}
+		clauses[5] = "(" + sharedBehaviorTrafficSignalGate(structured) + ")"
 	}
 	if query.View == "" || query.View == "current" {
 		if structured {
@@ -584,6 +603,24 @@ func (s *PostgresStore) enrichSharedBehaviorEnforcement(ctx context.Context, ite
 	applySummaryToSharedBehavior(items, summaries)
 }
 
+// findLatestActiveSharedObservationID 按共享范围与 IP 检索当前仍处于活跃窗口的最新 observation_id。
+func (s *PostgresStore) findLatestActiveSharedObservationID(ctx context.Context, sensorID, campusID, accessDomain, ip string) string {
+	if s == nil || s.db == nil || strings.TrimSpace(sensorID) == "" || strings.TrimSpace(ip) == "" {
+		return ""
+	}
+	clauses := sharedBehaviorActiveBaseClauses()
+	clauses[5] = "(" + sharedBehaviorTrafficSignalGate(LoadRuntimeFlags().SharedBehaviorStructuredFilter) + ")"
+	clauses = append(clauses, "sensor_id=$1", "campus_id=$2", "access_domain=$3", "ip=$4::inet")
+	query := "SELECT observation_id FROM shared_behavior_observations WHERE " +
+		strings.Join(clauses, " AND ") +
+		" ORDER BY last_seen DESC,observation_id DESC LIMIT 1"
+	var latestID string
+	if err := s.db.QueryRowContext(ctx, query, sensorID, campusID, accessDomain, ip).Scan(&latestID); err != nil {
+		return ""
+	}
+	return latestID
+}
+
 func (s *PostgresStore) GetSharedBehavior(ctx context.Context, id string) (SharedBehaviorDetail, bool, error) {
 	var raw []byte
 	var sensorID, campusID, accessDomain, ip string
@@ -606,7 +643,7 @@ func (s *PostgresStore) GetSharedBehavior(ctx context.Context, id string) (Share
 	result.BehaviorAssessment = one[0]
 	result.WindowStart, result.WindowEnd, result.ExpiresAt = windowStart.UTC(), windowEnd.UTC(), expires.UTC()
 	now := time.Now().UTC()
-	trafficEvidence := slices.Contains(result.SignalGroups, "router_identity") && (len(result.OutletEvidence) > 0 || result.Router.AssessmentID != "") || slices.Contains(result.SignalGroups, "ttl_path") && slices.Contains(result.SignalGroups, "tls_stack") || len(result.SignalGroups) >= 2
+	trafficEvidence := slices.Contains(result.SignalGroups, "router_identity") && (result.ConfirmationBasis == sharedaccess.AuthenticatedRouter || len(result.OutletEvidence) > 0 || result.Router.AssessmentID != "") || slices.Contains(result.SignalGroups, "ttl_path") && slices.Contains(result.SignalGroups, "tls_stack") || len(result.SignalGroups) >= 2
 	result.Current = (slices.Contains(result.SignalGroups, "ieee1905_association") || trafficEvidence) && current && result.RuleVersion == sharedaccess.BehaviorRuleVersion && expires.After(now) && windowEnd.After(now.Add(-20*time.Minute)) && !windowEnd.After(now)
 	rows, err := s.db.QueryContext(ctx, `SELECT h.status,h.confidence,array_to_json(h.signal_groups),h.coverage_state,h.rule_version,h.observed_at,h.created_at
 FROM shared_behavior_observation_history h
@@ -632,6 +669,11 @@ ORDER BY h.observed_at DESC,h.history_id DESC LIMIT 200`, sensorID, campusID, ac
 	if histErr := rows.Err(); histErr != nil {
 		return SharedBehaviorDetail{}, false, histErr
 	}
+	if !result.Current && sensorID != "" && ip != "" {
+		if latestID := s.findLatestActiveSharedObservationID(ctx, sensorID, campusID, accessDomain, ip); latestID != "" && latestID != result.ObservationID {
+			result.LatestActiveObservationID = latestID
+		}
+	}
 	enriched := []sharedaccess.BehaviorAssessment{result.BehaviorAssessment}
 	s.enrichSharedBehaviorEnforcement(ctx, enriched)
 	result.BehaviorAssessment = enriched[0]
@@ -647,5 +689,11 @@ func (s *DBStore) GetSharedBehavior(ctx context.Context, id string) (SharedBehav
 	if err != nil || found || !SharedObservationEnabled() {
 		return item, found, err
 	}
-	return s.archivedSharedBehavior(ctx, id)
+	item, found, err = s.archivedSharedBehavior(ctx, id)
+	if err == nil && found && !item.Current && item.SensorID != "" && item.IP != "" && s.pg != nil {
+		if latestID := s.pg.findLatestActiveSharedObservationID(ctx, item.SensorID, item.CampusID, item.AccessDomain, item.IP); latestID != "" && latestID != item.ObservationID {
+			item.LatestActiveObservationID = latestID
+		}
+	}
+	return item, found, err
 }

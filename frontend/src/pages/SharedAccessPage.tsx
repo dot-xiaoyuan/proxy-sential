@@ -121,14 +121,25 @@ function SharedAccessContent() {
   const routerOnly = routerOnlyRaw === '1'
   const setRouterOnly = (checked: boolean) => setRouterOnlyRaw(checked ? '1' : '')
   const period = new URLSearchParams(location.search)
-  const periodQuery =
-    !isHistory && period.has('from') && period.has('to')
-      ? new URLSearchParams({
-          from: period.get('from')!,
-          to: period.get('to')!,
-          outcome: period.get('outcome') ?? 'outlets',
-        }).toString()
-      : ''
+  const isPeriodDrilldown = !isHistory && period.has('from') && period.has('to')
+  const periodQuery = isPeriodDrilldown
+    ? new URLSearchParams({
+        from: period.get('from')!,
+        to: period.get('to')!,
+        outcome: period.get('outcome') ?? 'outlets',
+      }).toString()
+    : ''
+  const clearPeriodAndSwitchView = (nextView: 'active' | 'history') => {
+    const next = new URLSearchParams(searchParams)
+    next.delete('from')
+    next.delete('to')
+    next.delete('outcome')
+    next.delete('observations_cursors')
+    next.delete('observations_page')
+    if (nextView === 'active') next.delete('behavior_view')
+    else next.set('behavior_view', nextView)
+    setSearchParams(next, { replace: true })
+  }
   const behaviorPagination = useServerPagination('observations_')
   const urlObservationId = searchParams.get('observation_id') || ''
   const urlReportsDrawer = searchParams.get('reports_drawer') === '1'
@@ -428,21 +439,21 @@ function SharedAccessContent() {
       key: 'actions',
       width: 135,
       fixed: 'right',
-      render: (_, item) => (
-        <div className="shared-behavior-row-actions">
-          <Button type="link" onClick={() => setInspectObservationId(item.observation_id)}>
-            打击时间线
-          </Button>
-          <Link
-            to={detailPath(
-              `/shared-access/observations/${encodeURIComponent(item.observation_id)}`,
-              location.pathname + location.search,
-            )}
-          >
-            详情
-          </Link>
-        </div>
-      ),
+      render: (_, item) => {
+        const baseDetail = detailPath(
+          `/shared-access/observations/${encodeURIComponent(item.observation_id)}`,
+          location.pathname + location.search,
+        )
+        const target = !isHistory && !isPeriodDrilldown ? `${baseDetail}&live=1` : baseDetail
+        return (
+          <div className="shared-behavior-row-actions">
+            <Button type="link" onClick={() => setInspectObservationId(item.observation_id)}>
+              打击时间线
+            </Button>
+            <Link to={target}>详情</Link>
+          </div>
+        )
+      },
     },
   ]
 
@@ -461,12 +472,21 @@ function SharedAccessContent() {
             <Segmented
               className="shared-account-range"
               aria-label="共享行为视图"
-              value={behaviorView}
+              value={isPeriodDrilldown ? 'period' : behaviorView}
               options={[
                 { label: '当前在线', value: 'active' },
                 { label: '历史记录', value: 'history' },
+                ...(isPeriodDrilldown ? [{ label: '时段钻取', value: 'period' }] : []),
               ]}
-              onChange={(value) => setBehaviorView(String(value))}
+              onChange={(value) => {
+                const nextView = String(value)
+                if (nextView === 'period') return
+                if (isPeriodDrilldown) {
+                  clearPeriodAndSwitchView(nextView === 'history' ? 'history' : 'active')
+                } else {
+                  setBehaviorView(nextView)
+                }
+              }}
             />
             {!isHistory && (
               <>
@@ -519,7 +539,13 @@ function SharedAccessContent() {
       />
       <section className="surface" data-guide="shared-access-list">
         <AppListHeader
-          title={isHistory ? '历史共享违规记录' : '实时共享上网监测与处置'}
+          title={
+            isPeriodDrilldown
+              ? '时段共享上网排查'
+              : isHistory
+                ? '历史共享违规记录'
+                : '实时共享上网监测与处置'
+          }
           count={
             behavior.data
               ? behavior.data.page.total_capped
@@ -555,9 +581,16 @@ function SharedAccessContent() {
           }
         />
         {periodQuery && (
-          <p className="shared-access-muted">
-            统计时段 {timeRange(period.get('from')!, period.get('to')!)}
-          </p>
+          <Space wrap size={8} className="shared-access-muted">
+            <span>统计时段 {timeRange(period.get('from')!, period.get('to')!)}</span>
+            <Button
+              type="link"
+              size="small"
+              onClick={() => clearPeriodAndSwitchView('active')}
+            >
+              返回当前在线
+            </Button>
+          </Space>
         )}
         <AppListSection
           isError={behavior.isError}

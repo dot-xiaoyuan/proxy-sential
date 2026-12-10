@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"proxy-sentinel/internal/sharedaccess"
 )
 
 func TestSharedBehaviorReportUsesCurrentTrafficAndVerifiedEvidence(t *testing.T) {
@@ -123,6 +124,9 @@ func TestGetSharedBehaviorCombinesWindowHistoryByGateway(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"status", "confidence", "signal_groups", "coverage_state", "rule_version", "observed_at", "created_at"}).
 			AddRow("confirmed", 95, []byte(`["tcp_stack","ttl_path","ua_os"]`), "verified", "shared-behavior/v3", time.Date(2026, 9, 28, 11, 0, 0, 0, time.UTC), time.Date(2026, 9, 28, 11, 0, 1, 0, time.UTC)).
 			AddRow("likely", 65, []byte(`["tcp_stack","ttl_path"]`), "verified", "shared-behavior/v3", time.Date(2026, 9, 28, 10, 55, 0, 0, time.UTC), time.Date(2026, 9, 28, 10, 55, 1, 0, time.UTC)))
+	mock.ExpectQuery("SELECT observation_id FROM shared_behavior_observations WHERE").
+		WithArgs("sensor-a", "ncu", "mirror", "192.0.2.1").
+		WillReturnRows(sqlmock.NewRows([]string{"observation_id"}))
 	detail, found, err := store.GetSharedBehavior(context.Background(), "shared-behavior-current")
 	if err != nil || !found {
 		t.Fatalf("detail found=%t err=%v", found, err)
@@ -397,4 +401,70 @@ func TestListSharedBehaviorHistoryConfidenceSliceSortAndPagination(t *testing.T)
 	if err = mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestGetSharedBehaviorFindsLatestActiveObservationAndMatchesTrafficGate(t *testing.T) {
+	t.Run("old snapshot resolves latest active observation id for same ip", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		store := &PostgresStore{db: db}
+		now := time.Now().UTC()
+		raw := `{"observation_id":"obs-old","sensor_id":"sensor-a","campus_id":"ncu","access_domain":"mirror","ip":"210.35.150.93","status":"confirmed","confidence":95,"signal_groups":["router_identity"],"confirmation_basis":"authenticated_router","reasons":[],"conflicts":[],"coverage_state":"verified","rule_version":"` + sharedaccess.BehaviorRuleVersion + `","first_seen":"` + now.Add(-5*time.Minute).Format(time.RFC3339) + `","last_seen":"` + now.Add(-2*time.Minute).Format(time.RFC3339) + `","window_start":"` + now.Add(-5*time.Minute).Format(time.RFC3339) + `","window_end":"` + now.Add(-2*time.Minute).Format(time.RFC3339) + `","expires_at":"` + now.Add(time.Hour).Format(time.RFC3339) + `","router":{},"score_components":[],"feature_samples":{},"event_ids":[]}`
+		mock.ExpectQuery("sensor_id,campus_id,access_domain,host\\(ip\\)").
+			WithArgs("obs-old").
+			WillReturnRows(sqlmock.NewRows([]string{"observation", "sensor_id", "campus_id", "access_domain", "ip", "current", "window_start", "window_end", "expires_at"}).
+				AddRow([]byte(raw), "sensor-a", "ncu", "mirror", "210.35.150.93", false, now.Add(-5*time.Minute), now.Add(-2*time.Minute), now.Add(time.Hour)))
+		mock.ExpectQuery("FROM shared_behavior_observation_history h").
+			WithArgs("sensor-a", "ncu", "mirror", "210.35.150.93").
+			WillReturnRows(sqlmock.NewRows([]string{"status", "confidence", "signal_groups", "coverage_state", "rule_version", "observed_at", "created_at"}))
+		mock.ExpectQuery("SELECT observation_id FROM shared_behavior_observations WHERE").
+			WithArgs("sensor-a", "ncu", "mirror", "210.35.150.93").
+			WillReturnRows(sqlmock.NewRows([]string{"observation_id"}).AddRow("obs-latest"))
+
+		detail, found, err := store.GetSharedBehavior(context.Background(), "obs-old")
+		if err != nil || !found {
+			t.Fatalf("detail found=%t err=%v", found, err)
+		}
+		if detail.Current {
+			t.Fatalf("expected rotated snapshot current=false")
+		}
+		if detail.LatestActiveObservationID != "obs-latest" {
+			t.Fatalf("expected latest_active_observation_id=obs-latest, got %q", detail.LatestActiveObservationID)
+		}
+		if err = mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("authenticated_router without outlet_evidence json stays current", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		store := &PostgresStore{db: db}
+		now := time.Now().UTC()
+		raw := `{"observation_id":"obs-auth-router","sensor_id":"sensor-a","campus_id":"ncu","access_domain":"mirror","ip":"210.35.150.94","status":"confirmed","confidence":95,"signal_groups":["router_identity"],"confirmation_basis":"authenticated_router","reasons":[],"conflicts":[],"coverage_state":"verified","rule_version":"` + sharedaccess.BehaviorRuleVersion + `","first_seen":"` + now.Add(-4*time.Minute).Format(time.RFC3339) + `","last_seen":"` + now.Add(-time.Minute).Format(time.RFC3339) + `","window_start":"` + now.Add(-4*time.Minute).Format(time.RFC3339) + `","window_end":"` + now.Add(-time.Minute).Format(time.RFC3339) + `","expires_at":"` + now.Add(time.Hour).Format(time.RFC3339) + `","router":{},"score_components":[],"feature_samples":{},"event_ids":[]}`
+		mock.ExpectQuery("sensor_id,campus_id,access_domain,host\\(ip\\)").
+			WithArgs("obs-auth-router").
+			WillReturnRows(sqlmock.NewRows([]string{"observation", "sensor_id", "campus_id", "access_domain", "ip", "current", "window_start", "window_end", "expires_at"}).
+				AddRow([]byte(raw), "sensor-a", "ncu", "mirror", "210.35.150.94", true, now.Add(-4*time.Minute), now.Add(-time.Minute), now.Add(time.Hour)))
+		mock.ExpectQuery("FROM shared_behavior_observation_history h").
+			WithArgs("sensor-a", "ncu", "mirror", "210.35.150.94").
+			WillReturnRows(sqlmock.NewRows([]string{"status", "confidence", "signal_groups", "coverage_state", "rule_version", "observed_at", "created_at"}))
+
+		detail, found, err := store.GetSharedBehavior(context.Background(), "obs-auth-router")
+		if err != nil || !found {
+			t.Fatalf("detail found=%t err=%v", found, err)
+		}
+		if !detail.Current || detail.LatestActiveObservationID != "" {
+			t.Fatalf("expected current=true with empty latest_active_observation_id, got current=%t latest=%q", detail.Current, detail.LatestActiveObservationID)
+		}
+		if err = mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

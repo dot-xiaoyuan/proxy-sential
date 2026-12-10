@@ -202,4 +202,28 @@ describe('SharedAccessPage', () => {
     expect(await screen.findByText('共享评分规则配置')).toBeInTheDocument()
     expect(await screen.findByText('TTL 跳数特征')).toBeInTheDocument()
   })
+
+  it('当前在线列表详情链接携带 live=1，且时段钻取态显式标识并支持一键返回当前在线', async () => {
+    const { unmount } = renderSharedAccessPage('/shared-access')
+    const detailLinks = await screen.findAllByRole('link', { name: '详情' })
+    expect(detailLinks[0]).toHaveAttribute(
+      'href',
+      expect.stringMatching(/^\/shared-access\/observations\/.*&live=1$/),
+    )
+    unmount()
+
+    renderSharedAccessPage(
+      '/shared-access?from=2026-12-10T01:00:00Z&to=2026-12-10T02:00:00Z&outcome=outlets',
+    )
+    expect(await screen.findByText('时段共享上网排查')).toBeInTheDocument()
+    expect(screen.getByText('时段钻取')).toBeInTheDocument()
+
+    const periodLinks = await screen.findAllByRole('link', { name: '详情' })
+    expect(periodLinks[0].getAttribute('href')).not.toContain('live=1')
+
+    fireEvent.click(screen.getByRole('button', { name: '返回当前在线' }))
+    await waitFor(() =>
+      expect(screen.getByText('实时共享上网监测与处置')).toBeInTheDocument(),
+    )
+  })
 })

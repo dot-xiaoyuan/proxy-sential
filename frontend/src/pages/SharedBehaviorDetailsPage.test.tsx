@@ -91,4 +91,180 @@ describe('共享上网详情页', () => {
     expect(await screen.findByText('共享上网详情：10.100.111.74')).toBeInTheDocument()
     expect(screen.getByText(/initial=128,hops=1,observed=127/)).toBeInTheDocument()
   })
+
+  it('从当前在线进入旧快照(live=1)时自动无缝跳转到最新在线记录', async () => {
+    vi.mocked(request).mockImplementation(async (path) => {
+      const url = String(path)
+      if (url === '/shared-access/observations/obs-old') {
+        return {
+          current: false,
+          latest_active_observation_id: 'obs-latest',
+          observation_id: 'obs-old',
+          sensor_id: 'anti-proxy-184',
+          ip: '210.35.150.93',
+          status: 'confirmed',
+          confidence: 95,
+          signal_groups: ['router_identity', 'ttl_path'],
+          reasons: [],
+          conflicts: [],
+          coverage_state: 'verified',
+          rule_version: 'shared-behavior/v15',
+          first_seen: '2026-12-10T07:40:00Z',
+          last_seen: '2026-12-10T07:50:00Z',
+          window_start: '2026-12-10T07:40:00Z',
+          window_end: '2026-12-10T07:50:00Z',
+          router: {},
+          score_components: [],
+          feature_samples: {},
+          event_ids: [],
+          known_device_count: 0,
+          known_devices: [],
+          history: [],
+        }
+      }
+      if (url === '/shared-access/observations/obs-latest') {
+        return {
+          current: true,
+          observation_id: 'obs-latest',
+          sensor_id: 'anti-proxy-184',
+          ip: '210.35.150.93',
+          status: 'confirmed',
+          confidence: 95,
+          signal_groups: ['router_identity', 'ttl_path'],
+          reasons: [],
+          conflicts: [],
+          coverage_state: 'verified',
+          rule_version: 'shared-behavior/v15',
+          first_seen: '2026-12-10T07:45:00Z',
+          last_seen: '2026-12-10T07:55:00Z',
+          window_start: '2026-12-10T07:45:00Z',
+          window_end: '2026-12-10T07:55:00Z',
+          router: {},
+          score_components: [],
+          feature_samples: {},
+          event_ids: [],
+          known_device_count: 0,
+          known_devices: [],
+          history: [],
+        }
+      }
+      return { items: [] }
+    })
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/shared-access/observations/obs-old?live=1']}>
+          <Routes>
+            <Route
+              path="/shared-access/observations/:observationId"
+              element={<SharedBehaviorDetailsPage />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText('共享上网详情：210.35.150.93')).toBeInTheDocument()
+    expect(screen.queryByText(/当前状态已下线/)).not.toBeInTheDocument()
+    expect(request).toHaveBeenCalledWith('/shared-access/observations/obs-latest')
+  })
+
+  it('非 live 入口查看旧快照时提示已有最新在线记录，无最新在线时提示监测窗口已结束', async () => {
+    vi.mocked(request).mockImplementation(async (path) => {
+      const url = String(path)
+      if (url === '/shared-access/observations/obs-with-latest') {
+        return {
+          current: false,
+          latest_active_observation_id: 'obs-latest',
+          observation_id: 'obs-with-latest',
+          sensor_id: 'anti-proxy-184',
+          ip: '210.35.150.93',
+          status: 'confirmed',
+          confidence: 95,
+          signal_groups: ['router_identity'],
+          reasons: [],
+          conflicts: [],
+          coverage_state: 'verified',
+          rule_version: 'shared-behavior/v15',
+          first_seen: '2026-12-10T07:40:00Z',
+          last_seen: '2026-12-10T07:50:00Z',
+          window_start: '2026-12-10T07:40:00Z',
+          window_end: '2026-12-10T07:50:00Z',
+          router: {},
+          score_components: [],
+          feature_samples: {},
+          event_ids: [],
+          known_device_count: 0,
+          known_devices: [],
+          history: [],
+        }
+      }
+      if (url === '/shared-access/observations/obs-ended') {
+        return {
+          current: false,
+          observation_id: 'obs-ended',
+          sensor_id: 'anti-proxy-184',
+          ip: '210.35.150.99',
+          status: 'confirmed',
+          confidence: 95,
+          signal_groups: ['router_identity'],
+          reasons: [],
+          conflicts: [],
+          coverage_state: 'verified',
+          rule_version: 'shared-behavior/v15',
+          first_seen: '2026-12-10T06:00:00Z',
+          last_seen: '2026-12-10T06:10:00Z',
+          window_start: '2026-12-10T06:00:00Z',
+          window_end: '2026-12-10T06:10:00Z',
+          router: {},
+          score_components: [],
+          feature_samples: {},
+          event_ids: [],
+          known_device_count: 0,
+          known_devices: [],
+          history: [],
+        }
+      }
+      return { items: [] }
+    })
+
+    const client1 = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { unmount } = render(
+      <QueryClientProvider client={client1}>
+        <MemoryRouter initialEntries={['/shared-access/observations/obs-with-latest']}>
+          <Routes>
+            <Route
+              path="/shared-access/observations/:observationId"
+              element={<SharedBehaviorDetailsPage />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(
+      await screen.findByText('当前查看的是历史快照，该地址目前仍在线共享'),
+    ).toBeInTheDocument()
+    const latestLink = screen.getByRole('link', { name: '查看最新在线记录' })
+    expect(latestLink).toHaveAttribute('href', '/shared-access/observations/obs-latest?live=1')
+    unmount()
+
+    const client2 = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client2}>
+        <MemoryRouter initialEntries={['/shared-access/observations/obs-ended']}>
+          <Routes>
+            <Route
+              path="/shared-access/observations/:observationId"
+              element={<SharedBehaviorDetailsPage />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText('该条共享监测窗口已结束（历史留档）')).toBeInTheDocument()
+    expect(screen.queryByText(/当前状态已下线/)).not.toBeInTheDocument()
+  })
 })

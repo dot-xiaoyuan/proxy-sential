@@ -121,41 +121,41 @@
 
 | 错误码（`code`） | HTTP 状态码 | 中文说明 | 客户端处置建议 | 源码位置 |
 | --- | --- | --- | --- | --- |
-| `action_endpoint_not_found` | `404` | 处置动作端点不存在。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `actions.go:202` |
-| `action_master_key_required` | `409` | 未配置后端 `PROXY_SENTINEL_ACTION_MASTER_KEY`，无法加密保存北向连接器或 4K 凭据。 | 在 `0600` 权限的环境文件中配置至少 32 字节的 `PROXY_SENTINEL_ACTION_MASTER_KEY` 并重启控制面。 | `actions.go:299, authorization_database.go:146, srun4k_integration.go:339` |
-| `action_not_found` | `404` | 处置动作不存在。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `action_mutation_postgres.go:136, actions.go:196, actions.go:989` |
-| `action_not_revocable` | `409` | 处置动作未处于可撤销状态。 | 刷新最新资源版本/状态，解决版本冲突或前置条件限制后重试。 | `actions.go:1013` |
-| `action_read_unavailable` | `503` | 处置动作读取服务或存储暂不可用。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `action_reads_postgres.go:19, action_reads_postgres.go:25, actions.go:192` |
-| `action_receipt_conflict` | `409` | 处置动作回执版本或状态冲突。 | 刷新最新资源版本/状态，解决版本冲突或前置条件限制后重试。 | `actions.go:501` |
+| `action_endpoint_not_found` | `404` | 处置动作端点不存在。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `actions.go:207` |
+| `action_master_key_required` | `409` | 未配置后端 `PROXY_SENTINEL_ACTION_MASTER_KEY`，无法加密保存北向连接器或 4K 凭据。 | 在 `0600` 权限的环境文件中配置至少 32 字节的 `PROXY_SENTINEL_ACTION_MASTER_KEY` 并重启控制面。 | `actions.go:304, authorization_database.go:146, srun4k_integration.go:339` |
+| `action_not_found` | `404` | 处置动作不存在。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `action_mutation_postgres.go:136, actions.go:201, actions.go:994` |
+| `action_not_revocable` | `409` | 处置动作未处于可撤销状态。 | 刷新最新资源版本/状态，解决版本冲突或前置条件限制后重试。 | `actions.go:1018` |
+| `action_read_unavailable` | `503` | 处置动作读取服务或存储暂不可用。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `action_reads_postgres.go:19, action_reads_postgres.go:25, actions.go:197` |
+| `action_receipt_conflict` | `409` | 处置动作回执版本或状态冲突。 | 刷新最新资源版本/状态，解决版本冲突或前置条件限制后重试。 | `actions.go:506` |
 | `action_storage_failed` | `503` | 处置记录读取失败（处置动作存储失败）。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `action_mutation_postgres.go:103, action_mutation_postgres.go:122, action_mutation_postgres.go:140` |
-| `bad_action` | `400` | 处置动作参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `action_submission_postgres.go:18, actions.go:518` |
-| `bad_action_callback` | `400` | 处置动作异步回调参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `action_mutation_postgres.go:84, actions.go:461, actions.go:471` |
-| `bad_connector` | `400` | 北向连接器参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:224, actions.go:228, connector_mutation_postgres.go:16` |
-| `bad_connector_certificate` | `400` | 证书固定信任仅适用于HTTPS原生4K连接器（北向连接器证书参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:272, actions.go:277` |
-| `bad_connector_mode` | `400` | 北向连接器运行模式参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:237` |
-| `bad_connector_type` | `400` | 北向连接器类型参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:248` |
-| `bad_connector_url` | `400` | 北向连接器URL 地址参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:233` |
-| `bad_cursor` | `400` | 发现记录已改用游标分页，请删除 offset 参数（分页游标参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:1117, cases_query.go:22, discovery.go:123` |
-| `bad_emergency_stop` | `400` | 紧急停止停止参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:375` |
-| `bad_limit` | `400` | 分页上限参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:1112, ai_relay.go:319, audit_seek.go:22` |
+| `bad_action` | `400` | 处置动作参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `action_submission_postgres.go:18, actions.go:523` |
+| `bad_action_callback` | `400` | 处置动作异步回调参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `action_mutation_postgres.go:84, actions.go:466, actions.go:476` |
+| `bad_connector` | `400` | 北向连接器参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:229, actions.go:233, connector_mutation_postgres.go:16` |
+| `bad_connector_certificate` | `400` | 证书固定信任仅适用于HTTPS原生4K连接器（北向连接器证书参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:277, actions.go:282` |
+| `bad_connector_mode` | `400` | 北向连接器运行模式参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:242` |
+| `bad_connector_type` | `400` | 北向连接器类型参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:253` |
+| `bad_connector_url` | `400` | 北向连接器URL 地址参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:238` |
+| `bad_cursor` | `400` | 发现记录已改用游标分页，请删除 offset 参数（分页游标参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:1122, cases_query.go:22, discovery.go:123` |
+| `bad_emergency_stop` | `400` | 紧急停止停止参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:380` |
+| `bad_limit` | `400` | 分页上限参数或格式无效。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:1117, ai_relay.go:319, audit_seek.go:22` |
 | `bad_page` | `400` | 分页参数不正确（分页参数参数或格式无效）。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `action_reads_postgres.go:29, action_reads_postgres.go:35, action_reads_postgres.go:78` |
 | `callback_signature_invalid` | `401` | 北向动作异步回调签名（`X-Proxy-Sentinel-Signature`）或时间戳校验失败。 | 核对 `HMAC-SHA256(secret, timestamp + "." + raw_body)` 算法与 5 分钟时间戳偏差窗口。 | `action_mutation_postgres.go:93, action_mutation_postgres.go:99, action_mutation_postgres.go:108` |
-| `check_campus_exception_failed` | `500` | 校验校园例外失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:585, actions.go:591` |
-| `connector_not_found` | `404` | 连接器不存在（北向连接器不存在）。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `actions.go:414, authorization_database.go:94, four_k_sync.go:342` |
-| `connector_secret_required` | `400` | 缺少必需的北向连接器密钥。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:305` |
-| `connector_secret_unavailable` | `409` | 北向连接器密钥服务或存储暂不可用。 | 刷新最新资源版本/状态，解决版本冲突或前置条件限制后重试。 | `actions.go:427` |
-| `connector_test_failed` | `502` | 北向连接器连通测试失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:447` |
-| `connector_unreachable` | `502` | 北向连接器不可达。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:441` |
-| `idempotency_key_required` | `400` | 请求头缺少必需的 `Idempotency-Key` 幂等键。 | 为每次独立业务提交生成并携带稳定的 `Idempotency-Key`（重试保持同值）。 | `action_submission_postgres.go:23, actions.go:531, identity_event_batches.go:33` |
-| `native_connector_secret_not_supported` | `400` | 原生深澜 4K 连接器使用授权数据库与北向 API 鉴权，不支持传入 HMAC `secret`。 | 移除 `secret` 字段，改由 4K 接入配置维护授权库与 API 凭据。 | `actions.go:252` |
-| `read_action_evidence_failed` | `500` | 读取处置动作取证失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:557` |
-| `risk_not_found` | `404` | 风险不存在。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `actions.go:552` |
-| `save_action_failed` | `500` | 保存处置动作失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:691` |
-| `save_connector_failed` | `500 / 503` | 保存北向连接器失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:314, connector_mutation_postgres.go:23, connector_mutation_postgres.go:27` |
-| `save_emergency_stop_failed` | `500 / 503` | 保存紧急停止停止失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:383, actions.go:395` |
-| `save_revoke_failed` | `500` | 保存撤销失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:996, actions.go:1020` |
-| `shadow_gate_required` | `409` | 真实处置模式尚未通过准入验收（需满足至少 7 天影子复核、准确率 ≥95% 且保护对象零误处置）。 | 保持 `mode=shadow`（仅记录、未执行）继续积累验证，严禁强行绕过门禁。 | `actions.go:292` |
-| `unsupported_action_type` | `400` | 不支持的处置动作类型。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:523` |
+| `check_campus_exception_failed` | `500` | 校验校园例外失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:590, actions.go:596` |
+| `connector_not_found` | `404` | 连接器不存在（北向连接器不存在）。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `actions.go:419, authorization_database.go:94, four_k_sync.go:342` |
+| `connector_secret_required` | `400` | 缺少必需的北向连接器密钥。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:310` |
+| `connector_secret_unavailable` | `409` | 北向连接器密钥服务或存储暂不可用。 | 刷新最新资源版本/状态，解决版本冲突或前置条件限制后重试。 | `actions.go:432` |
+| `connector_test_failed` | `502` | 北向连接器连通测试失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:452` |
+| `connector_unreachable` | `502` | 北向连接器不可达。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:446` |
+| `idempotency_key_required` | `400` | 请求头缺少必需的 `Idempotency-Key` 幂等键。 | 为每次独立业务提交生成并携带稳定的 `Idempotency-Key`（重试保持同值）。 | `action_submission_postgres.go:23, actions.go:536, identity_event_batches.go:33` |
+| `native_connector_secret_not_supported` | `400` | 原生深澜 4K 连接器使用授权数据库与北向 API 鉴权，不支持传入 HMAC `secret`。 | 移除 `secret` 字段，改由 4K 接入配置维护授权库与 API 凭据。 | `actions.go:257` |
+| `read_action_evidence_failed` | `500` | 读取处置动作取证失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:562` |
+| `risk_not_found` | `404` | 风险不存在。 | 确认资源 ID 与请求路径拼写无误且对象尚未被删除。 | `actions.go:557` |
+| `save_action_failed` | `500` | 保存处置动作失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:696` |
+| `save_connector_failed` | `500 / 503` | 保存北向连接器失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:319, connector_mutation_postgres.go:23, connector_mutation_postgres.go:27` |
+| `save_emergency_stop_failed` | `500 / 503` | 保存紧急停止停止失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:388, actions.go:400` |
+| `save_revoke_failed` | `500` | 保存撤销失败。 | 检查 `/readyz`、PostgreSQL/ClickHouse 及上游外部系统连通性后重试。 | `actions.go:1001, actions.go:1025` |
+| `shadow_gate_required` | `409` | 真实处置模式尚未通过准入验收（需满足至少 7 天影子复核、准确率 ≥95% 且保护对象零误处置）。 | 保持 `mode=shadow`（仅记录、未执行）继续积累验证，严禁强行绕过门禁。 | `actions.go:297` |
+| `unsupported_action_type` | `400` | 不支持的处置动作类型。 | 检查请求路径、查询参数或 JSON 字段格式/取值范围后修正重发。 | `actions.go:528` |
 
 #### 防代理策略、白黑名单与例外（57）
 
@@ -512,9 +512,9 @@
 
 | 错误码（`code`） | HTTP 状态码 | 中文说明 | 客户端处置建议 | 源码位置 |
 | --- | --- | --- | --- | --- |
-| `license_activate_failed` | `400` | License 激活或同步失败（签名为空、验签失败、机器码不匹配或已过期）。 | 核对 DMI UUID 机器码与 RSA 离线授权文本后重新提交。 | `license.go:184` |
+| `license_activate_failed` | `400` | License 激活或同步失败（签名为空、验签失败、机器码不匹配或已过期）。 | 核对 DMI UUID 机器码与 RSA 离线授权文本后重新提交。 | `license.go:252` |
 | `license_required` | `402` | 系统未获得有效深澜 License 授权（未激活、已过期或触发时钟回拨保护），业务接口被拦截（HTTP 402）。 | 管理员前往 `/settings/license` 或调用 `/api/v1/license/activate` 完成离线/在线激活。 | `license.go:151` |
-| `license_unavailable` | `503` | License 授权管理器尚未初始化或存储暂不可用。 | 检查 PostgreSQL 连接及 `/readyz` 状态。 | `license.go:161, license.go:169, license.go:193` |
+| `license_unavailable` | `503` | License 授权管理器尚未初始化或存储暂不可用。 | 检查 PostgreSQL 连接及 `/readyz` 状态。 | `license.go:229, license.go:237, license.go:261` |
 
 #### 网络发现与路由器观察（44）
 

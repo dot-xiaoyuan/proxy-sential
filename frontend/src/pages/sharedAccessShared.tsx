@@ -91,6 +91,7 @@ export type SharedBehavior = {
   latest_action_at?: string
 }
 export type SharedBehaviorDetail = SharedBehavior & {
+  latest_active_observation_id?: string
   history: {
     status: SharedBehavior['status']
     confidence: number
