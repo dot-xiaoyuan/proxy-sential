@@ -279,7 +279,7 @@ export function SharedBehaviorDetailsPage() {
       <Card title="判定依据、MAC 匹配与打分机制">
         <div className="shared-behavior-evidence">
           <p>
-            <strong>置信度与打分机制（当前 {item.confidence}%）</strong>
+            <strong>共享置信度与打分机制（当前 {item.confidence}%）</strong>
             <span>{scoringBasisExplanation(item)}</span>
           </p>
           {(item.authenticated_outlet?.gateway_mac || item.endpoint_id || item.router?.role_source) && (

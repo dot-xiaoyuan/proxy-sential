@@ -194,15 +194,15 @@ describe('SharedAccessPage', () => {
     // 历史视图仍可看到排序选择器，且当前同步为评分从高到低
     expect(screen.getByRole('combobox', { name: '排序方式' })).toBeInTheDocument()
 
-    // 点击表头“共享评分”切换排序：从 descend 切为 ascend -> confidence_asc
-    const sortHeaders = await screen.findAllByText('共享评分')
+    // 点击表头“共享置信度”切换排序：从 descend 切为 ascend -> confidence_asc
+    const sortHeaders = await screen.findAllByText('共享置信度')
     fireEvent.click(sortHeaders[0])
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith(expect.stringContaining('sort=confidence_asc')),
     )
 
     // 再次点击表头回到默认排序 -> last_seen
-    fireEvent.click((await screen.findAllByText('共享评分'))[0])
+    fireEvent.click((await screen.findAllByText('共享置信度'))[0])
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith(expect.stringContaining('sort=last_seen')),
     )

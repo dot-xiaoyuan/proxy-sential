@@ -10,6 +10,7 @@ import {
   formatDateTime,
 } from '../../shared/ui'
 import { summarizeDeviceTypes } from '../../entities/device/deviceTypeLabels'
+import { routerDeviceRecognitionPercent } from '../../entities/device/deviceConfidence'
 import { routerLibraryLabels } from '../../entities/device/libraryLabels'
 import {
   routerConflictLabels,
@@ -210,9 +211,9 @@ export function RouterTraceDrawer({
         <div className="shared-trace-body">
           <section className="shared-trace-summary-grid">
             <div className="shared-trace-summary-card">
-              <span className="shared-trace-summary-label">路由器置信度</span>
+              <span className="shared-trace-summary-label">设备识别度</span>
               <ConfidenceBadge
-                value={item.confidence}
+                value={routerDeviceRecognitionPercent(item)}
                 statusText={routerStatusLabels[item.status]}
                 compact
                 danger={item.status === 'confirmed'}

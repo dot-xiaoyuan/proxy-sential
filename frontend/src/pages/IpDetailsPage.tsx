@@ -101,11 +101,11 @@ export function IpDetailsPage() {
 
       <section className="details-grid">
         <div className="surface">
-          <Typography.Title level={4}>风险摘要与置信度</Typography.Title>
+          <Typography.Title level={4}>共享风险摘要</Typography.Title>
           <Descriptions column={1} size="small">
             {hasRiskAssessment && (
               <>
-                <Descriptions.Item label="置信度">
+                <Descriptions.Item label="共享置信度">
                   <Typography.Text strong className="text-light-blue">
                     {Math.round(risk.data.confidence * 100)}%
                   </Typography.Text>
@@ -503,7 +503,7 @@ function renderDeviceInventory(inventory: IpDeviceInventory) {
         )}
         {inventory.confidence > 0 && (
           <div className="surface metric-card">
-            <Statistic suffix="%" title="设备置信度" value={confidencePercent} />
+            <Statistic suffix="%" title="设备识别度" value={confidencePercent} />
           </div>
         )}
         <div className="surface metric-card">

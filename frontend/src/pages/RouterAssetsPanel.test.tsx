@@ -226,7 +226,7 @@ it('shows current SSDP router candidates with percentage confidence without redu
   ])
   expect(await screen.findByText('192.0.2.30')).toBeVisible()
   expect(screen.getByText('路由器线索')).toBeVisible()
-  expect(screen.getByText('55%')).toBeVisible()
+  expect(screen.getByText('75%')).toBeVisible()
 })
 
 it('restores the default candidate view after the operator resets an exclusion', async () => {

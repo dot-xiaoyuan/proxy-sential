@@ -2,6 +2,7 @@ import '../styles/pages/devices.css'
 import { Notice as Alert } from '../shared/ui/Notice'
 import { detailPath, safeReturnTo } from '../shared/routing/returnTo'
 import { DiscoveryEvidence } from '../entities/device/DiscoveryEvidence'
+import { deviceRecognitionConfidence } from '../entities/device/deviceConfidence'
 import { DeviceBrandSummary, deviceTypeLabel } from '../entities/device/DeviceInventoryCells'
 import { DeviceNamePanel, DeviceNameView } from '../entities/device/DeviceNameView'
 import { BrandInferenceDetails } from '../entities/device/BrandInferenceView'
@@ -190,6 +191,17 @@ export function EndpointDetailsPage() {
     visibleEcosystemPage * ecosystemPageSize,
   )
   const recognition = recognitionEvidence.data?.recognition ?? profile.recognition
+  const recognitionConfidence = deviceRecognitionConfidence(recognition)
+  const recognitionPercent =
+    recognitionConfidence !== undefined
+      ? Math.round(recognitionConfidence <= 1 ? recognitionConfidence * 100 : recognitionConfidence)
+      : undefined
+  const boundAccount =
+    recognition?.current_account ||
+    profile.recognition?.current_account ||
+    profile.accounts?.[0] ||
+    profile.endpoint.owner_account ||
+    ''
   const knownRecognition = (value?: string) =>
     Boolean(value && !/^(unknown|未知|未识别)$/i.test(value.trim()))
   const recognitionType = knownRecognition(recognition?.device_type)
@@ -266,14 +278,9 @@ export function EndpointDetailsPage() {
             <span>接入位置</span>
             <strong>{associationCounts?.access ?? (detail.data?.state?.complete ? 0 : '')}</strong>
           </div>
-          <div className="endpoint-summary-item endpoint-summary-confidence">
-            <span>身份置信度</span>
-            <strong>{Math.round(profile.endpoint.identity_confidence * 100)}%</strong>
-            <Progress
-              percent={Math.round(profile.endpoint.identity_confidence * 100)}
-              size="small"
-              showInfo={false}
-            />
+          <div className="endpoint-summary-item">
+            <span>认证绑定</span>
+            <strong>{boundAccount ? `已绑定 · ${boundAccount}` : '未绑定'}</strong>
           </div>
         </section>
       )}
@@ -329,33 +336,25 @@ export function EndpointDetailsPage() {
                   {tentativeBrand && (
                     <Descriptions.Item label="品牌">
                       {tentativeBrand}
-                      <Tag className="device-inference-tag">
-                        品牌线索 {Math.round((recognition.brand_confidence ?? 0) * 100)}%
-                      </Tag>
+                      <Tag className="device-inference-tag">品牌线索</Tag>
                     </Descriptions.Item>
                   )}
                   {tentativeModel && (
                     <Descriptions.Item label="型号">
                       {tentativeModel}
-                      <Tag className="device-inference-tag">
-                        型号线索 {Math.round((recognition.model_confidence ?? 0) * 100)}%
-                      </Tag>
+                      <Tag className="device-inference-tag">型号线索</Tag>
                     </Descriptions.Item>
                   )}
-                  {(recognition.recognition_confidence ?? 0) > 0 && (
+                  {recognitionPercent !== undefined && recognitionPercent > 0 && (
                     <Descriptions.Item label="设备识别度">
-                      {Math.round(recognition.recognition_confidence * 100)}%
+                      {recognitionPercent}%
                     </Descriptions.Item>
                   )}
                   {recognition.vendor && (
                     <Descriptions.Item label="注册厂商">{recognition.vendor}</Descriptions.Item>
                   )}
                   {recognition.ecosystem_hint && (
-                    <Descriptions.Item label="生态线索">
-                      {recognition.ecosystem_hint}
-                      {recognition.ecosystem_confidence !== undefined &&
-                        ` · ${Math.round(recognition.ecosystem_confidence * 100)}%`}
-                    </Descriptions.Item>
+                    <Descriptions.Item label="生态线索">{recognition.ecosystem_hint}</Descriptions.Item>
                   )}
                   {recognition.recognition_source && (
                     <Descriptions.Item label="识别来源">
@@ -739,7 +738,7 @@ const signalColumns: ColumnsType<DeviceSignal> = [
     render: (value: string) => <Tag color={signalStrengthColor(value)}>{value}</Tag>,
   },
   {
-    title: '置信度',
+    title: '信号权重',
     dataIndex: 'confidence',
     width: 130,
     render: (value: number) => <Progress percent={Math.round(value * 100)} size="small" />,

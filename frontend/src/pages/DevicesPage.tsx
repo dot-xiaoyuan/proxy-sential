@@ -7,13 +7,13 @@ import { ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { resolveDeviceBrand } from '../entities/device/brandMatcher'
+import { deviceRecognitionConfidence } from '../entities/device/deviceConfidence'
 import {
   AssetBrandCell,
   AssetConfidenceCell,
   AssetTypeCell,
   DeviceTypeQuickPills,
   RandomMacBadge,
-  isMeaningfulAssetValue,
 } from '../entities/device/AssetRecognitionCells'
 import { deviceDetailsURL } from '../entities/device/DeviceInventoryCells'
 import { isIPAddress } from '../shared/ipAddress'
@@ -69,22 +69,6 @@ function onlineStatusClass(lastSeen?: string, view?: string): 'is-online' | 'is-
   return 'is-offline'
 }
 
-function rowConfidenceValue(row: DeviceInventoryListItem): number | undefined {
-  if (isMeaningfulAssetValue(row.device_type) && typeof row.device_type_confidence === 'number') {
-    return row.device_type_confidence
-  }
-  if (isMeaningfulAssetValue(row.brand) && typeof row.brand_confidence === 'number') {
-    return row.brand_confidence
-  }
-  if (typeof row.brand_inference?.confidence === 'number') {
-    return row.brand_inference.confidence
-  }
-  if (isMeaningfulAssetValue(row.os_family) && typeof row.os_family_confidence === 'number') {
-    return row.os_family_confidence
-  }
-  return undefined
-}
-
 export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
   const [params, setParams] = useSearchParams()
   const session = useSession()
@@ -135,7 +119,18 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
     if (searchType === 'account') return
     const timer = globalThis.setTimeout(() => {
       const trimmed = searchInput.trim()
-      if (trimmed !== query) change({ q: trimmed || undefined })
+      if (trimmed !== query) {
+        if (trimmed && isIPAddress(trimmed)) {
+          // 精确 IP 检索自动清除残留的类型/置信度筛选，避免“空值类型”等未识别设备被过滤
+          change({
+            q: trimmed,
+            device_type: undefined,
+            confidence_level: undefined,
+          })
+        } else {
+          change({ q: trimmed || undefined })
+        }
+      }
     }, 260)
     return () => globalThis.clearTimeout(timer)
   }, [searchInput, query, searchType, change])
@@ -375,7 +370,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
       width: 135,
       render: (_, row) => (
         <AssetConfidenceCell
-          confidence={rowConfidenceValue(row)}
+          confidence={deviceRecognitionConfidence(row)}
           deviceType={row.device_type}
           brand={row.brand}
         />

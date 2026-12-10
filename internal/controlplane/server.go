@@ -1809,22 +1809,7 @@ func (s *Server) handleEndpoint(w http.ResponseWriter, r *http.Request, rest str
 	if store.LoadRuntimeFlags().IdentityEventBusRead {
 		s.applyShadowBrandEvidence(&profile)
 	}
-	if reader, ok := s.reader.(store.EndpointRouterEvidenceReader); ok {
-		if evidenceMap, evidenceErr := reader.EndpointRouterEvidence(ctx, []store.RouterEndpointLookup{{
-			EndpointID: endpointID,
-			MAC:        profile.Endpoint.PrimaryMAC,
-		}}); evidenceErr == nil {
-			if ev, found := evidenceMap[endpointID]; found {
-				if profile.Recognition == nil {
-					profile.Recognition = &store.EndpointDeviceInventory{
-						EndpointID: endpointID,
-						PrimaryMAC: profile.Endpoint.PrimaryMAC,
-					}
-				}
-				applyRouterProtocolEvidenceToInventory(profile.Recognition, ev)
-			}
-		}
-	}
+	enrichEndpointProfileWithRouterEvidence(ctx, s.reader, endpointID, &profile)
 	profile.DeviceNamesDisabled = os.Getenv("PROXY_SENTINEL_DEVICE_NAMES_DISABLED") == "true"
 	if s.operations != nil && s.operations.db != nil {
 		if summaries, err := (discovery.Repository{DB: s.operations.db}).Summaries(ctx, []string{endpointID}); err == nil {

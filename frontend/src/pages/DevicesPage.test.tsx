@@ -384,3 +384,15 @@ it('shows 设备识别度 column and displays lifted brand, model and 85% high c
   expect(screen.getAllByText('TP-Link').length).toBeGreaterThan(0)
   expect(screen.getAllByText('TL-WDR5666').length).toBeGreaterThan(0)
 })
+
+it('clears stale device_type and confidence_level filters automatically when searching an exact IP', async () => {
+  setup('/devices?tab=terminal&device_type=router&confidence_level=high')
+  const searchBox = screen.getByLabelText('搜索终端')
+  fireEvent.change(searchBox, { target: { value: '222.204.19.24' } })
+  await waitFor(() => {
+    const loc = screen.getByTestId('location').textContent || ''
+    expect(loc).toContain('q=222.204.19.24')
+    expect(loc).not.toContain('device_type=')
+    expect(loc).not.toContain('confidence_level=')
+  })
+})

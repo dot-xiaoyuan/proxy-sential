@@ -92,6 +92,7 @@ func (s *Server) handleInventoryDetail(w http.ResponseWriter, r *http.Request, r
 		writeError(w, 404, "endpoint_not_found", "endpoint not found")
 		return
 	}
+	enrichEndpointProfileWithRouterEvidence(ctx, s.reader, id, &detail.Profile)
 	detail.Profile.DeviceNamesDisabled = os.Getenv("PROXY_SENTINEL_DEVICE_NAMES_DISABLED") == "true"
 	writeJSON(w, 200, detail)
 }

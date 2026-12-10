@@ -107,7 +107,7 @@ export function CasesPage() {
       },
       { title: '评估', render: (_: unknown, item: RiskCase) => <CaseAssessment item={item} /> },
       {
-        title: '置信度',
+        title: '共享置信度',
         dataIndex: 'risk_confidence',
         render: (value: number, item: RiskCase) => (
           <Typography.Text type={item.assessment_current === false ? 'secondary' : undefined}>

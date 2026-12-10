@@ -414,7 +414,7 @@ function SharedAccessContent() {
       },
     },
     {
-      title: '共享评分',
+      title: '共享置信度',
       key: 'confidence',
       width: 155,
       sorter: true,
@@ -554,8 +554,8 @@ function SharedAccessContent() {
               onChange={(value) => setSortOrder(value)}
               options={[
                 { value: 'last_seen', label: '最近活跃优先' },
-                { value: 'confidence_desc', label: '评分从高到低' },
-                { value: 'confidence_asc', label: '评分从低到高' },
+                { value: 'confidence_desc', label: '置信度从高到低' },
+                { value: 'confidence_asc', label: '置信度从低到高' },
               ]}
             />
             <Space size={6}>

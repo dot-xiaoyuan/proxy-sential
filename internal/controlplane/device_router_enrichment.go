@@ -1,11 +1,41 @@
 package controlplane
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	"proxy-sentinel/internal/store"
 )
+
+// enrichEndpointProfileWithRouterEvidence 在单个终端详情响应上按终端标识与 MAC 叠加有效路由协议证据。
+func enrichEndpointProfileWithRouterEvidence(ctx context.Context, reader any, endpointID string, profile *store.EndpointIdentityProfile) {
+	if profile == nil || endpointID == "" {
+		return
+	}
+	routerReader, ok := reader.(store.EndpointRouterEvidenceReader)
+	if !ok {
+		return
+	}
+	evidenceMap, err := routerReader.EndpointRouterEvidence(ctx, []store.RouterEndpointLookup{{
+		EndpointID: endpointID,
+		MAC:        profile.Endpoint.PrimaryMAC,
+	}})
+	if err != nil {
+		return
+	}
+	ev, found := evidenceMap[endpointID]
+	if !found {
+		return
+	}
+	if profile.Recognition == nil {
+		profile.Recognition = &store.EndpointDeviceInventory{
+			EndpointID: endpointID,
+			PrimaryMAC: profile.Endpoint.PrimaryMAC,
+		}
+	}
+	applyRouterProtocolEvidenceToInventory(profile.Recognition, ev)
+}
 
 // routerProtocolLiftedConfidence 将有效路由协议证据转换为与终端台账同量纲（0–0.99）的置信度。
 func routerProtocolLiftedConfidence(ev store.EndpointRouterEvidence) float64 {

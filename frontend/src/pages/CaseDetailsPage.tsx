@@ -21,6 +21,7 @@ import {
 } from 'antd'
 
 import { CaseAssessment } from '../entities/risk/CaseAssessment'
+import { routerDeviceRecognitionPercent } from '../entities/device/deviceConfidence'
 import { can } from '../shared/auth/permissions'
 import { useCase, useCaseMutation, useGlobalReadOnly, useSession } from '../shared/api/queries'
 import { AppErrorAlert, AppLoadingState, AppPageHeader, formatDateTime } from '../shared/ui'
@@ -231,7 +232,7 @@ export function CaseDetailsPage() {
                         ? '认证终端的镜像活动与路由器身份证据一致，已确认共享。'
                         : `当前完整窗口确认至少 ${sharedEvidence.device_lower_bound} 个终端共享接入；核心依据：${strongAnchorName(sharedEvidence.strong_anchor)}；覆盖状态：完整。`
                       : routerEvidence
-                        ? `${routerEvidence.brand || ''}${routerEvidence.model ? ` ${routerEvidence.model}` : ''}，设备角色为路由器，识别置信度 ${routerEvidence.confidence}%。`
+                        ? `${routerEvidence.brand || ''}${routerEvidence.model ? ` ${routerEvidence.model}` : ''}，设备角色为路由器，设备识别度 ${routerDeviceRecognitionPercent(routerEvidence)}%。`
                         : data.evidence_snapshot?.event_count
                           ? `共 ${data.evidence_snapshot.event_count} 条事件。`
                           : ''}

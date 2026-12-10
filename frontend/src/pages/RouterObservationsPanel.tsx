@@ -23,6 +23,7 @@ import {
   useRecordCursorPagination,
 } from '../shared/ui'
 import { AssetBrandCell } from '../entities/device/AssetRecognitionCells'
+import { routerDeviceRecognitionPercent } from '../entities/device/deviceConfidence'
 import { routerLibraryLabels } from '../entities/device/libraryLabels'
 import {
   LatestPolicyActionCell,
@@ -186,7 +187,7 @@ function RouterRoleObservationsPanel() {
       ),
     },
     {
-      title: '识别置信度',
+      title: '设备识别度',
       key: 'confidence',
       width: 120,
       render: (_, item) => <RouterConfidenceCell item={item} />,
@@ -455,7 +456,7 @@ function RouterRoleObservationsPanel() {
               title={
                 view === 'ap'
                   ? '本页展示被动识别到的无线接入点，与普通路由器分开筛选，不计入违规路由器。'
-                  : '展示全网识别到的路由器及其置信度、精确匹配的认证账号、下挂识别终端类型与最新策略执行动作。'
+                  : '展示全网识别到的路由器及其设备识别度、精确匹配的认证账号、下挂识别终端类型与最新策略执行动作。'
               }
             >
               <InfoCircleOutlined aria-label="网络设备说明" />
@@ -566,11 +567,15 @@ function RouterRecognition({ item }: { item: RouterAssessment }) {
   )
 }
 function RouterConfidenceCell({ item }: { item: RouterAssessment }) {
+  const displayPercent = routerDeviceRecognitionPercent(item)
   const sources = item.sources || []
   const components = item.score_components || []
   const tooltip = (
     <div className="router-basis">
-      <b>识别依据 · 置信度 {item.confidence}%</b>
+      <b>
+        识别依据 · 设备识别度 {displayPercent}%
+        {displayPercent !== item.confidence ? `（原始协议累加 ${item.confidence}%）` : ''}
+      </b>
       {sources.length > 0 && (
         <div>来源：{sources.map((s) => routerSourceLabels[s] || s).join('、')}</div>
       )}
@@ -589,7 +594,7 @@ function RouterConfidenceCell({ item }: { item: RouterAssessment }) {
       <Tooltip title={tooltip}>
         <div>
           <ConfidenceBadge
-            value={item.confidence}
+            value={displayPercent}
             statusText={statusLabels[item.status]}
             compact
             danger={item.status === 'confirmed'}

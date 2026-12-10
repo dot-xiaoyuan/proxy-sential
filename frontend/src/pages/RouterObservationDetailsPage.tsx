@@ -15,6 +15,7 @@ import {
   formatDateTime,
 } from '../shared/ui'
 import { RouterEnforcementSection } from '../features/shared-access/RouterTraceDrawer'
+import { routerDeviceRecognitionPercent } from '../entities/device/deviceConfidence'
 import {
   routerAssociationLabels,
   routerConflictLabels,
@@ -49,6 +50,7 @@ export function RouterObservationDetailsPage() {
     )
   const item = query.data
   const isAccessPoint = item.role === 'ap'
+  const displayPercent = routerDeviceRecognitionPercent(item)
   const evidence = [...(item.evidence || [])].sort(
     (a, b) => Date.parse(b.last_seen) - Date.parse(a.last_seen),
   )
@@ -112,12 +114,12 @@ export function RouterObservationDetailsPage() {
         </div>
         {item.current ? (
           <ConfidenceBadge
-            value={item.confidence}
+            value={displayPercent}
             statusText={routerStatusLabels[item.status]}
             danger={item.status === 'confirmed'}
           />
         ) : (
-          <Tag>已下线 · 历史 {item.confidence}%</Tag>
+          <Tag>已下线 · 历史 {displayPercent}%</Tag>
         )}
       </header>
       {!item.current && (
@@ -134,13 +136,13 @@ export function RouterObservationDetailsPage() {
           showIcon
           title={
             isAccessPoint
-              ? `接入点记录 · 识别置信度 ${item.confidence}%`
-              : `识别置信度 ${item.confidence}%，尚未确认路由器`
+              ? `接入点记录 · 设备识别度 ${displayPercent}%`
+              : `设备识别度 ${displayPercent}%，尚未确认路由器`
           }
           description={
             isAccessPoint
               ? `${routerVerdictExplanation(item)}。接入点分类用于识别无线接入设备，不参与路由器确认。`
-              : `${routerVerdictExplanation(item)}。置信度衡量证据匹配程度；确认还要求路由角色、至少两类独立来源、关键依据、唯一关联，且没有基础设施或排除标记。`
+              : `${routerVerdictExplanation(item)}。设备识别度衡量协议证据匹配程度；确认还要求路由角色、至少两类独立来源、关键依据、唯一关联，且没有基础设施或排除标记。`
           }
         />
       )}
@@ -226,9 +228,9 @@ export function RouterObservationDetailsPage() {
       )}
       {item.current ? (
         <section className="surface router-detail-section">
-          <Typography.Title level={4}>识别置信度构成</Typography.Title>
+          <Typography.Title level={4}>设备识别度构成</Typography.Title>
           <ConfidenceBadge
-            value={item.confidence}
+            value={displayPercent}
             statusText={routerStatusLabels[item.status]}
             danger={item.status === 'confirmed'}
           />
@@ -237,9 +239,9 @@ export function RouterObservationDetailsPage() {
       ) : (
         <section className="surface router-detail-section">
           <details className="router-historical-score">
-            <summary>查看历史置信度（{item.confidence}%）</summary>
+            <summary>查看历史设备识别度（{displayPercent}%）</summary>
             <Typography.Paragraph type="secondary">
-              历史判定：{routerStatusLabels[item.status]}。历史置信度不代表当前风险或设备确认。
+              历史判定：{routerStatusLabels[item.status]}。历史设备识别度不代表当前风险或设备确认。
             </Typography.Paragraph>
             <ScoreComponents components={scoreComponents} />
           </details>
