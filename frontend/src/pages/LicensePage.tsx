@@ -9,7 +9,7 @@ import {
 import { App, Button, Descriptions, Input, QRCode, Space, Spin, Tag, Typography } from 'antd'
 
 import { Notice as Alert } from '../shared/ui/Notice'
-import { AppListHeader, formatDateTime } from '../shared/ui'
+import { AppListHeader, copyTextToClipboard, formatDateTime } from '../shared/ui'
 import { canManageLicense } from '../shared/auth/permissions'
 import {
   useActivateLicense,
@@ -63,10 +63,10 @@ export function LicensePage() {
   const data = statusQuery.data
 
   async function handleCopyMachineID(value: string) {
-    try {
-      await navigator.clipboard.writeText(value)
+    const copied = await copyTextToClipboard(value)
+    if (copied) {
       messageApi.success('机器码已复制')
-    } catch {
+    } else {
       messageApi.warning('复制失败，请手动选中复制')
     }
   }
@@ -129,12 +129,12 @@ export function LicensePage() {
         <Alert
           showIcon
           type="error"
-          title="系统业务功能已锁定，请先完成授权激活"
+          title="系统尚未激活有效授权，监测与处置功能已暂停"
           description={
             data.reason ||
             (canManage
-              ? '当前设备未持有有效授权，激活后业务页面与自动策略将立即恢复。'
-              : '当前设备未持有有效授权，请联系系统管理员完成授权激活后恢复访问。')
+              ? '部署阶段可继续配置数据源、认证对接、组织权限与防代理策略；激活授权后将立即恢复态势监测、资产台账及自动处置。'
+              : '部署配置不受影响，态势监测、资产台账与自动处置需由系统管理员完成授权激活后恢复。')
           }
         />
       )}

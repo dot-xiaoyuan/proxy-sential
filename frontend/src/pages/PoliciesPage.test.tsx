@@ -76,6 +76,7 @@ vi.mock('../shared/api/queries', () => ({
   useSession: () => mockSession,
   useGlobalReadOnly: () => false,
   useActionConnectors: () => mockConnectors,
+  useLicenseStatus: () => ({ data: { blocked: false, valid: true } }),
 }))
 
 afterEach(() => {

@@ -107,23 +107,76 @@ func TestLicenseGateBlocksBusinessAPIAndAllowsActivationInReadOnlyMode(t *testin
 		}
 	}
 
-	// 1. 未激活时业务接口必须被 402 阻断
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/overview", nil)
-	addAuth(req)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusPaymentRequired {
-		t.Fatalf("expected 402 for /overview when license missing, got %d: %s", rec.Code, rec.Body.String())
+	// 1. 未激活时核心监测接口必须被 402 阻断
+	blockedCases := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/overview"},
+		{http.MethodGet, "/api/v1/shared-access/observations"},
+		{http.MethodGet, "/api/v1/devices"},
+		{http.MethodGet, "/api/v1/policy-decisions"},
+		{http.MethodGet, "/api/v1/policy-executions"},
+		{http.MethodGet, "/api/v1/actions"},
+		{http.MethodGet, "/api/v1/ai-relay/usages"},
+		{http.MethodGet, "/api/v1/behavior-anomalies"},
+	}
+	for _, tc := range blockedCases {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		addAuth(req)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusPaymentRequired {
+			t.Fatalf("expected 402 for %s %s when license missing, got %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
 	}
 
-	// 2. /session 与 /license 必须放行
-	for _, path := range []string{"/api/v1/session", "/api/v1/license"} {
+	// 1.1 在非只读生产模式下，POST /actions/execute 与 POST /policies/:id/simulate 必须同样被 402 阻断
+	if licenseGateAllowedPath(http.MethodPost, "/actions/execute") {
+		t.Fatal("POST /actions/execute must never bypass license gate")
+	}
+	if licenseGateAllowedPath(http.MethodPost, "/actions/a1/revoke") {
+		t.Fatal("POST /actions/:id/revoke must never bypass license gate")
+	}
+	if licenseGateAllowedPath(http.MethodPost, "/policies/p1/simulate") {
+		t.Fatal("POST /policies/:id/simulate must never bypass license gate")
+	}
+	if !licenseGateAllowedPath(http.MethodPost, "/actions/connectors") || !licenseGateAllowedPath(http.MethodPost, "/actions/connectors/c1/test") {
+		t.Fatal("action connector configuration and connectivity test must bypass license gate in Tier-A")
+	}
+	if !licenseGateAllowedPath(http.MethodPost, "/integrations/srun4k") || !licenseGateAllowedPath(http.MethodPost, "/integrations/srun4k/c1/test") {
+		t.Fatal("Srun 4K integration configuration and test must bypass license gate in Tier-A")
+	}
+	if !licenseGateAllowedPath(http.MethodPost, "/policies") || !licenseGateAllowedPath(http.MethodPut, "/policies/p1") {
+		t.Fatal("policy pre-configuration CRUD must bypass license gate in Tier-A")
+	}
+
+	// 2. 档位 A：部署期认证对接、系统运维与规则策略配置接口必须免授权放行（绝不返回 402）
+	allowedPaths := []string{
+		"/api/v1/session",
+		"/api/v1/license",
+		"/api/v1/system/status",
+		"/api/v1/integrations/srun4k",
+		"/api/v1/ingest/status",
+		"/api/v1/actions/connectors",
+		"/api/v1/users",
+		"/api/v1/organization",
+		"/api/v1/policies",
+		"/api/v1/whitelist",
+		"/api/v1/blacklist",
+		"/api/v1/rules/status",
+		"/api/v1/device-fingerprint-library",
+		"/api/v1/audit-logs",
+		"/api/v1/notifications/channels",
+		"/api/v1/behavior-reports/channels",
+	}
+	for _, path := range allowedPaths {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
 		addAuth(r)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
-		if w.Code != http.StatusOK {
-			t.Fatalf("expected 200 for %s, got %d: %s", path, w.Code, w.Body.String())
+		if w.Code == http.StatusPaymentRequired {
+			t.Fatalf("expected %s to bypass license gate in Tier-A deployment mode, got 402: %s", path, w.Body.String())
 		}
 	}
 

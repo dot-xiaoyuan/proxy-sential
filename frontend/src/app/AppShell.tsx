@@ -19,7 +19,12 @@ import { useLicenseStatus, useLogout, useSession } from '../shared/api/queries'
 import { LoginPage } from '../pages/LoginPage'
 import { formatRoleLabel } from '../shared/auth/permissions'
 import { AppBrandLogo } from '../shared/ui/AppBrandLogo'
-import { canAccessRoute, routeOwner, visibleNavigation } from './navigation'
+import {
+  canAccessRoute,
+  isLicenseExemptRoute,
+  routeOwner,
+  visibleNavigation,
+} from './navigation'
 import { prefetchRoute } from './routePages'
 import { OnboardingGuide } from '../features/guide/OnboardingGuide'
 import type { Session } from '../shared/api/types'
@@ -38,7 +43,7 @@ function buildNavItems(session: Session, licenseBlocked: boolean): MenuProps['it
     label: group.title,
     icon: navigationIcons[group.key],
     children: group.items.map((entry) => {
-      const locked = licenseBlocked && entry.to !== '/settings/license'
+      const locked = licenseBlocked && !isLicenseExemptRoute(entry.to)
       return {
         key: entry.key,
         disabled: locked,
@@ -117,6 +122,9 @@ export function AppShell() {
 
   const allowedRoute = canAccessRoute(sessionData, location.pathname, location.search)
   const isLicensePage = location.pathname === '/settings/license'
+  const routeNeedsLicense =
+    licenseBlocked && !isLicenseExemptRoute(location.pathname, location.search)
+  const showLicenseBlockedNotice = Boolean(licenseBlocked && !isLicensePage && !routeNeedsLicense)
   const showLicenseWarning = Boolean(!licenseBlocked && licenseStatus.data?.warning)
 
   const menu = (
@@ -201,7 +209,25 @@ export function AppShell() {
           </Space>
         </Layout.Header>
         <Layout.Content className="app-content" ref={contentRef}>
-          {!licenseBlocked && <OperationTaskProgress />}
+          <OperationTaskProgress />
+          {showLicenseBlockedNotice && (
+            <div className="license-banner-wrap">
+              <Alert
+                showIcon
+                type="warning"
+                title="系统尚未激活授权：当前仅开放部署配置、认证对接与策略预配置，监测与自动处置已暂停"
+                action={
+                  <Button
+                    size="small"
+                    type="link"
+                    onClick={() => navigate('/settings/license')}
+                  >
+                    前往授权管理
+                  </Button>
+                }
+              />
+            </div>
+          )}
           {showLicenseWarning && (
             <div className="license-banner-wrap">
               <Alert
@@ -222,7 +248,7 @@ export function AppShell() {
               />
             </div>
           )}
-          {licenseBlocked && !isLicensePage ? (
+          {routeNeedsLicense ? (
             <Navigate replace to="/settings/license" />
           ) : licenseBlocked && isLicensePage ? (
             <Outlet />

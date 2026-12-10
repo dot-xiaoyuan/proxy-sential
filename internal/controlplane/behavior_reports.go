@@ -491,6 +491,9 @@ func (s *Server) processBehaviorReportsContext(parentCtx context.Context, now ti
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
+	if s.isLicenseBlocked() {
+		return
+	}
 	if violationObservationOnly() {
 		s.observeQueuedBehaviorReports()
 		return

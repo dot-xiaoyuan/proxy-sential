@@ -113,12 +113,17 @@ func (s *Server) startActionWorker() {
 	go func() {
 		ticker := time.NewTicker(15 * time.Second)
 		defer ticker.Stop()
-		s.processDueActions(time.Now().UTC())
+		if !s.isLicenseBlocked() {
+			s.processDueActions(time.Now().UTC())
+		}
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case now := <-ticker.C:
+				if s.isLicenseBlocked() {
+					continue
+				}
 				s.processAccountPolicies(now.UTC())
 				s.processDueActions(now.UTC())
 			}

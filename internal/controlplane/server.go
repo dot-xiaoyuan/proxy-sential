@@ -643,6 +643,10 @@ func NewServerWithError(opts Options) (*Server, error) {
 			return nil, err
 		}
 	}
+	if err := server.initLicense(opts.License, shadowDir); err != nil {
+		server.Close()
+		return nil, fmt.Errorf("init license manager: %w", err)
+	}
 	if !opts.ReadOnly && operations.db != nil {
 		server.startActionWorker()
 		server.startCaseSynchronizer()
@@ -662,10 +666,6 @@ func NewServerWithError(opts Options) (*Server, error) {
 		server.startNotificationWorker()
 		server.startDestinationTargetWorker()
 		server.startBehaviorReportWorker()
-	}
-	if err := server.initLicense(opts.License, shadowDir); err != nil {
-		server.Close()
-		return nil, fmt.Errorf("init license manager: %w", err)
 	}
 	server.startLicenseWorker(server.bgCtx)
 	server.startBehaviorAnomalyWorker(server.bgCtx)

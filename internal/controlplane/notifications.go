@@ -905,6 +905,9 @@ func (s *Server) processNotificationOutboxContext(parentCtx context.Context, now
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
+	if s.isLicenseBlocked() {
+		return
+	}
 	if violationObservationOnly() {
 		s.observeQueuedNotifications()
 		return

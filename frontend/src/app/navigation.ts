@@ -238,6 +238,33 @@ export function canAccessRoute(session: Session, path: string, search: string): 
   return required.some((permission) => can(session, permission))
 }
 
+/** 档位 A 免授权放行路由：一线部署期可免授权完成认证对接、系统运维与规则策略预配置 */
+export function isLicenseExemptRoute(path: string, search = ''): boolean {
+  const cleanPath = path.split('?')[0]
+  const owner = routeOwner(cleanPath, search)
+  if (owner && (owner.group.key === 'system' || owner.group.key === 'strategy')) {
+    return true
+  }
+  return (
+    cleanPath === ROUTE_PATHS.license ||
+    cleanPath === ROUTE_PATHS.sources ||
+    cleanPath.startsWith(`${ROUTE_PATHS.sources}/`) ||
+    cleanPath === '/ingest' ||
+    cleanPath.startsWith('/ingest/') ||
+    cleanPath === '/settings/actions' ||
+    cleanPath === ROUTE_PATHS.notifications ||
+    cleanPath.startsWith(`${ROUTE_PATHS.notifications}/`) ||
+    cleanPath === '/settings/behavior-reports' ||
+    cleanPath === ROUTE_PATHS.security ||
+    cleanPath.startsWith(`${ROUTE_PATHS.security}/`) ||
+    cleanPath === '/settings/organization' ||
+    cleanPath === ROUTE_PATHS.rules ||
+    cleanPath === ROUTE_PATHS.audit ||
+    cleanPath === ROUTE_PATHS.policies ||
+    cleanPath.startsWith(`${ROUTE_PATHS.policies}/`)
+  )
+}
+
 export function defaultLandingRoute(session: Session | undefined): string {
   if (!session) return '/overview'
   const first = visibleNavigation(session)[0]?.items[0]?.to

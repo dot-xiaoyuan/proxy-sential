@@ -12,7 +12,12 @@ import { App as AntApp, Button, Card, Input, Switch, Tag, Typography } from 'ant
 import { SlidersOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { policiesAPI, type Policy, type Simulation } from '../features/policies/api'
-import { useActionConnectors, useGlobalReadOnly, useSession } from '../shared/api/queries'
+import {
+  useActionConnectors,
+  useGlobalReadOnly,
+  useLicenseStatus,
+  useSession,
+} from '../shared/api/queries'
 import type { ActionConnector } from '../shared/api/types'
 import { can } from '../shared/auth/permissions'
 import {
@@ -58,10 +63,16 @@ const EMPTY_CONNECTORS: ActionConnector[] = []
 
 export function PoliciesPage() {
   const { message } = AntApp.useApp()
-  const query = useQuery({ queryKey: ['policies'], queryFn: policiesAPI.list })
-  const executions = useQuery({ queryKey: ['policy-executions'], queryFn: policiesAPI.executions })
-  const cache = useQueryClient()
   const session = useSession()
+  const licenseStatus = useLicenseStatus(Boolean(session.data))
+  const licenseBlocked = Boolean(licenseStatus.data?.blocked)
+  const query = useQuery({ queryKey: ['policies'], queryFn: policiesAPI.list })
+  const executions = useQuery({
+    queryKey: ['policy-executions'],
+    queryFn: policiesAPI.executions,
+    enabled: !licenseBlocked,
+  })
+  const cache = useQueryClient()
   const globalReadOnly = useGlobalReadOnly()
   const writable = can(session.data, 'policies:manage') && !globalReadOnly
   const [editing, setEditing] = useState<Policy | null>(null)
@@ -255,11 +266,17 @@ export function PoliciesPage() {
             编辑策略
           </Button>
           {p.record_only ? (
-            <Link to="/shared-access">查看记录</Link>
+            licenseBlocked ? (
+              <Button size="small" disabled>
+                查看记录
+              </Button>
+            ) : (
+              <Link to="/shared-access">查看记录</Link>
+            )
           ) : (
             <Button
               size="small"
-              disabled={!account.trim()}
+              disabled={!account.trim() || licenseBlocked}
               loading={simulate.isPending}
               onClick={() => simulate.mutate(p.policy_id)}
             >
@@ -505,13 +522,21 @@ export function PoliciesPage() {
         </Card>
       )}
       <Card title="执行摘要">
-        <Typography.Paragraph>
-          当前记录 {executions.data?.items.length ?? 0} 条
-        </Typography.Paragraph>
-        <details onToggle={(event) => setShowExecutions(event.currentTarget.open)}>
-          <summary>查看策略执行与审批记录</summary>
-          {showExecutions && <PolicyExecutions />}
-        </details>
+        {licenseBlocked ? (
+          <Typography.Text type="secondary">
+            系统尚未激活有效授权，当前仅支持策略预配置与保存，激活授权后开始执行并记录命中结果。
+          </Typography.Text>
+        ) : (
+          <>
+            <Typography.Paragraph>
+              当前记录 {executions.data?.items.length ?? 0} 条
+            </Typography.Paragraph>
+            <details onToggle={(event) => setShowExecutions(event.currentTarget.open)}>
+              <summary>查看策略执行与审批记录</summary>
+              {showExecutions && <PolicyExecutions />}
+            </details>
+          </>
+        )}
       </Card>
       {editing && (
         <PolicyStrategyEditor
