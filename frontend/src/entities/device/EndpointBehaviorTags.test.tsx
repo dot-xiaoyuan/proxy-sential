@@ -44,8 +44,22 @@ describe('EndpointBehaviorTags', () => {
     })
     expect(withSummary.fromSummaryApi).toBe(true)
     expect(withSummary.confirmedRatio).toBe(20)
+    expect(withSummary.pendingRatio).toBe(30)
     expect(withSummary.suspiciousRatio).toBe(50)
     expect(withSummary.routerCount).toBe(3)
+
+    const clamped = computeSuspiciousRatioSummary(items, {
+      as_of: '2026-12-10T00:00:00Z',
+      outlets: 10,
+      confirmed: 5,
+      pending_review: 120,
+      router: 2,
+      router_pending: 1,
+      exempt: 1,
+    })
+    expect(clamped.pendingRatio).toBe(100)
+    expect(clamped.suspiciousRatio).toBe(100)
+    expect(clamped.suspiciousCount).toBe(10)
 
     const fallback = computeSuspiciousRatioSummary(items)
     expect(fallback.fromSummaryApi).toBe(false)

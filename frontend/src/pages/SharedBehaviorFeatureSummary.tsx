@@ -45,13 +45,7 @@ export function SharedBehaviorFeatureSummary({
             <span className="shared-feature-stat-label">疑似待核验</span>
             <strong className="shared-feature-stat-value">
               {ratio.pendingCount}
-              <span className="shared-feature-stat-pct">
-                （
-                {ratio.totalOutlets > 0
-                  ? Math.round((ratio.pendingCount / ratio.totalOutlets) * 100)
-                  : 0}
-                %）
-              </span>
+              <span className="shared-feature-stat-pct">（{ratio.pendingRatio}%）</span>
             </strong>
           </div>
           <div className="shared-feature-stat-item">

@@ -24,6 +24,13 @@ func TestSharedBehaviorReportUsesCurrentTrafficAndVerifiedEvidence(t *testing.T)
 	if err != nil || report.AsOf != now || report.Confirmed != 2 || report.Exempt != 1 || report.Actions != 1 || report.PendingReview != 5 || report.CoverageGapOutlets != 1 || report.MissingBindingOutlets != 1 || report.MirrorMismatchOutlets != 0 {
 		t.Fatalf("report=%+v err=%v", report, err)
 	}
+	mock.ExpectQuery(regexp.QuoteMeta("count(DISTINCT (f.sensor_id,f.campus_id,f.access_domain,f.ip)) FILTER(WHERE NOT f.has_confirmed AND NOT f.has_exempt AND f.outcome IN ('candidate','unattributed','router_pending'))")).
+		WithArgs(from, now).
+		WillReturnRows(sqlmock.NewRows(strings.Fields("outlets accounts unattributed pending exempt confirmed routers multiple cases actions reviews coverage missing mismatch")).AddRow(10, 8, 2, 1, 1, 2, 2, 0, 1, 1, 6, 1, 1, 0))
+	report, err = (&PostgresStore{db: db}).sharedFindingReport(context.Background(), from, now)
+	if err != nil || report.PendingReview != 6 {
+		t.Fatalf("deduplicated pending_review query check failed: report=%+v err=%v", report, err)
+	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
@@ -249,13 +256,11 @@ func TestListSharedBehaviorPagePaginationAndCappedTotal(t *testing.T) {
 	at := time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)
 	raw := []byte(`{"observation_id":"item","sensor_id":"sensor-a","ip":"192.0.2.1","status":"candidate","confidence":72,"signal_groups":["tcp_stack","ua_os"],"reasons":[],"conflicts":[],"coverage_state":"verified","rule_version":"shared-behavior/v14","first_seen":"2026-12-10T03:50:00Z","last_seen":"2026-12-10T04:00:00Z","window_start":"2026-12-10T03:50:00Z","window_end":"2026-12-10T04:00:00Z","expires_at":"2026-12-20T04:00:00Z","router":{},"score_components":[],"feature_samples":{},"event_ids":[]}`)
 
-	// 未封顶场景：总数为 5，第 1 页返回 2 条且 has_more=true
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT count(*) FROM (SELECT 1 FROM shared_behavior_observations WHERE")).
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(5))
-	mock.ExpectQuery(regexp.QuoteMeta("ORDER BY last_seen DESC,observation_id DESC LIMIT $1 OFFSET $2")).
+	// 未封顶场景：单次 WITH matched AS (...) 查询同时返回本页数据与总数 5，第 1 页返回 2 条且 has_more=true
+	mock.ExpectQuery(regexp.QuoteMeta("WITH matched AS (SELECT observation_id,observation,confidence,last_seen,current FROM shared_behavior_observations WHERE") + ".*" + regexp.QuoteMeta("ORDER BY last_seen DESC,observation_id DESC LIMIT 10001),paged AS (SELECT observation_id,observation,confidence,last_seen,current FROM matched ORDER BY last_seen DESC,observation_id DESC LIMIT $1 OFFSET $2) SELECT paged.observation,paged.last_seen,paged.observation_id,(SELECT count(*) FROM matched) FROM paged ORDER BY last_seen DESC,observation_id DESC")).
 		WithArgs(3, 0).
-		WillReturnRows(sqlmock.NewRows([]string{"observation", "last_seen", "observation_id"}).
-			AddRow(raw, at, "item-3").AddRow(raw, at.Add(-time.Minute), "item-2").AddRow(raw, at.Add(-2*time.Minute), "item-1"))
+		WillReturnRows(sqlmock.NewRows([]string{"observation", "last_seen", "observation_id", "total_count"}).
+			AddRow(raw, at, "item-3", 5).AddRow(raw, at.Add(-time.Minute), "item-2", 5).AddRow(raw, at.Add(-2*time.Minute), "item-1", 5))
 
 	page1, err := store.ListSharedBehavior(context.Background(), SharedBehaviorQuery{Limit: 2, Page: 1})
 	if err != nil {
@@ -265,13 +270,11 @@ func TestListSharedBehaviorPagePaginationAndCappedTotal(t *testing.T) {
 		t.Fatalf("unexpected page1 metadata: %+v", page1.Page)
 	}
 
-	// 封顶场景：受限子查询返回 10001 时截断为 total=10000, total_capped=true
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT count(*) FROM (SELECT 1 FROM shared_behavior_observations WHERE")).
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(10001))
-	mock.ExpectQuery(regexp.QuoteMeta("ORDER BY last_seen DESC,observation_id DESC LIMIT $1 OFFSET $2")).
+	// 封顶场景：单次 CTE 返回 total_count=10001 时截断为 total=10000, total_capped=true
+	mock.ExpectQuery(regexp.QuoteMeta("WITH matched AS (SELECT observation_id,observation,confidence,last_seen,current FROM shared_behavior_observations WHERE") + ".*" + regexp.QuoteMeta("(SELECT count(*) FROM matched) FROM paged ORDER BY last_seen DESC,observation_id DESC")).
 		WithArgs(3, 2).
-		WillReturnRows(sqlmock.NewRows([]string{"observation", "last_seen", "observation_id"}).
-			AddRow(raw, at.Add(-3*time.Minute), "item-0"))
+		WillReturnRows(sqlmock.NewRows([]string{"observation", "last_seen", "observation_id", "total_count"}).
+			AddRow(raw, at.Add(-3*time.Minute), "item-0", 10001))
 
 	page2, err := store.ListSharedBehavior(context.Background(), SharedBehaviorQuery{Limit: 2, Page: 2})
 	if err != nil {
@@ -279,6 +282,21 @@ func TestListSharedBehaviorPagePaginationAndCappedTotal(t *testing.T) {
 	}
 	if page2.Page.Page != 2 || page2.Page.Total == nil || *page2.Page.Total != 10000 || page2.Page.TotalCapped == nil || !*page2.Page.TotalCapped || page2.Page.HasMore || page2.Page.NextCursor != nil || len(page2.Items) != 1 {
 		t.Fatalf("unexpected capped page2 metadata: %+v", page2.Page)
+	}
+
+	// 超出末页空结果回退：当 page > 1 且主查询返回 0 行时，按时间索引上限回填真实总数
+	mock.ExpectQuery(regexp.QuoteMeta("WITH matched AS (SELECT observation_id,observation,confidence,last_seen,current FROM shared_behavior_observations WHERE")).
+		WithArgs(3, 4).
+		WillReturnRows(sqlmock.NewRows([]string{"observation", "last_seen", "observation_id", "total_count"}))
+	mock.ExpectQuery(regexp.QuoteMeta("ORDER BY last_seen DESC,observation_id DESC LIMIT 10001) t")).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(3))
+
+	emptyPage3, err := store.ListSharedBehavior(context.Background(), SharedBehaviorQuery{Limit: 2, Page: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if emptyPage3.Page.Page != 3 || emptyPage3.Page.Total == nil || *emptyPage3.Page.Total != 3 || len(emptyPage3.Items) != 0 {
+		t.Fatalf("unexpected overflow page metadata: %+v", emptyPage3.Page)
 	}
 
 	// 越界页码 offset > 10000 及同时传 page+cursor 返回校验错误
@@ -342,13 +360,11 @@ func TestListSharedBehaviorHistoryConfidenceSliceSortAndPagination(t *testing.T)
 	at := time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC)
 	raw := []byte(`{"observation_id":"hist-1","sensor_id":"sensor-a","ip":"192.0.2.9","status":"confirmed","confidence":88,"signal_groups":["ieee1905_association"],"reasons":[],"conflicts":[],"coverage_state":"verified","rule_version":"shared-behavior/v14","first_seen":"2026-12-10T05:50:00Z","last_seen":"2026-12-10T06:00:00Z","window_start":"2026-12-10T05:50:00Z","window_end":"2026-12-10T06:00:00Z","expires_at":"2026-12-20T06:00:00Z","router":{},"score_components":[],"feature_samples":{},"event_ids":[]}`)
 
-	// 历史视图评分排序 + 页码分页：先封顶计数，再从 recent 10000 切片内排序分页
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT count(*) FROM (SELECT 1 FROM shared_behavior_observations WHERE")).
-		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(42))
-	mock.ExpectQuery(regexp.QuoteMeta("WITH recent AS (SELECT observation_id,observation,confidence,last_seen,current FROM shared_behavior_observations WHERE") + ".*" + regexp.QuoteMeta("ORDER BY last_seen DESC,observation_id DESC LIMIT 10000) SELECT observation,last_seen,observation_id FROM recent ORDER BY confidence ASC,last_seen DESC,observation_id DESC LIMIT $1 OFFSET $2")).
+	// 历史视图评分排序 + 页码分页：单次 WITH matched LIMIT 10000 切片排序并同步返回总数
+	mock.ExpectQuery(regexp.QuoteMeta("WITH matched AS (SELECT observation_id,observation,confidence,last_seen,current FROM shared_behavior_observations WHERE") + ".*" + regexp.QuoteMeta("ORDER BY last_seen DESC,observation_id DESC LIMIT 10000),paged AS (SELECT observation_id,observation,confidence,last_seen,current FROM matched ORDER BY confidence ASC,last_seen DESC,observation_id DESC LIMIT $1 OFFSET $2) SELECT paged.observation,paged.last_seen,paged.observation_id,(SELECT count(*) FROM matched) FROM paged ORDER BY confidence ASC,last_seen DESC,observation_id DESC")).
 		WithArgs(3, 2).
-		WillReturnRows(sqlmock.NewRows([]string{"observation", "last_seen", "observation_id"}).
-			AddRow(raw, at, "hist-1"))
+		WillReturnRows(sqlmock.NewRows([]string{"observation", "last_seen", "observation_id", "total_count"}).
+			AddRow(raw, at, "hist-1", 42))
 
 	page, err := store.ListSharedBehavior(context.Background(), SharedBehaviorQuery{View: "history", Sort: "confidence_asc", Page: 2, Limit: 2})
 	if err != nil {

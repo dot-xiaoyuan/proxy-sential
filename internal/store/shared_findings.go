@@ -68,7 +68,9 @@ func (s *PostgresStore) sharedFindingReport(ctx context.Context, from, to time.T
 	// acquired an account. Keep the existing any-failure count for its drilldown.
 	err := s.db.QueryRowContext(ctx, `WITH findings AS (
  SELECT sensor_id,campus_id,access_domain,ip,account_id,outcome,basis,reason,case_id,action_id,
- bool_or(account_id<>'') OVER (PARTITION BY sensor_id,campus_id,access_domain,ip) AS attributed
+ bool_or(account_id<>'') OVER (PARTITION BY sensor_id,campus_id,access_domain,ip) AS attributed,
+ bool_or(outcome='confirmed') OVER (PARTITION BY sensor_id,campus_id,access_domain,ip) AS has_confirmed,
+ bool_or(outcome='exempt') OVER (PARTITION BY sensor_id,campus_id,access_domain,ip) AS has_exempt
  FROM shared_access_findings WHERE observed_at >= $1 AND observed_at < $2)
  SELECT count(DISTINCT (f.sensor_id,f.campus_id,f.access_domain,f.ip)),
  count(DISTINCT nullif(f.account_id,'')),count(DISTINCT (f.sensor_id,f.campus_id,f.access_domain,f.ip)) FILTER(WHERE f.outcome='unattributed'),
@@ -76,7 +78,8 @@ func (s *PostgresStore) sharedFindingReport(ctx context.Context, from, to time.T
  count(DISTINCT f.account_id) FILTER(WHERE f.outcome='confirmed'),
  count(DISTINCT f.account_id) FILTER(WHERE f.outcome='confirmed' AND f.basis='authenticated_router'),
  count(DISTINCT f.account_id) FILTER(WHERE f.outcome='confirmed' AND f.basis='ieee1905_association'),
- count(DISTINCT c.case_id),count(DISTINCT a.action_id),count(*) FILTER(WHERE f.outcome IN ('candidate','unattributed','router_pending')),
+ count(DISTINCT c.case_id),count(DISTINCT a.action_id),
+ count(DISTINCT (f.sensor_id,f.campus_id,f.access_domain,f.ip)) FILTER(WHERE NOT f.has_confirmed AND NOT f.has_exempt AND f.outcome IN ('candidate','unattributed','router_pending')),
  count(DISTINCT (f.sensor_id,f.campus_id,f.access_domain,f.ip)) FILTER(WHERE NOT f.attributed AND f.outcome='unattributed' AND f.reason IN ('`+outletUncovered+`','`+outletChangesPending+`','`+outletIndexPending+`')),
  count(DISTINCT (f.sensor_id,f.campus_id,f.access_domain,f.ip)) FILTER(WHERE NOT f.attributed AND f.outcome='unattributed' AND f.reason IN ('`+outletMissingBinding+`','`+outletBindingConflict+`')),
  count(DISTINCT (f.sensor_id,f.campus_id,f.access_domain,f.ip)) FILTER(WHERE NOT f.attributed AND f.outcome='unattributed' AND f.reason='`+outletMirrorMismatch+`')

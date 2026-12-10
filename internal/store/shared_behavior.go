@@ -114,11 +114,15 @@ func sharedBehaviorWhere(query SharedBehaviorQuery) (string, []any, error) {
 	if query.View != "" && query.View != "current" && query.View != "traffic" && query.View != "history" && query.View != "period" {
 		return "", nil, fmt.Errorf("invalid shared behavior view")
 	}
+	structured := LoadRuntimeFlags().SharedBehaviorStructuredFilter
 	if query.View == "traffic" {
 		// 除 EasyMesh/1905 关联、路由器画像和 ttl_path+tls_stack 外，放开任意不少于 2 组独立信号的当前窗口进入流量视图。
-		clauses[5] = "(" + clauses[5] + " OR (signal_groups @> ARRAY['router_identity']::text[] AND (observation ? 'authenticated_outlet' OR observation->'router'->>'assessment_id' <> '')) OR signal_groups @> ARRAY['ttl_path','tls_stack']::text[] OR cardinality(signal_groups)>=2)"
+		if structured {
+			clauses[5] = "(" + clauses[5] + " OR (signal_groups @> ARRAY['router_identity']::text[] AND (confirmation_basis='authenticated_router' OR router_assessment_id<>'')) OR signal_groups @> ARRAY['ttl_path','tls_stack']::text[] OR cardinality(signal_groups)>=2)"
+		} else {
+			clauses[5] = "(" + clauses[5] + " OR (signal_groups @> ARRAY['router_identity']::text[] AND (observation ? 'authenticated_outlet' OR observation->'router'->>'assessment_id' <> '')) OR signal_groups @> ARRAY['ttl_path','tls_stack']::text[] OR cardinality(signal_groups)>=2)"
+		}
 	}
-	structured := LoadRuntimeFlags().SharedBehaviorStructuredFilter
 	if query.View == "" || query.View == "current" {
 		if structured {
 			clauses[5] = "(" + clauses[5] + " OR confirmation_basis='authenticated_router')"
@@ -298,23 +302,6 @@ func (s *PostgresStore) ListSharedBehavior(ctx context.Context, query SharedBeha
 	if err != nil {
 		return SharedBehaviorPage{}, err
 	}
-	var totalCount int
-	var totalCapped bool
-	if query.Page > 0 {
-		// 使用受限子查询避免在 377 万级历史表上执行无上限全表 COUNT(*)。
-		countSQL := fmt.Sprintf(`SELECT count(*) FROM (SELECT 1 FROM shared_behavior_observations %s LIMIT %d) t`, baseWhere, sharedBehaviorCountCap+1)
-		var rawCount int
-		if err = s.db.QueryRowContext(ctx, countSQL, baseArgs...).Scan(&rawCount); err != nil {
-			return SharedBehaviorPage{}, err
-		}
-		if rawCount > sharedBehaviorCountCap {
-			totalCount = sharedBehaviorCountCap
-			totalCapped = true
-		} else {
-			totalCount = rawCount
-		}
-	}
-
 	args := append([]any(nil), baseArgs...)
 	var cursorClause string
 	if query.Cursor != "" {
@@ -350,7 +337,25 @@ func (s *PostgresStore) ListSharedBehavior(ctx context.Context, query SharedBeha
 	// history 视图按评分排序时先按 (last_seen DESC, observation_id DESC) 索引切片最新 10000 条，再在切片内排序分页。
 	useHistorySlice := query.View == "history" && sortMode != "last_seen"
 	var sqlQuery string
-	if useHistorySlice {
+	if query.Page > 0 {
+		// 页码分页合并计数与取数为单次索引有序扫描（LIMIT 10001），避免先扫 count 再扫列表引发双倍 IO 延迟。
+		matchedLimit := sharedBehaviorCountCap + 1
+		if useHistorySlice && sharedBehaviorHistorySlice < matchedLimit {
+			matchedLimit = sharedBehaviorHistorySlice
+		}
+		matchedCTE := fmt.Sprintf(
+			`WITH matched AS (SELECT observation_id,observation,confidence,last_seen,current FROM shared_behavior_observations %s ORDER BY last_seen DESC,observation_id DESC LIMIT %d)`,
+			baseWhere, matchedLimit,
+		)
+		pagedCTE := `,paged AS (SELECT observation_id,observation,confidence,last_seen,current FROM matched ` + orderExpr + ` ` + limitClause + `)`
+		if needFindingJoin {
+			sqlQuery = matchedCTE + pagedCTE + ` SELECT ` +
+				strings.ReplaceAll(sharedFindingDocument, "shared_behavior_observations.observation_id", "paged.observation_id") +
+				`,paged.last_seen,paged.observation_id,(SELECT count(*) FROM matched) FROM paged ` + orderExpr
+		} else {
+			sqlQuery = matchedCTE + pagedCTE + ` SELECT paged.observation,paged.last_seen,paged.observation_id,(SELECT count(*) FROM matched) FROM paged ` + orderExpr
+		}
+	} else if useHistorySlice {
 		recentCTE := fmt.Sprintf(`WITH recent AS (SELECT observation_id,observation,confidence,last_seen,current FROM shared_behavior_observations %s ORDER BY last_seen DESC,observation_id DESC LIMIT %d)`, baseWhere, sharedBehaviorHistorySlice)
 		outerWhere := ""
 		if cursorClause != "" {
@@ -383,19 +388,26 @@ func (s *PostgresStore) ListSharedBehavior(ctx context.Context, query SharedBeha
 	}
 	defer rows.Close()
 	page := SharedBehaviorPage{Items: []sharedaccess.BehaviorAssessment{}, Page: SharedBehaviorCursorPage{Limit: query.Limit}}
-	if query.Page > 0 {
-		page.Page.Page = query.Page
-		page.Page.Total = &totalCount
-		page.Page.TotalCapped = &totalCapped
-	}
-	var lastConfidence int
-	var lastAt time.Time
-	var lastID string
+	var (
+		totalCount     int
+		totalCapped    bool
+		rawTotalCount  int
+		hasTotalFromDB bool
+		lastConfidence int
+		lastAt         time.Time
+		lastID         string
+	)
 	for rows.Next() {
 		var raw []byte
 		var at time.Time
 		var id string
-		if err = rows.Scan(&raw, &at, &id); err != nil {
+		if query.Page > 0 {
+			err = rows.Scan(&raw, &at, &id, &rawTotalCount)
+			hasTotalFromDB = true
+		} else {
+			err = rows.Scan(&raw, &at, &id)
+		}
+		if err != nil {
 			return page, err
 		}
 		if len(page.Items) == query.Limit {
@@ -416,6 +428,24 @@ func (s *PostgresStore) ListSharedBehavior(ctx context.Context, query SharedBeha
 	}
 	if err = rows.Err(); err != nil {
 		return page, err
+	}
+	if query.Page > 0 {
+		if !hasTotalFromDB && query.Page > 1 {
+			// 仅当页码超出可用数据集导致主查询返回 0 行时，按时间索引有序上限单独回填总条数。
+			countSQL := fmt.Sprintf(`SELECT count(*) FROM (SELECT 1 FROM shared_behavior_observations %s ORDER BY last_seen DESC,observation_id DESC LIMIT %d) t`, baseWhere, sharedBehaviorCountCap+1)
+			if err = s.db.QueryRowContext(ctx, countSQL, baseArgs...).Scan(&rawTotalCount); err != nil {
+				return SharedBehaviorPage{}, err
+			}
+		}
+		if rawTotalCount > sharedBehaviorCountCap {
+			totalCount = sharedBehaviorCountCap
+			totalCapped = true
+		} else {
+			totalCount = rawTotalCount
+		}
+		page.Page.Page = query.Page
+		page.Page.Total = &totalCount
+		page.Page.TotalCapped = &totalCapped
 	}
 	// 并发补充关联终端与处置动作摘要并设定 2 秒硬上限，避免附加信息拖慢列表主响应。
 	if len(page.Items) > 0 {

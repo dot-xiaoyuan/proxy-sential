@@ -119,20 +119,26 @@ export type SuspiciousRatioSummary = {
   routerCount: number
   exemptCount: number
   confirmedRatio: number
+  pendingRatio: number
   suspiciousRatio: number
   fromSummaryApi: boolean
 }
 
-// 结合全局汇总接口与当前列表数据计算可疑占比摘要（不造数，无数据返回 0）。
+function clampPercent(numerator: number, denominator: number): number {
+  if (denominator <= 0 || numerator <= 0) return 0
+  return Math.min(100, Math.max(0, Math.round((numerator / denominator) * 100)))
+}
+
+// 结合全局汇总接口与当前列表数据计算可疑占比摘要（不造数，无数据返回 0，百分比严格收敛在 0–100）。
 export function computeSuspiciousRatioSummary(
   items: SharedBehavior[],
   summary?: SharedBehaviorReport,
 ): SuspiciousRatioSummary {
   if (summary && typeof summary.outlets === 'number' && summary.outlets > 0) {
     const totalOutlets = summary.outlets
-    const confirmedCount = summary.confirmed ?? 0
-    const pendingCount = summary.pending_review ?? 0
-    const suspiciousCount = confirmedCount + pendingCount
+    const confirmedCount = Math.max(0, summary.confirmed ?? 0)
+    const pendingCount = Math.max(0, summary.pending_review ?? 0)
+    const suspiciousCount = Math.min(totalOutlets, confirmedCount + pendingCount)
     const routerCount = (summary.router ?? 0) + (summary.router_pending ?? 0)
     const exemptCount = summary.exempt ?? 0
     return {
@@ -142,8 +148,9 @@ export function computeSuspiciousRatioSummary(
       suspiciousCount,
       routerCount,
       exemptCount,
-      confirmedRatio: Math.min(100, Math.round((confirmedCount / totalOutlets) * 100)),
-      suspiciousRatio: Math.min(100, Math.round((suspiciousCount / totalOutlets) * 100)),
+      confirmedRatio: clampPercent(confirmedCount, totalOutlets),
+      pendingRatio: clampPercent(pendingCount, totalOutlets),
+      suspiciousRatio: clampPercent(suspiciousCount, totalOutlets),
       fromSummaryApi: true,
     }
   }
@@ -168,8 +175,9 @@ export function computeSuspiciousRatioSummary(
     suspiciousCount,
     routerCount,
     exemptCount,
-    confirmedRatio: totalOutlets > 0 ? Math.round((confirmedCount / totalOutlets) * 100) : 0,
-    suspiciousRatio: totalOutlets > 0 ? Math.round((suspiciousCount / totalOutlets) * 100) : 0,
+    confirmedRatio: clampPercent(confirmedCount, totalOutlets),
+    pendingRatio: clampPercent(pendingCount, totalOutlets),
+    suspiciousRatio: clampPercent(suspiciousCount, totalOutlets),
     fromSummaryApi: false,
   }
 }
