@@ -63,10 +63,29 @@
   --ps-shadow-elevated: 0 8px 24px rgba(15, 23, 42, 0.08);
   --ps-pad-desktop: 20px;
   --ps-pad-mobile: 14px;
+  --ps-page-max-width: 1680px;
 
   font-synthesis: none;
   letter-spacing: 0;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+@media (min-width: 1920px) {
+  :root {
+    --ps-page-max-width: 1920px;
+  }
+}
+
+@media (min-width: 2400px) {
+  :root {
+    --ps-page-max-width: 2240px;
+  }
+}
+
+@media (min-width: 3200px) {
+  :root {
+    --ps-page-max-width: 2720px;
+  }
 }

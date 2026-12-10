@@ -187,7 +187,7 @@ export const riskSnapshots: RiskSnapshot[] = [
     window: '10m0s',
     evidence_ids: ['evidence-ua-59', 'evidence-ja3-59', 'evidence-port-59'],
     summary:
-      'confirmed 级别风险由 multi_ja3_ja4、multi_user_agent、port_distribution 证据共同贡献；当前仍为影子判断，需要结合负证据和人工复核',
+      'confirmed 级别风险由 multi_ja3_ja4、multi_user_agent、port_distribution 证据共同贡献；当前处于观察模式评估，需要结合负证据和人工复核',
     recommended_action: 'shadow_confirm_review',
     updated_at: '2026-07-24T05:19:15Z',
     suspected_device_count: 2,
@@ -202,7 +202,7 @@ export const riskSnapshots: RiskSnapshot[] = [
     window: '10m0s',
     evidence_ids: ['evidence-ua-98', 'evidence-ja3-98'],
     summary:
-      'high 级别风险由 multi_ja3_ja4、multi_user_agent 证据共同贡献；当前仍为影子判断，需要结合负证据和人工复核',
+      'high 级别风险由 multi_ja3_ja4、multi_user_agent 证据共同贡献；当前处于观察模式评估，需要结合负证据和人工复核',
     recommended_action: 'shadow_manual_review',
     updated_at: '2026-07-24T05:18:44Z',
     suspected_device_count: 2,

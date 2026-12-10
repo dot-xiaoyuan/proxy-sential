@@ -528,3 +528,13 @@
     width: 100%;
   }
 }
+
+@media (min-width: 2400px) {
+  .report-panels {
+    gap: 20px;
+  }
+
+  .report-chart {
+    height: 280px;
+  }
+}

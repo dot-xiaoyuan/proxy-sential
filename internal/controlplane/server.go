@@ -1348,7 +1348,10 @@ func requiredPermission(method, path string) string {
 	if strings.HasPrefix(path, "/users") {
 		return "users:manage"
 	}
-	if path == "/license/activate" || path == "/license/sync" {
+	if path == "/license" && (method == http.MethodGet || method == http.MethodHead) {
+		return "risks:read"
+	}
+	if strings.HasPrefix(path, "/license") {
 		return "users:manage"
 	}
 	if strings.HasPrefix(path, "/behavior-anomalies") {

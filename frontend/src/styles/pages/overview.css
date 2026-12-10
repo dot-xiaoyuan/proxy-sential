@@ -244,8 +244,8 @@
   display: block;
   margin-top: auto;
   padding-top: 10px;
-  color: #94a3b8 !important;
-  font-size: 11px;
+  color: var(--ps-text-muted) !important;
+  font-size: 12px;
 }
 
 .overview-runtime-metrics {
@@ -624,6 +624,21 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+@media (min-width: 2400px) {
+  .overview-page,
+  .overview-page .overview-metric-grid,
+  .overview-runtime-grid,
+  .overview-focus-grid,
+  .overview-detail-grid,
+  .overview-cockpit-grid {
+    gap: 18px;
+  }
+
+  .overview-focus-grid {
+    grid-template-columns: minmax(0, 1.75fr) minmax(360px, 0.8fr);
+  }
 }
 
 @media (max-width: 960px) {

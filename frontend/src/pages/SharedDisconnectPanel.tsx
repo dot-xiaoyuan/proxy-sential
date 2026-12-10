@@ -21,7 +21,7 @@ const reasons: Record<string, string> = {
   shared_evidence_expired_or_coverage_insufficient: '证据过期或采集覆盖不足',
   shared_evidence_not_actionable: '共享依据或配置版本未通过准入',
   session_generation_changed: '认证会话代次已变化',
-  manual_controller_gate_unavailable: '控制器须启用并保持影子模式，紧急停止必须关闭',
+  manual_controller_gate_unavailable: '控制器须启用并保持观察模式，紧急停止必须关闭',
   manual_exception_applied: '目标受到例外保护',
   multiple_authorities_require_review: '存在多个身份来源，需要分别复核',
   subject_cooldown_active: '本账号范围处于五分钟冷却期',

@@ -36,6 +36,9 @@ import {
   formatDurationText,
   routerSummaryInfo,
 } from '../features/shared-access/SharedTraceDrawer'
+import { EndpointBehaviorTags } from '../entities/device/EndpointBehaviorTags'
+import type { SharedBehaviorReport } from '../entities/device/endpointBehaviorTagUtils'
+import { SharedBehaviorFeatureSummary } from './SharedBehaviorFeatureSummary'
 import {
   behaviorSignals,
   currentBehaviorLabel,
@@ -213,6 +216,15 @@ function SharedAccessContent() {
     refetchInterval: 30000,
   })
 
+  const summaryQuery = useQuery({
+    queryKey: ['shared-access-observations-summary'],
+    queryFn: ({ signal }) =>
+      request<SharedBehaviorReport>('/shared-access/observations/summary?window=today', { signal }),
+    enabled: !isHistory && can(session.data, 'cases:read'),
+    staleTime: 60_000,
+    retry: 0,
+  })
+
   const [pendingGuideTrace, setPendingGuideTrace] = useState(false)
   const behaviorItems = useMemo(() => behavior.data?.items ?? [], [behavior.data?.items])
 
@@ -272,17 +284,32 @@ function SharedAccessContent() {
         const label = isHistory ? historicalBehaviorLabel(item) : currentBehaviorLabel(item)
         const reviewReason =
           item.status !== 'confirmed' && item.review_reason?.trim() ? item.review_reason.trim() : ''
+        const isCurrentConfirmed = !isHistory && item.current !== false && item.status === 'confirmed'
+        const routerTagColor = isHistory
+          ? undefined
+          : isCurrentConfirmed && (hasAuthRouter || info.color === 'red')
+            ? 'red'
+            : hasAuthRouter || info.color === 'red' || info.color === 'orange'
+              ? 'orange'
+              : undefined
+        const statusTagColor = isHistory
+          ? undefined
+          : item.status === 'confirmed'
+            ? 'red'
+            : item.status === 'likely'
+              ? 'orange'
+              : undefined
         return (
           <div className="shared-device-summary-cell">
             {hasAuthRouter || info.label ? (
               <>
-                <Tag color={hasAuthRouter || info.color === 'red' ? 'red' : 'orange'}>
+                <Tag color={routerTagColor}>
                   {hasAuthRouter ? '确认路由器接入' : info.label}
                 </Tag>
                 {info.detail && <span className="shared-access-muted">{info.detail}</span>}
               </>
             ) : (
-              <Tag color={item.status === 'confirmed' ? 'red' : 'orange'}>{label}</Tag>
+              <Tag color={statusTagColor}>{label}</Tag>
             )}
             {reviewReason && (
               <span className="shared-access-muted" title={reviewReason}>
@@ -294,9 +321,9 @@ function SharedAccessContent() {
       },
     },
     {
-      title: '识别设备类型',
+      title: '终端属性与多维特征',
       key: 'devices',
-      width: 220,
+      width: 260,
       render: (_, item) => {
         const devices = item.known_devices ?? []
         const total = Math.max(
@@ -308,25 +335,28 @@ function SharedAccessContent() {
           item.confirmation_basis === 'authenticated_router' ||
           Boolean(routerSummaryInfo(item.router).label)
         const routerDetail = routerSummaryInfo(item.router).detail
-        if (devices.length > 0 || hasRouterAuth || total > 1) {
-          return (
-            <DeviceTypeChips
-              devices={devices}
-              totalCount={total}
-              hasRouterAuth={hasRouterAuth}
-              routerDetail={routerDetail}
-            />
-          )
-        }
+        const hasDeviceChips = devices.length > 0 || hasRouterAuth || total > 1
         const signalLabels = (item.signal_groups ?? [])
           .slice(0, 2)
           .map((sig) => behaviorSignals[sig] || sig)
         return (
           <div className="shared-device-summary-cell">
-            <span className="shared-device-count-strong">多设备上网特征</span>
-            {signalLabels.length > 0 && (
-              <span className="shared-access-muted">{signalLabels.join(' · ')}</span>
+            {hasDeviceChips ? (
+              <DeviceTypeChips
+                devices={devices}
+                totalCount={total}
+                hasRouterAuth={hasRouterAuth}
+                routerDetail={routerDetail}
+              />
+            ) : (
+              <>
+                <span className="shared-device-count-strong">多设备上网特征</span>
+                {signalLabels.length > 0 && item.score_components.length === 0 && (
+                  <span className="shared-access-muted">{signalLabels.join(' · ')}</span>
+                )}
+              </>
             )}
+            <EndpointBehaviorTags item={item} />
           </div>
         )
       },
@@ -465,6 +495,11 @@ function SharedAccessContent() {
           </Space>
         }
       />
+      <SharedBehaviorFeatureSummary
+        items={behaviorItems}
+        summary={summaryQuery.data}
+        isHistory={isHistory}
+      />
       <section className="surface" data-guide="shared-access-list">
         <AppListHeader
           title={isHistory ? '历史共享违规记录' : '实时共享上网监测与处置'}
@@ -511,7 +546,7 @@ function SharedAccessContent() {
             columns={behaviorColumns}
             dataSource={behaviorItems}
             tableLayout="fixed"
-            scroll={{ x: 1125 }}
+            scroll={{ x: 1185 }}
           />
         </AppListSection>
         <RecordCursorPagination

@@ -108,7 +108,7 @@ body {
   margin-block: 3px !important;
   border-radius: 6px !important;
   color: #475569 !important;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .app-sider .ant-menu-item:hover {
@@ -495,7 +495,7 @@ body {
     > span
     + span::before {
     content: ' · ';
-    color: #94a3b8;
+    color: var(--ps-text-muted);
   }
 
   .compact-list-table .ant-table-tbody > tr > td:has(> .ant-space) {
@@ -796,4 +796,47 @@ body {
   height: 26px;
   flex-shrink: 0;
   color: var(--ps-brand);
+}
+
+/* 1920 / 2K / 4K / 5K 超宽屏留白与卡片内边距梯度平衡 */
+@media (min-width: 1920px) {
+  .app-header {
+    padding: 0 24px;
+  }
+
+  .app-content {
+    padding: 20px 28px;
+  }
+}
+
+@media (min-width: 2400px) {
+  .app-header {
+    padding: 0 32px;
+  }
+
+  .app-content {
+    padding: 24px 36px;
+  }
+
+  .app-content .page {
+    gap: 16px;
+  }
+}
+
+@media (min-width: 3200px) {
+  .app-header {
+    padding: 0 40px;
+  }
+
+  .app-content {
+    padding: 28px 48px;
+  }
+
+  .app-content .page {
+    gap: 18px;
+  }
+
+  .app-content .ant-card > .ant-card-body {
+    padding: 20px;
+  }
 }

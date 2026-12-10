@@ -41,13 +41,49 @@ const configProviderThemeRe = /<ConfigProvider\b[^>]*theme=/
 const forbiddenPlaceholderLiteralRe = /['"`](?:未识别|未获取|未关联|未观测|未知)['"`]/
 // Recurring ablation failure mode: re-implementing normalizeConfidencePercent instead of reusing ConfidenceBadge.tsx
 const dupNormalizeConfidenceRe = /\bfunction\s+normalizeConfidencePercent\b|\bconst\s+normalizeConfidencePercent\s*=/
+const nativeButtonTagRe = /<button\b([^>]*)>/g
+const transitionAllRe = /\btransition\s*:\s*all\b/i
+const lowContrastMutedRe = /(?:^|[;\s{])color\s*:\s*#94a3b8\b/i
+const fontSizePxRe = /\bfont-size\s*:\s*(\d+(?:\.\d+)?)px/i
+const forbiddenShadowTermRe = /影子/
+const redTagColorRe = /\bcolor=(?:\{?\s*['"`](?:red|error|volcano)['"`]\s*\}?)/
+const descriptiveTagRe = /(?:地址已转移|设备类型|品牌推测|系统推测|虚拟设备)/
+const nonViolationTagFiles = [
+  'frontend/src/entities/device/',
+  'frontend/src/shared/ui/DeviceTypeChips.tsx',
+  'frontend/src/pages/SharedDeviceProfiles.tsx',
+]
 
-const files = walk(srcRoot).filter((f) => {
+const allSrcFiles = walk(srcRoot)
+const nonTestCodeFiles = allSrcFiles.filter((f) => {
   const rel = path.relative(frontendRoot, f).replaceAll(path.sep, '/')
-  if (!f.endsWith('.tsx')) return false
-  if (rel.includes('.test.') || rel.startsWith('src/mocks/')) return false
+  if (!f.endsWith('.ts') && !f.endsWith('.tsx')) return false
+  if (rel.includes('.test.') || rel.includes('.spec.')) return false
   return true
 })
+const files = nonTestCodeFiles.filter((f) => {
+  const rel = path.relative(frontendRoot, f).replaceAll(path.sep, '/')
+  if (!f.endsWith('.tsx')) return false
+  if (rel.startsWith('src/mocks/')) return false
+  return true
+})
+const cssFiles = allSrcFiles.filter((f) => f.endsWith('.css'))
+
+// 2a. Scan all non-test TS/TSX files (including mock fixtures) for forbidden "影子" user-facing term
+for (const file of nonTestCodeFiles) {
+  const rel = path.relative(root, file).replaceAll(path.sep, '/')
+  const lines = readFileSync(file, 'utf8').split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const lineNo = i + 1
+    if (line.includes('guardrail-allow:')) continue
+    const trimmed = line.trim()
+    if (trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*')) continue
+    if (forbiddenShadowTermRe.test(line)) {
+      errors.push(`${rel}:${lineNo}: forbidden user-facing term "影子" detected; use "观察模式" or "观察评估"`)
+    }
+  }
+}
 
 for (const file of files) {
   const rel = path.relative(root, file).replaceAll(path.sep, '/')
@@ -56,6 +92,16 @@ for (const file of files) {
 
   if (configProviderThemeRe.test(content) && rel !== 'frontend/src/app/App.tsx') {
     errors.push(`${rel}: second ConfigProvider theme detected (theme must stay in src/app/theme.ts + App.tsx)`)
+  }
+
+  for (const match of content.matchAll(nativeButtonTagRe)) {
+    const attrs = match[1]
+    if (!/\btype=/.test(attrs)) {
+      const lineNo = content.slice(0, match.index).split(/\r?\n/).length
+      if (!lines[lineNo - 1]?.includes('guardrail-allow:')) {
+        errors.push(`${rel}:${lineNo}: native <button> must declare explicit type="button"|"submit"|"reset"`)
+      }
+    }
   }
 
   for (let i = 0; i < lines.length; i++) {
@@ -78,6 +124,34 @@ for (const file of files) {
     if (dupNormalizeConfidenceRe.test(line) && rel !== 'frontend/src/shared/ui/ConfidenceBadge.tsx') {
       errors.push(`${rel}:${lineNo}: duplicate normalizeConfidencePercent helper; reuse from src/shared/ui/ConfidenceBadge.tsx`)
     }
+    if (
+      redTagColorRe.test(line) &&
+      (nonViolationTagFiles.some((prefix) => rel.startsWith(prefix)) || descriptiveTagRe.test(line))
+    ) {
+      errors.push(`${rel}:${lineNo}: descriptive/device-attribute <Tag> must use neutral/light colors, not red/error/volcano`)
+    }
+  }
+}
+
+// 3. Scan frontend/src CSS files for design-engineering floor violations
+for (const file of cssFiles) {
+  const rel = path.relative(root, file).replaceAll(path.sep, '/')
+  const lines = readFileSync(file, 'utf8').split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const lineNo = i + 1
+    if (line.includes('guardrail-allow:')) continue
+
+    if (transitionAllRe.test(line)) {
+      errors.push(`${rel}:${lineNo}: "transition: all" is forbidden; specify explicit transition properties`)
+    }
+    if (lowContrastMutedRe.test(line)) {
+      errors.push(`${rel}:${lineNo}: low-contrast text color "#94a3b8" (< 4.5:1 on white) is forbidden; use var(--ps-text-muted)`)
+    }
+    const fontMatch = line.match(fontSizePxRe)
+    if (fontMatch && Number.parseFloat(fontMatch[1]) < 11) {
+      errors.push(`${rel}:${lineNo}: font-size ${fontMatch[1]}px is below 11px readability floor`)
+    }
   }
 }
 
@@ -89,4 +163,4 @@ if (errors.length > 0) {
   process.exit(1)
 }
 
-process.stdout.write(`Frontend guardrails passed (${files.length} TSX files checked).\n`)
+process.stdout.write(`Frontend guardrails passed (${files.length} TSX, ${cssFiles.length} CSS files checked).\n`)

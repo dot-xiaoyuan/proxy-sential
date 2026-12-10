@@ -10,7 +10,7 @@ import { App, Button, Descriptions, Input, QRCode, Space, Spin, Tag, Typography 
 
 import { Notice as Alert } from '../shared/ui/Notice'
 import { AppListHeader, formatDateTime } from '../shared/ui'
-import { can } from '../shared/auth/permissions'
+import { canManageLicense } from '../shared/auth/permissions'
 import {
   useActivateLicense,
   useLicenseStatus,
@@ -59,7 +59,7 @@ export function LicensePage() {
   const [licenseCode, setLicenseCode] = useState('')
   const { message: messageApi } = App.useApp()
 
-  const canManage = can(session.data, 'users:manage')
+  const canManage = canManageLicense(session.data)
   const data = statusQuery.data
 
   async function handleCopyMachineID(value: string) {
@@ -130,7 +130,12 @@ export function LicensePage() {
           showIcon
           type="error"
           title="系统业务功能已锁定，请先完成授权激活"
-          description={data.reason || '当前设备未持有有效授权，激活后业务页面与自动策略将立即恢复。'}
+          description={
+            data.reason ||
+            (canManage
+              ? '当前设备未持有有效授权，激活后业务页面与自动策略将立即恢复。'
+              : '当前设备未持有有效授权，请联系系统管理员完成授权激活后恢复访问。')
+          }
         />
       )}
 
@@ -139,7 +144,11 @@ export function LicensePage() {
           showIcon
           type="warning"
           title={data.reason || `授权将在 ${data.days_remaining ?? 0} 天内到期`}
-          description="请使用钉钉扫码申请续期授权码，并在下方更新授权。"
+          description={
+            canManage
+              ? '请使用钉钉扫码申请续期授权码，并在下方更新授权。'
+              : '请联系系统管理员申请续期并更新授权。'
+          }
         />
       )}
 
@@ -154,6 +163,7 @@ export function LicensePage() {
                     {meta.label}
                   </Tag>
                   {data.enforced ? <Tag color="blue">门禁已启用</Tag> : <Tag>观测模式</Tag>}
+                  {!canManage && <Tag>只读查看</Tag>}
                 </Space>
               }
             />
@@ -275,7 +285,11 @@ export function LicensePage() {
             <ol className="license-qr-steps">
               <li>打开钉钉扫描上方二维码，直接进入自助授权申请页。</li>
               <li>提交审批并获取下发的 RSA 授权码。</li>
-              <li>将授权码粘贴到左侧输入框点击激活，或在公网环境点击在线同步。</li>
+              <li>
+                {canManage
+                  ? '将授权码粘贴到左侧输入框点击激活，或在公网环境点击在线同步。'
+                  : '将获取的授权码交由系统管理员在授权管理页完成激活。'}
+              </li>
             </ol>
           </div>
         </section>

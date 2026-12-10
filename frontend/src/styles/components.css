@@ -338,7 +338,7 @@ a:hover {
 .page {
   display: grid;
   gap: 12px;
-  max-width: 1560px;
+  max-width: min(var(--ps-page-max-width, 1680px), 100%);
   width: 100%;
   margin: 0 auto;
   min-width: 0;
@@ -528,11 +528,11 @@ a:hover {
 }
 
 .metric-card-trend-up {
-  color: #16a34a;
+  color: var(--ps-ok);
 }
 
 .metric-card-trend-down {
-  color: #dc2626;
+  color: var(--ps-danger);
 }
 
 .metric-card:hover {
@@ -1033,7 +1033,7 @@ pre.wrap-code {
 }
 
 .search-prefix-icon {
-  color: #94a3b8;
+  color: var(--ps-text-muted);
 }
 
 .app-table-filter-label {
@@ -1441,13 +1441,13 @@ pre.wrap-code {
 }
 
 .concurrency-point-unit {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 400;
 }
 
 .concurrency-point-subtext {
   display: block;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .concurrency-point-progress {
@@ -1459,7 +1459,7 @@ pre.wrap-code {
 }
 
 .concurrency-point-pps {
-  color: #059669;
+  color: var(--ps-ok);
   font-size: 11px;
   font-weight: 600;
   margin-top: 4px;
@@ -1470,15 +1470,15 @@ pre.wrap-code {
 }
 
 .text-danger-color {
-  color: #ef4444 !important;
+  color: var(--ps-danger) !important;
 }
 
 .text-success-color {
-  color: #059669 !important;
+  color: var(--ps-ok) !important;
 }
 
 .text-purple-color {
-  color: #8b5cf6 !important;
+  color: #6d28d9 !important;
 }
 
 .text-light-blue {
@@ -2080,7 +2080,6 @@ pre.wrap-code {
   overflow-wrap: anywhere;
 }
 
-.page,
 .page-header,
 .page-header-main,
 .page-header-actions,
@@ -3490,6 +3489,30 @@ pre.wrap-code {
   overflow-wrap: anywhere;
 }
 
+@media (min-width: 2400px) {
+  .metric-grid {
+    gap: 20px;
+  }
+
+  .content-grid,
+  .details-grid {
+    grid-template-columns: minmax(0, 1.55fr) minmax(380px, 0.85fr);
+    gap: 20px;
+  }
+}
+
+@media (min-width: 3200px) {
+  .metric-grid {
+    gap: 24px;
+  }
+
+  .content-grid,
+  .details-grid {
+    grid-template-columns: minmax(0, 1.6fr) minmax(420px, 0.85fr);
+    gap: 24px;
+  }
+}
+
 .ps-device-type-chip.ant-tag {
   margin: 0;
   white-space: nowrap;
@@ -3505,5 +3528,6 @@ pre.wrap-code {
 .ps-enforcement-meta {
   font-size: 12px;
   color: #475569;
+  white-space: normal;
   overflow-wrap: anywhere;
 }

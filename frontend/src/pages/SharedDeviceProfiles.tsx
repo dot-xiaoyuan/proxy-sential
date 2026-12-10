@@ -336,6 +336,7 @@ export function SharedDeviceProfiles() {
           <AppListHeader title="终端档案" count={total === undefined ? undefined : `${total} 条`} />
           {searchBar}
         </div>
+        {items.length > 0 && <SharedProfileSummaryStrip items={items} />}
         {alerts}
         <AppListSection
           isError={profiles.isError}
@@ -366,6 +367,50 @@ export function SharedDeviceProfiles() {
 const roleSourceSuffix: Record<string, string> = {
   discovery_hint: '线索',
   inferred_shared_gateway: '（推断）',
+}
+
+function SharedProfileSummaryStrip({ items }: { items: Profile[] }) {
+  const count = items.length
+  const routerCount = items.filter(
+    (entry) => entry.role === 'router' || entry.role === 'gateway' || entry.role === 'shared_gateway',
+  ).length
+  const sharedCount = items.filter((entry) => Boolean(entry.current_shared)).length
+  const validIdentityCount = items.filter((entry) => Boolean(entry.identity_current)).length
+  const conflictCount = items.filter(
+    (entry) => Boolean(entry.identity_conflict || entry.account_conflict),
+  ).length
+  const pct = (n: number) => (count > 0 ? Math.round((n / count) * 100) : 0)
+
+  return (
+    <div className="shared-profile-summary-strip" aria-label="本页终端档案属性分布">
+      <Tag className="ps-dimension-summary-tag">
+        <span className="ps-dimension-prefix">角色</span>
+        <span>路由/网关占比</span>
+        <span className="ps-dimension-count">
+          {routerCount}/{count} ({pct(routerCount)}%)
+        </span>
+      </Tag>
+      <Tag className="ps-dimension-summary-tag">
+        <span className="ps-dimension-prefix">风险</span>
+        <span>当前共享占比</span>
+        <span className="ps-dimension-count">
+          {sharedCount}/{count} ({pct(sharedCount)}%)
+        </span>
+      </Tag>
+      <Tag className="ps-dimension-summary-tag">
+        <span className="ps-dimension-prefix">身份</span>
+        <span>有效身份覆盖</span>
+        <span className="ps-dimension-count">
+          {validIdentityCount}/{count} ({pct(validIdentityCount)}%)
+        </span>
+      </Tag>
+      {conflictCount > 0 && (
+        <Tag color="warning">
+          冲突待核对 {conflictCount} ({pct(conflictCount)}%)
+        </Tag>
+      )}
+    </div>
+  )
 }
 
 function DeviceIdentity({ item }: { item: Profile }) {
@@ -403,7 +448,7 @@ function NetworkIdentity({ item }: { item: Profile }) {
       {item.mac && <span>{item.mac}</span>}
       {item.endpoint_id && !duplicateEndpoint && <span>{item.endpoint_id}</span>}
       {(item.addresses?.length || 0) > 1 && <span>其他地址 {item.addresses!.length - 1} 个</span>}
-      {item.address_state === 'reassigned' && <Tag color="error">地址已转移</Tag>}
+      {item.address_state === 'reassigned' && <Tag>地址已转移</Tag>}
       {item.address_state === 'verified' && <Tag color="blue">地址已核验</Tag>}
     </div>
   )
@@ -449,7 +494,7 @@ function ProfileState({ item }: { item: Profile }) {
           {identityStates[item.identity_state]}
         </Tag>
       )}
-      {item.identity_conflict && <Tag color="error">身份冲突</Tag>}
+      {item.identity_conflict && <Tag color="warning">身份冲突</Tag>}
       {item.current_shared && <Tag color="green">已确认当前共享</Tag>}
     </Space>
   )

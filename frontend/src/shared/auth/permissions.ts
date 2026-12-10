@@ -15,3 +15,11 @@ export function formatRoleLabel(role?: string): string {
 export function can(session: Session | undefined, permission: Permission) {
   return session?.permissions.includes(permission) ?? false
 }
+
+export function canReadLicense(session: Session | undefined): boolean {
+  return can(session, 'risks:read') || can(session, 'users:manage')
+}
+
+export function canManageLicense(session: Session | undefined): boolean {
+  return can(session, 'users:manage')
+}

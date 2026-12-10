@@ -7,6 +7,7 @@
 
 .mono {
   font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0;
   white-space: nowrap;
 }
@@ -22,10 +23,30 @@
 
 .mono-path {
   font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
   word-break: break-all;
   overflow-wrap: anywhere;
   color: #334155;
+}
+
+/* 运营后台高频数字区默认采用等宽数字，避免表格、指标与分页扫视抖动 */
+.ant-table-cell,
+.ant-statistic-content-value,
+.ant-pagination,
+.metric-card-trend,
+.behavior-anomaly-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 为非 Ant Design 原生交互元素补齐统一键盘焦点环 */
+a:focus-visible,
+button:not(.ant-btn):focus-visible,
+summary:focus-visible,
+[role='button']:focus-visible,
+[tabindex]:not([tabindex='-1']):focus-visible {
+  outline: 2px solid var(--ps-primary-color);
+  outline-offset: 2px;
 }
 
 .detail-value-wrap,
@@ -45,4 +66,15 @@
   color: #1d4ed8;
   background: #eff6ff;
   border-color: #93c5fd;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }

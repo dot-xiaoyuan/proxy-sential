@@ -100,6 +100,54 @@ test.describe('Automated UI/UX Designer Probe & Design System Audit', () => {
           })
 
           expect(nowrapAudit).toEqual([])
+
+          // 3. 可见按钮可访问名称底线校验（杜绝无名纯图标按钮）
+          const unlabeledButtons = await page.evaluate(() => {
+            const buttons = document.querySelectorAll('.app-header button, .app-content button')
+            const missing: string[] = []
+            buttons.forEach((btn, idx) => {
+              const style = window.getComputedStyle(btn)
+              const rect = btn.getBoundingClientRect()
+              if (
+                style.display === 'none' ||
+                style.visibility === 'hidden' ||
+                rect.width === 0 ||
+                rect.height === 0
+              ) {
+                return
+              }
+              const text = (btn.textContent ?? '').trim()
+              const ariaLabel = (btn.getAttribute('aria-label') ?? '').trim()
+              const ariaLabelledBy = (btn.getAttribute('aria-labelledby') ?? '').trim()
+              const title = (btn.getAttribute('title') ?? '').trim()
+              if (!text && !ariaLabel && !ariaLabelledBy && !title) {
+                const cls = typeof btn.className === 'string' ? btn.className.split(' ')[0] : ''
+                missing.push(`button.${cls}[${idx}]`)
+              }
+            })
+            return missing
+          })
+
+          expect(unlabeledButtons).toEqual([])
+
+          // 4. 表格与指标数字等宽对齐（tabular-nums）校验
+          const nonTabularCells = await page.evaluate(() => {
+            const nodes = document.querySelectorAll(
+              '.ant-table-tbody .ant-table-cell, .ant-statistic-content-value',
+            )
+            const broken: string[] = []
+            nodes.forEach((el, idx) => {
+              const rect = el.getBoundingClientRect()
+              if (rect.width === 0 || rect.height === 0) return
+              const numeric = window.getComputedStyle(el).fontVariantNumeric
+              if (!numeric.includes('tabular-nums')) {
+                broken.push(`${el.tagName.toLowerCase()}[${idx}](${numeric})`)
+              }
+            })
+            return broken.slice(0, 5)
+          })
+
+          expect(nonTabularCells).toEqual([])
         })
       }
   })
@@ -232,6 +280,143 @@ test.describe('Automated UI/UX Designer Probe & Design System Audit', () => {
       expect(metrics.overflowing).toBe(false)
       expect(metrics.documentOverflowing).toBe(false)
       if (viewport.width < 560) expect(metrics.rowDisplay).not.toBe('table-row')
+    }
+  })
+
+  test('extreme unbroken strings do not trigger page-level horizontal overflow', async ({
+    page,
+  }) => {
+    const stressTargets = [
+      { route: '/devices', selector: '.ant-table-tbody .ant-table-row td' },
+      { route: '/behavior-anomalies', selector: '.behavior-anomaly-phenomenon-title' },
+    ]
+    const extremeToken = 'ultra_long_unbroken_proxy_endpoint_identifier_2026_12_08_aa_bb_cc_dd_ee_ff_00112233445566778899'
+
+    for (const viewport of [
+      { width: 390, height: 844 },
+      { width: 1280, height: 800 },
+    ]) {
+      await page.setViewportSize(viewport)
+      for (const target of stressTargets) {
+        await page.goto(target.route, { waitUntil: 'domcontentloaded' })
+        await page.locator('.app-content').waitFor({ state: 'visible' })
+        const injected = await page.evaluate(
+          ({ selector, text }) => {
+            const node = document.querySelector(selector)
+            if (!node) return false
+            node.textContent = text
+            return true
+          },
+          { selector: target.selector, text: extremeToken },
+        )
+        if (!injected) continue
+        const docOverflow = await page.evaluate(
+          () => document.documentElement.scrollWidth > window.innerWidth + 2,
+        )
+        expect(
+          docOverflow,
+          `${target.route} overflowed horizontally under extreme unbroken text at ${viewport.width}px`,
+        ).toBe(false)
+      }
+    }
+  })
+
+  test('audit 1080p, 2K and 4K high-resolution anti-overflow and balanced layout', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000)
+    const highResViewports = [
+      { width: 1920, height: 1080 },
+      { width: 2560, height: 1440 },
+      { width: 3840, height: 2160 },
+    ]
+    const layoutScaleRoutes = new Set([
+      '/overview',
+      '/shared-access?tab=associations',
+      '/devices',
+      '/devices?tab=network&network_view=profiles',
+      '/settings/license',
+      '/reports',
+    ])
+
+    for (const viewport of highResViewports) {
+      await page.setViewportSize(viewport)
+      for (const route of routes) {
+        await test.step(`${viewport.width}x${viewport.height} ${route}`, async () => {
+          await page.goto(route, { waitUntil: 'domcontentloaded' })
+          await page.locator('.app-content').waitFor({ state: 'visible' })
+
+          const audit = await page.evaluate(() => {
+            const docOverflow = document.documentElement.scrollWidth > window.innerWidth + 2
+            const selectors = ['.page', '.surface', '.details-grid', '.sample-list', '.evidence-item']
+            const internalOverflows: string[] = []
+            selectors.forEach((sel) => {
+              document.querySelectorAll(sel).forEach((el, index) => {
+                const style = window.getComputedStyle(el)
+                const isScrollable =
+                  style.overflowX === 'auto' ||
+                  style.overflowX === 'scroll' ||
+                  el.querySelector('[style*="overflow-x: auto"]') !== null ||
+                  el.querySelector('.ant-tabs-nav-wrap') !== null ||
+                  el.querySelector('.ant-table-content') !== null
+                if (!isScrollable && el.scrollWidth > el.clientWidth + 2) {
+                  internalOverflows.push(`${sel}[${index}] (${el.scrollWidth}px > ${el.clientWidth}px)`)
+                }
+              })
+            })
+
+            const brokenNowrap: string[] = []
+            document
+              .querySelectorAll('.ant-btn, .ant-tag, .mock-badge, .list-cell-nowrap, .nowrap-cell')
+              .forEach((el, idx) => {
+                if (window.getComputedStyle(el).whiteSpace !== 'nowrap') {
+                  brokenNowrap.push(`${el.tagName.toLowerCase()}[${idx}]`)
+                }
+              })
+
+            const contentEl = document.querySelector('.app-content')
+            const pageEl = document.querySelector('.app-content .page')
+            const contentStyle = contentEl ? window.getComputedStyle(contentEl) : null
+            const contentRect = contentEl?.getBoundingClientRect()
+            const pageRect = pageEl?.getBoundingClientRect()
+            const padLeft = contentStyle ? Number.parseFloat(contentStyle.paddingLeft) || 0 : 0
+            const padRight = contentStyle ? Number.parseFloat(contentStyle.paddingRight) || 0 : 0
+            const innerLeft = (contentRect?.left ?? 0) + padLeft
+            const innerRight = (contentRect?.right ?? 0) - padRight
+            const leftGap = pageRect ? pageRect.left - innerLeft : 0
+            const rightGap = pageRect ? innerRight - pageRect.right : 0
+
+            const hasShadowTerm = (document.body.innerText || '').includes('影子')
+
+            return {
+              docOverflow,
+              internalOverflows,
+              brokenNowrap,
+              pageWidth: pageRect?.width ?? 0,
+              gapDiff: Math.abs(leftGap - rightGap),
+              hasShadowTerm,
+            }
+          })
+
+          expect(audit.docOverflow).toBe(false)
+          expect(audit.internalOverflows).toEqual([])
+          expect(audit.brokenNowrap).toEqual([])
+          expect(audit.hasShadowTerm).toBe(false)
+
+          if (layoutScaleRoutes.has(route) && viewport.width >= 2560 && audit.pageWidth > 0) {
+            const minExpected = viewport.width >= 3840 ? 2100 : 1800
+            expect(
+              audit.pageWidth,
+              `${route} did not scale up at ${viewport.width}px (${audit.pageWidth}px)`,
+            ).toBeGreaterThanOrEqual(minExpected)
+            expect(audit.pageWidth).toBeLessThanOrEqual(2800)
+            expect(
+              audit.gapDiff,
+              `${route} horizontal margins unbalanced at ${viewport.width}px (diff ${audit.gapDiff}px)`,
+            ).toBeLessThanOrEqual(28)
+          }
+        })
+      }
     }
   })
 })

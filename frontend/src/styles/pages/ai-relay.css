@@ -9,7 +9,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-width: 1920px;
+  max-width: min(var(--ps-page-max-width, 1920px), 100%);
   width: 100%;
   margin-inline: auto;
 }
@@ -143,6 +143,13 @@
 
 .ai-relay-detail-event a {
   white-space: nowrap;
+}
+
+@media (min-width: 2400px) {
+  .ai-relay-wide-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 480px);
+    gap: 20px;
+  }
 }
 
 @media (max-width: 1799px) {

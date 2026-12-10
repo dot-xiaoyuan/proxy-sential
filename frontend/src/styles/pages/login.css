@@ -108,9 +108,9 @@
 
 .login-form .ant-input-affix-wrapper:not(.ant-input-status-error):focus-within {
   border-color: var(--ps-brand);
+  box-shadow: 0 0 0 3px var(--ps-primary-ring);
 }
 
-.login-form .ant-input-affix-wrapper:focus-within,
 .login-form .ant-input-affix-wrapper .ant-input:focus {
   box-shadow: none;
   outline: none;

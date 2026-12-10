@@ -35,24 +35,31 @@ const baseStatus: LicenseStatus = {
 
 const mocks = vi.hoisted(() => ({
   current: null as LicenseStatus | null,
+  session: null as { user: { id: string; name: string }; role: string; permissions: string[] } | null,
   activate: vi.fn(),
   sync: vi.fn(),
 }))
 
 vi.mock('../shared/api/client', () => ({
   api: {
-    session: vi.fn(async () => ({
-      user: { id: 'admin', name: '系统管理员' },
-      role: 'admin',
-      permissions: ['users:manage'],
-    })),
+    session: vi.fn(
+      async () =>
+        mocks.session ?? {
+          user: { id: 'admin', name: '系统管理员' },
+          role: 'admin',
+          permissions: ['users:manage'],
+        },
+    ),
     licenseStatus: vi.fn(async () => mocks.current ?? baseStatus),
     activateLicense: vi.fn(async (code: string) => mocks.activate(code)),
     syncLicenseOnline: vi.fn(async () => mocks.sync()),
   },
 }))
 
-afterEach(() => cleanup())
+afterEach(() => {
+  mocks.session = null
+  cleanup()
+})
 
 function renderLicensePage() {
   const client = new QueryClient({
@@ -87,13 +94,32 @@ describe('LicensePage', () => {
     expect(screen.getByText('03000200-0400-0500-0006-000700080009')).toBeInTheDocument()
     expect(screen.getByText('授权有效')).toBeInTheDocument()
 
+    const user = userEvent.setup({ delay: null })
     const textarea = screen.getByLabelText('授权码')
-    await userEvent.type(textarea, 'MOCK-RSA-LICENSE-CODE')
-    await userEvent.click(screen.getByRole('button', { name: /立即激活/ }))
+    await user.type(textarea, 'MOCK-RSA-LICENSE-CODE')
+    await user.click(screen.getByRole('button', { name: /立即激活/ }))
 
     await waitFor(() => {
       expect(mocks.activate).toHaveBeenCalledWith('MOCK-RSA-LICENSE-CODE')
       expect(screen.getByText('永久有效')).toBeInTheDocument()
     })
+  })
+
+  it('只读角色可查看授权摘要，隐藏写入激活与同步操作', async () => {
+    mocks.current = baseStatus
+    mocks.session = {
+      user: { id: 'viewer', name: '只读值班员' },
+      role: 'viewer',
+      permissions: ['risks:read'],
+    }
+
+    renderLicensePage()
+
+    expect(await screen.findByText('srun-dpi')).toBeInTheDocument()
+    expect(screen.getByText('只读查看')).toBeInTheDocument()
+    expect(screen.getByText('仅系统管理员可执行授权激活或在线同步')).toBeInTheDocument()
+    expect(screen.queryByLabelText('授权码')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /立即激活/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /在线同步授权/ })).not.toBeInTheDocument()
   })
 })

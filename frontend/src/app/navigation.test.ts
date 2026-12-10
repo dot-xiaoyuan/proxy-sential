@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  canAccessRoute,
   navigation,
   routeOwner,
   routePermission,
@@ -155,5 +156,12 @@ describe('五大域菜单与溯源导航', () => {
     expect(routePermission('/settings/sources', '')).toBe('ingest:read')
     expect(routePermission('/settings/notifications', '?tab=reports')).toBe('behavior-reports:read')
     expect(routePermission('/actions', '?tab=actions')).toBe('actions:read')
+    const viewerSession = { ...session, permissions: ['risks:read'] } as Session
+    expect(visibleNavigation(viewerSession).find((g) => g.key === 'system')?.items.map((i) => i.key)).toEqual([
+      'license',
+    ])
+    expect(canAccessRoute(viewerSession, '/settings/license', '')).toBe(true)
+    const adminLicenseOnly = { ...session, role: 'admin', permissions: ['users:manage'] } as Session
+    expect(canAccessRoute(adminLicenseOnly, '/settings/license', '')).toBe(true)
   })
 })

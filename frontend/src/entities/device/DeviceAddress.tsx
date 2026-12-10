@@ -47,7 +47,13 @@ export function DeviceAddress({
                   </div>
                 }
               >
-                <button className="center-more-addresses">+{others.length}</button>
+                <button
+                  type="button"
+                  className="center-more-addresses"
+                  title={`查看其他 ${others.length} 个有效地址`}
+                >
+                  +{others.length}
+                </button>
               </Popover>
             )}
           </>

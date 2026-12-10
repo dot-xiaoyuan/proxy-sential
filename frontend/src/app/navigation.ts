@@ -157,7 +157,10 @@ export const navigation: NavigationGroup[] = [
           p === '/settings/organization',
       },
       item('audit', '操作日志', '/audit', 'audit:read'),
-      item('license', '授权管理', ROUTE_PATHS.license, 'users:manage'),
+      {
+        ...item('license', '授权管理', ROUTE_PATHS.license, 'risks:read'),
+        readAlternatives: [{ permission: 'users:manage', to: ROUTE_PATHS.license }],
+      },
     ],
   },
 ]
@@ -221,6 +224,9 @@ export function routeRequiredPermissions(path: string, search: string): Permissi
     (path === '/actions' && tab === 'reports')
   ) {
     return ['behavior-reports:read', 'behavior-reports:manage']
+  }
+  if (path === ROUTE_PATHS.license) {
+    return ['risks:read', 'users:manage']
   }
   const single = routePermission(path, search)
   return single ? [single] : []

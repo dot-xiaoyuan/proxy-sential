@@ -156,7 +156,7 @@ export function DeviceTypeChips({
               key={entry.key}
               className="ps-device-type-chip"
               icon={renderDeviceTypeIcon(entry.key)}
-              color={entry.key === 'router' ? 'volcano' : 'blue'}
+              color={entry.key === 'router' ? 'geekblue' : 'blue'}
             >
               {entry.label} ×{entry.count}
             </Tag>
@@ -170,7 +170,7 @@ export function DeviceTypeChips({
   if (hasRouterAuth) {
     return (
       <div className="ps-device-type-summary">
-        <Tag className="ps-device-type-chip" icon={renderDeviceTypeIcon('router')} color="red">
+        <Tag className="ps-device-type-chip" icon={renderDeviceTypeIcon('router')} color="geekblue">
           路由器直连认证
         </Tag>
         {routerDetail && <span className="ps-device-type-sub">{routerDetail}</span>}
