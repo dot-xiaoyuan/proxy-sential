@@ -437,8 +437,8 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
           <Select
             allowClear
             className="asset-clean-select"
-            aria-label="按置信度筛选"
-            placeholder="全部置信度"
+            aria-label="按设备识别度筛选"
+            placeholder="全部识别度"
             value={confidenceLevel || undefined}
             options={CONFIDENCE_OPTIONS}
             onChange={(value) => change({ confidence_level: value })}

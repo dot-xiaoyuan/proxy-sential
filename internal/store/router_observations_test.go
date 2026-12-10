@@ -130,7 +130,7 @@ func TestRouterWhereIncludesServerFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, fragment := range []string{"expires_at>now()", "ip IS NOT NULL", "brand_reference_only=false", "assessment_id ILIKE", "ip=", "lower(mac)", "ANY(vlans)", "lower(brand)", "lower(model)", "role=", "status=", "ANY(sources)", "confidence >=", "confidence <=", "infrastructure=", "first_seen >=", "last_seen <="} {
+	for _, fragment := range []string{"expires_at>now()", "ip IS NOT NULL", "brand_reference_only=false", "assessment_id ILIKE", "ip=", "lower(mac)", "ANY(vlans)", "lower(brand)", "lower(model)", "role=", "status=", "ANY(sources)", effectiveRouterConfidenceSQL + " >=", effectiveRouterConfidenceSQL + " <=", "infrastructure=", "first_seen >=", "last_seen <="} {
 		if !strings.Contains(where, fragment) {
 			t.Fatalf("missing %q in %s", fragment, where)
 		}

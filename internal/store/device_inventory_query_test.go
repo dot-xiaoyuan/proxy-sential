@@ -150,33 +150,45 @@ func TestInventoryCursorIsBoundToFilters(t *testing.T) {
 }
 
 func TestDeviceInventorySupportsDeviceTypeAndConfidenceLevelFilters(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	s := &PostgresStore{db: db}
-	now := time.Now().UTC()
-	mock.ExpectQuery(`SELECT bootstrap_complete,last_error,last_success_at,updated_at FROM endpoint_state_watermark`).WillReturnRows(sqlmock.NewRows([]string{"complete", "error", "success", "at"}).AddRow(true, "", now, now))
-	mock.ExpectQuery(`(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*coalesce\(r.confidence,0\) >= 0.85`).
-		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), "mobile", "tablet", 21, 0).
-		WillReturnRows(sqlmock.NewRows([]string{"list_item", "updated_at"})).
-		RowsWillBeClosed()
-	mock.ExpectQuery(`SELECT\s+EXISTS\(SELECT 1 FROM endpoint_recognition_jobs`).WillReturnRows(sqlmock.NewRows([]string{"updating"}).AddRow(false))
+	for _, tc := range []struct {
+		level     string
+		wantRegex string
+	}{
+		{"high", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*device_type_confidence.*router_assessments ra.*>= 0\.85`},
+		{"medium", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*>= 0\.65 AND.*< 0\.85`},
+		{"low", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*> 0 AND.*< 0\.65`},
+		{"unidentified", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*<= 0`},
+	} {
+		t.Run(tc.level, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			s := &PostgresStore{db: db}
+			now := time.Now().UTC()
+			mock.ExpectQuery(`SELECT bootstrap_complete,last_error,last_success_at,updated_at FROM endpoint_state_watermark`).WillReturnRows(sqlmock.NewRows([]string{"complete", "error", "success", "at"}).AddRow(true, "", now, now))
+			mock.ExpectQuery(tc.wantRegex).
+				WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), "mobile", "tablet", 21, 0).
+				WillReturnRows(sqlmock.NewRows([]string{"list_item", "updated_at"})).
+				RowsWillBeClosed()
+			mock.ExpectQuery(`SELECT\s+EXISTS\(SELECT 1 FROM endpoint_recognition_jobs`).WillReturnRows(sqlmock.NewRows([]string{"updating"}).AddRow(false))
 
-	page, err := s.ListDeviceInventory(context.Background(), Query{
-		View:                  "recent",
-		Window:                "24h",
-		DeviceType:            "mobile,tablet",
-		ConfidenceLevel:       "high",
-		InventorySkipMetadata: true,
-		Limit:                 20,
-	})
-	if err != nil || len(page.Items) != 0 {
-		t.Fatalf("device type + confidence filter failed: %+v %v", page, err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
+			page, err := s.ListDeviceInventory(context.Background(), Query{
+				View:                  "recent",
+				Window:                "24h",
+				DeviceType:            "mobile,tablet",
+				ConfidenceLevel:       tc.level,
+				InventorySkipMetadata: true,
+				Limit:                 20,
+			})
+			if err != nil || len(page.Items) != 0 {
+				t.Fatalf("device type + confidence filter failed: %+v %v", page, err)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

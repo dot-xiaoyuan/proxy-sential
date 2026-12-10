@@ -1062,6 +1062,10 @@ func (s *PostgresStore) EndpointRouterEvidence(ctx context.Context, targets []Ro
 	return result, rows.Err()
 }
 
+// effectiveRouterConfidenceSQL 与前端 routerDeviceRecognitionPercent 及终端融合口径严格同构，
+// 确保路由器台账按设备识别度筛选的区间与列表展示百分比完全一致。
+const effectiveRouterConfidenceSQL = `(CASE WHEN brand_reference_only OR infrastructure OR ambiguous THEN confidence WHEN status='confirmed' THEN LEAST(99,GREATEST(95,confidence)) WHEN status='likely' THEN LEAST(99,GREATEST(88,confidence)) WHEN status='candidate' AND (brand<>'' OR model<>'') THEN LEAST(99,GREATEST(85,confidence)) WHEN status='candidate' THEN LEAST(99,GREATEST(75,confidence)) ELSE confidence END)`
+
 func routerWhere(query RouterQuery) (string, []any, error) {
 	// The operator-facing router list is not a generic vendor/device inventory.
 	// Keep raw and excluded observations durable for audit, but surface only
@@ -1104,10 +1108,10 @@ func routerWhere(query RouterQuery) (string, []any, error) {
 		}
 	}
 	if query.ConfidenceMin != nil {
-		add(`confidence >= $%d`, *query.ConfidenceMin)
+		add(effectiveRouterConfidenceSQL+` >= $%d`, *query.ConfidenceMin)
 	}
 	if query.ConfidenceMax != nil {
-		add(`confidence <= $%d`, *query.ConfidenceMax)
+		add(effectiveRouterConfidenceSQL+` <= $%d`, *query.ConfidenceMax)
 	}
 	if query.Infrastructure != nil {
 		add(`infrastructure=$%d`, *query.Infrastructure)

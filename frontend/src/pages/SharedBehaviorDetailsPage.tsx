@@ -77,9 +77,9 @@ function scoringBasisExplanation(item: SharedBehaviorDetail): string {
     return '采用「多维特征交叉印证」路径：综合 TTL 路径差异、握手特征与同窗共现信号累计评分达到确认线（≥80%）。'
   }
   if (item.status === 'likely') {
-    return '当前命中部分共享特征，综合置信度处于「疑似待核验」区间（50%–79%），建议结合下挂设备与人工核验确认。'
+    return '当前命中部分共享特征，共享置信度处于「疑似待核验」区间（60%–79%），建议结合下挂设备与人工核验确认。'
   }
-  return '当前仅命中初步线索（<50%），需等待更多独立协议证据汇入后再判定。'
+  return '当前仅命中初步线索（<60%），需等待更多独立协议证据汇入后再判定。'
 }
 
 export function SharedBehaviorDetailsPage() {

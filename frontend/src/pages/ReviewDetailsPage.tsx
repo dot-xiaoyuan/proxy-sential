@@ -41,7 +41,11 @@ export function ReviewDetailsPage() {
         <Space wrap>
           <RiskLevelTag level={item.risk_level} />
           <ReviewStatusTag reason={item.review_reason} status={item.review_status} />
-          <Tag>{item.confidence_level} 置信度</Tag>
+          <Tag>
+            {({ high: '高共享置信度', medium: '中共享置信度', low: '低共享置信度' } as Record<string, string>)[
+              item.confidence_level
+            ] ?? `${item.confidence_level} 共享置信度`}
+          </Tag>
           <Tag>{item.risk_score} 分</Tag>
         </Space>
         <Descriptions

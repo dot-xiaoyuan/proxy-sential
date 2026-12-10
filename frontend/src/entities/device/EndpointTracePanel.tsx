@@ -56,7 +56,6 @@ export function AssociationOverview({ detail }: { detail?: InventoryDetail }) {
         <div className="endpoint-association-counts">
           <span>观测 {item.observation_count} 次</span>
           {item.session_count > 0 && <span>{item.session_count} 个会话</span>}
-          <span>置信度 {Math.round(item.confidence * 100)}%</span>
         </div>
       </div>
     ),
@@ -140,7 +139,7 @@ export function EndpointTracePanel({ endpointId }: { endpointId: string }) {
       ? ([
           { title: '来源', dataIndex: 'source', width: 85 },
           {
-            title: '置信度',
+            title: '来源权重',
             dataIndex: 'confidence',
             width: 60,
             render: (value: number) => `${Math.round(value * 100)}%`,

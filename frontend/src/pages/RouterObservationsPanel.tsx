@@ -262,11 +262,11 @@ function RouterRoleObservationsPanel() {
     },
   ]
   const confidencePreset =
-    query.confidence_min === 80 && query.confidence_max === undefined
+    query.confidence_min === 85 && query.confidence_max === undefined
       ? 'high'
-      : query.confidence_min === 60 && query.confidence_max === 79
+      : query.confidence_min === 65 && query.confidence_max === 84
         ? 'medium'
-        : query.confidence_min === undefined && query.confidence_max === 59
+        : query.confidence_min === undefined && query.confidence_max === 64
           ? 'low'
           : 'all'
   return (
@@ -300,19 +300,19 @@ function RouterRoleObservationsPanel() {
                 }}
               />
               <Select
-                aria-label="置信度区间"
+                aria-label="按设备识别度筛选"
                 value={confidencePreset}
                 onChange={(preset) => {
                   const base = { ...form.getFieldsValue(), keyword: searchDraft.trim() }
                   if (preset === 'high') {
-                    base.confidence_min = 80
+                    base.confidence_min = 85
                     base.confidence_max = undefined
                   } else if (preset === 'medium') {
-                    base.confidence_min = 60
-                    base.confidence_max = 79
+                    base.confidence_min = 65
+                    base.confidence_max = 84
                   } else if (preset === 'low') {
                     base.confidence_min = undefined
-                    base.confidence_max = 59
+                    base.confidence_max = 64
                   } else {
                     base.confidence_min = undefined
                     base.confidence_max = undefined
@@ -320,10 +320,10 @@ function RouterRoleObservationsPanel() {
                   submit(base)
                 }}
                 options={[
-                  { value: 'all', label: '全部置信度' },
-                  { value: 'high', label: '≥80% 高置信' },
-                  { value: 'medium', label: '60%–79% 高度疑似' },
-                  { value: 'low', label: '<60% 疑似线索' },
+                  { value: 'all', label: '全部识别度' },
+                  { value: 'high', label: '高可信 (≥85%)' },
+                  { value: 'medium', label: '较可信 (65%–84%)' },
+                  { value: 'low', label: '特征推测 (<65%)' },
                 ]}
               />
               <Select
@@ -408,10 +408,10 @@ function RouterRoleObservationsPanel() {
                       }))}
                     />
                   </Form.Item>
-                  <Form.Item name="confidence_min" label="最低置信度 (%)">
+                  <Form.Item name="confidence_min" label="最低设备识别度 (%)">
                     <InputNumber min={0} max={100} />
                   </Form.Item>
-                  <Form.Item name="confidence_max" label="最高置信度 (%)">
+                  <Form.Item name="confidence_max" label="最高设备识别度 (%)">
                     <InputNumber min={0} max={100} />
                   </Form.Item>
                   <Form.Item name="first_seen_from" label="首次发现起">

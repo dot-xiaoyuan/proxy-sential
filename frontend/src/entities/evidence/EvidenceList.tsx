@@ -29,7 +29,7 @@ export function EvidenceList({ evidence }: { evidence: Evidence[] }) {
                   {severityText(item.severity)}
                 </Tag>
                 <Typography.Text className="evidence-meta-text">
-                  {item.score} 分 · 置信度 {Math.round(item.confidence * 100)}% · {item.window}
+                  {item.score} 分 · 信号可信度 {Math.round(item.confidence * 100)}% · {item.window}
                 </Typography.Text>
               </div>
               <Typography.Text className="evidence-reason-text wrap-text">

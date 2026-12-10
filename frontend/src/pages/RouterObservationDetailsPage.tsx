@@ -170,7 +170,7 @@ export function RouterObservationDetailsPage() {
           <div className="router-detail-section-heading">
             <Typography.Title level={4}>认证身份</Typography.Title>
             <Typography.Text type="secondary">
-              仅展示 MAC 或终端标识精确匹配，认证信息不参与路由置信度计算
+              仅展示 MAC 或终端标识精确匹配，认证信息不参与设备识别度计算
             </Typography.Text>
           </div>
           {item.auth_bindings.some((binding) => binding.ambiguous) && (

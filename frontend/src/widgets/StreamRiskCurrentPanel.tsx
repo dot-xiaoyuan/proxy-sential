@@ -132,7 +132,7 @@ export function StreamRiskCurrentPanel() {
                 </div>
                 <p>{item.summary}</p>
                 <div className="stream-risk-card-meta">
-                  <span>置信度 {Math.round(item.confidence * 100)}%</span>
+                  <span>共享置信度 {Math.round(item.confidence * 100)}%</span>
                   <span>证据 {item.evidence_ids.length} 条</span>
                   <span>{formatDateTime(item.updated_at)}</span>
                 </div>

@@ -640,7 +640,7 @@ function renderDeviceConflict(conflict: DeviceConflict) {
         </Tag>
         <Tag>{conflict.type}</Tag>
         <Typography.Text type="secondary">
-          置信度 {Math.round(conflict.confidence * 100)}%
+          信号权重 {Math.round(conflict.confidence * 100)}%
         </Typography.Text>
       </Space>
       <Typography.Paragraph

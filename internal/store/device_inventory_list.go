@@ -144,15 +144,17 @@ func (s *PostgresStore) ListDeviceInventory(ctx context.Context, query Query) (D
 		}
 		where = append(where, expr+" IN ("+strings.Join(placeholders, ",")+")")
 	}
-	switch query.ConfidenceLevel {
-	case "high":
-		where = append(where, "coalesce(nullif(lower(r.role),''),'unknown')<>'unknown' AND coalesce(r.confidence,0) >= 0.85")
-	case "medium":
-		where = append(where, "coalesce(nullif(lower(r.role),''),'unknown')<>'unknown' AND coalesce(r.confidence,0) >= 0.65 AND coalesce(r.confidence,0) < 0.85")
-	case "low":
-		where = append(where, "coalesce(nullif(lower(r.role),''),'unknown')<>'unknown' AND coalesce(r.confidence,0) < 0.65")
-	case "unidentified":
-		where = append(where, "coalesce(nullif(lower(r.role),''),'unknown')='unknown'")
+	if effConf := effectiveDeviceConfidenceSQL(); query.ConfidenceLevel != "" {
+		switch query.ConfidenceLevel {
+		case "high":
+			where = append(where, effConf+" >= 0.85")
+		case "medium":
+			where = append(where, effConf+" >= 0.65 AND "+effConf+" < 0.85")
+		case "low":
+			where = append(where, effConf+" > 0 AND "+effConf+" < 0.65")
+		case "unidentified":
+			where = append(where, effConf+" <= 0")
+		}
 	}
 	if ip := net.ParseIP(strings.TrimSpace(query.SrcIP)); ip != nil {
 		addExactIP(ip.String())
@@ -370,4 +372,57 @@ func (s *PostgresStore) deviceInventoryUpdating(ctx context.Context, conn *sql.C
 	s.inventoryStatus.updating = updating
 	s.inventoryStatus.expiresAt = time.Now().Add(5 * time.Second)
 	return updating, nil
+}
+
+// effectiveDeviceConfidenceSQL 与前端 deviceRecognitionConfidence 及后端路由协议提权口径严格同构，
+// 确保终端列表「设备识别度」筛选项（高可信/较可信/特征推测/空值）与页面实际渲染百分数 100% 一致。
+func effectiveDeviceConfidenceSQL() string {
+	return `GREATEST(
+		CASE
+			WHEN coalesce(nullif(lower(i.list_item->>'device_type'),''),'unknown') NOT IN ('unknown','未知','未识别')
+			     AND coalesce(NULLIF(i.list_item->>'device_type_confidence','')::double precision, 0) > 0
+				THEN (i.list_item->>'device_type_confidence')::double precision
+			WHEN coalesce(nullif(lower(i.list_item->>'brand'),''),'unknown') NOT IN ('unknown','未知','未识别')
+			     AND coalesce(NULLIF(i.list_item->>'brand_confidence','')::double precision, 0) > 0
+				THEN (i.list_item->>'brand_confidence')::double precision
+			WHEN coalesce(NULLIF(i.list_item->'brand_inference'->>'confidence','')::double precision, 0) > 0
+				THEN (i.list_item->'brand_inference'->>'confidence')::double precision
+			WHEN coalesce(nullif(lower(i.list_item->>'os_family'),''),'unknown') NOT IN ('unknown','未知','未识别')
+			     AND coalesce(NULLIF(i.list_item->>'os_family_confidence','')::double precision, 0) > 0
+				THEN (i.list_item->>'os_family_confidence')::double precision
+			ELSE 0
+		END,
+		COALESCE((
+			SELECT MAX(score) FROM (
+				SELECT CASE
+						WHEN ra.status = 'confirmed' THEN LEAST(0.99, GREATEST(0.95, ra.confidence::double precision / 100.0))
+						WHEN ra.status = 'likely' THEN LEAST(0.99, GREATEST(0.88, ra.confidence::double precision / 100.0))
+						WHEN ra.status = 'candidate' AND (ra.brand <> '' OR ra.model <> '') THEN LEAST(0.99, GREATEST(0.85, ra.confidence::double precision / 100.0))
+						WHEN ra.status = 'candidate' THEN LEAST(0.99, GREATEST(0.75, ra.confidence::double precision / 100.0))
+						ELSE 0
+					END AS score
+				FROM router_assessments ra
+				WHERE ra.endpoint_id = i.endpoint_id AND ra.endpoint_id <> ''
+				  AND ra.expires_at > now() AND ra.brand_reference_only = false
+				  AND ra.infrastructure = false AND ra.ambiguous = false
+				  AND ra.role IN ('router', 'access_point', 'gateway')
+				  AND EXISTS (SELECT 1 FROM router_evidence_facts f WHERE f.assessment_id = ra.assessment_id AND f.expires_at > now() AND f.conflict = false AND f.exclusion = false AND COALESCE(f.data->>'brand_reference_only', 'false') = 'false' AND f.data->>'role' = ra.role)
+				UNION ALL
+				SELECT CASE
+						WHEN ra.status = 'confirmed' THEN LEAST(0.99, GREATEST(0.95, ra.confidence::double precision / 100.0))
+						WHEN ra.status = 'likely' THEN LEAST(0.99, GREATEST(0.88, ra.confidence::double precision / 100.0))
+						WHEN ra.status = 'candidate' AND (ra.brand <> '' OR ra.model <> '') THEN LEAST(0.99, GREATEST(0.85, ra.confidence::double precision / 100.0))
+						WHEN ra.status = 'candidate' THEN LEAST(0.99, GREATEST(0.75, ra.confidence::double precision / 100.0))
+						ELSE 0
+					END AS score
+				FROM router_assessments ra
+				WHERE i.mac_key <> '' AND ra.mac <> ''
+				  AND regexp_replace(lower(ra.mac), '[^0-9a-f]', '', 'g') = i.mac_key
+				  AND ra.expires_at > now() AND ra.brand_reference_only = false
+				  AND ra.infrastructure = false AND ra.ambiguous = false
+				  AND ra.role IN ('router', 'access_point', 'gateway')
+				  AND EXISTS (SELECT 1 FROM router_evidence_facts f WHERE f.assessment_id = ra.assessment_id AND f.expires_at > now() AND f.conflict = false AND f.exclusion = false AND COALESCE(f.data->>'brand_reference_only', 'false') = 'false' AND f.data->>'role' = ra.role)
+			) router_scores
+		), 0)
+	)`
 }

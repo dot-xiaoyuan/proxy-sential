@@ -68,7 +68,8 @@ function PanelHeader({ icon, title, meta }: { icon: ReactNode; title: string; me
 }
 
 export function OverviewPage() {
-  const [windowValue, setQuickWindow] = useUrlState('window', '1h', [
+  const [windowValue, setQuickWindow] = useUrlState('window', '15m', [
+    '15m',
     '10m',
     '1h',
     '24h',
@@ -97,6 +98,22 @@ export function OverviewPage() {
   const recognitionWindow = quickWindow === '10m' ? '15m' : quickWindow
   const recognitionSummary = useDeviceRecognitionSummary(canReadIdentity, recognitionWindow)
 
+  const deviceLinkWindow = ['15m', '24h', '7d'].includes(recognitionWindow)
+    ? recognitionWindow
+    : '15m'
+  const terminalWindowLabels: Record<string, string> = {
+    '15m': '当前在线终端',
+    '1h': '近 1 小时活跃终端',
+    '24h': '近 24 小时活跃终端',
+    '7d': '近 7 天活跃终端',
+    '30d': '近 30 天活跃终端',
+  }
+  const terminalMetricTitle = terminalWindowLabels[recognitionWindow] || '当前在线终端'
+  const distributionTitle =
+    recognitionWindow === '15m'
+      ? '当前在线终端类型分布'
+      : `${terminalMetricTitle.replace('活跃终端', '')}终端类型分布`
+
   const routerSummary = useQuery({
     queryKey: ['overview-router-summary'],
     queryFn: ({ signal }) =>
@@ -106,7 +123,14 @@ export function OverviewPage() {
     retry: 0,
   })
 
-  const sharedSummaryWindow = quickWindow === '10m' ? '15m' : quickWindow === '1h' ? '1h' : 'today'
+  const sharedSummaryWindow =
+    quickWindow === '10m' || quickWindow === '15m' ? '15m' : quickWindow === '1h' ? '1h' : 'today'
+  const sharedWindowLabel =
+    sharedSummaryWindow === '15m'
+      ? '近 15 分钟'
+      : sharedSummaryWindow === '1h'
+        ? '近 1 小时'
+        : '今日累计'
   const sharedSummary = useQuery({
     queryKey: ['overview-shared-summary', sharedSummaryWindow],
     queryFn: ({ signal }) =>
@@ -119,7 +143,7 @@ export function OverviewPage() {
     retry: 0,
   })
 
-  const trendWindow = quickWindow === '10m' ? '15m' : '1h'
+  const trendWindow = quickWindow === '10m' || quickWindow === '15m' ? '15m' : '1h'
   const sharedTrend = useQuery({
     queryKey: ['overview-shared-trend', trendWindow],
     queryFn: ({ signal }) =>
@@ -188,7 +212,7 @@ export function OverviewPage() {
       <AppPageHeader
         onQuickWindowChange={setQuickWindow}
         quickWindow={quickWindow}
-        quickWindows={['10m', '1h', '24h', '7d', '30d']}
+        quickWindows={['15m', '1h', '24h', '7d', '30d']}
         extra={
           <>
             <Tag color="blue">观察模式（仅记录，不自动断网）</Tag>
@@ -218,7 +242,7 @@ export function OverviewPage() {
         data-guide="overview-metrics"
       >
         {canReadIdentity ? (
-          <Link className="overview-metric-link" to="/devices?tab=terminal">
+          <Link className="overview-metric-link" to={`/devices?tab=terminal&window=${deviceLinkWindow}`}>
             <AppMetricCard
               icon={<LaptopOutlined className="text-primary-color" />}
               statusColor="blue"
@@ -227,7 +251,7 @@ export function OverviewPage() {
                   ? `类型识别 ${(typeRecognitionRate * 100).toFixed(1)}%`
                   : '查看终端'
               }
-              title="当前在线终端"
+              title={terminalMetricTitle}
               value={onlineEndpointsCount}
             />
           </Link>
@@ -246,7 +270,7 @@ export function OverviewPage() {
             statusColor={overdueCases > 0 ? 'red' : 'blue'}
             statusText={
               sharedSummary.data
-                ? `待核案件 ${openCases} 条`
+                ? `${sharedWindowLabel} · 待核案件 ${openCases} 条`
                 : overdueCases > 0
                   ? `超时 ${overdueCases} 条`
                   : '进入排查'
@@ -302,9 +326,9 @@ export function OverviewPage() {
           <Card className="surface-card overview-panel" size="small">
             <PanelHeader
               icon={<LaptopOutlined />}
-              title="当前在线终端类型分布"
+              title={distributionTitle}
               meta={
-                <Link className="overview-panel-link" to="/devices?tab=terminal">
+                <Link className="overview-panel-link" to={`/devices?tab=terminal&window=${deviceLinkWindow}`}>
                   终端列表 <RightOutlined />
                 </Link>
               }
