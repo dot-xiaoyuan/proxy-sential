@@ -115,7 +115,7 @@ func sharedBehaviorWhere(query SharedBehaviorQuery) (string, []any, error) {
 		return "", nil, fmt.Errorf("invalid shared behavior view")
 	}
 	if query.View == "traffic" {
-		// 除强锚点、路由器画像和 ttl_path+tls_stack 外，放开任意不少于 2 组独立信号的当前窗口进入流量视图。
+		// 除 EasyMesh/1905 关联、路由器画像和 ttl_path+tls_stack 外，放开任意不少于 2 组独立信号的当前窗口进入流量视图。
 		clauses[5] = "(" + clauses[5] + " OR (signal_groups @> ARRAY['router_identity']::text[] AND (observation ? 'authenticated_outlet' OR observation->'router'->>'assessment_id' <> '')) OR signal_groups @> ARRAY['ttl_path','tls_stack']::text[] OR cardinality(signal_groups)>=2)"
 	}
 	structured := LoadRuntimeFlags().SharedBehaviorStructuredFilter
