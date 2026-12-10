@@ -32,6 +32,7 @@ func MACVendorBrandReference(mac, vendor string, confidence float64) *BrandRefer
 		{"Dell", []string{"dell"}}, {"Lenovo", []string{"lenovo", "联想"}},
 		{"HP", []string{"hp inc", "hewlett packard"}}, {"ASUS", []string{"asustek", "asus"}},
 		{"Acer", []string{"acer"}}, {"Sony", []string{"sony"}}, {"Nokia", []string{"nokia"}},
+		{"Ruijie", []string{"ruijie", "锐捷"}}, {"H3C", []string{"new h3c", "hangzhou h3c", "h3c", "新华三"}},
 	}
 	for _, group := range groups {
 		for _, alias := range group.aliases {

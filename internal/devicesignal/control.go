@@ -658,6 +658,9 @@ func emitControlBucket(ctx context.Context, path string, sink EventSink, mode Ca
 		signal := values[key]
 		sum := sha256.Sum256([]byte(strings.Join([]string{sensorID, signal.Kind, signal.IP, signal.MAC, key, bucket.UTC().Format(time.RFC3339)}, "\x00")))
 		subject := map[string]any{"entity_role": "network_device"}
+		if apPrefiltered, _ := signal.Payload["ap_prefiltered"].(bool); apPrefiltered {
+			subject["entity_role"] = "infrastructure"
+		}
 		if signal.IP != "" {
 			subject["ip"] = signal.IP
 		}

@@ -16,6 +16,7 @@ type captureCoverageDocument struct {
 	TLSReassembly  *helloReassemblyStats   `json:"priority_tls_reassembly,omitempty"`
 	IEEE1905       *ieee1905CaptureStats   `json:"ieee1905,omitempty"`
 	RouterSampling *routerSamplingCoverage `json:"authenticated_router_sampling,omitempty"`
+	APPrefilter    *apPrefilterStats       `json:"ap_prefilter,omitempty"`
 }
 
 func writeCaptureCoverage(path, sensor, iface, instance, source string, scope *normalized.CaptureScope, coverage sharedaccess.CoverageV2) error {

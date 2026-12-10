@@ -13,6 +13,8 @@ import (
 
 type Options struct {
 	AuthenticatedRouters        func() RouterSamplingSnapshot
+	ConfirmedAPs                func() APFilterSnapshot
+	DisableAPPrefilter          bool
 	CollectorInstanceID         string
 	CaptureScope                *normalized.CaptureScope
 	Interface, Output, SensorID string

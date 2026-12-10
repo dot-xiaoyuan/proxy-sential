@@ -24,11 +24,18 @@ type routerCaptureSnapshot struct {
 }
 
 func runRouterCaptureLoop(ctx context.Context, opts Options, sockets *captureSocketSet, boundAt time.Time, previous sharedaccess.CoverageV2, previousKnown bool, priorErr error) (result error) {
-	state := newCaptureBucket()
+	apCache := newAPPrefilterCache()
+	if opts.DisableAPPrefilter {
+		apCache.disabled = true
+	}
+	if opts.ConfirmedAPs != nil && !opts.DisableAPPrefilter {
+		apCache.refreshConfirmed(opts.ConfirmedAPs())
+	}
+	state := newCaptureBucketWithAPCache(apCache)
 	tracker := newStateChangeTracker[packetBucketKey](opts.StateLiveness)
 	controlTracker := newStateChangeTracker[string](opts.StateLiveness)
-	writeCoverage := func(coverage sharedaccess.CoverageV2, stats *ieee1905CaptureStats) error {
-		if err := emitCaptureCoverageDocument(ctx, opts.Output, opts.Sink, ModeRouterProtocols, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "packet-sidecar", opts.CaptureScope, captureCoverageDocument{CoverageV2: coverage, IEEE1905: stats}); err != nil {
+	writeCoverage := func(coverage sharedaccess.CoverageV2, stats *ieee1905CaptureStats, apStats *apPrefilterStats) error {
+		if err := emitCaptureCoverageDocument(ctx, opts.Output, opts.Sink, ModeRouterProtocols, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "packet-sidecar", opts.CaptureScope, captureCoverageDocument{CoverageV2: coverage, IEEE1905: stats, APPrefilter: apStats}); err != nil {
 			return err
 		}
 		if opts.Output == "" {
@@ -49,7 +56,7 @@ func runRouterCaptureLoop(ctx context.Context, opts Options, sockets *captureSoc
 	}
 	// The socket is already bound. Persist setup counters in a stopped interval
 	// whether or not the previous durable coverage could be located.
-	if err := writeCoverage(startup, nil); err != nil {
+	if err := writeCoverage(startup, nil, nil); err != nil {
 		return fmt.Errorf("persist capture restart gap: %w", err)
 	}
 	bucket := coverageFrom.Truncate(opts.Bucket)
@@ -80,7 +87,12 @@ func runRouterCaptureLoop(ctx context.Context, opts Options, sockets *captureSoc
 		if err := emitControlBucket(ctx, opts.Output, opts.Sink, ModeRouterProtocols, opts.SensorID, opts.Interface, opts.CollectorInstanceID, opts.CaptureScope, item.bucket, selectedControls); err != nil {
 			return err
 		}
-		if err := writeCoverage(item.coverage, &item.state.ieee1905); err != nil {
+		apStats := item.state.apPrefilter
+		if apStats.FilteredFrames > 0 || apStats.MarkedAnchors > 0 {
+			log.Printf("device signal ap_prefilter: confirmed=%d dynamic=%d marked_anchors=%d filtered_frames=%d filtered_packets=%d filtered_controls=%d",
+				apStats.ConfirmedAPs, apStats.DynamicAPs, apStats.MarkedAnchors, apStats.FilteredFrames, apStats.FilteredPackets, apStats.FilteredControls)
+		}
+		if err := writeCoverage(item.coverage, &item.state.ieee1905, &apStats); err != nil {
 			return err
 		}
 		lastWrittenBucket = item.bucket
@@ -103,7 +115,7 @@ func runRouterCaptureLoop(ctx context.Context, opts Options, sockets *captureSoc
 		return writeCoverage(sharedaccess.CoverageV2{
 			SchemaVersion: "capture-coverage/v2", From: coverageFrom, To: end,
 			KernelStatsKnown: known, Received: received, Dropped: dropped, Stopped: true,
-		}, nil)
+		}, nil, nil)
 	}
 	writer := newBoundedCaptureWriter(routerCaptureQueuedBuckets, write, finish)
 	defer func() {
@@ -114,6 +126,7 @@ func runRouterCaptureLoop(ctx context.Context, opts Options, sockets *captureSoc
 	flush := func() error {
 		end := time.Now().UTC()
 		received, dropped, known := sockets.stats()
+		apCache.snapshotStats(&state.apPrefilter)
 		item := routerCaptureSnapshot{
 			bucket: bucket, queuedAt: end, state: state,
 			coverage: sharedaccess.CoverageV2{
@@ -133,7 +146,10 @@ func runRouterCaptureLoop(ctx context.Context, opts Options, sockets *captureSoc
 		coverageFrom = end
 		firstCoverageUnknown = false
 		bucket = end.Truncate(opts.Bucket)
-		state = newCaptureBucket()
+		if opts.ConfirmedAPs != nil && !opts.DisableAPPrefilter {
+			apCache.refreshConfirmed(opts.ConfirmedAPs())
+		}
+		state = newCaptureBucketWithAPCache(apCache)
 		return nil
 	}
 	ticker := time.NewTicker(opts.Bucket)

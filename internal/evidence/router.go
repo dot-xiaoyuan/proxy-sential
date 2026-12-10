@@ -173,6 +173,8 @@ type RouterResult struct {
 	ShadowMode  bool               `json:"shadow_mode"`
 	Evidence    []RouterEvidence   `json:"evidence"`
 	Assessments []RouterAssessment `json:"assessments"`
+	// APPrefilteredEvents 记录已携带采集层 AP 前置排除标记并跳过路由器侧打分的事件数，保障可观测性。
+	APPrefilteredEvents int `json:"ap_prefiltered_events,omitempty"`
 }
 
 type routerEventAssociation struct {
@@ -209,6 +211,12 @@ func AnalyzeRouters(events []normalized.Event, opts RouterOptions) (RouterResult
 	known := routerKnownAddresses(events, associationWindow)
 	dedup := map[string]*RouterEvidence{}
 	associations := map[string]routerEventAssociation{}
+	apPrefilteredEvents := 0
+	prefilteredAssociations := map[string]bool{}
+	catalog := opts.Catalog
+	if catalog == nil {
+		catalog = fingerprint.Default().Catalog()
+	}
 
 	for _, event := range events {
 		at, parseErr := time.Parse(time.RFC3339Nano, event.Timestamp)
@@ -217,16 +225,28 @@ func AnalyzeRouters(events []normalized.Event, opts RouterOptions) (RouterResult
 		}
 		association := routerAssociationFor(event, at, associationWindow, known, opts.Resolve)
 		inputs := routerInputs(event)
-		matches := rules.Match(inputs)
 		family := routerSourceFamily(event)
-		catalog := opts.Catalog
-		if catalog == nil {
-			catalog = fingerprint.Default().Catalog()
+		if isAPPrefilteredEvent(event, family, inputs) {
+			apPrefilteredEvents++
+			prefilteredAssociations[association.id] = true
+			continue
 		}
+		if prefilteredAssociations[association.id] && family == "weak_stack" {
+			apPrefilteredEvents++
+			continue
+		}
+		matches := rules.Match(inputs)
+		adapterRaw, hasWirelessAdapterConflict := routerWirelessAdapterConflict(inputs)
 		for _, item := range routerLibraryEvidence(catalog, inputs, family, rules) {
 			appendRouterEvidence(dedup, associations, association, event, at, ttl, asOf, item)
 		}
 		for _, match := range matches {
+			if hasWirelessAdapterConflict && match.Rule.Role == "router" && !match.Rule.Exclude {
+				continue
+			}
+			if routerOUIBrandConflict(inputs, match) {
+				continue
+			}
 			score := routerMatchScore(family, match)
 			appendRouterEvidence(dedup, associations, association, event, at, ttl, asOf, RouterEvidence{
 				Kind: "router_signal", Brand: match.Brand, Series: match.Series, Model: match.Model, Role: match.Rule.Role,
@@ -237,10 +257,10 @@ func AnalyzeRouters(events []normalized.Event, opts RouterOptions) (RouterResult
 				BrandAttribution:   match.BrandAttribution,
 			})
 		}
-		if family == "ssdp" && advertisedGateway(event) {
+		if !hasWirelessAdapterConflict && family == "ssdp" && advertisedGateway(event) {
 			appendRouterEvidence(dedup, associations, association, event, at, ttl, asOf, RouterEvidence{Kind: "router_signal", Role: "router", SourceFamily: family, RawValue: routerString(event.Payload["usn"]), Strength: "strong", Score: 60, RuleID: "ssdp-advertised-internet-gateway", RuleVersion: rules.Version, Explanation: "设备从自身 MAC 发布 InternetGatewayDevice 服务"})
 		}
-		if family == "ssdp" && routerContainsAny(inputs, "ssdp_type", "InternetGatewayDevice", "WANDevice") {
+		if !hasWirelessAdapterConflict && family == "ssdp" && routerContainsAny(inputs, "ssdp_type", "InternetGatewayDevice", "WANDevice") {
 			appendRouterEvidence(dedup, associations, association, event, at, ttl, asOf, RouterEvidence{Kind: "router_signal", Role: "router", SourceFamily: family, RawValue: firstRouterInput(inputs, "ssdp_type"), Strength: "medium", Score: 20, RuleID: "ssdp-internet-gateway", RuleVersion: rules.Version, Explanation: "SSDP InternetGatewayDevice 角色线索，不能单独确认路由器"})
 		}
 		if family == "lldp" && routerLLDPRouter(inputs) && len(matches) == 0 {
@@ -255,6 +275,9 @@ func AnalyzeRouters(events []normalized.Event, opts RouterOptions) (RouterResult
 		if routerLayer2SwitchEvidence(family, inputs) {
 			appendRouterEvidence(dedup, associations, association, event, at, ttl, asOf, RouterEvidence{Kind: "conflict", Role: "switch", SourceFamily: family, RawValue: firstNonEmptyRouter(firstRouterInput(inputs, "cdp_capabilities"), firstRouterInput(inputs, "lldp_capabilities")), Strength: "strong", Score: -60, RuleID: "layer2-switch-capability", RuleVersion: rules.Version, Explanation: "链路发现协议仅声明二层交换能力，不应作为路由器候选", Conflict: true, ConflictCode: "infrastructure_switch", Exclusion: true})
 		}
+		if hasWirelessAdapterConflict {
+			appendRouterEvidence(dedup, associations, association, event, at, ttl, asOf, RouterEvidence{Kind: "conflict", Role: "endpoint", SourceFamily: "endpoint", RawValue: adapterRaw, Strength: "strong", Score: -60, RuleID: "wireless-adapter-conflict", RuleVersion: rules.Version, Explanation: "USB/PCIe 无线网卡或主机网卡特征与路由器判断冲突", Conflict: true, ConflictCode: "ordinary_endpoint", Exclusion: true})
+		}
 		if routerTerminalConflict(inputs) {
 			appendRouterEvidence(dedup, associations, association, event, at, ttl, asOf, RouterEvidence{Kind: "conflict", Role: "endpoint", SourceFamily: "endpoint", RawValue: firstRouterInput(inputs, "user_agent"), Strength: "strong", Score: -35, RuleID: "endpoint-device-conflict", RuleVersion: rules.Version, Explanation: "手机、平板或 PC 终端特征与路由器判断冲突", Conflict: true, ConflictCode: "ordinary_endpoint"})
 		}
@@ -267,7 +290,7 @@ func AnalyzeRouters(events []normalized.Event, opts RouterOptions) (RouterResult
 	for _, item := range dedup {
 		grouped[item.AssessmentID] = append(grouped[item.AssessmentID], *item)
 	}
-	result := RouterResult{RuleVersion: rules.Version, ShadowMode: true, Evidence: []RouterEvidence{}, Assessments: []RouterAssessment{}}
+	result := RouterResult{RuleVersion: rules.Version, ShadowMode: true, Evidence: []RouterEvidence{}, Assessments: []RouterAssessment{}, APPrefilteredEvents: apPrefilteredEvents}
 	for _, evidenceItems := range grouped {
 		assessment, present := AggregateRouterEvidence(evidenceItems, rules, asOf)
 		// Do not create router records from TTL/UA alone.
@@ -572,7 +595,7 @@ func buildRouterAssessment(id string, association routerEventAssociation, items 
 	}
 	bestByFamily := map[string]RouterEvidence{}
 	vlans, conflicts, libraries := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	strong, exclusion, verifiedBrand, attributedBrand := false, false, false, false
+	strong, exclusion, nonRouterInfraRole, verifiedBrand, attributedBrand := false, false, false, false, false
 	brandRank := 0
 	for _, item := range items {
 		if item.VLAN != "" {
@@ -590,7 +613,7 @@ func buildRouterAssessment(id string, association routerEventAssociation, items 
 		if item.Exclusion {
 			assessment.Role = item.Role
 		}
-		if !item.Exclusion && (item.Role == "router" || item.Role == "ap") && assessment.Role == "unknown" {
+		if !item.Exclusion && (item.Role == "router" || item.Role == "ap" || item.Role == "switch" || item.Role == "firewall") && assessment.Role == "unknown" {
 			assessment.Role = item.Role
 		}
 		itemBrandRank := 0
@@ -637,6 +660,9 @@ func buildRouterAssessment(id string, association routerEventAssociation, items 
 		}
 		if item.Exclusion {
 			exclusion = true
+		}
+		if !item.BrandReferenceOnly && (item.Role == "ap" || item.Role == "switch" || item.Role == "firewall") {
+			nonRouterInfraRole = true
 		}
 		current, exists := bestByFamily[item.SourceFamily]
 		if !exists || current.Score >= 0 && (item.Score > current.Score || item.Score < 0) {
@@ -704,7 +730,7 @@ func buildRouterAssessment(id string, association routerEventAssociation, items 
 	if assessment.Confidence >= rules.Thresholds.LikelyMin {
 		assessment.Status = "likely"
 	}
-	canConfirm := assessment.Confidence >= rules.Thresholds.ConfirmedMin && positiveSources >= rules.Thresholds.ConfirmedSourcesMin && strong && !association.ambiguous && !association.infrastructure && !exclusion && assessment.Role == "router"
+	canConfirm := assessment.Confidence >= rules.Thresholds.ConfirmedMin && positiveSources >= rules.Thresholds.ConfirmedSourcesMin && strong && !association.ambiguous && !association.infrastructure && !exclusion && !nonRouterInfraRole && assessment.Role == "router"
 	if canConfirm {
 		assessment.Status, assessment.ConfirmedRouter = "confirmed", true
 	}
@@ -811,7 +837,7 @@ func routerLayer2SwitchEvidence(family string, inputs map[string][]string) bool 
 	case "cdp":
 		return routerContainsAny(inputs, "cdp_capabilities", "switch") && !routerCDPRouter(inputs)
 	case "lldp":
-		return routerContainsAny(inputs, "lldp_capabilities", "bridge") && !routerLLDPRouter(inputs)
+		return routerContainsAny(inputs, "lldp_capabilities", "bridge") && !routerLLDPRouter(inputs) && !routerContainsAny(inputs, "lldp_capabilities", "wlan")
 	default:
 		return false
 	}
@@ -853,6 +879,106 @@ func routerTerminalConflict(inputs map[string][]string) bool {
 		}
 	}
 	return false
+}
+
+// isAPPrefilteredEvent 判断事件是否已在采集层标记为 AP 前置排除，并防止路由能力信号被误跳过。
+func isAPPrefilteredEvent(event normalized.Event, family string, inputs map[string][]string) bool {
+	if !routerBool(event.Payload["ap_prefiltered"]) && !strings.EqualFold(routerString(event.Payload["pre_excluded_role"]), "ap") {
+		return false
+	}
+	if family == "shared_gateway_behavior" || family == "first_hop_redundancy" && routerValidFirstHopEvidence(event) {
+		return false
+	}
+	if routerLLDPRouter(inputs) || routerCDPRouter(inputs) {
+		return false
+	}
+	return true
+}
+
+// routerWirelessAdapterConflict 识别 USB/PCIe 无线网卡及主机网卡特征，防止普通终端网卡误报为路由器。
+func routerWirelessAdapterConflict(inputs map[string][]string) (string, bool) {
+	fields := []string{"hostname", "vendor_class", "software", "http_server", "http_title", "lldp_system_name", "lldp_system_description", "cdp_platform", "user_agent"}
+	markers := []string{
+		"wireless adapter", "wi-fi adapter", "wifi adapter",
+		"usb wireless", "usb wifi", "usb wi-fi", "usb adapter",
+		"pcie adapter", "pci-e adapter", "pcie wireless", "pci-e wireless",
+		"pcie wifi", "pci-e wifi", "network adapter", "wireless lan card",
+		"wireless nic", "无线网卡", "usb网卡", "pcie网卡",
+		"pce-ac", "pce-ax", "pce-be", "usb-ac", "usb-ax",
+		"tl-wn", "tl-wdn", "tl-xdn",
+		"archer t2", "archer t3", "archer t4", "archer t6", "archer t9", "archer tx", "archer tbe", "archer txe",
+		"rtl81", "rtl88", "mt79", "iwlwifi", "ax200", "ax201", "ax210", "ax211", "be200",
+		"w311m", "w322u", "w522u",
+	}
+	for _, field := range fields {
+		for _, value := range inputs[field] {
+			lower := strings.ToLower(value)
+			for _, marker := range markers {
+				if strings.Contains(lower, marker) {
+					return value, true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+// routerOUIBrandConflict 在 OUI 明确归属特定厂商且规则原始串未自报目标品牌时拦截无前缀跨品牌误判。
+func routerOUIBrandConflict(inputs map[string][]string, match fingerprint.RouterRuleMatch) bool {
+	if match.Rule.Exclude || match.Brand == "" || match.Rule.Role == "unknown" {
+		return false
+	}
+	// 若原始报文已显式携带目标品牌名称，不视为跨品牌无前缀误判。
+	if strings.Contains(strings.ToLower(match.RawValue), strings.ToLower(match.Brand)) {
+		return false
+	}
+	ouiBrand := canonicalRouterOUIBrand(inputs["oui_vendor"])
+	if ouiBrand == "" {
+		return false
+	}
+	return !strings.EqualFold(ouiBrand, match.Brand)
+}
+
+func canonicalRouterOUIBrand(vendors []string) string {
+	known := []struct {
+		brand   string
+		needles []string
+	}{
+		{"Ruijie", []string{"ruijie", "锐捷"}},
+		{"Huawei", []string{"huawei", "华为"}},
+		{"H3C", []string{"new h3c", "hangzhou h3c", "h3c", "新华三"}},
+		{"TP-Link", []string{"tp-link", "tp link"}},
+		{"Cisco", []string{"cisco"}},
+		{"ZTE", []string{"zte"}},
+		{"Xiaomi", []string{"xiaomi"}},
+		{"Tenda", []string{"tenda"}},
+		{"NETGEAR", []string{"netgear"}},
+		{"ASUS", []string{"asus", "asustek"}},
+		{"Ubiquiti", []string{"ubiquiti"}},
+		{"Juniper", []string{"juniper"}},
+		{"MikroTik", []string{"mikrotik"}},
+		{"Aruba", []string{"aruba"}},
+		{"D-Link", []string{"d-link", "dlink"}},
+	}
+	matched := ""
+	for _, v := range vendors {
+		lower := strings.ToLower(strings.TrimSpace(v))
+		if lower == "" {
+			continue
+		}
+		for _, item := range known {
+			for _, needle := range item.needles {
+				if strings.Contains(lower, needle) {
+					if matched != "" && matched != item.brand {
+						return ""
+					}
+					matched = item.brand
+					break
+				}
+			}
+		}
+	}
+	return matched
 }
 
 func routerContainsAny(inputs map[string][]string, key string, needles ...string) bool {

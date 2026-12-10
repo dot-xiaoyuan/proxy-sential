@@ -21,6 +21,8 @@ import (
 
 type Options struct {
 	AuthenticatedRouters func() RouterSamplingSnapshot
+	ConfirmedAPs         func() APFilterSnapshot
+	DisableAPPrefilter   bool
 	CollectorInstanceID  string
 	CaptureScope         *normalized.CaptureScope
 	Interface            string
@@ -112,6 +114,12 @@ func Run(ctx context.Context, opts Options) error {
 		return runRouterCaptureLoop(ctx, opts, sockets, bindStarted, routerPrevious, routerPreviousKnown, routerPriorErr)
 	}
 	state := newCaptureBucket()
+	if opts.DisableAPPrefilter {
+		state.apPrefilterCache.disabled = true
+	}
+	if opts.ConfirmedAPs != nil && !opts.DisableAPPrefilter {
+		state.apPrefilterCache.refreshConfirmed(opts.ConfirmedAPs())
+	}
 	state.handshakeEnabled = opts.HandshakeOnly
 	state.handshakeCaptureV2 = handshakeCaptureV2
 	var routerSnapshot RouterSamplingSnapshot
@@ -204,7 +212,13 @@ func Run(ctx context.Context, opts Options) error {
 			if err := emitControlBucket(ctx, opts.Output, opts.Sink, packetMode, opts.SensorID, opts.Interface, opts.CollectorInstanceID, opts.CaptureScope, at, selected); err != nil {
 				return err
 			}
-			if err := emitCaptureCoverageDocument(ctx, opts.Output, opts.Sink, packetMode, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "packet-sidecar", opts.CaptureScope, captureCoverageDocument{CoverageV2: coverage, IEEE1905: &state.ieee1905}); err != nil {
+			state.apPrefilterCache.snapshotStats(&state.apPrefilter)
+			apStats := state.apPrefilter
+			if apStats.FilteredFrames > 0 || apStats.MarkedAnchors > 0 {
+				log.Printf("device signal ap_prefilter: confirmed=%d dynamic=%d marked_anchors=%d filtered_frames=%d filtered_packets=%d filtered_controls=%d",
+					apStats.ConfirmedAPs, apStats.DynamicAPs, apStats.MarkedAnchors, apStats.FilteredFrames, apStats.FilteredPackets, apStats.FilteredControls)
+			}
+			if err := emitCaptureCoverageDocument(ctx, opts.Output, opts.Sink, packetMode, opts.SensorID, opts.Interface, opts.CollectorInstanceID, "packet-sidecar", opts.CaptureScope, captureCoverageDocument{CoverageV2: coverage, IEEE1905: &state.ieee1905, APPrefilter: &apStats}); err != nil {
 				return err
 			}
 			coverageFrom = end
@@ -273,6 +287,10 @@ func Run(ctx context.Context, opts Options) error {
 			state.controlParseFailures = 0
 			state.controlKeyDrops = 0
 			state.ieee1905 = ieee1905CaptureStats{}
+			state.apPrefilter = apPrefilterStats{}
+			if opts.ConfirmedAPs != nil && !opts.DisableAPPrefilter {
+				state.apPrefilterCache.refreshConfirmed(opts.ConfirmedAPs())
+			}
 			bucket = now.UTC().Truncate(opts.Bucket)
 		default:
 			if processed == 0 {
@@ -305,6 +323,10 @@ func Run(ctx context.Context, opts Options) error {
 					state.controlParseFailures = 0
 					state.controlKeyDrops = 0
 					state.ieee1905 = ieee1905CaptureStats{}
+					state.apPrefilter = apPrefilterStats{}
+					if opts.ConfirmedAPs != nil && !opts.DisableAPPrefilter {
+						state.apPrefilterCache.refreshConfirmed(opts.ConfirmedAPs())
+					}
 					bucket = now.UTC().Truncate(opts.Bucket)
 				default:
 					if err := sockets.wait(20); err != nil {

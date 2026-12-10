@@ -30,6 +30,8 @@ type captureBucket struct {
 	controlParseFailures    int
 	controlKeyDrops         int
 	ieee1905                ieee1905CaptureStats
+	apPrefilterCache        *apPrefilterCache
+	apPrefilter             apPrefilterStats
 }
 
 // At roughly 0.5-1 KiB per normalized JSON record, this hard ceiling keeps the
@@ -77,7 +79,16 @@ func (s *ieee1905CaptureStats) observe(frame ieee1905FrameObservation) {
 }
 
 func newCaptureBucket() *captureBucket {
-	return &captureBucket{packets: map[packetBucketKey]int{}, controls: map[string]controlSignal{}, handshakes: map[handshakeKey]*handshakeSummary{}}
+	return newCaptureBucketWithAPCache(newAPPrefilterCache())
+}
+
+func newCaptureBucketWithAPCache(apCache *apPrefilterCache) *captureBucket {
+	return &captureBucket{
+		packets:          map[packetBucketKey]int{},
+		controls:         map[string]controlSignal{},
+		handshakes:       map[handshakeKey]*handshakeSummary{},
+		apPrefilterCache: apCache,
+	}
 }
 
 func (b *captureBucket) addFrame(frame []byte, scope *normalized.CaptureScope) {
@@ -86,6 +97,11 @@ func (b *captureBucket) addFrame(frame []byte, scope *normalized.CaptureScope) {
 			if syn, ok := parseFlowSYNFrame(frame); ok && !syn.Response && syn.SourceIP.Is4() {
 				ethernet, valid := parseEthernetFrame(frame)
 				if valid && ethernet.source != [6]byte{} && ethernet.source[0]&1 == 0 {
+					if b.apPrefilterCache.isAPFrame(ethernet.source, syn.SourceIP) {
+						b.apPrefilter.FilteredHandshakes++
+						b.apPrefilter.FilteredFrames++
+						return
+					}
 					b.recordHandshake(handshakeObservation{IP: syn.SourceIP, MAC: ethernet.source, ClientVLAN: ethernet.innerVLAN, ClientOuterVLAN: ethernet.outerVLAN, ObservedAt: time.Now().UTC(), DestinationPort: syn.DestinationPort})
 				}
 				return
@@ -93,17 +109,7 @@ func (b *captureBucket) addFrame(frame []byte, scope *normalized.CaptureScope) {
 		}
 		b.addHandshake(frame)
 	}
-	if value, ok := parsePacketFrame(frame); ok && value.TTL > 0 {
-		value.Direction = scope.DirectionAddr(value.IP, value.DestinationIP)
-		if value.Direction != "inbound" && value.Direction != "internal" && (value.Direction != "unknown" || value.IP.IsPrivate()) {
-			key := packetBucketKey{IP: value.IP, MAC: value.MAC, Direction: value.Direction, TrafficScope: value.TrafficScope, Version: value.Version, TTL: value.TTL, TCP: value.TCP}
-			if _, found := b.packets[key]; found || len(b.packets) < maxPacketBucketKeys {
-				b.packets[key]++
-			} else {
-				b.droppedPacketKeys++
-			}
-		}
-	}
+	// 先解析控制报文，以便在同一帧即可识别并锚定无线 AP，随后直接过滤同一帧的冗余 TTL 报文。
 	controls, ieee1905 := parseControlFramesWithCoverage(frame)
 	if ieee1905.observed {
 		b.ieee1905.observe(ieee1905)
@@ -118,6 +124,11 @@ func (b *captureBucket) addFrame(frame []byte, scope *normalized.CaptureScope) {
 		if signal.Kind == "arp" && !arpSignalsEnabled() {
 			continue
 		}
+		filteredSignal, keep := b.apPrefilterCache.evaluateControl(signal, &b.apPrefilter)
+		if !keep {
+			continue
+		}
+		signal = filteredSignal
 		// The control parser can supply an explicit protocol or management IP.
 		// A packet forwarded under this MAC does not establish its source device IP.
 		key := signal.key()
@@ -129,6 +140,22 @@ func (b *captureBucket) addFrame(frame []byte, scope *normalized.CaptureScope) {
 			signal.ObservedAt = time.Now().UTC()
 		}
 		b.controls[key] = signal
+	}
+	if value, ok := parsePacketFrame(frame); ok && value.TTL > 0 {
+		if b.apPrefilterCache.isAPFrame(value.MAC, value.IP) {
+			b.apPrefilter.FilteredPackets++
+			b.apPrefilter.FilteredFrames++
+			return
+		}
+		value.Direction = scope.DirectionAddr(value.IP, value.DestinationIP)
+		if value.Direction != "inbound" && value.Direction != "internal" && (value.Direction != "unknown" || value.IP.IsPrivate()) {
+			key := packetBucketKey{IP: value.IP, MAC: value.MAC, Direction: value.Direction, TrafficScope: value.TrafficScope, Version: value.Version, TTL: value.TTL, TCP: value.TCP}
+			if _, found := b.packets[key]; found || len(b.packets) < maxPacketBucketKeys {
+				b.packets[key]++
+			} else {
+				b.droppedPacketKeys++
+			}
+		}
 	}
 }
 
@@ -172,6 +199,11 @@ func (b *captureBucket) addHandshake(frame []byte) {
 }
 
 func (b *captureBucket) recordHandshake(observation handshakeObservation) {
+	if b.apPrefilterCache.isAPFrame(observation.MAC, observation.IP) {
+		b.apPrefilter.FilteredHandshakes++
+		b.apPrefilter.FilteredFrames++
+		return
+	}
 	key := handshakeKey{IP: observation.IP, MAC: observation.MAC}
 	summary := b.handshakes[key]
 	if summary == nil {
