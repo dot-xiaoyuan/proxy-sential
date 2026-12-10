@@ -1,7 +1,7 @@
 import '../styles/pages/devices.css'
 import { Notice as Alert } from '../shared/ui/Notice'
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
-import { Button, Input, Segmented, Select, Tag, Typography } from 'antd'
+import { Button, Input, Segmented, Select, Tag, Tooltip, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -366,7 +366,11 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
       ),
     },
     {
-      title: '识别置信度',
+      title: (
+        <Tooltip title="终端类型与品牌指纹识别可信度，不同于共享上网行为评分">
+          <span>设备识别度</span>
+        </Tooltip>
+      ),
       key: 'confidence',
       width: 135,
       render: (_, row) => (

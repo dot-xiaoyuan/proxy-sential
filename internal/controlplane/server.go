@@ -1809,6 +1809,22 @@ func (s *Server) handleEndpoint(w http.ResponseWriter, r *http.Request, rest str
 	if store.LoadRuntimeFlags().IdentityEventBusRead {
 		s.applyShadowBrandEvidence(&profile)
 	}
+	if reader, ok := s.reader.(store.EndpointRouterEvidenceReader); ok {
+		if evidenceMap, evidenceErr := reader.EndpointRouterEvidence(ctx, []store.RouterEndpointLookup{{
+			EndpointID: endpointID,
+			MAC:        profile.Endpoint.PrimaryMAC,
+		}}); evidenceErr == nil {
+			if ev, found := evidenceMap[endpointID]; found {
+				if profile.Recognition == nil {
+					profile.Recognition = &store.EndpointDeviceInventory{
+						EndpointID: endpointID,
+						PrimaryMAC: profile.Endpoint.PrimaryMAC,
+					}
+				}
+				applyRouterProtocolEvidenceToInventory(profile.Recognition, ev)
+			}
+		}
+	}
 	profile.DeviceNamesDisabled = os.Getenv("PROXY_SENTINEL_DEVICE_NAMES_DISABLED") == "true"
 	if s.operations != nil && s.operations.db != nil {
 		if summaries, err := (discovery.Repository{DB: s.operations.db}).Summaries(ctx, []string{endpointID}); err == nil {
@@ -2501,6 +2517,24 @@ func (s *Server) enrichDeviceInventory(ctx context.Context, page *store.DeviceIn
 			}
 		}
 		store.RecordDeviceInventoryTiming(ctx, "router", time.Since(started))
+	}
+	if reader, ok := s.reader.(store.EndpointRouterEvidenceReader); ok && len(page.Items) > 0 {
+		started := time.Now()
+		targets := make([]store.RouterEndpointLookup, 0, len(page.Items))
+		for _, item := range page.Items {
+			targets = append(targets, store.RouterEndpointLookup{
+				EndpointID: item.EndpointID,
+				MAC:        item.PrimaryMAC,
+			})
+		}
+		if evidenceMap, evidenceErr := reader.EndpointRouterEvidence(ctx, targets); evidenceErr == nil {
+			for index := range page.Items {
+				if ev, found := evidenceMap[page.Items[index].EndpointID]; found {
+					applyRouterProtocolEvidenceToListItem(&page.Items[index], ev)
+				}
+			}
+		}
+		store.RecordDeviceInventoryTiming(ctx, "router_evidence", time.Since(started))
 	}
 }
 

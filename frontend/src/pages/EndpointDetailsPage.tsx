@@ -343,7 +343,7 @@ export function EndpointDetailsPage() {
                     </Descriptions.Item>
                   )}
                   {(recognition.recognition_confidence ?? 0) > 0 && (
-                    <Descriptions.Item label="识别置信度">
+                    <Descriptions.Item label="设备识别度">
                       {Math.round(recognition.recognition_confidence * 100)}%
                     </Descriptions.Item>
                   )}

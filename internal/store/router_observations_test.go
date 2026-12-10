@@ -271,3 +271,39 @@ func TestRouterSNMPReplayMigrationOnlyRewindsRecognitionCursor(t *testing.T) {
 		}
 	}
 }
+
+func TestEndpointRouterEvidenceMatchesByMACWhenAssessmentEndpointEmpty(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	s := &PostgresStore{db: db}
+	rows := sqlmock.NewRows([]string{
+		"assessment_id", "endpoint_id", "mac", "role", "status", "confidence", "brand", "model", "sources",
+	}).AddRow(
+		"c4a7d374668bac72d36fb8c56255dd70", "", "f8:c9:03:8f:e5:ce",
+		"router", "candidate", 35, "TP-Link", "TL-WDR5666", []byte(`["ssdp"]`),
+	)
+	mock.ExpectQuery(`FROM router_assessments r`).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnRows(rows)
+
+	matched, err := s.EndpointRouterEvidence(context.Background(), []RouterEndpointLookup{
+		{EndpointID: "mac:f8:c9:03:8f:e5:ce", MAC: "f8:c9:03:8f:e5:ce"},
+	})
+	if err != nil {
+		t.Fatalf("EndpointRouterEvidence err=%v", err)
+	}
+	ev, ok := matched["mac:f8:c9:03:8f:e5:ce"]
+	if !ok {
+		t.Fatalf("expected mac match when assessment endpoint_id is empty, got %+v", matched)
+	}
+	if ev.Brand != "TP-Link" || ev.Model != "TL-WDR5666" || ev.Role != "router" || !ev.ProtocolConfirmed || len(ev.Sources) != 1 || ev.Sources[0] != "ssdp" {
+		t.Fatalf("unexpected router evidence: %+v", ev)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

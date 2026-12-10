@@ -360,3 +360,27 @@ it('distinguishes available summaries from incomplete historical associations', 
   expect(screen.getByText(/当前展示已生成的终端列表/)).toBeInTheDocument()
   expect(screen.getAllByRole('link', { name: '192.0.2.19' }).length).toBeGreaterThan(0)
 })
+
+it('shows 设备识别度 column and displays lifted brand, model and 85% high confidence for protocol-confirmed routers', () => {
+  fixture.total = 1
+  fixture.items = [
+    {
+      endpoint_id: 'mac:f8:c9:03:8f:e5:ce',
+      primary_mac: 'f8:c9:03:8f:e5:ce',
+      current_ip: '210.35.150.93',
+      device_type: 'router',
+      device_type_confidence: 0.85,
+      brand: 'TP-Link',
+      brand_confidence: 0.85,
+      model: 'TL-WDR5666',
+      model_confidence: 0.85,
+      current_account: '772096362',
+    },
+  ]
+  setup('/devices?tab=terminal')
+  expect(screen.getAllByText('设备识别度').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('85%').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('高可信').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('TP-Link').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('TL-WDR5666').length).toBeGreaterThan(0)
+})

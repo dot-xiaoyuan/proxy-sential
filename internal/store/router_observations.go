@@ -129,6 +129,29 @@ type RouterObservationSummaryReader interface {
 	RouterObservationSummaries(context.Context, []string) (map[string]evidence.RouterAssessment, error)
 }
 
+// RouterEndpointLookup 描述按终端或归一化 MAC 查询路由器协议证据的查找键。
+type RouterEndpointLookup struct {
+	EndpointID string
+	MAC        string
+}
+
+// EndpointRouterEvidence 表示可用于提升终端台账类型/品牌/型号与识别度的有效路由协议证据。
+type EndpointRouterEvidence struct {
+	AssessmentID      string
+	Role              string
+	Status            string
+	Confidence        int
+	Brand             string
+	Model             string
+	Sources           []string
+	ProtocolConfirmed bool
+}
+
+// EndpointRouterEvidenceReader 按终端标识或归一化 MAC 批量读取有效路由器协议证据。
+type EndpointRouterEvidenceReader interface {
+	EndpointRouterEvidence(context.Context, []RouterEndpointLookup) (map[string]EndpointRouterEvidence, error)
+}
+
 type RouterObservationWriter interface {
 	WriteRouterObservations(context.Context, evidence.RouterResult) error
 }
@@ -912,6 +935,133 @@ ORDER BY endpoint_id,confidence DESC,last_seen DESC`, endpointIDs)
 	return result, rows.Err()
 }
 
+// EndpointRouterEvidence 按终端标识与归一化 MAC 批量读取有效路由器协议证据（排除纯网卡参考、冲突与排除项）。
+func (s *PostgresStore) EndpointRouterEvidence(ctx context.Context, targets []RouterEndpointLookup) (map[string]EndpointRouterEvidence, error) {
+	result := map[string]EndpointRouterEvidence{}
+	if s == nil || s.db == nil || len(targets) == 0 {
+		return result, nil
+	}
+	endpointSet := map[string]struct{}{}
+	endpointIDs := make([]string, 0, len(targets))
+	macToEndpoints := map[string][]string{}
+	macHexes := make([]string, 0, len(targets))
+	for _, target := range targets {
+		eid := strings.TrimSpace(target.EndpointID)
+		if eid != "" {
+			if _, seen := endpointSet[eid]; !seen {
+				endpointSet[eid] = struct{}{}
+				endpointIDs = append(endpointIDs, eid)
+			}
+		}
+		mac := target.MAC
+		if strings.TrimSpace(mac) == "" && strings.HasPrefix(eid, "mac:") {
+			mac = strings.TrimPrefix(eid, "mac:")
+		}
+		if macHex := normalizedRouterAuthMAC(mac); macHex != "" && eid != "" {
+			if _, exists := macToEndpoints[macHex]; !exists {
+				macHexes = append(macHexes, macHex)
+			}
+			macToEndpoints[macHex] = append(macToEndpoints[macHex], eid)
+		}
+	}
+	if len(endpointIDs) == 0 && len(macHexes) == 0 {
+		return result, nil
+	}
+	eidJSON, err := json.Marshal(endpointIDs)
+	if err != nil {
+		return nil, err
+	}
+	macJSON, err := json.Marshal(macHexes)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		WITH eid_keys AS (
+			SELECT value AS k FROM jsonb_array_elements_text($1::jsonb)
+		),
+		mac_keys AS (
+			SELECT value AS k FROM jsonb_array_elements_text($2::jsonb)
+		),
+		candidates AS (
+			SELECT r.assessment_id, r.endpoint_id, r.mac, r.role, r.status, r.confidence,
+			       r.brand, r.model, r.sources, r.last_seen
+			FROM router_assessments r
+			JOIN eid_keys ek ON r.endpoint_id = ek.k
+			WHERE r.expires_at > now()
+			  AND r.brand_reference_only = false
+			  AND r.infrastructure = false
+			  AND r.ambiguous = false
+			  AND r.role IN ('router', 'access_point', 'gateway')
+			UNION ALL
+			SELECT r.assessment_id, r.endpoint_id, r.mac, r.role, r.status, r.confidence,
+			       r.brand, r.model, r.sources, r.last_seen
+			FROM router_assessments r
+			JOIN mac_keys mk ON regexp_replace(lower(r.mac), '[^0-9a-f]', '', 'g') = mk.k
+			WHERE r.mac <> ''
+			  AND NOT EXISTS (SELECT 1 FROM eid_keys ek WHERE ek.k = r.endpoint_id)
+			  AND r.expires_at > now()
+			  AND r.brand_reference_only = false
+			  AND r.infrastructure = false
+			  AND r.ambiguous = false
+			  AND r.role IN ('router', 'access_point', 'gateway')
+		)
+		SELECT c.assessment_id, c.endpoint_id, c.mac, c.role, c.status, c.confidence,
+		       c.brand, c.model, COALESCE(array_to_json(c.sources), '[]'::json)
+		FROM candidates c
+		WHERE EXISTS (
+			SELECT 1
+			FROM router_evidence_facts f
+			WHERE f.assessment_id = c.assessment_id
+			  AND f.expires_at > now()
+			  AND f.conflict = false
+			  AND f.exclusion = false
+			  AND COALESCE(f.data->>'brand_reference_only', 'false') = 'false'
+			  AND f.data->>'role' = c.role
+		)
+		ORDER BY CASE c.status WHEN 'confirmed' THEN 3 WHEN 'likely' THEN 2 ELSE 1 END DESC,
+		         c.confidence DESC,
+		         c.last_seen DESC
+	`, string(eidJSON), string(macJSON))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			item        EndpointRouterEvidence
+			matchedEID  string
+			matchedMAC  string
+			sourcesJSON []byte
+		)
+		if err = rows.Scan(
+			&item.AssessmentID, &matchedEID, &matchedMAC, &item.Role, &item.Status, &item.Confidence,
+			&item.Brand, &item.Model, &sourcesJSON,
+		); err != nil {
+			return nil, err
+		}
+		if len(sourcesJSON) > 0 {
+			_ = json.Unmarshal(sourcesJSON, &item.Sources)
+		}
+		item.ProtocolConfirmed = true
+		matchedEID = strings.TrimSpace(matchedEID)
+		if matchedEID != "" {
+			if _, wanted := endpointSet[matchedEID]; wanted {
+				if _, exists := result[matchedEID]; !exists {
+					result[matchedEID] = item
+				}
+			}
+		}
+		if macHex := normalizedRouterAuthMAC(matchedMAC); macHex != "" {
+			for _, eid := range macToEndpoints[macHex] {
+				if _, exists := result[eid]; !exists {
+					result[eid] = item
+				}
+			}
+		}
+	}
+	return result, rows.Err()
+}
+
 func routerWhere(query RouterQuery) (string, []any, error) {
 	// The operator-facing router list is not a generic vendor/device inventory.
 	// Keep raw and excluded observations durable for audit, but surface only
@@ -1014,6 +1164,10 @@ func (s *DBStore) GetRouterObservation(ctx context.Context, id string) (RouterOb
 
 func (s *DBStore) RouterObservationSummaries(ctx context.Context, endpointIDs []string) (map[string]evidence.RouterAssessment, error) {
 	return s.pg.RouterObservationSummaries(ctx, endpointIDs)
+}
+
+func (s *DBStore) EndpointRouterEvidence(ctx context.Context, targets []RouterEndpointLookup) (map[string]EndpointRouterEvidence, error) {
+	return s.pg.EndpointRouterEvidence(ctx, targets)
 }
 
 func (s *DBStore) ResolveDeviceAt(ctx context.Context, observation DomainObservation) (IdentityAttribution, bool, error) {
