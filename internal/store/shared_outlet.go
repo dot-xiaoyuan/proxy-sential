@@ -338,22 +338,36 @@ func outletVLANMatches(source, auth string, outer, inner uint16) bool {
 // These hints affect output selection. Evidence and attribution are rechecked
 // against event time by the shared-observation worker.
 func (s *PostgresStore) AuthenticatedRouterSamplingKeys(ctx context.Context, sensor, campus, domain string) (map[sharedaccess.OutletKey]struct{}, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT p.ip,r.mac
+	// 通过两段 MATERIALIZED CTE 锁定执行计划：先按映射与活跃路由器缩窄到数百条目标，再通过索引核验路由器证据与基础设施排除，
+	// 最后走 account_identity_projection_current_mac_lookup 精确关联在线会话，避免统计失真触发百万级笛卡尔嵌套循环或全表扫描。
+	rows, err := s.db.QueryContext(ctx, `WITH active_routers AS MATERIALIZED (
+SELECT m.identity_source,m.identity_sensor_id,m.identity_campus_id,m.identity_access_domain,
+ m.sensor_id,r.assessment_id,r.mac,replace(lower(r.mac),':','') AS mac_hex
 FROM shared_observation_mappings m
 JOIN router_assessments r ON r.role='router' AND r.mac<>'' AND r.expires_at>now()
  AND NOT r.infrastructure AND NOT r.ambiguous AND NOT r.brand_reference_only
-JOIN account_identity_session_projection p ON p.source=m.identity_source AND p.sensor_id=m.identity_sensor_id
- AND p.campus_id=m.identity_campus_id AND p.access_domain=m.identity_access_domain
- AND regexp_replace(lower(coalesce(p.document->>'mac','')),'[^0-9a-f]','','g')=replace(lower(r.mac),':','')
- AND coalesce(p.document->>'ended_at','')='' AND coalesce(p.document->>'mac','')<>'' AND p.ip<>''
 WHERE m.active AND m.valid_from<=now() AND m.valid_until>now() AND m.sensor_id=$1 AND m.campus_id=$2 AND m.access_domain=$3
- AND NOT EXISTS (SELECT 1 FROM endpoint_entities e WHERE (e.endpoint_id='mac:'||lower(r.mac) OR e.primary_mac IN (lower(r.mac),upper(r.mac)))
+),
+verified_routers AS MATERIALIZED (
+SELECT ar.identity_source,ar.identity_sensor_id,ar.identity_campus_id,ar.identity_access_domain,
+ ar.mac,ar.mac_hex
+FROM active_routers ar
+WHERE NOT EXISTS (SELECT 1 FROM endpoint_entities e WHERE (e.endpoint_id='mac:'||lower(ar.mac) OR e.primary_mac IN (lower(ar.mac),upper(ar.mac)))
    AND e.merge_status='active' AND e.registration_status='registered' AND e.ownership_class='infrastructure')
- AND EXISTS (SELECT 1 FROM router_evidence_facts f WHERE f.assessment_id=r.assessment_id AND f.expires_at>now()
-   AND f.data->>'sensor_id'=m.sensor_id AND NOT f.conflict AND NOT f.exclusion AND f.score>0
+ AND EXISTS (SELECT 1 FROM router_evidence_facts f WHERE f.assessment_id=ar.assessment_id AND f.expires_at>now()
+   AND f.data->>'sensor_id'=ar.sensor_id AND NOT f.conflict AND NOT f.exclusion AND f.score>0
    AND f.data->>'role'='router' AND f.source_family NOT IN ('client_fingerprint','weak_stack','shared_gateway_behavior')
    AND coalesce(f.data->>'brand_reference_only','false')<>'true')
-ORDER BY p.ip,r.mac LIMIT 2048`, sensor, campus, domain)
+)
+SELECT DISTINCT p.ip,vr.mac
+FROM verified_routers vr
+JOIN account_identity_session_projection p
+ ON regexp_replace(lower(coalesce(p.document->>'mac','')),'[^0-9a-f]','','g')=vr.mac_hex
+ AND coalesce(p.document->>'ended_at','')='' AND coalesce(p.document->>'mac','')<>''
+ AND p.source=vr.identity_source AND p.sensor_id=vr.identity_sensor_id
+ AND p.campus_id=vr.identity_campus_id AND p.access_domain=vr.identity_access_domain
+ AND p.ip<>''
+ORDER BY p.ip,vr.mac LIMIT 2048`, sensor, campus, domain)
 	if err != nil {
 		return nil, err
 	}

@@ -350,7 +350,8 @@ func (s *DBStore) RunIdentityMaterializerWithOptions(ctx context.Context, option
 		start(s.runIdentityFragmentDerived)
 	}
 	// Snapshots publish when they commit (publishSnapshotTx); there is no background calibration.
-	if options.ProjectSnapshots {
+	// 设备侧（DeviceOnly）仅处理租约与终端画像，不投影权威账号会话快照，避免与认证侧双写争抢锁和磁盘 I/O。
+	if options.ProjectSnapshots && !options.DeviceOnly {
 		start(s.runIdentitySnapshotMaterializer)
 		// The projection owner also expires ended members: archive to ClickHouse, then delete.
 		if s.ch != nil {

@@ -189,3 +189,24 @@ func TestOutletRequiresExplicitRouterRolePostgres(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthenticatedRouterSamplingKeysUsesMaterializedCTE(t *testing.T) {
+	db, mock := newReconcileMock(t)
+	mock.ExpectQuery(`(?s)WITH active_routers AS MATERIALIZED.*verified_routers AS MATERIALIZED.*JOIN account_identity_session_projection p`).
+		WithArgs("anti-proxy-219", "ncu", "mirror").
+		WillReturnRows(sqlmock.NewRows([]string{"ip", "mac"}).
+			AddRow("10.10.1.5", "02:00:00:00:00:01").
+			AddRow("224.0.0.1", "02:00:00:00:00:02").
+			AddRow("10.10.1.6", "01:00:5e:00:00:01"))
+	pg := &PostgresStore{db: db}
+	keys, err := pg.AuthenticatedRouterSamplingKeys(context.Background(), "anti-proxy-219", "ncu", "mirror")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(keys) != 1 {
+		t.Fatalf("want 1 valid unicast key, got %d (%+v)", len(keys), keys)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

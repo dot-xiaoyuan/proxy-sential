@@ -20,8 +20,8 @@ func handshakeRouterPriority(ctx context.Context, scope *normalized.CaptureScope
 func startHandshakeRouterPriority(ctx context.Context, scope *normalized.CaptureScope, interval time.Duration, read func(context.Context, string, string, string) (map[sharedaccess.OutletKey]struct{}, error)) (func() devicesignal.RouterSamplingSnapshot, func()) {
 	bgCtx, cancel := context.WithCancel(ctx)
 	var current atomic.Pointer[devicesignal.RouterSamplingSnapshot]
-	refresh := func() {
-		query, queryCancel := context.WithTimeout(bgCtx, 2*time.Second)
+	refresh := func(timeout time.Duration) {
+		query, queryCancel := context.WithTimeout(bgCtx, timeout)
 		defer queryCancel()
 		keys, err := read(query, scope.SensorID, scope.CampusID, scope.AccessDomain)
 		next := devicesignal.RouterSamplingSnapshot{Keys: keys}
@@ -39,9 +39,8 @@ func startHandshakeRouterPriority(ctx context.Context, scope *normalized.Capture
 		current.Store(&next)
 	}
 
-	// Finish the bounded initial read before the capture socket opens, so an
-	// entire bucket uses one immutable priority list, including its diagnostics.
-	refresh()
+	// 启动阶段首查保留有界超时（5s），后台 30s 周期刷新放宽至 10s，抵御机械盘短暂 I/O 抖动。
+	refresh(5 * time.Second)
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -53,7 +52,7 @@ func startHandshakeRouterPriority(ctx context.Context, scope *normalized.Capture
 			case <-bgCtx.Done():
 				return
 			case <-timer.C:
-				refresh()
+				refresh(10 * time.Second)
 			}
 		}
 	}()

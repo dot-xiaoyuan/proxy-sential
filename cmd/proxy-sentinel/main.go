@@ -231,7 +231,7 @@ func runReadModel(args []string) error {
 		backend.RunIdentityMaterializerWithOptions(ctx, store.IdentityMaterializerOptions{
 			HealthName:             *identityHealthName,
 			Backfill:               *identityBackfill,
-			ProjectSnapshots:       *identityProjectSnapshots,
+			ProjectSnapshots:       *identityProjectSnapshots && !*identityDeviceOnly,
 			RefreshDeviceInventory: *identityRefreshDeviceInventory,
 			DeviceOnly:             *identityDeviceOnly,
 			SkipHistory:            *identitySkipHistory,
