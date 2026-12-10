@@ -38,7 +38,7 @@ export function LoginPage() {
 
           <div className="login-brand-panel-inner">
             <header className="login-srun-header">
-              <SrunBrandMark className="srun-brand-mark srun-brand-mark-light" />
+              <SrunBrandMark className="srun-brand-mark" />
             </header>
 
             <div className="login-product-hero">

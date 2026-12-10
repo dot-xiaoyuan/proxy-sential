@@ -1,59 +1,15 @@
-/** 深澜软件（SRUN）品牌标识：双波交织几何徽标 + 中英文标准组合 */
-export function SrunBrandMark({
-  className = 'srun-brand-mark',
-  showWordmark = true,
-}: {
-  className?: string
-  showWordmark?: boolean
-}) {
+/** 深澜软件（SRUN）官方白色透明标识，用于深色品牌背景 */
+export function SrunBrandMark({ className = 'srun-brand-mark' }: { className?: string }) {
   return (
-    <div className={className} aria-label="深澜软件 SRUN">
-      <svg
-        aria-hidden="true"
-        className="srun-brand-emblem"
-        width="34"
-        height="34"
-        viewBox="0 0 36 36"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        {/* 几何外框：沉稳网关边界 */}
-        <rect
-          x="1.5"
-          y="1.5"
-          width="33"
-          height="33"
-          rx="8"
-          stroke="currentColor"
-          strokeOpacity="0.28"
-          strokeWidth="1.5"
-        />
-        {/* 上浪流：象征深澜网络汇聚接入 */}
-        <path
-          d="M25 11.4C23.1 9.5 20.4 8.7 17.4 9C13.6 9.4 10.9 11.4 10.9 13.8C10.9 16 13.2 17.2 17.2 17.8"
-          stroke="currentColor"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-        />
-        {/* 下浪流：双波对称呼应，构成抽象 S 识别图形 */}
-        <path
-          d="M11 24.6C12.9 26.5 15.6 27.3 18.6 27C22.4 26.6 25.1 24.6 25.1 22.2C25.1 20 22.8 18.8 18.8 18.2"
-          className="srun-brand-emblem-accent"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-        />
-        {/* 核心节点：准入与边界监测焦点 */}
-        <circle cx="25" cy="11.4" r="1.9" fill="currentColor" />
-        <circle cx="11" cy="24.6" r="1.9" className="srun-brand-emblem-dot" />
-      </svg>
-
-      {showWordmark && (
-        <div className="srun-brand-wordmark">
-          <span className="srun-brand-en">SRUN</span>
-          <span className="srun-brand-divider" aria-hidden="true" />
-          <span className="srun-brand-zh">深澜软件</span>
-        </div>
-      )}
+    <div className={className}>
+      <img
+        alt="深澜软件"
+        className="srun-brand-logo-img"
+        decoding="async"
+        height={200}
+        src="/srun-logo-light.png"
+        width={686}
+      />
     </div>
   )
 }

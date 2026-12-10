@@ -63,88 +63,20 @@
   align-items: center;
 }
 
-/* 深澜软件品牌组合标识 */
+/* 深澜软件官方标识 */
 .srun-brand-mark {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
   min-width: 0;
 }
 
-.srun-brand-emblem {
-  width: 34px;
-  height: 34px;
-  flex-shrink: 0;
-}
-
-.srun-brand-wordmark {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.srun-brand-en {
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  line-height: 1;
-}
-
-.srun-brand-divider {
-  width: 1px;
-  height: 15px;
-  flex-shrink: 0;
-}
-
-.srun-brand-zh {
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-/* 深底白字模式（左侧深澜蓝面板） */
-.srun-brand-mark-light {
-  color: #ffffff;
-}
-
-.srun-brand-mark-light .srun-brand-emblem-accent {
-  stroke: #7dd3fc;
-}
-
-.srun-brand-mark-light .srun-brand-emblem-dot {
-  fill: #38bdf8;
-}
-
-.srun-brand-mark-light .srun-brand-divider {
-  background: rgba(255, 255, 255, 0.28);
-}
-
-.srun-brand-mark-light .srun-brand-zh {
-  color: rgba(241, 245, 249, 0.94);
-}
-
-/* 浅底深色模式（移动端顶部品牌条） */
-.srun-brand-mark-dark {
-  color: var(--ps-brand);
-}
-
-.srun-brand-mark-dark .srun-brand-emblem-accent {
-  stroke: #0284c7;
-}
-
-.srun-brand-mark-dark .srun-brand-emblem-dot {
-  fill: #0284c7;
-}
-
-.srun-brand-mark-dark .srun-brand-divider {
-  background: var(--ps-border-strong);
-}
-
-.srun-brand-mark-dark .srun-brand-zh {
-  color: var(--ps-text-primary);
+.srun-brand-logo-img {
+  display: block;
+  height: 40px;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  user-select: none;
 }
 
 /* 产品主视觉标题区 */
@@ -440,17 +372,8 @@
     gap: 16px;
   }
 
-  .srun-brand-emblem {
-    width: 30px;
-    height: 30px;
-  }
-
-  .srun-brand-en {
-    font-size: 16px;
-  }
-
-  .srun-brand-zh {
-    font-size: 14px;
+  .srun-brand-logo-img {
+    height: 32px;
   }
 
   .login-product-title {
