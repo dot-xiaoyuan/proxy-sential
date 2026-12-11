@@ -58,9 +58,10 @@ type BehaviorReportOutboxRow struct {
 	SentAt           string `json:"sent_at,omitempty"`
 	CreatedAt        string `json:"created_at"`
 	UpdatedAt        string `json:"updated_at"`
-	PolicyDecisionID string `json:"policy_decision_id,omitempty"`
-	ObservationID    string `json:"observation_id,omitempty"`
-	EvidenceVersion  string `json:"evidence_version,omitempty"`
+	PolicyDecisionID string            `json:"policy_decision_id,omitempty"`
+	ObservationID    string            `json:"observation_id,omitempty"`
+	EvidenceVersion  string            `json:"evidence_version,omitempty"`
+	Detail           map[string]string `json:"detail,omitempty"`
 }
 
 type BehaviorReportAttempt struct {
@@ -195,16 +196,37 @@ func (s *PostgresStore) ListBehaviorReportCandidates(ctx context.Context, since 
 }
 
 func (s *PostgresStore) EnqueueBehaviorReport(ctx context.Context, row BehaviorReportOutboxRow) error {
+	payload := []byte(`{}`)
+	if len(row.Detail) > 0 {
+		if encoded, err := json.Marshal(row.Detail); err == nil {
+			payload = encoded
+		}
+	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO behavior_report_outbox(report_id,idempotency_key,channel_id,event_type,subject_type,subject_id,account_id,ip,target,target_type,occurred_at,payload) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT(idempotency_key) DO NOTHING`,
-		row.ReportID, row.IdempotencyKey, row.ChannelID, row.EventType, row.SubjectType, row.SubjectID, row.AccountID, row.IP, row.Target, row.TargetType, row.OccurredAt, []byte(`{}`))
+		row.ReportID, row.IdempotencyKey, row.ChannelID, row.EventType, row.SubjectType, row.SubjectID, row.AccountID, row.IP, row.Target, row.TargetType, row.OccurredAt, payload)
 	return err
 }
 
-const behaviorReportOutboxColumns = `report_id,idempotency_key,channel_id,event_type,subject_type,subject_id,account_id,ip,target,target_type,to_char(occurred_at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),status,attempts,coalesce(to_char(next_attempt_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),''),last_error,http_status,remote_id,coalesce(to_char(sent_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),''),to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),coalesce(payload->>'policy_decision_id',''),coalesce(payload->>'observation_id',''),coalesce(payload->>'evidence_version','')`
+const behaviorReportOutboxColumns = `report_id,idempotency_key,channel_id,event_type,subject_type,subject_id,account_id,ip,target,target_type,to_char(occurred_at,'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),status,attempts,coalesce(to_char(next_attempt_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),''),last_error,http_status,remote_id,coalesce(to_char(sent_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),''),to_char(created_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),to_char(updated_at,'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),coalesce(payload->>'policy_decision_id',''),coalesce(payload->>'observation_id',''),coalesce(payload->>'evidence_version',''),coalesce(payload::text,'{}')`
 
 func scanBehaviorReportOutbox(scanner interface{ Scan(...any) error }) (BehaviorReportOutboxRow, error) {
 	var row BehaviorReportOutboxRow
-	err := scanner.Scan(&row.ReportID, &row.IdempotencyKey, &row.ChannelID, &row.EventType, &row.SubjectType, &row.SubjectID, &row.AccountID, &row.IP, &row.Target, &row.TargetType, &row.OccurredAt, &row.Status, &row.Attempts, &row.NextAttemptAt, &row.LastError, &row.HTTPStatus, &row.RemoteID, &row.SentAt, &row.CreatedAt, &row.UpdatedAt, &row.PolicyDecisionID, &row.ObservationID, &row.EvidenceVersion)
+	var rawPayload string
+	err := scanner.Scan(&row.ReportID, &row.IdempotencyKey, &row.ChannelID, &row.EventType, &row.SubjectType, &row.SubjectID, &row.AccountID, &row.IP, &row.Target, &row.TargetType, &row.OccurredAt, &row.Status, &row.Attempts, &row.NextAttemptAt, &row.LastError, &row.HTTPStatus, &row.RemoteID, &row.SentAt, &row.CreatedAt, &row.UpdatedAt, &row.PolicyDecisionID, &row.ObservationID, &row.EvidenceVersion, &rawPayload)
+	if err == nil && rawPayload != "" && rawPayload != "{}" {
+		var parsed map[string]any
+		if json.Unmarshal([]byte(rawPayload), &parsed) == nil && len(parsed) > 0 {
+			detail := make(map[string]string, len(parsed))
+			for k, v := range parsed {
+				if str, ok := v.(string); ok && str != "" {
+					detail[k] = str
+				}
+			}
+			if len(detail) > 0 {
+				row.Detail = detail
+			}
+		}
+	}
 	return row, err
 }
 

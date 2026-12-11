@@ -276,7 +276,7 @@ func (s *Server) handleBehaviorReportChannelTest(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "该接口不支持此操作")
 		return
 	}
-	if s.observeTestRequest(w, r, "拟行为上报测试", id) {
+	if !behaviorReportLiveDeliveryEnabled() && s.observeTestRequest(w, r, "拟行为上报测试", id) {
 		return
 	}
 	ctx, cancel := contextWithRequestTimeout(r.Context())
@@ -300,10 +300,14 @@ func (s *Server) handleBehaviorReportChannelTest(w http.ResponseWriter, r *http.
 	if eventType == "" {
 		eventType = behaviorreport.EventProxyBehavior
 	}
-	secret, err := s.decryptConnectorSecret(channel.EncryptedSecret)
-	if err != nil {
-		writeError(w, http.StatusConflict, "behavior_report_secret_unavailable", "上报通道密钥不可用")
-		return
+	secret := ""
+	if strings.TrimSpace(channel.EncryptedSecret) != "" {
+		var err error
+		secret, err = s.decryptConnectorSecret(channel.EncryptedSecret)
+		if err != nil {
+			writeError(w, http.StatusConflict, "behavior_report_secret_unavailable", "上报通道密钥不可用")
+			return
+		}
 	}
 	sender, err := behaviorreport.NewSender(storeBehaviorReportChannel(channel), secret)
 	if err != nil {
@@ -313,7 +317,14 @@ func (s *Server) handleBehaviorReportChannelTest(w http.ResponseWriter, r *http.
 	result, sendErr := sender.Send(ctx, []behaviorreport.Event{{
 		ReportID: "behavior-report-test-" + shortToken(10), EventType: eventType, IP: "10.0.0.1",
 		AccountID: "test-account", Target: "test-target", TargetType: "ip", OccurredAt: time.Now().UTC(),
-		Detail: map[string]string{"test": "true"},
+		Detail: map[string]string{
+			"test":                "true",
+			"behavior_type":       eventType,
+			"domain":              "test-proxy.example.com",
+			"ioc":                 "test-ioc",
+			"threat_level":        "low",
+			"intelligence_source": "DPI",
+		},
 	}})
 	outcome := "succeeded"
 	message := ""
@@ -327,6 +338,12 @@ func (s *Server) handleBehaviorReportChannelTest(w http.ResponseWriter, r *http.
 		payload["error"] = message
 	} else {
 		payload["remote_id"] = result.RemoteID
+		if result.Accepted > 0 {
+			payload["accepted"] = result.Accepted
+		}
+		if len(result.Items) > 0 {
+			payload["items"] = result.Items
+		}
 	}
 	writeJSON(w, http.StatusOK, payload)
 }
@@ -494,7 +511,7 @@ func (s *Server) processBehaviorReportsContext(parentCtx context.Context, now ti
 	if s.isLicenseBlocked() {
 		return
 	}
-	if violationObservationOnly() {
+	if !behaviorReportLiveDeliveryEnabled() {
 		s.observeQueuedBehaviorReports()
 		return
 	}
@@ -559,21 +576,29 @@ func (s *Server) enqueueBehaviorReportCandidates(ctx context.Context, storage be
 }
 
 func (s *Server) deliverBehaviorReportChannel(ctx context.Context, storage behaviorReportReader, channel store.BehaviorReportChannel) {
-	if violationObservationOnly() {
+	if !behaviorReportLiveDeliveryEnabled() {
 		return
 	}
-	rows, err := storage.ClaimBehaviorReportBatch(ctx, channel.ChannelID, channel.BatchSize)
+	batchSize := channel.BatchSize
+	if batchSize <= 0 || batchSize > behaviorreport.DefaultBatchSize {
+		batchSize = behaviorreport.DefaultBatchSize
+	}
+	rows, err := storage.ClaimBehaviorReportBatch(ctx, channel.ChannelID, batchSize)
 	if err != nil || len(rows) == 0 {
 		return
 	}
-	secret, err := s.decryptConnectorSecret(channel.EncryptedSecret)
-	if err != nil {
-		for _, row := range rows {
-			if markErr := storage.MarkBehaviorReportFailed(ctx, row, 0, "上报通道密钥不可用"); markErr != nil {
-				log.Printf("behavior-report mark failed error channel=%s report=%s: %v", channel.ChannelID, row.ReportID, markErr)
+	secret := ""
+	if strings.TrimSpace(channel.EncryptedSecret) != "" {
+		var err error
+		secret, err = s.decryptConnectorSecret(channel.EncryptedSecret)
+		if err != nil {
+			for _, row := range rows {
+				if markErr := storage.MarkBehaviorReportFailed(ctx, row, 0, "上报通道密钥不可用"); markErr != nil {
+					log.Printf("behavior-report mark failed error channel=%s report=%s: %v", channel.ChannelID, row.ReportID, markErr)
+				}
 			}
+			return
 		}
-		return
 	}
 	sender, err := behaviorreport.NewSender(storeBehaviorReportChannel(channel), secret)
 	if err != nil {
@@ -586,18 +611,32 @@ func (s *Server) deliverBehaviorReportChannel(ctx context.Context, storage behav
 	}
 	events := make([]behaviorreport.Event, 0, len(rows))
 	for _, row := range rows {
+		detail := make(map[string]string, len(row.Detail)+1)
+		for k, v := range row.Detail {
+			detail[k] = v
+		}
+		detail["channel_id"] = channel.ChannelID
 		events = append(events, behaviorreport.Event{
 			ReportID: row.ReportID, EventType: row.EventType, SubjectType: row.SubjectType,
 			SubjectID: row.SubjectID, AccountID: row.AccountID, IP: row.IP,
 			Target: row.Target, TargetType: row.TargetType,
 			OccurredAt: parseBehaviorReportTime(row.OccurredAt),
-			Detail:     map[string]string{"channel_id": channel.ChannelID},
+			Detail:     detail,
 		})
 	}
 	result, sendErr := sender.Send(ctx, events)
 	if sendErr == nil {
-		for _, row := range rows {
-			if markErr := storage.MarkBehaviorReportSent(ctx, row, result.StatusCode, result.RemoteID); markErr != nil {
+		for idx, row := range rows {
+			remoteID := result.RemoteID
+			if idx < len(result.Items) {
+				it := result.Items[idx]
+				if it.ID != "" {
+					remoteID = it.ID
+				} else if it.Stored != nil && !*it.Stored && it.Reason != "" {
+					remoteID = "skipped:" + it.Reason
+				}
+			}
+			if markErr := storage.MarkBehaviorReportSent(ctx, row, result.StatusCode, remoteID); markErr != nil {
 				log.Printf("behavior-report mark sent error channel=%s report=%s: %v", channel.ChannelID, row.ReportID, markErr)
 			}
 		}

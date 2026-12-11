@@ -191,3 +191,104 @@ func TestBackoffAndIdempotencyAreStable(t *testing.T) {
 		t.Fatal("idempotency key must not collide on delimiter characters")
 	}
 }
+
+func TestSendSupportsSRunV1AndV2TopLevelAccessTokenAndBatchParsing(t *testing.T) {
+	var seenMethod string
+	var seenForm string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auth/get-access-token":
+			seenMethod = r.Method
+			_, _ = w.Write([]byte(`{"code":0,"message":"ok","version":"v1.6.0","data":{"access_token":"v1-tok"}}`))
+		case "/api/v2/auth/get-access-token":
+			raw, _ := io.ReadAll(r.Body)
+			seenForm = string(raw)
+			_, _ = w.Write([]byte(`{"code":0,"message":"ok","data":{"access_token":"v2-tok","lifetime":60}}`))
+		case "/api/ncu/security-behavior/report":
+			raw, _ := io.ReadAll(r.Body)
+			var body map[string]any
+			if err := json.Unmarshal(raw, &body); err != nil {
+				t.Fatalf("unmarshal request: %v", err)
+			}
+			if body["access_token"] != "v1-tok" && body["access_token"] != "v2-tok" {
+				t.Fatalf("top-level access_token missing: %+v", body)
+			}
+			if items, ok := body["items"].([]any); ok {
+				for _, entry := range items {
+					obj, _ := entry.(map[string]any)
+					if _, hasTok := obj["access_token"]; hasTok {
+						t.Fatalf("items entry must NOT carry access_token: %+v", obj)
+					}
+				}
+				storedFalse := false
+				_ = storedFalse
+				_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"accepted":1,"items":[{"id":12,"duplicate":false},{"id":"","duplicate":false,"stored":false,"reason":"未查询到在线账号"}]}}`))
+				return
+			}
+			if body["behavior_type"] != "circumvention" || body["source_event_id"] != "ev-single" || body["destination_port"] != float64(443) {
+				t.Fatalf("unexpected single payload: %+v", body)
+			}
+			_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"accepted":1,"items":[{"id":"88","duplicate":true}]}}`))
+		case "/reject":
+			_, _ = w.Write([]byte(`{"code":1,"message":"source_system_name 缺失"}`))
+		}
+	}))
+	defer server.Close()
+
+	// 1. srun4-api v1：GET 无密钥白名单 + 批量上报 + items[].id/stored=false 解析
+	chV1 := Channel{
+		ChannelID: "srun-v1", Name: "v1", EndpointURL: server.URL + "/api/ncu/security-behavior/report",
+		AuthType: AuthOAuth2Client, TokenEndpoint: server.URL + "/api/v1/auth/get-access-token", TokenMethod: http.MethodGet,
+		SourceSystemIP: "192.168.0.30", SourceSystemName: "Proxy Sentinel 防代理监测系统", BatchSize: 100, TimeoutSeconds: 5,
+	}
+	senderV1, err := NewSender(chV1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := senderV1.Send(context.Background(), []Event{
+		{ReportID: "ev-1", EventType: EventProxyBehavior, IP: "192.168.0.10", AccountID: "u1", OccurredAt: time.Date(2026, 12, 11, 2, 0, 0, 0, time.UTC)},
+		{ReportID: "ev-2", EventType: EventPoisonBehavior, IP: "192.168.0.11", OccurredAt: time.Date(2026, 12, 11, 2, 1, 0, 0, time.UTC)},
+	})
+	if err != nil {
+		t.Fatalf("v1 batch send: %v", err)
+	}
+	if seenMethod != http.MethodGet || res.Accepted != 1 || res.RemoteID != "12" || len(res.Items) != 2 {
+		t.Fatalf("unexpected v1 result: method=%s res=%+v", seenMethod, res)
+	}
+	if res.Items[1].Stored == nil || *res.Items[1].Stored || res.Items[1].Reason != "未查询到在线账号" {
+		t.Fatalf("expected stored=false and reason preserved, got %+v", res.Items[1])
+	}
+
+	// 2. srun4-api v2：POST appId/appSecret + 单条上报 + CST 时区格式化
+	chV2 := chV1
+	chV2.TokenEndpoint = server.URL + "/api/v2/auth/get-access-token"
+	chV2.TokenMethod = http.MethodPost
+	senderV2, err := NewSender(chV2, "myApp:mySecret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res2, err := senderV2.Send(context.Background(), []Event{{
+		ReportID: "ev-single", EventType: EventAbnormalBehavior, IP: "192.168.0.70",
+		OccurredAt: time.Date(2026, 12, 11, 2, 0, 0, 0, time.UTC),
+		Detail:     map[string]string{"behavior_type": "circumvention", "domain": "api.telegram.org", "destination_port": "443", "threat_level": "medium"},
+	}})
+	if err != nil {
+		t.Fatalf("v2 single send: %v", err)
+	}
+	if seenForm != "appId=myApp&appSecret=mySecret" || res2.RemoteID != "88" || !res2.Items[0].Duplicate {
+		t.Fatalf("unexpected v2 result: form=%q res=%+v", seenForm, res2)
+	}
+
+	// 3. 业务码非 0 必须按失败处理，超过 100 条拒绝发送
+	chReject := chV1
+	chReject.AuthType = AuthNone
+	chReject.EndpointURL = server.URL + "/reject"
+	senderReject, _ := NewSender(chReject, "")
+	if _, err = senderReject.Send(context.Background(), []Event{{ReportID: "r-bad", EventType: EventProxyBehavior, IP: "10.0.0.1", OccurredAt: time.Now()}}); !IsPermanent(err) {
+		t.Fatalf("business code != 0 must fail permanently, got %v", err)
+	}
+	overBatch := make([]Event, DefaultBatchSize+1)
+	if _, err = senderReject.Send(context.Background(), overBatch); !IsPermanent(err) {
+		t.Fatalf("batch > 100 must be rejected locally, got %v", err)
+	}
+}

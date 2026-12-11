@@ -3,6 +3,7 @@ package controlplane
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"proxy-sentinel/internal/behavioranomaly"
 	"proxy-sentinel/internal/behaviorreport"
 	"proxy-sentinel/internal/store"
 )
@@ -263,5 +265,55 @@ func TestBehaviorReportExhaustedAttemptsFail(t *testing.T) {
 	(&Server{reader: fake, actionMasterKey: []byte("behavior-report-test-key")}).processBehaviorReports(time.Now().UTC())
 	if len(fake.failed) != 1 {
 		t.Fatalf("exhausted attempts must fail permanently: %+v (retried=%+v)", fake.failed, fake.retried)
+	}
+}
+
+func TestBehaviorReportLiveDeliverySwitchAndAnomalyDetailPassthrough(t *testing.T) {
+	// 即使开启 PROXY_SENTINEL_BEHAVIOR_REPORT_LIVE_DELIVERY，下线/通知等观察模式开关仍必须保持开启
+	priorBypass := legacyTransportTestBypass.Swap(false)
+	t.Cleanup(func() { legacyTransportTestBypass.Store(priorBypass) })
+	t.Setenv("PROXY_SENTINEL_BEHAVIOR_REPORT_LIVE_DELIVERY", "true")
+	if !violationObservationOnly() {
+		t.Fatal("violationObservationOnly must remain true when only behavior report live delivery is enabled")
+	}
+	if !behaviorReportLiveDeliveryEnabled() {
+		t.Fatal("behaviorReportLiveDeliveryEnabled must honor PROXY_SENTINEL_BEHAVIOR_REPORT_LIVE_DELIVERY=true")
+	}
+
+	var received map[string]any
+	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auth/get-access-token":
+			_, _ = w.Write([]byte(`{"code":0,"message":"ok","data":{"access_token":"live-tok"}}`))
+		case "/api/ncu/security-behavior/report":
+			raw, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(raw, &received)
+			_, _ = w.Write([]byte(`{"code":0,"message":"success","data":{"accepted":1,"items":[{"id":"99","duplicate":false}]}}`))
+		}
+	}))
+	defer platform.Close()
+
+	ch := store.BehaviorReportChannel{
+		ChannelID: "srun-security-behavior", Name: "安全行为治理", Enabled: true,
+		EndpointURL: platform.URL + "/api/ncu/security-behavior/report",
+		AuthType: behaviorreport.AuthOAuth2Client, TokenEndpoint: platform.URL + "/api/v1/auth/get-access-token",
+		TokenMethod: http.MethodGet, SourceSystemIP: "192.168.0.30", SourceSystemName: "Proxy Sentinel",
+		BatchSize: 100, TimeoutSeconds: 5, SuccessStatusCodes: []int{200},
+	}
+	fake := &behaviorReportFakeStore{channels: []store.BehaviorReportChannel{ch}}
+	srv := &Server{reader: fake}
+	srv.enqueueAbnormalBehaviorNorthbound(context.Background(), behavioranomaly.Finding{
+		FindingID: "ba-f1", SubjectIP: "192.168.0.70", Category: behavioranomaly.CategoryCompliance,
+		RuleKey: "circumvention_vpn_domain", Severity: behavioranomaly.SeverityHigh,
+		PrimaryValue: "expressvpn.com", Metrics: map[string]any{"domain": "www.expressvpn.com", "dst_port": 443},
+		LastSeen: time.Now().UTC().Format(time.RFC3339),
+	})
+	if len(fake.enqueued) != 1 || fake.enqueued[0].Detail["behavior_type"] != "circumvention" {
+		t.Fatalf("expected enqueued detail with circumvention behavior_type, got %+v", fake.enqueued)
+	}
+	fake.claimed = [][]store.BehaviorReportOutboxRow{fake.enqueued}
+	srv.processBehaviorReports(time.Now().UTC())
+	if len(fake.sent) != 1 || received["access_token"] != "live-tok" || received["behavior_type"] != "circumvention" || received["domain"] != "www.expressvpn.com" {
+		t.Fatalf("expected live delivery with top-level access_token and anomaly detail, sent=%v received=%+v", fake.sent, received)
 	}
 }

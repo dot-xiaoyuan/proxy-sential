@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -15,6 +17,15 @@ import (
 var legacyTransportTestBypass atomic.Bool
 
 func violationObservationOnly() bool { return !legacyTransportTestBypass.Load() }
+
+// behaviorReportLiveDeliveryEnabled 仅控制北向行为上报通道实发与联调测试，
+// 不放开下线、封禁、解封或用户通知的观察模式红线保护。
+func behaviorReportLiveDeliveryEnabled() bool {
+	if !violationObservationOnly() {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_BEHAVIOR_REPORT_LIVE_DELIVERY")), "true")
+}
 
 func (s *Server) recordOutboundObservation(ctx context.Context, key, kind, target string, facts any) {
 	if s.operations == nil || s.operations.db == nil {

@@ -12,7 +12,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"proxy-sentinel/internal/outbound"
@@ -93,8 +95,8 @@ func NormalizeChannel(channel *Channel) {
 	if channel.BatchSize <= 0 {
 		channel.BatchSize = DefaultBatchSize
 	}
-	if channel.BatchSize > 500 {
-		channel.BatchSize = 500
+	if channel.BatchSize > DefaultBatchSize {
+		channel.BatchSize = DefaultBatchSize
 	}
 	if channel.TimeoutSeconds <= 0 {
 		channel.TimeoutSeconds = DefaultTimeoutSec
@@ -162,22 +164,58 @@ func (c Channel) Redacted() Channel {
 	return c
 }
 
-// Payload renders one batch using the channel's field mapping. Mapping values
-// are source expressions: "=literal" is a constant, "detail.key" reads the
-// event detail, and any other value reads a top-level event field.
+// chinaTimeZone 定义平台接口约定的北京时间（UTC+8）。
+var chinaTimeZone = time.FixedZone("CST", 8*3600)
+
+// Payload 根据渠道字段映射生成单条或批量上报 JSON 报文（单条平铺，批量包裹在 items 中；access_token 由 Send 统一置于顶层）。
 func (c Channel) Payload(events []Event) (map[string]any, error) {
 	if len(events) == 0 {
 		return map[string]any{}, nil
 	}
 	items := make([]map[string]any, 0, len(events))
 	for _, event := range events {
+		behaviorType := strings.TrimSpace(event.Detail["behavior_type"])
+		if behaviorType == "" {
+			behaviorType = eventTypeForReport(event.EventType)
+		}
+		occurredAt := event.OccurredAt
+		if occurredAt.IsZero() {
+			occurredAt = time.Now()
+		}
 		item := map[string]any{
-			"event_type":  eventTypeForReport(event.EventType),
-			"source":      "dpi",
-			"occurred_at": event.OccurredAt.UTC().Format("2006-01-02 15:04:05"),
-			"source_ip":   event.IP,
+			"behavior_type": behaviorType,
+			"event_type":    behaviorType,
+			"source":        "dpi",
+			"occurred_at":   occurredAt.In(chinaTimeZone).Format("2006-01-02 15:04:05"),
+			"source_ip":     event.IP,
+		}
+		if event.ReportID != "" {
+			item["source_event_id"] = truncate(event.ReportID, 128)
+		}
+		if event.AccountID != "" {
+			item["account"] = truncate(event.AccountID, 128)
+		}
+		// 透传文档约定的可选取证与情报标准字段
+		if src := strings.TrimSpace(event.Detail["intelligence_source"]); src != "" {
+			item["intelligence_source"] = src
+		} else {
+			item["intelligence_source"] = "DPI"
+		}
+		for _, field := range []string{"destination_ip", "destination_address", "domain", "ioc", "threat_level", "intelligence_type", "malware_family", "user_group"} {
+			if v := strings.TrimSpace(event.Detail[field]); v != "" {
+				item[field] = v
+			}
+		}
+		if portRaw := strings.TrimSpace(event.Detail["destination_port"]); portRaw != "" {
+			if port, convErr := strconv.Atoi(portRaw); convErr == nil && port >= 1 && port <= 65535 {
+				item["destination_port"] = port
+			}
 		}
 		for target, source := range c.FieldMapping {
+			// access_token 严禁出现在 items 子项中，仅允许在 Send 阶段写入顶层
+			if strings.EqualFold(strings.TrimSpace(target), "access_token") {
+				continue
+			}
 			item[target] = resolveMapping(source, event)
 		}
 		if _, ok := item["source_system_ip"]; !ok && c.SourceSystemIP != "" {
@@ -194,11 +232,10 @@ func (c Channel) Payload(events []Event) (map[string]any, error) {
 	return map[string]any{"items": items}, nil
 }
 
-// eventTypeForReport keeps the legacy platform vocabulary: it expects a
-// behaviour classification rather than the internal event name.
+// eventTypeForReport 将系统内部事件类型映射为平台标准行为类型标识（仅小写字母、数字和下划线）。
 func eventTypeForReport(eventType string) string {
 	switch eventType {
-	case EventPoisonBehavior:
+	case EventPoisonBehavior, EventAbnormalBehavior:
 		return "malware"
 	case EventProxyBehavior:
 		return "proxy"
@@ -236,9 +273,19 @@ func resolveMapping(source string, event Event) any {
 	return event.Detail[source]
 }
 
+// ItemResult 表示平台对单条上报事件的处理回执。
+type ItemResult struct {
+	ID        string `json:"id"`
+	Duplicate bool   `json:"duplicate"`
+	Stored    *bool  `json:"stored,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+}
+
 type Result struct {
 	StatusCode int
 	RemoteID   string
+	Accepted   int
+	Items      []ItemResult
 	Body       string
 }
 
@@ -248,7 +295,42 @@ type Sender struct {
 	client  *http.Client
 }
 
-var oauthTokenCache = outbound.NewTokenCache()
+type cachedTokenEntry struct {
+	token     string
+	expiresAt time.Time
+}
+
+type northboundTokenStore struct {
+	mu    sync.RWMutex
+	items map[string]cachedTokenEntry
+}
+
+func (s *northboundTokenStore) get(key string) (string, bool) {
+	s.mu.RLock()
+	entry, ok := s.items[key]
+	s.mu.RUnlock()
+	if !ok || !time.Now().Before(entry.expiresAt) {
+		return "", false
+	}
+	return entry.token, true
+}
+
+func (s *northboundTokenStore) set(key, tok string, ttl time.Duration) {
+	if tok == "" || ttl <= 0 {
+		return
+	}
+	s.mu.Lock()
+	s.items[key] = cachedTokenEntry{token: tok, expiresAt: time.Now().Add(ttl)}
+	s.mu.Unlock()
+}
+
+func (s *northboundTokenStore) del(key string) {
+	s.mu.Lock()
+	delete(s.items, key)
+	s.mu.Unlock()
+}
+
+var oauthTokenCache = &northboundTokenStore{items: map[string]cachedTokenEntry{}}
 
 func NewSender(channel Channel, secret string) (*Sender, error) {
 	NormalizeChannel(&channel)
@@ -259,18 +341,24 @@ func NewSender(channel Channel, secret string) (*Sender, error) {
 	return &Sender{channel: channel, secret: secret, client: client}, nil
 }
 
-// Send posts one batch and reports whether the channel accepted it. A 4xx is a
-// permanent rejection; everything else stays retryable.
+// Send 发送单批行为上报请求并按 SRun 北向协议解析业务返回结果（支持顶层 access_token 与 code/accepted/items）。
 func (s *Sender) Send(ctx context.Context, events []Event) (Result, error) {
+	if len(events) > DefaultBatchSize {
+		return Result{}, PermanentError{Err: fmt.Errorf("单次上报事件数量 %d 超过平台上限 %d", len(events), DefaultBatchSize)}
+	}
 	payload, err := s.channel.Payload(events)
 	if err != nil {
 		return Result{}, err
 	}
-	body, err := json.Marshal(payload)
+	token, cacheKey, err := s.token(ctx)
 	if err != nil {
 		return Result{}, err
 	}
-	token, err := s.token(ctx)
+	// 对接文档要求：access_token 必须位于请求体 JSON 顶层，且不得出现在 items[] 内部
+	if token != "" {
+		payload["access_token"] = token
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return Result{}, err
 	}
@@ -293,19 +381,79 @@ func (s *Sender) Send(ctx context.Context, events []Event) (Result, error) {
 	raw, _ := io.ReadAll(io.LimitReader(response.Body, bodyLimit))
 	result := Result{StatusCode: response.StatusCode, Body: string(raw)}
 	if s.accepted(response.StatusCode) {
-		var decoded map[string]any
-		if json.Unmarshal(raw, &decoded) == nil {
-			if value, ok := decoded["id"].(string); ok {
-				result.RemoteID = value
+		var envelope struct {
+			Code    *int   `json:"code"`
+			Message string `json:"message"`
+			ID      any    `json:"id"`
+			Data    *struct {
+				Accepted int `json:"accepted"`
+				Items    []struct {
+					ID        any    `json:"id"`
+					Duplicate bool   `json:"duplicate"`
+					Stored    *bool  `json:"stored"`
+					Reason    string `json:"reason"`
+				} `json:"items"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(raw, &envelope) == nil {
+			if envelope.Code != nil && *envelope.Code != 0 {
+				msg := strings.TrimSpace(envelope.Message)
+				if msg == "" {
+					msg = truncate(result.Body, 256)
+				}
+				errText := fmt.Errorf("平台业务拒绝 code=%d: %s", *envelope.Code, msg)
+				if *envelope.Code == 401 || *envelope.Code == 20401 {
+					if cacheKey != "" {
+						oauthTokenCache.del(cacheKey)
+					}
+					return result, errText
+				}
+				return result, PermanentError{Err: errText}
+			}
+			if envelope.Data != nil {
+				result.Accepted = envelope.Data.Accepted
+				for _, it := range envelope.Data.Items {
+					itemID := anyToString(it.ID)
+					if result.RemoteID == "" && itemID != "" {
+						result.RemoteID = itemID
+					}
+					result.Items = append(result.Items, ItemResult{
+						ID:        itemID,
+						Duplicate: it.Duplicate,
+						Stored:    it.Stored,
+						Reason:    strings.TrimSpace(it.Reason),
+					})
+				}
+			}
+			if result.RemoteID == "" {
+				result.RemoteID = anyToString(envelope.ID)
 			}
 		}
 		return result, nil
 	}
+	if (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) && cacheKey != "" {
+		oauthTokenCache.del(cacheKey)
+	}
 	message := fmt.Errorf("平台返回 HTTP %d: %s", response.StatusCode, truncate(result.Body, 256))
-	if response.StatusCode >= 400 && response.StatusCode < 500 {
+	if response.StatusCode >= 400 && response.StatusCode < 500 && response.StatusCode != http.StatusTooManyRequests && response.StatusCode != http.StatusUnauthorized {
 		return result, PermanentError{Err: message}
 	}
 	return result, message
+}
+
+func anyToString(v any) string {
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t)
+	case float64:
+		return strconv.FormatInt(int64(t), 10)
+	case int64:
+		return strconv.FormatInt(t, 10)
+	case int:
+		return strconv.Itoa(t)
+	default:
+		return ""
+	}
 }
 
 func (s *Sender) accepted(status int) bool {
@@ -317,62 +465,117 @@ func (s *Sender) accepted(status int) bool {
 	return false
 }
 
-// token performs the optional credential exchange. A GET token endpoint returns
-// the token in the body; the legacy platform used that shape.
-func (s *Sender) token(ctx context.Context) (string, error) {
+// parseAppCredentials 从渠道密钥中解析 SRun4 v2 接口所需的 appId 与 appSecret（支持 JSON 或 appId:appSecret 格式）。
+func parseAppCredentials(secret string) (string, string, bool) {
+	trimmed := strings.TrimSpace(secret)
+	if trimmed == "" {
+		return "", "", false
+	}
+	if strings.HasPrefix(trimmed, "{") {
+		var obj struct {
+			AppID     string `json:"appId"`
+			AppSecret string `json:"appSecret"`
+			SnakeID   string `json:"app_id"`
+			SnakeSec  string `json:"app_secret"`
+		}
+		if json.Unmarshal([]byte(trimmed), &obj) == nil {
+			id := strings.TrimSpace(obj.AppID)
+			if id == "" {
+				id = strings.TrimSpace(obj.SnakeID)
+			}
+			sec := strings.TrimSpace(obj.AppSecret)
+			if sec == "" {
+				sec = strings.TrimSpace(obj.SnakeSec)
+			}
+			if id != "" && sec != "" {
+				return id, sec, true
+			}
+		}
+		return "", "", false
+	}
+	if parts := strings.SplitN(trimmed, ":", 2); len(parts) == 2 {
+		id := strings.TrimSpace(parts[0])
+		sec := strings.TrimSpace(parts[1])
+		if id != "" && sec != "" && !strings.ContainsAny(id, " \t\r\n") {
+			return id, sec, true
+		}
+	}
+	return "", "", false
+}
+
+// token 获取并缓存访问令牌，兼容 srun4-api v1（GET 无密钥白名单）、v2（POST appId/appSecret）与通用 OAuth2 交换。
+func (s *Sender) token(ctx context.Context) (string, string, error) {
 	if s.channel.AuthType == AuthNone {
-		return "", nil
+		return "", "", nil
 	}
 	if s.channel.AuthType == AuthBearer {
 		if s.secret == "" {
-			return "", fmt.Errorf("上报通道未配置密钥")
+			return "", "", fmt.Errorf("上报通道未配置密钥")
 		}
-		return s.secret, nil
+		return s.secret, "", nil
 	}
-	if s.channel.TokenEndpoint == "" || s.secret == "" {
-		return "", fmt.Errorf("上报通道未配置令牌地址或密钥")
+	if s.channel.TokenEndpoint == "" {
+		return "", "", fmt.Errorf("上报通道未配置令牌地址")
+	}
+	// GET 白名单模式允许无密钥；POST 模式若无密钥则报错
+	if s.channel.TokenMethod == http.MethodPost && strings.TrimSpace(s.secret) == "" {
+		return "", "", fmt.Errorf("上报通道未配置令牌请求密钥")
 	}
 	cacheKey := outbound.CacheKey(s.channel.TokenMethod, s.channel.TokenEndpoint, s.channel.TokenScope, s.secret)
-	if cached, ok := oauthTokenCache.Get(cacheKey); ok {
-		return cached, nil
+	if cached, ok := oauthTokenCache.get(cacheKey); ok {
+		return cached, cacheKey, nil
 	}
 	var request *http.Request
 	var err error
 	if s.channel.TokenMethod == http.MethodPost {
 		form := url.Values{}
-		if s.channel.TokenScope != "" {
+		useSRunV2 := false
+		if appID, appSecret, ok := parseAppCredentials(s.secret); ok {
+			form.Set("appId", appID)
+			form.Set("appSecret", appSecret)
+			useSRunV2 = true
+		} else if s.channel.TokenScope != "" {
 			form.Set("scope", s.channel.TokenScope)
 		}
 		request, err = http.NewRequestWithContext(ctx, http.MethodPost, s.channel.TokenEndpoint, strings.NewReader(form.Encode()))
 		if err == nil {
 			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if !useSRunV2 && s.secret != "" {
+				request.Header.Set("X-Proxy-Sentinel-Credential", s.secret)
+			}
 		}
 	} else {
 		endpoint := s.channel.TokenEndpoint
 		if s.channel.TokenScope != "" {
-			endpoint += "?scope=" + url.QueryEscape(s.channel.TokenScope)
+			sep := "?"
+			if strings.Contains(endpoint, "?") {
+				sep = "&"
+			}
+			endpoint += sep + "scope=" + url.QueryEscape(s.channel.TokenScope)
 		}
 		request, err = http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err == nil && s.secret != "" {
+			request.Header.Set("X-Proxy-Sentinel-Credential", s.secret)
+		}
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	request.Header.Set("X-Proxy-Sentinel-Credential", s.secret)
 	response, err := s.client.Do(request)
 	if err != nil {
-		return "", fmt.Errorf("获取上报令牌失败: %w", err)
+		return "", "", fmt.Errorf("获取上报令牌失败: %w", err)
 	}
 	defer response.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(response.Body, bodyLimit))
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return "", fmt.Errorf("获取上报令牌失败: HTTP %d", response.StatusCode)
+		return "", "", fmt.Errorf("获取上报令牌失败: HTTP %d", response.StatusCode)
 	}
 	token, ttl := outbound.ExtractTokenAndTTL(raw)
 	if token == "" {
-		return "", fmt.Errorf("上报令牌响应缺少令牌字段")
+		return "", "", fmt.Errorf("上报令牌响应缺少令牌字段: %s", truncate(string(raw), 160))
 	}
-	oauthTokenCache.Set(cacheKey, token, ttl)
-	return token, nil
+	oauthTokenCache.set(cacheKey, token, ttl)
+	return token, cacheKey, nil
 }
 
 // PermanentError marks a rejection that must not be retried.

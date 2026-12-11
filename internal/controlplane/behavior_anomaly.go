@@ -884,6 +884,7 @@ func (s *Server) enqueueAbnormalBehaviorNorthbound(ctx context.Context, f behavi
 			continue
 		}
 		reportID := fmt.Sprintf("ba-%s-%s", ch.ChannelID, f.FindingID)
+		detail := abnormalBehaviorReportDetail(f)
 		_ = storage.EnqueueBehaviorReport(ctx, store.BehaviorReportOutboxRow{
 			ReportID:       reportID,
 			IdempotencyKey: reportID,
@@ -900,8 +901,51 @@ func (s *Server) enqueueAbnormalBehaviorNorthbound(ctx context.Context, f behavi
 			NextAttemptAt:  nowStr,
 			CreatedAt:      nowStr,
 			UpdatedAt:      nowStr,
+			Detail:         detail,
 		})
 	}
+}
+
+// abnormalBehaviorReportDetail 将异常上网行为线索转换为北向上报标准扩展字段。
+func abnormalBehaviorReportDetail(f behavioranomaly.Finding) map[string]string {
+	behaviorType := "malware"
+	switch f.RuleKey {
+	case "circumvention_vpn_domain", "restricted_overseas_media", "tor_proxy_port":
+		behaviorType = "circumvention"
+	}
+	threatLevel := "medium"
+	if f.Severity == behavioranomaly.SeverityCritical || f.Severity == behavioranomaly.SeverityHigh {
+		threatLevel = "high"
+	} else if f.Severity == behavioranomaly.SeverityLow {
+		threatLevel = "low"
+	}
+	detail := map[string]string{
+		"behavior_type":       behaviorType,
+		"threat_level":        threatLevel,
+		"intelligence_type":   string(f.Category),
+		"intelligence_source": "DPI",
+	}
+	if f.PrimaryValue != "" {
+		detail["ioc"] = f.PrimaryValue
+		if strings.Contains(f.PrimaryValue, ".") {
+			detail["domain"] = f.PrimaryValue
+		}
+	}
+	if dom, ok := f.Metrics["domain"].(string); ok && strings.TrimSpace(dom) != "" {
+		detail["domain"] = strings.TrimSpace(dom)
+	}
+	if rootDom, ok := f.Metrics["root_domain"].(string); ok && strings.TrimSpace(rootDom) != "" {
+		detail["domain"] = strings.TrimSpace(rootDom)
+	}
+	if portNum, ok := f.Metrics["dst_port"].(int); ok && portNum >= 1 && portNum <= 65535 {
+		detail["destination_port"] = strconv.Itoa(portNum)
+	} else if portFloat, ok := f.Metrics["dst_port"].(float64); ok && portFloat >= 1 && portFloat <= 65535 {
+		detail["destination_port"] = strconv.Itoa(int(portFloat))
+	}
+	if ips, ok := f.Metrics["sample_dst_ips"].([]string); ok && len(ips) > 0 && strings.TrimSpace(ips[0]) != "" {
+		detail["destination_ip"] = strings.TrimSpace(ips[0])
+	}
+	return detail
 }
 
 func (s *Server) startBehaviorAnomalyWorker(ctx context.Context) {
