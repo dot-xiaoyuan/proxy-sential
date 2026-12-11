@@ -32,12 +32,24 @@ it('案件历史使用准确统计、数字跳页和20/50页长，每次只读�
   await screen.findByText('共 61 条')
   fireEvent.click(screen.getByTitle('4'))
   await screen.findByText('admin · 记录60')
-  expect(api.caseHistory).toHaveBeenLastCalledWith('case-204', 'comments', '60', 20)
+  expect(api.caseHistory).toHaveBeenLastCalledWith(
+    'case-204',
+    'comments',
+    '60',
+    20,
+    expect.any(AbortSignal),
+  )
   expect(api.caseHistory).toHaveBeenCalledTimes(2)
   fireEvent.mouseDown(screen.getByRole('combobox'))
   fireEvent.click(screen.getByText('50 / page'))
   await waitFor(() =>
-    expect(api.caseHistory).toHaveBeenLastCalledWith('case-204', 'comments', '0', 50),
+    expect(api.caseHistory).toHaveBeenLastCalledWith(
+      'case-204',
+      'comments',
+      '0',
+      50,
+      expect.any(AbortSignal),
+    ),
   )
   await waitFor(() => expect(screen.getByTitle('1')).toHaveClass('ant-pagination-item-active'))
 })

@@ -7,6 +7,8 @@ type AppServerPaginationProps = {
   page: number
   pageSize: number
   total?: number
+  /** 当总数尚未就绪或统计失败时，依据主列表返回标记允许游标上下翻页。 */
+  hasMore?: boolean
   onChange: (page: number, pageSize: number) => void
   /** 统计尚未就绪时显示明确的读取状态，不使用已加载条数替代总数。 */
   totalText?: string
@@ -18,26 +20,33 @@ export function AppServerPagination({
   page,
   pageSize,
   total,
+  hasMore = false,
   onChange,
   totalText,
   showSizeChanger = true,
 }: AppServerPaginationProps) {
   const hasTotal = typeof total === 'number' && Number.isFinite(total) && total >= 0
+  const canNavigateWithoutTotal = !hasTotal && (hasMore || page > 1)
+  const effectiveTotal = hasTotal
+    ? total
+    : canNavigateWithoutTotal
+      ? (hasMore ? page + 1 : page) * pageSize
+      : 0
   return (
     <Pagination
       aria-busy={disabled}
       aria-label="列表分页"
       className="app-server-pagination ps-pagination-bar ps-server-pagination"
       current={page}
-      disabled={disabled || !hasTotal}
+      disabled={disabled || (!hasTotal && !canNavigateWithoutTotal)}
       pageSize={pageSize}
       pageSizeOptions={[20, 50]}
-      showQuickJumper
+      showQuickJumper={hasTotal}
       showSizeChanger={showSizeChanger}
       showTotal={() =>
         totalText ?? (hasTotal ? `共 ${(total ?? 0).toLocaleString('zh-CN')} 条` : '正在读取总数')
       }
-      total={hasTotal ? total : 0}
+      total={effectiveTotal}
       onChange={(nextPage, nextSize) => onChange(nextSize !== pageSize ? 1 : nextPage, nextSize)}
     />
   )

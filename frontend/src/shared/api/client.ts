@@ -230,6 +230,7 @@ export async function request<T>(
   const { deferTaskPolling, timeoutMs, signal: externalSignal, ...fetchInit } = init ?? {}
   const { signal, cleanup } = combineAbortSignals(externalSignal, timeoutMs)
   let response: Response
+  let payload: unknown
   try {
     response = await fetch(`${baseUrl}${cleanPath}`, {
       credentials: 'include',
@@ -237,25 +238,27 @@ export async function request<T>(
       signal,
       headers,
     })
+
+    if (!response.ok) {
+      if (response.status === 401 && !sessionEndpoints.has(cleanPath.split('?')[0])) {
+        csrfToken = ''
+        clearOperationTasks()
+        unauthorizedHandler?.()
+      } else if (response.status === 402) {
+        licenseBlockedHandler?.()
+      }
+      const text = await response.text()
+      throw new ApiError(response.status, text || `HTTP ${response.status}`)
+    }
+
+    if (response.status === 204) return undefined as T
+
+    payload = await response.json()
   } finally {
+    // 覆盖响应头与响应体读取全流程，解析完成后再释放超时计时器。
     cleanup()
   }
 
-  if (!response.ok) {
-    if (response.status === 401 && !sessionEndpoints.has(cleanPath.split('?')[0])) {
-      csrfToken = ''
-      clearOperationTasks()
-      unauthorizedHandler?.()
-    } else if (response.status === 402) {
-      licenseBlockedHandler?.()
-    }
-    const text = await response.text()
-    throw new ApiError(response.status, text || `HTTP ${response.status}`)
-  }
-
-  if (response.status === 204) return undefined as T
-
-  const payload: unknown = await response.json()
   if (response.status === 202 && !deferTaskPolling && isOperationTask(payload)) {
     const task = await awaitOperationTask(
       payload,
@@ -284,8 +287,8 @@ function search(params: Record<string, string | number | boolean | undefined>) {
 }
 
 export const api = {
-  session: async () => {
-    const session = await request<Session>('/session')
+  session: async (signal?: AbortSignal) => {
+    const session = await request<Session>('/session', { signal })
     csrfToken = session.csrf_token ?? ''
     return session
   },
@@ -352,48 +355,68 @@ export const api = {
     request<DeviceInventoryMetadataResponse>(`/device-inventory/metadata${search(query)}`, {
       signal,
     }),
-  deviceRecognitionSummary: (window?: string) =>
+  deviceRecognitionSummary: (window?: string, signal?: AbortSignal) =>
     request<DeviceRecognitionSummary>(
       window
         ? `/device-recognition/summary?window=${encodeURIComponent(window)}`
         : '/device-recognition/summary',
+      { signal },
     ),
-  routerObservations: (query: RouterObservationQuery = {}) =>
-    request<RouterAssessmentPage>(`/router-observations${search(query)}`),
-  routerObservation: (assessmentId: string) =>
-    request<RouterObservationDetail>(`/router-observations/${encodeURIComponent(assessmentId)}`),
-  device: (deviceId: string, query: DeviceQuery) =>
-    request<ObservedDevice>(`/devices/${encodeURIComponent(deviceId)}${search(query)}`),
-  deviceSignals: (query: DeviceQuery) =>
-    request<{ items: DeviceSignal[] }>(`/device-signals${search(query)}`),
-  deviceFingerprintConflicts: (query: DeviceQuery) =>
-    request<{ items: DeviceConflict[] }>(`/device-fingerprint-conflicts${search(query)}`),
+  routerObservations: (query: RouterObservationQuery = {}, signal?: AbortSignal) =>
+    request<RouterAssessmentPage>(`/router-observations${search(query)}`, { signal }),
+  routerObservation: (assessmentId: string, signal?: AbortSignal) =>
+    request<RouterObservationDetail>(`/router-observations/${encodeURIComponent(assessmentId)}`, {
+      signal,
+    }),
+  device: (deviceId: string, query: DeviceQuery, signal?: AbortSignal) =>
+    request<ObservedDevice>(`/devices/${encodeURIComponent(deviceId)}${search(query)}`, { signal }),
+  deviceSignals: (query: DeviceQuery, signal?: AbortSignal) =>
+    request<{ items: DeviceSignal[] }>(`/device-signals${search(query)}`, { signal }),
+  deviceFingerprintConflicts: (query: DeviceQuery, signal?: AbortSignal) =>
+    request<{ items: DeviceConflict[] }>(`/device-fingerprint-conflicts${search(query)}`, {
+      signal,
+    }),
   risks: (query: RiskQuery, signal?: AbortSignal) =>
     request<RiskListResponse>(`/risks${search(query)}`, { signal }),
   streamRiskCutover: (signal?: AbortSignal) =>
     request<StreamRiskCutoverResponse>('/risks/stream-cutover', { signal }),
   streamRiskCurrent: (query: StreamRiskCurrentQuery, signal?: AbortSignal) =>
     request<StreamRiskCurrentPage>(`/risks/stream-current${search(query)}`, { signal }),
-  streamRiskEvidence: (subjectType: 'ip' | 'account', subjectId: string, evidenceId: string) =>
+  streamRiskEvidence: (
+    subjectType: 'ip' | 'account',
+    subjectId: string,
+    evidenceId: string,
+    signal?: AbortSignal,
+  ) =>
     request<Evidence>(
       `/risks/stream-evidence${search({ subject_type: subjectType, subject_id: subjectId, evidence_id: evidenceId })}`,
+      { signal },
     ),
-  ipRisk: (ip: string) => request<RiskSnapshot>(`/ips/${encodeURIComponent(ip)}/risk`),
-  ipEvidence: (ip: string, query: EvidenceQuery = {}) =>
-    request<{ evidence: Evidence[] }>(`/ips/${encodeURIComponent(ip)}/evidence${search(query)}`),
-  ipActivity: (ip: string, limit = 50) =>
-    request<IpActivityProfile>(`/ips/${encodeURIComponent(ip)}/activity${search({ limit })}`),
-  ipDevices: (ip: string, query: DeviceQuery = {}) =>
-    request<IpDeviceInventory>(`/ips/${encodeURIComponent(ip)}/devices${search(query)}`),
-  ipEvents: (ip: string, limit = 50) =>
+  ipRisk: (ip: string, signal?: AbortSignal) =>
+    request<RiskSnapshot>(`/ips/${encodeURIComponent(ip)}/risk`, { signal }),
+  ipEvidence: (ip: string, query: EvidenceQuery = {}, signal?: AbortSignal) =>
+    request<{ evidence: Evidence[] }>(`/ips/${encodeURIComponent(ip)}/evidence${search(query)}`, {
+      signal,
+    }),
+  ipActivity: (ip: string, limit = 50, signal?: AbortSignal) =>
+    request<IpActivityProfile>(`/ips/${encodeURIComponent(ip)}/activity${search({ limit })}`, {
+      signal,
+    }),
+  ipDevices: (ip: string, query: DeviceQuery = {}, signal?: AbortSignal) =>
+    request<IpDeviceInventory>(`/ips/${encodeURIComponent(ip)}/devices${search(query)}`, {
+      signal,
+    }),
+  ipEvents: (ip: string, limit = 50, signal?: AbortSignal) =>
     request<{ events: NormalizedEventSummary[] }>(
       `/ips/${encodeURIComponent(ip)}/events${search({ limit })}`,
+      { signal },
     ),
-  accountIdentity: (accountId: string, query: IdentityQuery = {}) =>
+  accountIdentity: (accountId: string, query: IdentityQuery = {}, signal?: AbortSignal) =>
     request<AccountIdentityProfile>(
       `/accounts/${encodeURIComponent(accountId)}/identity${search(query)}`,
+      { signal },
     ),
-  deviceNameEvidence: (endpointId: string, offset = 0, limit = 20) =>
+  deviceNameEvidence: (endpointId: string, offset = 0, limit = 20, signal?: AbortSignal) =>
     request<{
       items: {
         value: string
@@ -409,15 +432,17 @@ export const api = {
       total: number
     }>(
       `/endpoints/${encodeURIComponent(endpointId)}/name-evidence?limit=${limit}&offset=${offset}`,
+      { signal },
     ),
   updateDeviceName: (endpointId: string, value: string) =>
     request(`/endpoints/${encodeURIComponent(endpointId)}/name-note`, {
       method: 'POST',
       body: JSON.stringify({ value }),
     }),
-  endpointIdentity: (endpointId: string, query: IdentityQuery = {}) =>
+  endpointIdentity: (endpointId: string, query: IdentityQuery = {}, signal?: AbortSignal) =>
     request<EndpointIdentityProfile>(
       `/endpoints/${encodeURIComponent(endpointId)}/identity${search(query)}`,
+      { signal },
     ),
   aiRelayUsages: (query: AIRelayUsageQuery, signal?: AbortSignal) =>
     request<AIRelayUsagePage>(`/ai-relay/usages${search(query)}`, { signal }),
@@ -461,8 +486,8 @@ export const api = {
     request<AuditLogListResponse>(`/audit-logs${search(query)}`, { signal }),
   auditLog: (auditId: string, signal?: AbortSignal) =>
     request<AuditLog>(`/audit-logs/${encodeURIComponent(auditId)}`, { signal }),
-  deviceFingerprintLibrary: () =>
-    request<DeviceFingerprintLibraryStatus>('/device-fingerprint-library'),
+  deviceFingerprintLibrary: (signal?: AbortSignal) =>
+    request<DeviceFingerprintLibraryStatus>('/device-fingerprint-library', { signal }),
   updateDeviceFingerprintLibrary: () =>
     request<DeviceFingerprintLibraryStatus>('/device-fingerprint-library/update', {
       method: 'POST',
@@ -500,11 +525,19 @@ export const api = {
     } = {},
     signal?: AbortSignal,
   ) => request<RiskCaseListResponse>(`/cases${search(query)}`, { signal }),
-  caseHistory: (caseId: string, kind: CaseHistoryKind, cursor = '0', limit = 20) =>
+  caseHistory: (
+    caseId: string,
+    kind: CaseHistoryKind,
+    cursor = '0',
+    limit = 20,
+    signal?: AbortSignal,
+  ) =>
     request<CaseHistoryResponse>(
       `/cases/${encodeURIComponent(caseId)}/history/${kind}${search({ limit, cursor })}`,
+      { signal },
     ),
-  caseDetail: (caseId: string) => request<RiskCase>(`/cases/${encodeURIComponent(caseId)}`),
+  caseDetail: (caseId: string, signal?: AbortSignal) =>
+    request<RiskCase>(`/cases/${encodeURIComponent(caseId)}`, { signal }),
   assignCase: (caseId: string, assignee_id: string) =>
     request<RiskCase>(`/cases/${encodeURIComponent(caseId)}/assign`, {
       method: 'POST',
@@ -535,7 +568,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ case_ids, operation, assignee_id }),
     }),
-  organization: () => request<Organization>('/organization'),
+  organization: (signal?: AbortSignal) => request<Organization>('/organization', { signal }),
   organizationList: <K extends OrganizationKind>(
     kind: K,
     query: ListQuery = {},
@@ -543,17 +576,21 @@ export const api = {
   ) => request<OrganizationListResponse<K>>(`/organization${search({ ...query, kind })}`, { signal }),
   saveOrganization: <T>(kind: string, payload: T) =>
     request<T>(`/organization/${kind}`, { method: 'POST', body: JSON.stringify(payload) }),
-  actionConnectors: () =>
+  actionConnectors: (signal?: AbortSignal) =>
     request<{ items: ActionConnector[]; global_stop: boolean; read_only: boolean }>(
       '/actions/connectors',
+      { signal },
     ),
   saveActionConnector: (payload: ActionConnector & { secret?: string }) =>
     request<ActionConnector>('/actions/connectors', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  identitySource: (id: string) =>
-    request<ManagedIdentitySource>(`/actions/connectors/${encodeURIComponent(id)}/identity-source`),
+  identitySource: (id: string, signal?: AbortSignal) =>
+    request<ManagedIdentitySource>(
+      `/actions/connectors/${encodeURIComponent(id)}/identity-source`,
+      { signal },
+    ),
   saveIdentitySource: (
     id: string,
     value: { configuration: ManagedIdentityConfiguration; config_version: number },
@@ -562,8 +599,10 @@ export const api = {
       `/actions/connectors/${encodeURIComponent(id)}/identity-source`,
       { method: 'PUT', body: JSON.stringify(value) },
     ),
-  fourKDatabase: (id: string) =>
-    request<FourKDatabaseResponse>(`/actions/connectors/${encodeURIComponent(id)}/4k-database`),
+  fourKDatabase: (id: string, signal?: AbortSignal) =>
+    request<FourKDatabaseResponse>(`/actions/connectors/${encodeURIComponent(id)}/4k-database`, {
+      signal,
+    }),
   saveFourKDatabase: (id: string, value: FourKDatabaseConfig) =>
     request<FourKDatabaseResponse>(`/actions/connectors/${encodeURIComponent(id)}/4k-database`, {
       method: 'PUT',
@@ -578,9 +617,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ source }),
     }),
-  srun4KIntegrations: () => request<{ items: SRun4KIntegration[] }>('/integrations/srun4k'),
-  srun4KIntegration: (id: string) =>
-    request<SRun4KIntegration>(`/integrations/srun4k/${encodeURIComponent(id)}`),
+  srun4KIntegrations: (signal?: AbortSignal) =>
+    request<{ items: SRun4KIntegration[] }>('/integrations/srun4k', { signal }),
+  srun4KIntegration: (id: string, signal?: AbortSignal) =>
+    request<SRun4KIntegration>(`/integrations/srun4k/${encodeURIComponent(id)}`, { signal }),
   createSRun4KIntegration: (value: SRun4KIntegrationRequest) =>
     request<SRun4KIntegration>('/integrations/srun4k', {
       method: 'POST',
@@ -603,7 +643,8 @@ export const api = {
     request<SRun4KSyncResult>(`/integrations/srun4k/${encodeURIComponent(id)}/sync`, {
       method: 'POST',
     }),
-  identityBridge: () => request<IdentityBridge>('/integrations/identity/bridge'),
+  identityBridge: (signal?: AbortSignal) =>
+    request<IdentityBridge>('/integrations/identity/bridge', { signal }),
   clearIdentityBridgeQuarantine: () =>
     request<{ cleared: number; quarantine_queue: number }>(
       '/integrations/identity/bridge/quarantine/clear',
@@ -616,7 +657,11 @@ export const api = {
     ),
   identityBridgeRuns: (
     query: { kind?: string; status?: string; limit?: number; cursor?: string } = {},
-  ) => request<IdentityBridgeRunPage>(`/integrations/identity/bridge/runs${search(query)}`),
+    signal?: AbortSignal,
+  ) =>
+    request<IdentityBridgeRunPage>(`/integrations/identity/bridge/runs${search(query)}`, {
+      signal,
+    }),
   testActionConnector: (connectorId: string) =>
     request<{
       connector_id: string
@@ -642,9 +687,10 @@ export const api = {
       headers: { 'Idempotency-Key': idempotencyKey },
       body: JSON.stringify(payload),
     }),
-  nativeObservations: (actionId: string, before?: string) =>
+  nativeObservations: (actionId: string, before?: string, signal?: AbortSignal) =>
     request<NativeObservationPage>(
       `/actions/${encodeURIComponent(actionId)}/native-observations?limit=50${before ? `&before=${encodeURIComponent(before)}` : ''}`,
+      { signal },
     ),
   revokeAction: (actionId: string) =>
     request<EnforcementAction>(`/actions/${encodeURIComponent(actionId)}/revoke`, {

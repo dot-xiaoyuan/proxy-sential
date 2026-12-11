@@ -11,14 +11,31 @@ import {
   SharingTrendReport,
 } from '../features/reports/DefenseReports'
 import { SystemLoadPanel } from '../features/reports/SystemLoadPanel'
-import { useSession } from '../shared/api/queries'
+import { queryKeys, useSession } from '../shared/api/queries'
+import { sharedQueryKeys } from '../shared/api/sharedQueryKeys'
 import { can } from '../shared/auth/permissions'
 import { Notice } from '../shared/ui/Notice'
+
+// 仅刷新报表与系统负载自身依赖的查询键，避免误触发 session / license-status 重查。
+const REPORT_QUERY_PREFIXES = new Set<string>([
+  'reports',
+  queryKeys.systemStatus[0],
+  queryKeys.ingestStatus[0],
+  'device-recognition-summary',
+  sharedQueryKeys.routerSummary[0],
+  sharedQueryKeys.sharedSummaryPrefix[0],
+  sharedQueryKeys.sharedTrendPrefix[0],
+  sharedQueryKeys.sharedCoverageStatus[0],
+])
 
 export function ReportsPage() {
   const { data: session } = useSession()
   const queryClient = useQueryClient()
-  const fetching = useIsFetching({ queryKey: ['reports'] }) > 0
+  const fetching =
+    useIsFetching({
+      predicate: (query) =>
+        typeof query.queryKey[0] === 'string' && REPORT_QUERY_PREFIXES.has(query.queryKey[0]),
+    }) > 0
   const identity = can(session, 'identity:read')
   const policies = can(session, 'policies:read')
   const cases = can(session, 'cases:read')
@@ -30,6 +47,14 @@ export function ReportsPage() {
     )
   }
 
+  const refreshReports = () => {
+    void queryClient.invalidateQueries({
+      refetchType: 'active',
+      predicate: (query) =>
+        typeof query.queryKey[0] === 'string' && REPORT_QUERY_PREFIXES.has(query.queryKey[0]),
+    })
+  }
+
   return (
     <main className="page reports-page">
       <div className="report-toolbar">
@@ -37,7 +62,7 @@ export function ReportsPage() {
           className="report-refresh"
           icon={<ReloadOutlined />}
           loading={fetching}
-          onClick={() => void queryClient.invalidateQueries({ refetchType: 'active' })}
+          onClick={refreshReports}
         >
           刷新报表与负载
         </Button>

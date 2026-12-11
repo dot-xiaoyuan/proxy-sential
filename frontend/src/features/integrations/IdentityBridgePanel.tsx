@@ -55,7 +55,7 @@ export function IdentityBridgePanel({
   const canManage = can(session.data, 'integrations:write')
   const bridge = useQuery({
     queryKey: ['identity-bridge'],
-    queryFn: api.identityBridge,
+    queryFn: ({ signal }) => api.identityBridge(signal),
     refetchInterval: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,

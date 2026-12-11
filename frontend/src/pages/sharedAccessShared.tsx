@@ -256,19 +256,21 @@ export function EventReferences({ ids }: { ids: string[] }) {
 export function useReviewPagination(path: string, prefix: string, enabled = true) {
   const pagination = useServerPagination(`${prefix}_`)
   const metadata = usePaginationMetadata(`${path}/metadata`, '', enabled)
+  const isFirstPage = pagination.page === 1
   const snapshot = metadata.data?.snapshot
+  // 第 1 页跳过 metadata -> position 串行瀑布，直接与 metadata 并行发起列表请求。
   const position = useCursorPagePosition({
     path: `${path}/position`,
     query: { snapshot },
     page: pagination.page,
     pageSize: pagination.pageSize,
-    enabled: enabled && Boolean(metadata.data),
+    enabled: enabled && !isFirstPage && Boolean(metadata.data),
   })
   return {
     ...pagination,
-    cursor: position.cursor ?? '',
-    snapshot: snapshot ?? '',
-    ready: position.ready,
+    cursor: isFirstPage ? '' : (position.cursor ?? ''),
+    snapshot: isFirstPage ? '' : (snapshot ?? ''),
+    ready: enabled && (isFirstPage || position.ready),
     position,
     metadata,
   }
@@ -276,9 +278,11 @@ export function useReviewPagination(path: string, prefix: string, enabled = true
 export function ReviewPagination({
   value,
   loading = false,
+  hasMore = false,
 }: {
   value: ReturnType<typeof useReviewPagination>
   loading?: boolean
+  hasMore?: boolean
 }) {
   return (
     <>
@@ -290,6 +294,7 @@ export function ReviewPagination({
         page={value.page}
         pageSize={value.pageSize}
         total={value.metadata.data?.total}
+        hasMore={hasMore}
         totalText={value.metadata.isError ? '数量读取失败' : undefined}
         onChange={value.update}
       />

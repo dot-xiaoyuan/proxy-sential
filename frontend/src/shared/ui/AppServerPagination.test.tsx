@@ -66,6 +66,42 @@ describe('AppServerPagination', () => {
     expect(screen.getByText('共 0 条')).toBeVisible()
     expect(screen.getByTitle('Next Page')).toHaveClass('ant-pagination-disabled')
   })
+
+  it('无 total 但主列表存在下一页游标时仍允许正常上下翻页，不锁死分页器', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <AppServerPagination
+        page={1}
+        pageSize={20}
+        hasMore
+        totalText="数量读取失败"
+        onChange={onChange}
+      />,
+    )
+    expect(screen.getByText('数量读取失败')).toBeVisible()
+    expect(document.querySelector('.app-server-pagination')).not.toHaveClass(
+      'ant-pagination-disabled',
+    )
+    expect(document.querySelector('.ant-pagination-options-quick-jumper')).toBeNull()
+    expect(screen.getByTitle('Next Page')).not.toHaveClass('ant-pagination-disabled')
+
+    fireEvent.click(screen.getByTitle('Next Page'))
+    expect(onChange).toHaveBeenCalledWith(2, 20)
+
+    rerender(
+      <AppServerPagination
+        page={2}
+        pageSize={20}
+        hasMore={false}
+        totalText="正在读取总数"
+        onChange={onChange}
+      />,
+    )
+    expect(screen.getByTitle('Previous Page')).not.toHaveClass('ant-pagination-disabled')
+    expect(screen.getByTitle('Next Page')).toHaveClass('ant-pagination-disabled')
+    fireEvent.click(screen.getByTitle('Previous Page'))
+    expect(onChange).toHaveBeenCalledWith(1, 20)
+  })
 })
 
 describe('RecordCursorPagination', () => {

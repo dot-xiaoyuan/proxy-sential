@@ -104,11 +104,13 @@ export const applicationAPI = {
       method: 'POST',
       body: JSON.stringify({ token }),
     }),
-  status: () => request<LibraryStatus>('/application-library'),
-  report: (q: string) => request<AppReport>(`/application-activity?${q}`),
-  observations: (q: string) =>
+  status: (signal?: AbortSignal) => request<LibraryStatus>('/application-library', { signal }),
+  report: (q: string, signal?: AbortSignal) =>
+    request<AppReport>(`/application-activity?${q}`, { signal }),
+  observations: (q: string, signal?: AbortSignal) =>
     request<{ items: Observation[]; total: number; next_cursor?: string }>(
       `/application-activity/observations?${q}`,
+      { signal },
     ),
   import: (file: File) =>
     request<LibraryStatus>('/application-library/import', {
@@ -127,7 +129,8 @@ export const applicationAPI = {
   export: (q: string) => request<ApplicationExport>(`/application-activity/unknown-domains?${q}`, { method: 'POST' }),
   cancelExport: (id: string) =>
     request<ApplicationExport>(`/exports/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
-  exportStatus: (id: string) => request<ApplicationExport>(`/exports/${encodeURIComponent(id)}`),
+  exportStatus: (id: string, signal?: AbortSignal) =>
+    request<ApplicationExport>(`/exports/${encodeURIComponent(id)}`, { signal }),
   downloadExport: async (id: string) => {
     const blob = await requestBlob(`/exports/${encodeURIComponent(id)}/download`)
     const url = URL.createObjectURL(blob)

@@ -157,7 +157,10 @@ describe('SharedAccessPage', () => {
     expect(screen.getByText(/今日累计 86/)).toBeInTheDocument()
     expect(screen.queryByText(/活跃出口|共享出口|认证出口|强锚点|本页观测对象/)).not.toBeInTheDocument()
     expect(screen.getAllByText('共 10,000+ 条').length).toBeGreaterThanOrEqual(2)
-    expect(request).toHaveBeenCalledWith(expect.stringContaining('sort=confidence_desc'))
+    expect(request).toHaveBeenCalledWith(
+      expect.stringContaining('sort=confidence_desc'),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
     expect(request).toHaveBeenCalledWith('/shared-access/observations/summary?window=15m', expect.anything())
     expect(request).toHaveBeenCalledWith('/shared-access/observations/summary?window=today', expect.anything())
 
@@ -178,7 +181,10 @@ describe('SharedAccessPage', () => {
     // 点击第 3 页触发 page=3 请求
     fireEvent.click(screen.getByTitle('3'))
     await waitFor(() =>
-      expect(request).toHaveBeenCalledWith(expect.stringContaining('page=3')),
+      expect(request).toHaveBeenCalledWith(
+        expect.stringContaining('page=3'),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
     )
   })
 
@@ -188,6 +194,7 @@ describe('SharedAccessPage', () => {
     await waitFor(() =>
       expect(request).toHaveBeenCalledWith(
         expect.stringMatching(/view=history.*sort=confidence_desc|sort=confidence_desc.*view=history/),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
       ),
     )
 
@@ -198,13 +205,19 @@ describe('SharedAccessPage', () => {
     const sortHeaders = await screen.findAllByText('共享置信度')
     fireEvent.click(sortHeaders[0])
     await waitFor(() =>
-      expect(request).toHaveBeenCalledWith(expect.stringContaining('sort=confidence_asc')),
+      expect(request).toHaveBeenCalledWith(
+        expect.stringContaining('sort=confidence_asc'),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
     )
 
     // 再次点击表头回到默认排序 -> last_seen
     fireEvent.click((await screen.findAllByText('共享置信度'))[0])
     await waitFor(() =>
-      expect(request).toHaveBeenCalledWith(expect.stringContaining('sort=last_seen')),
+      expect(request).toHaveBeenCalledWith(
+        expect.stringContaining('sort=last_seen'),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
     )
   })
 

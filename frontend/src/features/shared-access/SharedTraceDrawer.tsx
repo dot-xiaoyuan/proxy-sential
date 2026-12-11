@@ -5,6 +5,7 @@ import { App as AntApp, Button, Descriptions, Popconfirm, Space, Tag, Timeline, 
 import { api, request } from '../../shared/api/client'
 import type { components } from '../../shared/api/generated'
 import { useSession } from '../../shared/api/queries'
+import { sharedQueryKeys } from '../../shared/api/sharedQueryKeys'
 import { can } from '../../shared/auth/permissions'
 import { policiesAPI } from '../policies/api'
 import { evidenceReviewReason } from '../../shared/evidenceReview'
@@ -204,12 +205,15 @@ export function useSharedTraceData({
   observation,
   decision,
   extraEvents,
+  skipDetailFetch = false,
 }: {
   open: boolean
   observationId: string
   observation?: SharedBehavior | null
   decision?: SharedPolicyDecision | null
   extraEvents?: SharedTimelineEvent[]
+  /** 调用方已持有同一 observationId 详情查询时设为 true，避免重复拉取详情接口。 */
+  skipDetailFetch?: boolean
 }) {
   const session = useSession()
   const canReadCases = can(session.data, 'cases:read')
@@ -218,7 +222,7 @@ export function useSharedTraceData({
 
   const policiesQuery = useQuery({
     queryKey: ['policies'],
-    queryFn: () => policiesAPI.list(),
+    queryFn: ({ signal }) => policiesAPI.list(signal),
     enabled: open && canReadPolicies,
     staleTime: 60_000,
   })
@@ -231,20 +235,22 @@ export function useSharedTraceData({
   }, [policiesQuery.data])
 
   const detailQuery = useQuery({
-    queryKey: ['shared-trace-observation', observationId],
-    queryFn: () =>
+    queryKey: sharedQueryKeys.sharedObservationDetail(observationId),
+    queryFn: ({ signal }) =>
       request<SharedBehaviorDetail>(
         `/shared-access/observations/${encodeURIComponent(observationId)}`,
+        { signal },
       ),
-    enabled: open && Boolean(observationId) && canReadCases,
+    enabled: !skipDetailFetch && open && Boolean(observationId) && canReadCases,
     staleTime: 15_000,
   })
 
   const decisionsQuery = useQuery({
     queryKey: ['shared-trace-decisions', observationId],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       request<{ items: SharedPolicyDecision[] }>(
         `/policy-decisions?trigger=shared_access&observation_id=${encodeURIComponent(observationId)}&limit=10`,
+        { signal },
       ),
     enabled: open && Boolean(observationId) && !decision && canReadPolicies,
     staleTime: 15_000,
@@ -268,11 +274,11 @@ export function useSharedTraceData({
 
   const actionsQuery = useQuery({
     queryKey: ['shared-trace-actions', subjectAccount, subjectIp, observationId],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const qs = new URLSearchParams({ limit: '20' })
       if (subjectAccount) qs.set('subject_id', subjectAccount)
       else if (subjectIp) qs.set('subject_id', subjectIp)
-      return request<{ items: EnforcementAction[] }>(`/actions?${qs.toString()}`)
+      return request<{ items: EnforcementAction[] }>(`/actions?${qs.toString()}`, { signal })
     },
     enabled: open && Boolean(subjectAccount || subjectIp) && canReadActions,
     staleTime: 15_000,
@@ -618,11 +624,13 @@ export function SharedTraceDrawer({
     },
   })
 
+  // 固定拉取最近 50 条上报流水，抽屉切行直接复用缓存，不再重复请求同一接口。
   const outboxQuery = useQuery({
-    queryKey: ['shared-trace-outbox', observationId, subjectAccount],
-    queryFn: () => request<{ items: OutboxRow[] }>('/behavior-reports/outbox?seek=1&limit=50'),
+    queryKey: sharedQueryKeys.behaviorReportsOutboxRecent,
+    queryFn: ({ signal }) =>
+      request<{ items: OutboxRow[] }>('/behavior-reports/outbox?seek=1&limit=50', { signal }),
     enabled: open && canReadBehaviorReports && Boolean(observationId || subjectAccount),
-    staleTime: 15_000,
+    staleTime: 30_000,
   })
 
   const matchedOutbox = useMemo(() => {

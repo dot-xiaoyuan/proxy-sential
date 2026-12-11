@@ -37,3 +37,35 @@ describe('request 401 handling', () => {
     expect(handler).not.toHaveBeenCalled()
   })
 })
+
+describe('request timeout & AbortSignal', () => {
+  it('响应体 JSON 解析阶段仍受超时保护，避免慢响应体泄漏或提前清理计时器', async () => {
+    let observedSignal: AbortSignal | undefined
+    let resolveJson: ((value: unknown) => void) | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        observedSignal = init?.signal ?? undefined
+        return {
+          ok: true,
+          status: 200,
+          json: () =>
+            new Promise((resolve) => {
+              resolveJson = resolve
+            }),
+        } as unknown as Response
+      }),
+    )
+
+    const pending = request<{ ok: boolean }>('/overview', { timeoutMs: 25 })
+    await vi.waitFor(() => expect(observedSignal).toBeDefined())
+    expect(observedSignal?.aborted).toBe(false)
+
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    expect(observedSignal?.aborted).toBe(true)
+    expect((observedSignal?.reason as DOMException | undefined)?.name).toBe('TimeoutError')
+
+    resolveJson?.({ ok: true })
+    await expect(pending).resolves.toEqual({ ok: true })
+  })
+})

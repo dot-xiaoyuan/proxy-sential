@@ -30,8 +30,9 @@ export function ApplicationLibrary() {
   const cache = useQueryClient()
   const status = useQuery({
     queryKey: ['application-library'],
-    queryFn: applicationAPI.status,
+    queryFn: ({ signal }) => applicationAPI.status(signal),
     refetchInterval: 10000,
+    refetchIntervalInBackground: false,
   })
   const [historyInterval, setHistoryInterval] = useState<number>()
   const [enabled, setEnabled] = useState<boolean>()

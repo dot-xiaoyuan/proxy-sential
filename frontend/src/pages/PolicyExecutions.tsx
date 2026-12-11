@@ -26,7 +26,10 @@ export function PolicyExecutions() {
   const cache = useQueryClient()
   const session = useSession()
   const [approvalId, setApprovalId] = useState<string>()
-  const executions = useQuery({ queryKey: ['policy-executions'], queryFn: policiesAPI.executions })
+  const executions = useQuery({
+    queryKey: ['policy-executions'],
+    queryFn: ({ signal }) => policiesAPI.executions(signal),
+  })
   const operation = useMutation({
     mutationFn: ({ id, op }: { id: string; op: 'approve' | 'revoke' }) =>
       policiesAPI.operation(id, op),

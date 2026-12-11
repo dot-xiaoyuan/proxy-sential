@@ -77,7 +77,8 @@ export function BehaviorReportsPage({ embedded = false }: { embedded?: boolean }
   ])
   const channels = useQuery({
     queryKey: ['behavior-reports', 'channels'],
-    queryFn: () => request<ChannelPage>('/behavior-reports/channels'),
+    queryFn: ({ signal }) => request<ChannelPage>('/behavior-reports/channels', { signal }),
+    enabled: tab === 'channels',
   })
   const invalidate = () => void cache.invalidateQueries({ queryKey: ['behavior-reports'] })
   const content = (
@@ -93,6 +94,7 @@ export function BehaviorReportsPage({ embedded = false }: { embedded?: boolean }
       />
       <Card>
         <Tabs
+          destroyOnHidden
           activeKey={tab}
           onChange={setTab}
           items={[
@@ -471,19 +473,23 @@ export function BehaviorReportRecords({
   else if (status) query.set('status', status)
   const channelsQuery = useQuery({
     queryKey: ['behavior-reports', 'channels'],
-    queryFn: () => request<{ items: Channel[] }>('/behavior-reports/channels'),
+    queryFn: ({ signal }) => request<{ items: Channel[] }>('/behavior-reports/channels', { signal }),
   })
   const channelName = (channelId: string) =>
     channelsQuery.data?.items.find((c) => c.channel_id === channelId)?.name || channelId
   const outbox = useQuery({
     queryKey: ['behavior-reports', 'outbox', query.toString()],
-    queryFn: () =>
-      request<{ items: OutboxRow[]; next_cursor: string }>(`/behavior-reports/outbox?${query}`),
+    queryFn: ({ signal }) =>
+      request<{ items: OutboxRow[]; next_cursor: string }>(`/behavior-reports/outbox?${query}`, {
+        signal,
+      }),
     refetchInterval: 15000,
+    refetchIntervalInBackground: false,
   })
   const detailQuery = useQuery({
     queryKey: ['behavior-reports', 'outbox', 'detail', detail],
-    queryFn: () => request<OutboxDetail>(`/behavior-reports/outbox/${encodeURIComponent(detail!)}`),
+    queryFn: ({ signal }) =>
+      request<OutboxDetail>(`/behavior-reports/outbox/${encodeURIComponent(detail!)}`, { signal }),
     enabled: !!detail,
   })
   const operate = useMutation({

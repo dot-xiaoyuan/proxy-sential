@@ -1,6 +1,7 @@
 import '../styles/pages/shared-access.css'
 import '../styles/pages/devices.css'
 import { detailPath } from '../shared/routing/returnTo'
+import { useDebouncedUrlSearch } from '../shared/ui/useDebouncedUrlSearch'
 import { useUrlState } from '../shared/ui/useUrlState'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { App as AntApp, Button, Input, Popover, Select, Space, Switch, Tag, Typography } from 'antd'
@@ -37,6 +38,7 @@ const statusNames: Record<string, string> = {
 
 export function CasesPage() {
   const [q, setQ] = useUrlState('q', '')
+  const [searchInput, setSearchInput] = useDebouncedUrlSearch(q, setQ, 300)
   const location = useLocation()
   const [params, setParams] = useSearchParams()
   const [status, setStatus] = useUrlState('status', '')
@@ -200,10 +202,9 @@ export function CasesPage() {
           />
           <AppTableBar
             searchPlaceholder="搜索 IP、账号、终端或院系"
-            searchValue={q}
-            onSearchChange={(value) => {
-              setQ(value)
-            }}
+            searchValue={searchInput}
+            searching={query.isFetching}
+            onSearchChange={setSearchInput}
             extra={
               <Space wrap>
                 <span className="case-router-toggle">

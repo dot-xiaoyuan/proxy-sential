@@ -186,9 +186,11 @@ export interface PolicyDecision {
   origin?: PolicyOrigin
 }
 export const policiesAPI = {
-  approvalPreview: (id: string) =>
-    request<ApprovalPreviewData>(`/policy-executions/${encodeURIComponent(id)}/approval-preview`),
-  list: () => request<{ items: Policy[] }>('/policies'),
+  approvalPreview: (id: string, signal?: AbortSignal) =>
+    request<ApprovalPreviewData>(`/policy-executions/${encodeURIComponent(id)}/approval-preview`, {
+      signal,
+    }),
+  list: (signal?: AbortSignal) => request<{ items: Policy[] }>('/policies', { signal }),
   save: (p: Policy, creating: boolean) =>
     request<Policy>(creating ? '/policies' : `/policies/${encodeURIComponent(p.policy_id)}`, {
       method: creating ? 'POST' : 'PUT',
@@ -199,16 +201,19 @@ export const policiesAPI = {
       method: 'POST',
       body: JSON.stringify({ account_id: account }),
     }),
-  executions: () => request<{ items: Execution[] }>('/policy-executions'),
+  executions: (signal?: AbortSignal) =>
+    request<{ items: Execution[] }>('/policy-executions', { signal }),
   operation: (id: string, op: 'approve' | 'revoke', fingerprint?: string) =>
     request(`/policy-executions/${encodeURIComponent(id)}/${op}`, {
       method: 'POST',
       body: op === 'approve' ? JSON.stringify({ fingerprint }) : undefined,
     }),
-  productPolicyStatus: () => request<ProductPolicyStatus>('/integrations/product-policy/status'),
-  productCatalog: () =>
-    request<{ items: ProductCatalogItem[] }>('/integrations/product-policy/catalog'),
-  fourKDirectory: () => request<FourKDirectory>('/integrations/4k-directory'),
+  productPolicyStatus: (signal?: AbortSignal) =>
+    request<ProductPolicyStatus>('/integrations/product-policy/status', { signal }),
+  productCatalog: (signal?: AbortSignal) =>
+    request<{ items: ProductCatalogItem[] }>('/integrations/product-policy/catalog', { signal }),
+  fourKDirectory: (signal?: AbortSignal) =>
+    request<FourKDirectory>('/integrations/4k-directory', { signal }),
   previewImport: (source: string) =>
     request<ImportBatch>('/policy-imports/preview', {
       method: 'POST',
@@ -219,5 +224,6 @@ export const policiesAPI = {
       `/policy-imports/${encodeURIComponent(batchId)}/publish`,
       { method: 'POST' },
     ),
-  decisions: () => request<{ items: PolicyDecision[] }>('/policy-decisions?limit=50'),
+  decisions: (signal?: AbortSignal) =>
+    request<{ items: PolicyDecision[] }>('/policy-decisions?limit=50', { signal }),
 }

@@ -18,6 +18,7 @@ import {
   useDeviceRecognitionSummary,
   useSession,
 } from '../../shared/api/queries'
+import { sharedQueryKeys } from '../../shared/api/sharedQueryKeys'
 import { can } from '../../shared/auth/permissions'
 import { AppErrorAlert, AppLoadingState, formatDateTime } from '../../shared/ui'
 import { AppChart, type AppChartOption } from '../../shared/ui/AppChart'
@@ -211,7 +212,7 @@ function RouterBrandBarChart({
 }
 
 export function RouterReport() {
-  const query = useReportQuery('router-summary', (signal) =>
+  const query = useReportQuery(sharedQueryKeys.routerSummary, (signal) =>
     request<RouterObservationReport>('/router-observations/summary', { signal }),
   )
   return (
@@ -287,7 +288,7 @@ export function EndpointCoverageReport() {
 
 export function SharingTrendReport() {
   const [window, setWindow] = useUrlState('window', '1h', ['15m', '1h'])
-  const query = useReportQuery(`shared-trend-${window}`, (signal) =>
+  const query = useReportQuery(sharedQueryKeys.sharedTrend(window), (signal) =>
     request<SharedDecisionTrend>(`/policy-decisions/shared-trend?window=${window}`, { signal }),
   )
   return (
@@ -364,7 +365,7 @@ function CoverageTag({ state, aggregate = false }: { state?: string; aggregate?:
 
 export function SharedBehaviorReport() {
   const [window, setWindow] = useUrlState('sharing_window', '15m', ['15m', '1h', 'today'])
-  const query = useReportQuery('shared-observation-summary-' + window, (signal) =>
+  const query = useReportQuery(sharedQueryKeys.sharedSummary(window), (signal) =>
     request<components['schemas']['SharedBehaviorReport']>(
       '/shared-access/observations/summary?window=' + window,
       { signal },
@@ -441,7 +442,7 @@ export function SharedBehaviorReport() {
 }
 
 export function SharingCoverageReport() {
-  const query = useReportQuery('shared-coverage', (signal) =>
+  const query = useReportQuery(sharedQueryKeys.sharedCoverageStatus, (signal) =>
     request<SharedStatus>('/shared-access/status', { signal }),
   )
   return (

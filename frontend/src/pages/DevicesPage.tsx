@@ -131,7 +131,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
           change({ q: trimmed || undefined })
         }
       }
-    }, 260)
+    }, 350)
     return () => globalThis.clearTimeout(timer)
   }, [searchInput, query, searchType, change])
 
@@ -157,36 +157,125 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
   const summaryWindow = view === 'history' ? 'all' : windowControlValue
   const recognitionSummary = useDeviceRecognitionSummary(canReadIdentity, summaryWindow)
 
-  const listQuery: DeviceQuery = {
-    search_type: searchType,
-    view,
-    window: view === 'recent' ? quickWindow : undefined,
-    q: query,
-    device_type: deviceType || undefined,
-    confidence_level: confidenceLevel || undefined,
-    brand,
-    os_family: osFamily,
-    ecosystem,
-    sensor_id: params.get('sensor_id') || undefined,
-    limit: pagination.pageSize,
-  }
+  const sensorId = params.get('sensor_id') || undefined
+  const hasFilters = Boolean(
+    query || deviceType || brand || confidenceLevel || osFamily || ecosystem || sensorId,
+  )
+
+  const baseListQuery: DeviceQuery = useMemo(
+    () => ({
+      search_type: searchType,
+      view,
+      window: view === 'recent' ? quickWindow : undefined,
+      q: query,
+      device_type: deviceType || undefined,
+      confidence_level: confidenceLevel || undefined,
+      brand,
+      os_family: osFamily,
+      ecosystem,
+      sensor_id: sensorId,
+      limit: pagination.pageSize,
+    }),
+    [
+      searchType,
+      view,
+      quickWindow,
+      query,
+      deviceType,
+      confidenceLevel,
+      brand,
+      osFamily,
+      ecosystem,
+      sensorId,
+      pagination.pageSize,
+    ],
+  )
+
+  const scopeKey = useMemo(
+    () =>
+      new URLSearchParams(
+        Object.entries(baseListQuery)
+          .filter(([, value]) => value !== undefined && value !== '')
+          .map(([key, value]) => [key, String(value)]),
+      ).toString(),
+    [baseListQuery],
+  )
+
+  // 缓存同一筛选范围内已知的下一页游标，顺序翻页直接复用，跳过 /position 串行瀑布。
+  const [cursorCache, setCursorCache] = useState<{
+    scope: string
+    byPage: Record<number, string>
+  }>({ scope: '', byPage: {} })
+  const knownCursor =
+    pagination.page > 1 && cursorCache.scope === scopeKey
+      ? cursorCache.byPage[pagination.page]
+      : undefined
 
   const position = useCursorPagePosition({
     path: '/device-inventory/position',
-    query: new URLSearchParams(
-      Object.entries(listQuery)
-        .filter(([, value]) => value !== undefined && value !== '')
-        .map(([key, value]) => [key, String(value)]),
-    ),
+    query: scopeKey,
     page: pagination.page,
     pageSize: pagination.pageSize,
+    enabled: !knownCursor,
   })
-  listQuery.cursor = position.cursor
+  const effectiveCursor = pagination.page > 1 ? (knownCursor ?? position.cursor) : undefined
+  const cursorReady = pagination.page === 1 || Boolean(knownCursor) || position.ready
+  const listQuery: DeviceQuery = { ...baseListQuery, cursor: effectiveCursor }
 
-  const devices = useDevices(listQuery, position.ready)
-  const metadata = useDeviceInventoryMetadata(listQuery, true)
-  const total = metadata.data?.total
-  const updatePagination = pagination.update
+  const devices = useDevices(listQuery, cursorReady)
+
+  useEffect(() => {
+    const nextCursor = devices.data?.page?.next_cursor
+    if (!nextCursor || devices.isPlaceholderData || devices.isFetching) return
+    setCursorCache((prev) => {
+      const base = prev.scope === scopeKey ? prev.byPage : {}
+      if (base[pagination.page + 1] === nextCursor) return prev
+      return { scope: scopeKey, byPage: { ...base, [pagination.page + 1]: nextCursor } }
+    })
+  }, [
+    devices.data?.page?.next_cursor,
+    devices.isFetching,
+    devices.isPlaceholderData,
+    pagination.page,
+    scopeKey,
+  ])
+
+  const summaryTotal =
+    !hasFilters && typeof recognitionSummary.data?.total_endpoints === 'number'
+      ? recognitionSummary.data.total_endpoints
+      : undefined
+  // 无筛选且识别汇总已返回总数时直接复用；其余场景将 metadata 排在主列表之后错峰执行，避免 3 重查抢占连接池。
+  const metadataEnabled =
+    !devices.isPending &&
+    (!hasFilters && canReadIdentity
+      ? !recognitionSummary.isPending && summaryTotal === undefined
+      : true)
+  const metadata = useDeviceInventoryMetadata(listQuery, metadataEnabled)
+  const total = hasFilters ? metadata.data?.total : (summaryTotal ?? metadata.data?.total)
+  const updatePagination = useCallback(
+    (nextPage: number, nextSize: number) => {
+      if (nextSize !== pagination.pageSize) {
+        setCursorCache({ scope: '', byPage: {} })
+      } else if (
+        nextPage === pagination.page + 1 &&
+        !devices.isPlaceholderData &&
+        devices.data?.page?.next_cursor
+      ) {
+        const nextCursor = devices.data.page.next_cursor
+        setCursorCache((prev) => {
+          const base = prev.scope === scopeKey ? prev.byPage : {}
+          return { scope: scopeKey, byPage: { ...base, [nextPage]: nextCursor } }
+        })
+      }
+      pagination.update(nextPage, nextSize)
+    },
+    [
+      devices.data?.page?.next_cursor,
+      devices.isPlaceholderData,
+      pagination,
+      scopeKey,
+    ],
+  )
 
   const entered = useRef(
     performance.getEntriesByName('device-inventory-enter').at(-1)?.startTime ?? performance.now(),
@@ -232,10 +321,8 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
   const returnTo = '/devices?' + params.toString()
   const detailURL = (row: DeviceInventoryListItem) =>
     deviceDetailsURL(row) + '?return_to=' + encodeURIComponent(returnTo)
-  const items = position.ready ? (devices.data?.items ?? []) : []
+  const items = devices.data?.items ?? []
   const matchSearch = items.some((row) => row.ip_match)
-
-  const hasFilters = Boolean(query || deviceType || brand || confidenceLevel || osFamily || ecosystem)
 
   const clearAll = () => {
     setSearchInput('')
@@ -250,9 +337,13 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
   }
 
   const refreshAll = () => {
+    setCursorCache({ scope: '', byPage: {} })
+    void position.invalidate()
     void recognitionSummary.refetch()
-    void devices.refetch()
-    void Promise.resolve(metadata.refresh()).catch(() => undefined)
+    void Promise.resolve(devices.refresh()).catch(() => undefined)
+    if (metadataEnabled) {
+      void Promise.resolve(metadata.refresh()).catch(() => undefined)
+    }
   }
 
   const searchPlaceholder =
@@ -566,6 +657,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
                 page={pagination.page}
                 pageSize={pagination.pageSize}
                 total={total}
+                hasMore={Boolean(devices.data?.page?.next_cursor)}
                 totalText={
                   total === undefined
                     ? metadata.isError

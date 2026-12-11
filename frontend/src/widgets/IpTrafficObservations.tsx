@@ -75,7 +75,7 @@ export function IpTrafficObservations({
   const listQuery = { ...query, limit: pageSize, sensor_id: sensorId, cursor: position.cursor }
   const index = useQuery({
     queryKey: ['ip-traffic-observations', ip, listQuery],
-    queryFn: () => api.ipTrafficObservations(ip, listQuery),
+    queryFn: ({ signal }) => api.ipTrafficObservations(ip, listQuery, signal),
     enabled: position.ready,
     retry: false,
     staleTime: 0,
@@ -84,7 +84,7 @@ export function IpTrafficObservations({
   })
   const body = useQuery({
     queryKey: ['ip-traffic-observation-body', selected?.body_ref],
-    queryFn: () => api.streamEventBody(selected!.body_ref),
+    queryFn: ({ signal }) => api.streamEventBody(selected!.body_ref, signal),
     enabled: selected !== null,
     retry: false,
     refetchOnWindowFocus: false,

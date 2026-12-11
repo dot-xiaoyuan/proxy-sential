@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Button, Descriptions, Drawer, Select, Skeleton, Tabs, Tag, Typography } from 'antd'
 import { request } from '../../shared/api/client'
 import type { ColumnsType } from 'antd/es/table'
@@ -80,9 +80,10 @@ export function FingerprintCatalog({ canViewRules = false }: { canViewRules?: bo
   const [selectedSource, setSelectedSource] = useState<Source>()
   const sources = useQuery({
     queryKey: ['fingerprint-sources'],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       request<components['schemas']['FingerprintSourcePage']>(
         '/device-fingerprint-library/sources',
+        { signal },
       ),
   })
   const params = new URLSearchParams({
@@ -96,17 +97,23 @@ export function FingerprintCatalog({ canViewRules = false }: { canViewRules?: bo
   if (role) params.set('role', role)
   const rules = useQuery({
     queryKey: ['fingerprint-source-rules', params.toString()],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       request<components['schemas']['FingerprintRulePage']>(
         `/device-fingerprint-library/rules?${params}`,
+        { signal },
       ),
     enabled: tab === 'rules' && canViewRules,
+    placeholderData: keepPreviousData,
   })
+  // 近 24 小时命中覆盖率统计仅在切至「覆盖率」标签时按需查询，避免首屏提前触发重聚合。
   const coverage = useQuery({
     queryKey: ['fingerprint-source-coverage'],
-    queryFn: () =>
-      request<components['schemas']['FingerprintCoverage']>('/device-fingerprint-library/coverage'),
-    enabled: tab === 'coverage' || tab === 'overview',
+    queryFn: ({ signal }) =>
+      request<components['schemas']['FingerprintCoverage']>(
+        '/device-fingerprint-library/coverage',
+        { signal },
+      ),
+    enabled: tab === 'coverage',
   })
   const list = sources.data?.items ?? []
   const sum = (key: 'executable_count' | 'model_count' | 'raw_count') =>

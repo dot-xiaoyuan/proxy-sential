@@ -22,6 +22,7 @@ import {
   useSession,
   useSystemStatus,
 } from '../shared/api/queries'
+import { sharedQueryKeys } from '../shared/api/sharedQueryKeys'
 import type { RiskLevel } from '../shared/api/types'
 import { can } from '../shared/auth/permissions'
 import {
@@ -115,7 +116,7 @@ export function OverviewPage() {
       : `${terminalMetricTitle.replace('活跃终端', '')}终端类型分布`
 
   const routerSummary = useQuery({
-    queryKey: ['overview-router-summary'],
+    queryKey: sharedQueryKeys.routerSummary,
     queryFn: ({ signal }) =>
       request<RouterObservationReport>('/router-observations/summary', { signal }),
     enabled: canReadIdentity,
@@ -132,7 +133,7 @@ export function OverviewPage() {
         ? '近 1 小时'
         : '今日累计'
   const sharedSummary = useQuery({
-    queryKey: ['overview-shared-summary', sharedSummaryWindow],
+    queryKey: sharedQueryKeys.sharedSummary(sharedSummaryWindow),
     queryFn: ({ signal }) =>
       request<SharedBehaviorReport>(
         `/shared-access/observations/summary?window=${sharedSummaryWindow}`,
@@ -145,7 +146,7 @@ export function OverviewPage() {
 
   const trendWindow = quickWindow === '10m' || quickWindow === '15m' ? '15m' : '1h'
   const sharedTrend = useQuery({
-    queryKey: ['overview-shared-trend', trendWindow],
+    queryKey: sharedQueryKeys.sharedTrend(trendWindow),
     queryFn: ({ signal }) =>
       request<SharedDecisionTrend>(`/policy-decisions/shared-trend?window=${trendWindow}`, {
         signal,
@@ -155,7 +156,7 @@ export function OverviewPage() {
     retry: 0,
   })
 
-  if (overview.isLoading) {
+  if (overview.isLoading && !overview.data) {
     return <AppLoadingState rows={6} />
   }
 

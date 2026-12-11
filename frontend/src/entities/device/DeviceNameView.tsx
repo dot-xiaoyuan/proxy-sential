@@ -78,7 +78,8 @@ export function DeviceNamePanel({
   const client = useQueryClient()
   const evidence = useQuery({
     queryKey: ['device-name-evidence', endpointId, page, pageSize],
-    queryFn: () => api.deviceNameEvidence(endpointId, (page - 1) * pageSize, pageSize),
+    queryFn: ({ signal }) =>
+      api.deviceNameEvidence(endpointId, (page - 1) * pageSize, pageSize, signal),
     enabled: evidenceOpen,
     staleTime: 30_000,
     refetchOnWindowFocus: false,

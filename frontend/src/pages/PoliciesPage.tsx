@@ -66,21 +66,26 @@ export function PoliciesPage() {
   const session = useSession()
   const licenseStatus = useLicenseStatus(Boolean(session.data))
   const licenseBlocked = Boolean(licenseStatus.data?.blocked)
-  const query = useQuery({ queryKey: ['policies'], queryFn: policiesAPI.list })
-  const executions = useQuery({
-    queryKey: ['policy-executions'],
-    queryFn: policiesAPI.executions,
+  const query = useQuery({
+    queryKey: ['policies'],
+    queryFn: ({ signal }) => policiesAPI.list(signal),
   })
-  const cache = useQueryClient()
-  const globalReadOnly = useGlobalReadOnly()
-  const writable = can(session.data, 'policies:manage') && !globalReadOnly
   const [editing, setEditing] = useState<Policy | null>(null)
   const [creating, setCreating] = useState(false)
   const [showExecutions, setShowExecutions] = useState(false)
   const [scoringDrawerOpen, setScoringDrawerOpen] = useState(false)
+  // 折叠区默认收起，仅展开时按需拉取策略执行记录，避免首屏并发打库。
+  const executions = useQuery({
+    queryKey: ['policy-executions'],
+    queryFn: ({ signal }) => policiesAPI.executions(signal),
+    enabled: showExecutions,
+  })
+  const cache = useQueryClient()
+  const globalReadOnly = useGlobalReadOnly()
+  const writable = can(session.data, 'policies:manage') && !globalReadOnly
   const directory = useQuery({
     queryKey: ['four-k-directory'],
-    queryFn: policiesAPI.fourKDirectory,
+    queryFn: ({ signal }) => policiesAPI.fourKDirectory(signal),
     retry: 1,
     staleTime: 60_000,
     enabled: !!editing,
@@ -520,9 +525,11 @@ export function PoliciesPage() {
             系统尚未激活有效授权：策略配置与历史记录正常保留，自动下线、封禁与通知处置已暂停。
           </Typography.Paragraph>
         )}
-        <Typography.Paragraph>
-          当前记录 {executions.data?.items.length ?? 0} 条
-        </Typography.Paragraph>
+        {executions.data && (
+          <Typography.Paragraph>
+            当前记录 {executions.data.items.length} 条
+          </Typography.Paragraph>
+        )}
         <details onToggle={(event) => setShowExecutions(event.currentTarget.open)}>
           <summary>查看策略执行与审批记录</summary>
           {showExecutions && <PolicyExecutions />}

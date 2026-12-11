@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { useQuery } from '@tanstack/react-query'
 import { Card, Space, Tag } from 'antd'
 import { request } from '../shared/api/client'
+import { sharedQueryKeys } from '../shared/api/sharedQueryKeys'
 import { detailPath, safeReturnTo } from '../shared/routing/returnTo'
 import {
   AppErrorAlert,
@@ -89,11 +90,13 @@ export function SharedBehaviorDetailsPage() {
   const { observationId = '' } = useParams()
   const isLiveFollow = params.get('live') === '1'
   const detail = useQuery({
-    queryKey: ['shared-access-observation', observationId],
-    queryFn: () =>
+    queryKey: sharedQueryKeys.sharedObservationDetail(observationId),
+    queryFn: ({ signal }) =>
       request<SharedBehaviorDetail>(
         `/shared-access/observations/${encodeURIComponent(observationId)}`,
+        { signal },
       ),
+    staleTime: 15_000,
   })
   const item = detail.data
   const latestActiveId = item?.latest_active_observation_id
@@ -113,10 +116,12 @@ export function SharedBehaviorDetailsPage() {
       { replace: true },
     )
   }, [shouldRedirectToLatest, latestActiveId, navigate, params])
+  // 与详情页共享同一 observationId 缓存键并跳过二次详情拉取；非 live 跳转场景下可与详情并行加载策略与命中记录。
   const trace = useSharedTraceData({
-    open: Boolean(item) && !shouldRedirectToLatest,
+    open: isLiveFollow ? Boolean(item) && !shouldRedirectToLatest : Boolean(observationId),
     observationId,
     observation: item ?? null,
+    skipDetailFetch: true,
   })
 
   if (detail.isLoading || shouldRedirectToLatest) return <AppLoadingState rows={5} />

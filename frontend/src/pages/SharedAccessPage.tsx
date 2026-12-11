@@ -2,12 +2,13 @@ import '../styles/pages/devices.css'
 import '../styles/pages/shared-access.css'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Button, Drawer, Segmented, Select, Space, Switch, Tag, Typography } from 'antd'
 import { ReloadOutlined, SlidersOutlined, UnorderedListOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { request } from '../shared/api/client'
 import { useSession } from '../shared/api/queries'
+import { sharedQueryKeys } from '../shared/api/sharedQueryKeys'
 import { can } from '../shared/auth/permissions'
 import { BehaviorReportRecords } from './BehaviorReportsPage'
 import { useUrlState } from '../shared/ui/useUrlState'
@@ -209,7 +210,7 @@ function SharedAccessContent() {
       behaviorView,
       periodQuery,
     ],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const qs = new URLSearchParams({
         limit: String(behaviorPagination.pageSize),
         page: String(behaviorPagination.page),
@@ -226,12 +227,13 @@ function SharedAccessContent() {
       const url = periodQuery
         ? `/shared-access/observations?${base}&view=period&${periodQuery}`
         : `/shared-access/observations?${base}`
-      return request<CursorPage<SharedBehavior>>(url)
+      return request<CursorPage<SharedBehavior>>(url, { signal })
     },
+    placeholderData: keepPreviousData,
   })
 
   const summaryQuery = useQuery({
-    queryKey: ['shared-access-observations-summary', '15m'],
+    queryKey: sharedQueryKeys.sharedSummary('15m'),
     queryFn: ({ signal }) =>
       request<SharedBehaviorReport>('/shared-access/observations/summary?window=15m', { signal }),
     enabled: !isHistory && !isPeriodDrilldown && can(session.data, 'cases:read'),
@@ -240,7 +242,7 @@ function SharedAccessContent() {
   })
 
   const todaySummaryQuery = useQuery({
-    queryKey: ['shared-access-observations-summary', 'today'],
+    queryKey: sharedQueryKeys.sharedSummary('today'),
     queryFn: ({ signal }) =>
       request<SharedBehaviorReport>('/shared-access/observations/summary?window=today', { signal }),
     enabled: !isHistory && !isPeriodDrilldown && can(session.data, 'cases:read'),
@@ -676,6 +678,7 @@ function SharedAccessContent() {
               ? (behavior.data.page.total ?? 10000)
               : behavior.data?.page.total
           }
+          hasMore={Boolean(behavior.data?.page.has_more || behavior.data?.page.next_cursor)}
           totalText={
             behavior.isError
               ? '数量读取失败'
@@ -712,7 +715,7 @@ function SharedAccessContent() {
           size="large"
           destroyOnHidden
         >
-          <BehaviorReportRecords recordOnly />
+          {reportsDrawerOpen && <BehaviorReportRecords recordOnly />}
         </Drawer>
       )}
       <SharedScoringConfigDrawer

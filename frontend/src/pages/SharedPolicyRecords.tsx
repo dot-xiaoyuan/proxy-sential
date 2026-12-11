@@ -1,7 +1,7 @@
 import { Notice as Alert } from '../shared/ui/Notice'
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Button, Input, Select, Tag } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { request } from '../shared/api/client'
@@ -156,13 +156,14 @@ export function SharedPolicyRecords() {
 
   const query = useQuery({
     queryKey: ['shared-policy-records', queryParams.toString()],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       request<{
         items: SharedPolicyDecision[]
         next_cursor: string
         snapshot?: string
-      }>(`/policy-decisions?${queryParams}`),
+      }>(`/policy-decisions?${queryParams}`, { signal }),
     enabled: !invalidRange,
+    placeholderData: keepPreviousData,
   })
 
   const items = query.data?.items ?? []

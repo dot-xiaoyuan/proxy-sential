@@ -46,7 +46,7 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const connectors = useActionConnectors(true, true)
   const fourKIntegrations = useQuery({
     queryKey: ['srun4k-integrations'],
-    queryFn: api.srun4KIntegrations,
+    queryFn: ({ signal }) => api.srun4KIntegrations(signal),
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     refetchInterval: false,

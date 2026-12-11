@@ -167,7 +167,15 @@ describe('共享上网详情页', () => {
 
     expect(await screen.findByText('共享上网详情：210.35.150.93')).toBeInTheDocument()
     expect(screen.queryByText(/当前状态已下线/)).not.toBeInTheDocument()
-    expect(request).toHaveBeenCalledWith('/shared-access/observations/obs-latest')
+    expect(request).toHaveBeenCalledWith(
+      '/shared-access/observations/obs-latest',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+    // 详情页与时间线共享同一缓存键并跳过二次详情拉取，每个 observationId 仅请求一次。
+    const latestDetailCalls = vi
+      .mocked(request)
+      .mock.calls.filter(([path]) => path === '/shared-access/observations/obs-latest')
+    expect(latestDetailCalls).toHaveLength(1)
   })
 
   it('非 live 入口查看旧快照时提示已有最新在线记录，无最新在线时提示监测窗口已结束', async () => {

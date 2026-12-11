@@ -2,7 +2,7 @@ import '../styles/pages/devices.css'
 import '../styles/pages/shared-access.css'
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Card, Form, Input, Modal, Select, Space, Tag } from 'antd'
 import { request } from '../shared/api/client'
 import { useSession } from '../shared/api/queries'
@@ -67,8 +67,11 @@ export function SharedReviewDetailsPage() {
       evidenceCursor.pageSize,
       evidenceCursor.snapshot,
     ],
-    queryFn: ({ signal }) =>
-      request<
+    queryFn: ({ signal }) => {
+      const qs = new URLSearchParams({ limit: String(evidenceCursor.pageSize) })
+      if (evidenceCursor.cursor) qs.set('cursor', evidenceCursor.cursor)
+      if (evidenceCursor.snapshot) qs.set('snapshot', evidenceCursor.snapshot)
+      return request<
         Page<{
           version: number
           evidence: {
@@ -80,11 +83,10 @@ export function SharedReviewDetailsPage() {
           }
           created_at: string
         }>
-      >(
-        `${root}/evidence?limit=${evidenceCursor.pageSize}&cursor=${encodeURIComponent(evidenceCursor.cursor)}&snapshot=${encodeURIComponent(evidenceCursor.snapshot)}`,
-        { signal },
-      ),
+      >(`${root}/evidence?${qs}`, { signal })
+    },
     enabled: evidenceCursor.ready,
+    placeholderData: keepPreviousData,
   })
   const executions = useQuery({
     queryKey: [
@@ -94,12 +96,17 @@ export function SharedReviewDetailsPage() {
       executionCursor.pageSize,
       executionCursor.snapshot,
     ],
-    queryFn: ({ signal }) =>
-      request<Page<{ action_id: string; status: string; mode: string }>>(
-        `${root}/executions?limit=${executionCursor.pageSize}&cursor=${encodeURIComponent(executionCursor.cursor)}&snapshot=${encodeURIComponent(executionCursor.snapshot)}`,
+    queryFn: ({ signal }) => {
+      const qs = new URLSearchParams({ limit: String(executionCursor.pageSize) })
+      if (executionCursor.cursor) qs.set('cursor', executionCursor.cursor)
+      if (executionCursor.snapshot) qs.set('snapshot', executionCursor.snapshot)
+      return request<Page<{ action_id: string; status: string; mode: string }>>(
+        `${root}/executions?${qs}`,
         { signal },
-      ),
+      )
+    },
     enabled: executionCursor.ready,
+    placeholderData: keepPreviousData,
     refetchInterval: (query) => {
       const items = query.state.data?.items ?? []
       const hasInFlight = items.some(
@@ -230,11 +237,9 @@ export function SharedReviewDetailsPage() {
         )}
       </Card>
       <Card title="证据版本与时间共现">
-        {evidence.isError || evidenceCursor.metadata.isError || evidenceCursor.position.isError ? (
+        {evidence.isError || evidenceCursor.position.isError ? (
           <AppErrorAlert title="证据历史读取失败" />
-        ) : evidence.isLoading ||
-          evidenceCursor.metadata.isPending ||
-          evidenceCursor.position.isLocating ? (
+        ) : (evidence.isLoading || evidenceCursor.position.isLocating) && !evidence.data ? (
           <AppLoadingState rows={2} />
         ) : (
           evidence.data?.items.map((item) => (
@@ -278,22 +283,20 @@ export function SharedReviewDetailsPage() {
             </article>
           ))
         )}
-        <ReviewPagination value={evidenceCursor} loading={evidence.isFetching} />
+        <ReviewPagination
+          value={evidenceCursor}
+          loading={evidence.isFetching}
+          hasMore={Boolean(evidence.data?.next_cursor)}
+        />
       </Card>
       <SharedDisconnectPanel id={review.review_id} />
       <Card title="关联执行记录">
         {
           <AppListSection
-            isError={
-              executions.isError ||
-              executionCursor.metadata.isError ||
-              executionCursor.position.isError
-            }
+            isError={executions.isError || executionCursor.position.isError}
             errorTitle="执行记录读取失败"
             isLoading={
-              executions.isLoading ||
-              executionCursor.metadata.isPending ||
-              executionCursor.position.isLocating
+              (executions.isLoading || executionCursor.position.isLocating) && !executions.data
             }
             loadingRows={2}
             isEmpty={!executions.data?.items.length}
@@ -327,7 +330,11 @@ export function SharedReviewDetailsPage() {
             ))}
           </AppListSection>
         }
-        <ReviewPagination value={executionCursor} loading={executions.isFetching} />
+        <ReviewPagination
+          value={executionCursor}
+          loading={executions.isFetching}
+          hasMore={Boolean(executions.data?.next_cursor)}
+        />
       </Card>
       <Modal
         title={`人工复核 · 依据版本 ${confirmVersion ?? ''}`}

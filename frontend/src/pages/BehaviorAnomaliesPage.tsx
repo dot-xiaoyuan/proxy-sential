@@ -308,11 +308,23 @@ export function BehaviorAnomaliesPage() {
   const [category, setCategory] = useState<string>('')
   const [severity, setSeverity] = useState<string>('')
   const [status, setStatus] = useState<string>('open')
+  const [keywordInput, setKeywordInput] = useState<string>('')
   const [keyword, setKeyword] = useState<string>('')
   const [page, setPage] = useState(1)
   const [selectedId, setSelectedId] = useState<string>('')
   const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false)
   const [expandedSummaries, setExpandedSummaries] = useState<Record<string, boolean>>({})
+
+  useEffect(() => {
+    const timer = globalThis.setTimeout(() => {
+      const next = keywordInput.trim()
+      if (next !== keyword) {
+        setKeyword(next)
+        setPage(1)
+      }
+    }, 300)
+    return () => globalThis.clearTimeout(timer)
+  }, [keywordInput, keyword])
 
   const toggleSummary = useCallback((findingId: string) => {
     setExpandedSummaries((prev) => ({ ...prev, [findingId]: !prev[findingId] }))
@@ -614,11 +626,8 @@ export function BehaviorAnomaliesPage() {
     <section className="page behavior-anomaly-page">
       <AppTableBar
         searchPlaceholder="搜索账号、IP 或网址"
-        searchValue={keyword}
-        onSearchChange={(val) => {
-          setKeyword(val)
-          setPage(1)
-        }}
+        searchValue={keywordInput}
+        onSearchChange={setKeywordInput}
         searching={listQuery.isFetching}
         filters={
           <Space wrap>
@@ -727,7 +736,7 @@ export function BehaviorAnomaliesPage() {
           isError={listQuery.isError}
           errorTitle="异常行为提醒读取失败"
           errorMessage={listQuery.error instanceof Error ? listQuery.error.message : undefined}
-          isLoading={listQuery.isLoading}
+          isLoading={listQuery.isLoading && !listQuery.data}
           loadingRows={5}
           isEmpty={!items.length}
           emptyText="当前筛选条件下暂无异常上网提醒"

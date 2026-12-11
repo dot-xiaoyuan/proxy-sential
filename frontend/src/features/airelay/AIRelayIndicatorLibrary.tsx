@@ -27,6 +27,7 @@ import { request } from '../../shared/api/client'
 import type { components } from '../../shared/api/generated'
 import { can } from '../../shared/auth/permissions'
 import { useGlobalReadOnly, useSession } from '../../shared/api/queries'
+import { sharedQueryKeys } from '../../shared/api/sharedQueryKeys'
 
 type Library = components['schemas']['AIRelayIndicatorLibrary']
 type Indicator = Library['indicators'][number]
@@ -42,7 +43,7 @@ export function AIRelayIndicatorLibrary() {
 
   const query = useQuery({
     queryKey: ['ai-relay', 'indicators'],
-    queryFn: () => request<Library>('/ai-relay/indicators'),
+    queryFn: ({ signal }) => request<Library>('/ai-relay/indicators', { signal }),
   })
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('all')
@@ -61,7 +62,7 @@ export function AIRelayIndicatorLibrary() {
       }),
     onSuccess: (updated) => {
       queryClient.setQueryData(['ai-relay', 'indicators'], updated)
-      void queryClient.invalidateQueries({ queryKey: ['ai-relay', 'usages'] })
+      void queryClient.invalidateQueries({ queryKey: sharedQueryKeys.aiRelayUsagesPrefix })
       setModalOpen(false)
       setEditing(null)
       form.resetFields()
@@ -79,7 +80,7 @@ export function AIRelayIndicatorLibrary() {
       }),
     onSuccess: (updated) => {
       queryClient.setQueryData(['ai-relay', 'indicators'], updated)
-      void queryClient.invalidateQueries({ queryKey: ['ai-relay', 'usages'] })
+      void queryClient.invalidateQueries({ queryKey: sharedQueryKeys.aiRelayUsagesPrefix })
       message.success('自定义域名已删除并同步检测规则')
     },
     onError: (err: unknown) => {

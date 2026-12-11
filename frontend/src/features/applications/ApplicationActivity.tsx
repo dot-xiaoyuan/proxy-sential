@@ -1,9 +1,10 @@
 import { Notice as Alert } from '../../shared/ui/Notice'
+import { useDebouncedUrlSearch } from '../../shared/ui/useDebouncedUrlSearch'
 import { useUrlState } from '../../shared/ui/useUrlState'
 import { detailPath } from '../../shared/routing/returnTo'
 import { useLocation } from 'react-router-dom'
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Button, Drawer, Input, Select, Tag, Typography } from 'antd'
 import { Link } from 'react-router-dom'
 import { useSession } from '../../shared/api/queries'
@@ -24,6 +25,9 @@ export function ApplicationActivity({ ip, window = '24h' }: { ip?: string; windo
   const [sensor, setSensor] = useUrlState('sensor_id', '')
   const [campus, setCampus] = useUrlState('campus_id', '')
   const [filterIP, setFilterIP] = useUrlState('ip', ip || '')
+  const [sensorInput, setSensorInput] = useDebouncedUrlSearch(sensor, setSensor, 300)
+  const [campusInput, setCampusInput] = useDebouncedUrlSearch(campus, setCampus, 300)
+  const [filterIPInput, setFilterIPInput] = useDebouncedUrlSearch(filterIP, setFilterIP, 300)
   const [app, setApp] = useUrlState('application_id', '')
   const [inspect, setInspect] = useState<string>()
   const [page, setPage] = useState(1)
@@ -33,7 +37,7 @@ export function ApplicationActivity({ ip, window = '24h' }: { ip?: string; windo
   const [exportSubmitting, setExportSubmitting] = useState(false)
   const exportJob = useQuery({
     queryKey: ['application-export', exportId],
-    queryFn: () => applicationAPI.exportStatus(exportId!),
+    queryFn: ({ signal }) => applicationAPI.exportStatus(exportId!, signal),
     enabled: !!exportId,
     refetchInterval: (q) =>
       ['completed', 'failed', 'cancelled'].includes(q.state.data?.status || '') ? false : 1000,
@@ -43,8 +47,10 @@ export function ApplicationActivity({ ip, window = '24h' }: { ip?: string; windo
   const [reportPageSize, setReportPageSize] = useState(20)
   const status = useQuery({
     queryKey: ['application-library'],
-    queryFn: applicationAPI.status,
-    refetchInterval: 10000,
+    queryFn: ({ signal }) => applicationAPI.status(signal),
+    staleTime: 30_000,
+    refetchInterval: (q) => (q.state.data?.enabled ? 30_000 : false),
+    refetchIntervalInBackground: false,
   })
   const query = new URLSearchParams({
     window,
@@ -55,9 +61,11 @@ export function ApplicationActivity({ ip, window = '24h' }: { ip?: string; windo
   if (app) query.set('application_id', app)
   const report = useQuery({
     queryKey: ['application-report', query.toString()],
-    queryFn: () => applicationAPI.report(query.toString()),
+    queryFn: ({ signal }) => applicationAPI.report(query.toString(), signal),
     enabled: status.data?.enabled === true,
-    refetchInterval: 15000,
+    placeholderData: keepPreviousData,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
   })
   const detailQuery = new URLSearchParams(detailBase)
   if (inspect) detailQuery.set('application_id', inspect)
@@ -65,8 +73,9 @@ export function ApplicationActivity({ ip, window = '24h' }: { ip?: string; windo
   detailQuery.set('offset', String((page - 1) * detailPageSize))
   const details = useQuery({
     queryKey: ['application-observations', detailQuery.toString()],
-    queryFn: () => applicationAPI.observations(detailQuery.toString()),
+    queryFn: ({ signal }) => applicationAPI.observations(detailQuery.toString(), signal),
     enabled: !!inspect,
+    placeholderData: keepPreviousData,
   })
   if (status.isError) return <AppErrorAlert title="应用观测状态读取失败" />
   if (status.isPending) return <Typography.Text>加载应用观测…</Typography.Text>
@@ -119,23 +128,23 @@ export function ApplicationActivity({ ip, window = '24h' }: { ip?: string; windo
         <Input
           aria-label="传感器筛选"
           placeholder="传感器 ID"
-          value={sensor}
-          onChange={(e) => setSensor(e.target.value)}
+          value={sensorInput}
+          onChange={(e) => setSensorInput(e.target.value)}
           allowClear
         />
         <Input
           aria-label="园区筛选"
           placeholder="园区 ID"
-          value={campus}
-          onChange={(e) => setCampus(e.target.value)}
+          value={campusInput}
+          onChange={(e) => setCampusInput(e.target.value)}
           allowClear
         />
         {!ip && (
           <Input
             aria-label="IP 筛选"
             placeholder="终端 IP"
-            value={filterIP}
-            onChange={(e) => setFilterIP(e.target.value)}
+            value={filterIPInput}
+            onChange={(e) => setFilterIPInput(e.target.value)}
             allowClear
           />
         )}

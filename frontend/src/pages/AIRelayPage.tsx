@@ -1,5 +1,5 @@
 import '../styles/pages/ai-relay.css'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { Button, Input, Select, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
@@ -133,6 +133,10 @@ export function AIRelayPage() {
   const wide = useMediaQuery('(min-width: 1800px)')
   const [range, setRange] = useState('7d')
   const [anchor, setAnchor] = useState(() => Date.now())
+  const [ipInput, setIPInput] = useState('')
+  const [domainInput, setDomainInput] = useState('')
+  const [campusInput, setCampusInput] = useState('')
+  const [sensorInput, setSensorInput] = useState('')
   const [ip, setIP] = useState('')
   const [domain, setDomain] = useState('')
   const [campus, setCampus] = useState('')
@@ -145,16 +149,39 @@ export function AIRelayPage() {
     setPage(1)
     setSelectedIP('')
   }
+  // 4 个筛选输入框统一 300ms 防抖，避免每敲一字触发 7 天聚合重查。
+  useEffect(() => {
+    const timer = globalThis.setTimeout(() => {
+      const nextIP = ipInput.trim()
+      const nextDomain = domainInput.trim()
+      const nextCampus = campusInput.trim()
+      const nextSensor = sensorInput.trim()
+      if (
+        nextIP !== ip ||
+        nextDomain !== domain ||
+        nextCampus !== campus ||
+        nextSensor !== sensor
+      ) {
+        setIP(nextIP)
+        setDomain(nextDomain)
+        setCampus(nextCampus)
+        setSensor(nextSensor)
+        setPage(1)
+        setSelectedIP('')
+      }
+    }, 300)
+    return () => globalThis.clearTimeout(timer)
+  }, [ipInput, domainInput, campusInput, sensorInput, ip, domain, campus, sensor])
   const hours = ranges.find((item) => item.value === range)?.hours ?? 168
   const spanMs = range === '7d' ? Math.max(1, hours * 3600000 - 5 * 60_000) : hours * 3600000
   const query: AIRelayUsageQuery = useMemo(
     () => ({
       from: new Date(anchor - spanMs).toISOString(),
       to: new Date(anchor).toISOString(),
-      ip: ip.trim() || undefined,
-      domain: domain.trim() || undefined,
-      campus_id: campus.trim() || undefined,
-      sensor_id: sensor.trim() || undefined,
+      ip: ip || undefined,
+      domain: domain || undefined,
+      campus_id: campus || undefined,
+      sensor_id: sensor || undefined,
       limit: pageSize,
     }),
     [anchor, spanMs, ip, domain, campus, sensor, pageSize],
@@ -166,7 +193,7 @@ export function AIRelayPage() {
     pageSize,
   })
   const result = useAIRelayUsages({ ...query, cursor: position.cursor }, position.ready)
-  const items = position.ready ? (result.data?.items ?? []) : []
+  const items = result.data?.items ?? []
   const total = result.data?.page.total
   const activeItem = items.find((item) => item.ip === selectedIP) ?? items[0]
   const changePage = (next: number, size: number) => {
@@ -220,11 +247,9 @@ export function AIRelayPage() {
       </p>
       <AppTableBar
         searchPlaceholder="搜索中转站域名"
-        searchValue={domain}
-        onSearchChange={(value) => {
-          setDomain(value)
-          reset()
-        }}
+        searchValue={domainInput}
+        onSearchChange={setDomainInput}
+        searching={result.isFetching}
         filters={
           <>
             <Select
@@ -239,8 +264,8 @@ export function AIRelayPage() {
             />
             <Button size="small" type="text" onClick={() => setMoreOpen((value) => !value)}>
               {moreOpen ? '收起筛选' : '更多筛选'}
-              {[ip, campus, sensor].filter((value) => value.trim()).length
-                ? `（${[ip, campus, sensor].filter((value) => value.trim()).length}）`
+              {[ipInput, campusInput, sensorInput].filter((value) => value.trim()).length
+                ? `（${[ipInput, campusInput, sensorInput].filter((value) => value.trim()).length}）`
                 : ''}
             </Button>
           </>
@@ -252,31 +277,22 @@ export function AIRelayPage() {
                 aria-label="源 IP"
                 placeholder="源 IP"
                 allowClear
-                value={ip}
-                onChange={(event) => {
-                  setIP(event.target.value)
-                  reset()
-                }}
+                value={ipInput}
+                onChange={(event) => setIPInput(event.target.value)}
               />
               <Input
                 aria-label="校区 ID"
                 placeholder="校区 ID"
                 allowClear
-                value={campus}
-                onChange={(event) => {
-                  setCampus(event.target.value)
-                  reset()
-                }}
+                value={campusInput}
+                onChange={(event) => setCampusInput(event.target.value)}
               />
               <Input
                 aria-label="传感器 ID"
                 placeholder="传感器 ID"
                 allowClear
-                value={sensor}
-                onChange={(event) => {
-                  setSensor(event.target.value)
-                  reset()
-                }}
+                value={sensorInput}
+                onChange={(event) => setSensorInput(event.target.value)}
               />
             </div>
           ) : undefined
@@ -294,7 +310,7 @@ export function AIRelayPage() {
           isError={result.isError}
           errorTitle="中转站访问记录读取失败"
           errorMessage={result.isError ? result.error.message : undefined}
-          isLoading={result.isLoading || position.isLocating}
+          isLoading={(result.isLoading || position.isLocating) && !result.data}
           loadingRows={5}
           isEmpty={!items.length}
           emptyText="所选时间和条件下暂无中转站域名访问记录"
@@ -372,6 +388,7 @@ export function AIRelayPage() {
           page={page}
           pageSize={pageSize}
           total={total}
+          hasMore={Boolean(result.data?.page?.next_cursor)}
           totalText={result.isError ? '数量读取失败' : undefined}
           onChange={changePage}
         />

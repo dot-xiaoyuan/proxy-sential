@@ -56,8 +56,11 @@ const fixture = vi.hoisted(() => ({
     { complete: boolean; updating: boolean; as_of: string; available?: boolean } | undefined,
   refresh: vi.fn(),
   metadataRefresh: vi.fn(),
+  metadataCalls: vi.fn(),
+  devicesCalls: vi.fn(),
   organization: vi.fn(() => ({ data: undefined })),
   diagnosticsData: undefined as unknown,
+  diagnosticsRefetch: vi.fn(),
   diagnostics: vi.fn((_enabled?: boolean, _window?: string) => ({ data: undefined as unknown })),
 }))
 vi.mock('../shared/api/queries', () => ({
@@ -70,28 +73,39 @@ vi.mock('../shared/api/queries', () => ({
   }),
   useDeviceRecognitionSummary: (enabled?: boolean, window?: string) => {
     fixture.diagnostics(enabled, window)
-    return { data: fixture.diagnosticsData }
+    return {
+      data: fixture.diagnosticsData,
+      isPending: false,
+      refetch: fixture.diagnosticsRefetch,
+    }
   },
-  useDevices: () => ({
-    data: {
-      items: fixture.items,
-      read_model_state: fixture.readState,
-      page: { next_cursor: fixture.nextCursor },
-      facets: { brands: [], os_families: [] },
-    },
-    dataUpdatedAt: Date.now(),
-    isFetching: false,
-    isPlaceholderData: false,
-    refresh: fixture.refresh,
-  }),
-  useDeviceInventoryMetadata: () => ({
-    data:
-      fixture.total === undefined
-        ? undefined
-        : { total: fixture.total, facets: { brands: [], os_families: [] } },
-    isError: fixture.metadataError,
-    refresh: fixture.metadataRefresh,
-  }),
+  useDevices: (query: unknown, enabled?: boolean) => {
+    fixture.devicesCalls(query, enabled)
+    return {
+      data: {
+        items: fixture.items,
+        read_model_state: fixture.readState,
+        page: { next_cursor: fixture.nextCursor },
+        facets: { brands: [], os_families: [] },
+      },
+      dataUpdatedAt: Date.now(),
+      isPending: false,
+      isFetching: false,
+      isPlaceholderData: false,
+      refresh: fixture.refresh,
+    }
+  },
+  useDeviceInventoryMetadata: (query: unknown, enabled?: boolean) => {
+    fixture.metadataCalls(query, enabled)
+    return {
+      data:
+        fixture.total === undefined
+          ? undefined
+          : { total: fixture.total, facets: { brands: [], os_families: [] } },
+      isError: fixture.metadataError,
+      refresh: fixture.metadataRefresh,
+    }
+  },
 }))
 afterEach(() => {
   cleanup()
@@ -276,8 +290,9 @@ it('restores exact account search and waits for explicit submit', async () => {
   expect(screen.getByTestId('location')).toHaveTextContent('page=1')
 })
 
-it('shows the list before statistics without displaying a zero count', () => {
+it('shows the list before statistics without displaying a zero count and unlocks next page via next_cursor', () => {
   fixture.total = undefined
+  fixture.nextCursor = 'cursor-page-2'
   fixture.items = [
     {
       endpoint_id: 'test',
@@ -289,10 +304,38 @@ it('shows the list before statistics without displaying a zero count', () => {
   ]
   setup('/devices?view=recent&window=24h')
   expect(screen.getAllByRole('link', { name: '192.0.2.1' }).length).toBeGreaterThan(0)
-  expect(document.querySelector('.ant-pagination-next')).toHaveClass('ant-pagination-disabled')
+  expect(document.querySelector('.ant-pagination-next')).not.toHaveClass('ant-pagination-disabled')
   expect(screen.queryByText('0 个终端身份')).not.toBeInTheDocument()
   expect(screen.getAllByText('student-1').length).toBeGreaterThan(0)
   expect(fixture.organization).not.toHaveBeenCalled()
+})
+
+it('顺序翻下一页直接复用 next_cursor 跳过 /position 瀑布，并支持手动刷新穿透缓存', async () => {
+  fixture.total = undefined
+  fixture.nextCursor = 'opaque-cursor-2'
+  fixture.diagnosticsData = {
+    total_endpoints: 120,
+    top_brands: [{ brand: 'Apple', count: 60 }],
+  }
+  fixture.items = [{ endpoint_id: 'ep-1', current_ip: '192.0.2.10' }]
+  setup('/devices?view=recent&window=15m')
+
+  // 无筛选时复用 recognitionSummary 总数，不触发 metadata 重查。
+  expect(document.querySelector('.asset-result-total')).toHaveTextContent('当前在线 120 台终端')
+  expect(fixture.metadataCalls).toHaveBeenLastCalledWith(expect.anything(), false)
+
+  fireEvent.click(screen.getByTitle('Next Page'))
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('page=2'))
+  // 顺序翻页复用 next_cursor，不请求 /device-inventory/position。
+  expect(vi.mocked(request)).not.toHaveBeenCalled()
+  expect(fixture.devicesCalls).toHaveBeenLastCalledWith(
+    expect.objectContaining({ cursor: 'opaque-cursor-2' }),
+    true,
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: '刷新数据' }))
+  expect(fixture.refresh).toHaveBeenCalledTimes(1)
+  expect(fixture.diagnosticsRefetch).toHaveBeenCalledTimes(1)
 })
 it('keeps the list when metadata fails and retries only statistics', () => {
   fixture.total = undefined

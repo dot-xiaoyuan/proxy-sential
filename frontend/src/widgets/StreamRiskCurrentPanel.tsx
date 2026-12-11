@@ -40,18 +40,19 @@ export function StreamRiskCurrentPanel() {
   query.cursor = position.cursor
   const current = useQuery({
     queryKey: ['stream-risk-current', query],
-    queryFn: () => api.streamRiskCurrent(query),
+    queryFn: ({ signal }) => api.streamRiskCurrent(query, signal),
     enabled: position.ready,
     staleTime: 0,
     refetchIntervalInBackground: false,
   })
   const fact = useQuery({
     queryKey: ['stream-risk-evidence', selectedEvidence],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.streamRiskEvidence(
         selectedEvidence!.kind,
         selectedEvidence!.subject,
         selectedEvidence!.id,
+        signal,
       ),
     enabled: selectedEvidence !== null,
   })

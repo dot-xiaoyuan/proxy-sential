@@ -70,14 +70,22 @@ export function OrganizationPage({ embedded = false }: { embedded?: boolean } = 
   const campusPage = useServerPagination('campuses_')
   const zonePage = useServerPagination('zones_')
   const query = useOrganization()
-  const campusList = useOrganizationList('campuses', {
-    limit: campusPage.pageSize,
-    cursor: campusPage.cursor,
-  })
-  const zoneList = useOrganizationList('network_zones', {
-    limit: zonePage.pageSize,
-    cursor: zonePage.cursor,
-  })
+  const campusList = useOrganizationList(
+    'campuses',
+    {
+      limit: campusPage.pageSize,
+      cursor: campusPage.cursor,
+    },
+    activeTab === 'campuses',
+  )
+  const zoneList = useOrganizationList(
+    'network_zones',
+    {
+      limit: zonePage.pageSize,
+      cursor: zonePage.cursor,
+    },
+    activeTab === 'zones',
+  )
   const session = useSession()
   const mutation = useOrganizationMutation()
   const [kind, setKind] = useState<OrganizationKind | null>(null)

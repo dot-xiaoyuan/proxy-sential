@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { App as AntApp, Button, Modal, Popconfirm, Space, Tag } from 'antd'
 import { api } from '../shared/api/client'
 import { request } from '../shared/api/client'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { useSession } from '../shared/api/queries'
 import type { EnforcementAction } from '../shared/api/types'
 import { can } from '../shared/auth/permissions'
@@ -27,8 +27,11 @@ export function ActionHistory() {
   if (pagination.cursor) params.set('cursor', pagination.cursor)
   const actions = useQuery({
     queryKey: ['actions', 'seek', params.toString()],
-    queryFn: () =>
-      request<{ items: EnforcementAction[]; next_cursor: string }>(`/actions?${params}`),
+    queryFn: ({ signal }) =>
+      request<{ items: EnforcementAction[]; next_cursor: string }>(`/actions?${params}`, {
+        signal,
+      }),
+    placeholderData: keepPreviousData,
   })
   const session = useSession()
   const { message } = AntApp.useApp()

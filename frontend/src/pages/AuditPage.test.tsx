@@ -1,0 +1,101 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { request } from '../shared/api/client'
+import { AuditPage } from './AuditPage'
+
+vi.mock('../shared/api/client', () => ({
+  request: vi.fn(),
+  requestBlob: vi.fn(),
+}))
+
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+})
+
+function renderAuditPage(initialEntry = '/audit') {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <AuditPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+describe('AuditPage', () => {
+  it('搜索框 300ms 防抖且请求期间保持挂载不失焦并保底展示旧数据', async () => {
+    let resolveSearch: ((value: unknown) => void) | undefined
+    vi.mocked(request).mockImplementation(async (path: string) => {
+      const url = String(path)
+      if (url.includes('q=admin')) {
+        return new Promise((resolve) => {
+          resolveSearch = resolve
+        })
+      }
+      return {
+        logs: [
+          {
+            audit_id: 'aud-1',
+            created_at: '2026-12-11T08:00:00Z',
+            actor: 'system',
+            action: 'policy.update',
+            target: 'policy-1',
+            outcome: 'succeeded',
+          },
+        ],
+        next_cursor: '',
+      }
+    })
+
+    renderAuditPage()
+    expect(await screen.findByText('policy-1')).toBeInTheDocument()
+    expect(request).toHaveBeenCalledWith(
+      expect.stringContaining('/audit-logs?'),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+
+    const initialCalls = vi.mocked(request).mock.calls.length
+    const input = screen.getByPlaceholderText('搜索操作者、操作类型、对象或结果')
+    input.focus()
+
+    // 连续输入多个字符，在 300ms 防抖窗口内不应立即触发请求。
+    fireEvent.change(input, { target: { value: 'a' } })
+    fireEvent.change(input, { target: { value: 'ad' } })
+    fireEvent.change(input, { target: { value: 'admin' } })
+    expect(vi.mocked(request).mock.calls.length).toBe(initialCalls)
+
+    // 等待防抖生效后仅合并为 1 次检索请求。
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 380))
+    })
+    await waitFor(() => expect(vi.mocked(request).mock.calls.length).toBe(initialCalls + 1))
+    expect(vi.mocked(request).mock.lastCall?.[0]).toContain('q=admin')
+    expect(vi.mocked(request).mock.lastCall?.[1]).toEqual(
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+
+    // 检索请求未返回期间，搜索框保持挂载且保留上次结果（不闪骨架屏、不卸载失焦）。
+    expect(screen.getByPlaceholderText('搜索操作者、操作类型、对象或结果')).toBe(input)
+    expect(screen.getByText('policy-1')).toBeInTheDocument()
+
+    resolveSearch?.({
+      logs: [
+        {
+          audit_id: 'aud-2',
+          created_at: '2026-12-11T08:05:00Z',
+          actor: 'admin',
+          action: 'policy.update',
+          target: 'policy-admin',
+          outcome: 'succeeded',
+        },
+      ],
+      next_cursor: '',
+    })
+    expect(await screen.findByText('policy-admin')).toBeInTheDocument()
+  })
+})

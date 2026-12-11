@@ -1,6 +1,6 @@
 import '../styles/pages/policies.css'
 import { useEffect, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { App as AntApp, Button, Form, Input, Select, Space, Switch, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { request } from '../shared/api/client'
@@ -74,6 +74,7 @@ export function BlacklistPage() {
   const entries = useQuery({
     queryKey: ['blacklist', query.toString()],
     queryFn: ({ signal }) => request<Result>(`/blacklist?${query}`, { signal }),
+    placeholderData: keepPreviousData,
     staleTime: 30_000,
   })
   const mutation = useMutation({
@@ -252,7 +253,6 @@ export function BlacklistPage() {
               value={kind || undefined}
               onChange={(value) => {
                 setKind(value || '')
-                pagination.reset()
               }}
               options={Object.entries(types).map(([value, label]) => ({ value, label }))}
             />
@@ -263,7 +263,6 @@ export function BlacklistPage() {
               value={stateFilter || undefined}
               onChange={(value) => {
                 setStateFilter(value || '')
-                pagination.reset()
               }}
               options={Object.entries(stateNames).map(([value, label]) => ({ value, label }))}
             />

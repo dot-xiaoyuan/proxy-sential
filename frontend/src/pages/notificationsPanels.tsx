@@ -1,6 +1,6 @@
 import { Notice as Alert } from '../shared/ui/Notice'
 import { useState } from 'react'
-import { useMutation, useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import {
   App as AntApp,
   Button,
@@ -513,12 +513,15 @@ export function OutboxPanel({ writable, invalidate }: { writable: boolean; inval
   if (status) query.set('status', status)
   const outbox = useQuery({
     queryKey: ['notifications', 'outbox', query.toString()],
-    queryFn: () => request<OutboxPage>(`/notifications/outbox?${query}`),
+    queryFn: ({ signal }) => request<OutboxPage>(`/notifications/outbox?${query}`, { signal }),
+    placeholderData: keepPreviousData,
     refetchInterval: 15000,
+    refetchIntervalInBackground: false,
   })
   const detailQuery = useQuery({
     queryKey: ['notifications', 'outbox', 'detail', detail],
-    queryFn: () => request<OutboxDetail>(`/notifications/outbox/${encodeURIComponent(detail!)}`),
+    queryFn: ({ signal }) =>
+      request<OutboxDetail>(`/notifications/outbox/${encodeURIComponent(detail!)}`, { signal }),
     enabled: !!detail,
   })
   const operate = useMutation({

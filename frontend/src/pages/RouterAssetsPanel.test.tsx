@@ -169,6 +169,7 @@ it('continues router role observations using the returned seek cursor', async ()
   await waitFor(() =>
     expect(observations).toHaveBeenCalledWith(
       expect.objectContaining({ cursor: 'opaque-role-cursor' }),
+      expect.any(AbortSignal),
     ),
   )
   expect(await screen.findByText('192.0.2.21')).toBeInTheDocument()
@@ -203,6 +204,7 @@ it('loads route role evidence independently without embedding passive discovery 
   await waitFor(() =>
     expect(observations).toHaveBeenCalledWith(
       expect.objectContaining({ role: 'router', include_candidates: true }),
+      expect.any(AbortSignal),
     ),
   )
   expect(request).not.toHaveBeenCalled()
@@ -234,12 +236,14 @@ it('restores the default candidate view after the operator resets an exclusion',
   await waitFor(() =>
     expect(observations).toHaveBeenCalledWith(
       expect.objectContaining({ role: 'router', include_candidates: false }),
+      expect.any(AbortSignal),
     ),
   )
   fireEvent.click(screen.getByRole('button', { name: '重置' }))
   await waitFor(() =>
     expect(observations).toHaveBeenCalledWith(
       expect.objectContaining({ role: 'router', include_candidates: true }),
+      expect.any(AbortSignal),
     ),
   )
 })

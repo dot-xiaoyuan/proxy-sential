@@ -89,7 +89,10 @@ describe('共享策略打击记录', () => {
     expect(await screen.findByText('Apple iPhone 15')).toBeInTheDocument()
     expect(screen.getByText('技术明细（供开发/排障展开）')).toBeInTheDocument()
     await waitFor(() =>
-      expect(request).toHaveBeenCalledWith(expect.stringContaining('result=matched')),
+      expect(request).toHaveBeenCalledWith(
+        expect.stringContaining('result=matched'),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
     )
   })
 

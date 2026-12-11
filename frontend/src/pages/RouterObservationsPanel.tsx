@@ -2,7 +2,7 @@ import { observedTimeLabel, observedTimeTitle } from '../shared/ui/observedTime'
 import { DeviceAddress } from '../entities/device/DeviceAddress'
 import { detailPath } from '../shared/routing/returnTo'
 import { useEffect, useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Button, Checkbox, Form, Input, InputNumber, Segmented, Select, Switch, Tag, Tooltip } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
@@ -125,7 +125,8 @@ function RouterRoleObservationsPanel() {
   }
   const observations = useQuery({
     queryKey: ['router-observations', requestQuery],
-    queryFn: () => api.routerObservations(requestQuery),
+    queryFn: ({ signal }) => api.routerObservations(requestQuery, signal),
+    placeholderData: keepPreviousData,
   })
   const hasAuthBinding = Form.useWatch('has_auth_binding', form)
   const search = (value: string) => submit({ ...form.getFieldsValue(), keyword: value.trim() })

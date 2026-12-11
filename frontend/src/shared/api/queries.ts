@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { ApiError, api } from './client'
+import { sharedQueryKeys } from './sharedQueryKeys'
 import type {
   CaseHistoryKind,
   ActivityOverviewQuery,
@@ -85,6 +86,10 @@ export const queryKeys = {
   ingestDiagnostic: (diagnosticId: string) => ['ingest-diagnostic', diagnosticId] as const,
   deviceFingerprintLibrary: ['device-fingerprint-library'] as const,
   deviceRecognitionSummary: (window = '15m') => ['device-recognition-summary', window] as const,
+  routerSummary: sharedQueryKeys.routerSummary,
+  sharedSummary: sharedQueryKeys.sharedSummary,
+  sharedTrend: sharedQueryKeys.sharedTrend,
+  sharedObservationDetail: sharedQueryKeys.sharedObservationDetail,
   cases: (query: object) => ['cases', query] as const,
   caseDetail: (caseId: string) => ['case', caseId] as const,
   organization: ['organization'] as const,
@@ -95,13 +100,14 @@ export const queryKeys = {
 }
 
 export function useSession() {
-  return useQuery({ queryKey: queryKeys.session, queryFn: api.session })
+  return useQuery({ queryKey: queryKeys.session, queryFn: ({ signal }) => api.session(signal) })
 }
 
 export function useOverview(query: ActivityOverviewQuery = {}) {
   return useQuery({
     queryKey: queryKeys.overview(query),
     queryFn: ({ signal }) => api.overview(query, signal),
+    placeholderData: keepPreviousData,
   })
 }
 
@@ -243,7 +249,7 @@ export function useDevices(query: DeviceQuery, enabled = true) {
     },
     enabled,
     placeholderData: keepPreviousData,
-    staleTime: 5_000,
+    staleTime: 15_000,
     gcTime: 30 * 60_000,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -298,7 +304,7 @@ export function useDeviceInventoryMetadata(query: DeviceQuery, enabled = true) {
 export function useLegacyDevices(query: DeviceQuery, enabled = true) {
   return useQuery({
     queryKey: ['legacy-devices', query],
-    queryFn: () => api.devices(query),
+    queryFn: ({ signal }) => api.devices(query, signal),
     enabled,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
@@ -308,7 +314,7 @@ export function useLegacyDevices(query: DeviceQuery, enabled = true) {
 export function useDevice(deviceId: string, query: DeviceQuery) {
   return useQuery({
     queryKey: queryKeys.device(deviceId, query),
-    queryFn: () => api.device(deviceId, query),
+    queryFn: ({ signal }) => api.device(deviceId, query, signal),
     enabled: !!deviceId,
   })
 }
@@ -316,7 +322,7 @@ export function useDevice(deviceId: string, query: DeviceQuery) {
 export function useDeviceSignals(query: DeviceQuery, enabled = true) {
   return useQuery({
     queryKey: queryKeys.deviceSignals(query),
-    queryFn: () => api.deviceSignals(query),
+    queryFn: ({ signal }) => api.deviceSignals(query, signal),
     enabled,
   })
 }
@@ -324,7 +330,7 @@ export function useDeviceSignals(query: DeviceQuery, enabled = true) {
 export function useDeviceFingerprintConflicts(query: DeviceQuery) {
   return useQuery({
     queryKey: queryKeys.deviceFingerprintConflicts(query),
-    queryFn: () => api.deviceFingerprintConflicts(query),
+    queryFn: ({ signal }) => api.deviceFingerprintConflicts(query, signal),
   })
 }
 
@@ -345,7 +351,7 @@ export function useStreamRiskCutover() {
 export function useIpRisk(ip: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.ipRisk(ip),
-    queryFn: () => api.ipRisk(ip),
+    queryFn: ({ signal }) => api.ipRisk(ip, signal),
     enabled: !!ip && enabled,
   })
 }
@@ -353,7 +359,7 @@ export function useIpRisk(ip: string, enabled = true) {
 export function useIpEvidence(ip: string, query: EvidenceQuery = { limit: 20 }, enabled = true) {
   return useQuery({
     queryKey: queryKeys.ipEvidence(ip, query),
-    queryFn: () => api.ipEvidence(ip, query),
+    queryFn: ({ signal }) => api.ipEvidence(ip, query, signal),
     enabled: !!ip && enabled,
   })
 }
@@ -361,7 +367,7 @@ export function useIpEvidence(ip: string, query: EvidenceQuery = { limit: 20 }, 
 export function useIpActivity(ip: string, enabled = true) {
   return useQuery({
     queryKey: queryKeys.ipActivity(ip),
-    queryFn: () => api.ipActivity(ip),
+    queryFn: ({ signal }) => api.ipActivity(ip, 50, signal),
     enabled: !!ip && enabled,
   })
 }
@@ -369,7 +375,7 @@ export function useIpActivity(ip: string, enabled = true) {
 export function useAccountIdentity(accountId: string, query: IdentityQuery = {}) {
   return useQuery({
     queryKey: queryKeys.accountIdentity(accountId, query),
-    queryFn: () => api.accountIdentity(accountId, query),
+    queryFn: ({ signal }) => api.accountIdentity(accountId, query, signal),
     enabled: !!accountId,
   })
 }
@@ -377,7 +383,7 @@ export function useAccountIdentity(accountId: string, query: IdentityQuery = {})
 export function useEndpointIdentity(endpointId: string, query: IdentityQuery = {}, enabled = true) {
   return useQuery({
     queryKey: queryKeys.endpointIdentity(endpointId, query),
-    queryFn: () => api.endpointIdentity(endpointId, query),
+    queryFn: ({ signal }) => api.endpointIdentity(endpointId, query, signal),
     enabled: !!endpointId && enabled,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
@@ -424,7 +430,7 @@ export function useEndpointObservations(
 export function useIpDevices(ip: string, query: DeviceQuery = { window: '1h' }, enabled = true) {
   return useQuery({
     queryKey: queryKeys.ipDevices(ip, query),
-    queryFn: () => api.ipDevices(ip, query),
+    queryFn: ({ signal }) => api.ipDevices(ip, query, signal),
     enabled: !!ip && enabled,
   })
 }
@@ -432,7 +438,7 @@ export function useIpDevices(ip: string, query: DeviceQuery = { window: '1h' }, 
 export function useIpEvents(ip: string, limit = 20, enabled = true) {
   return useQuery({
     queryKey: queryKeys.ipEvents(ip, limit),
-    queryFn: () => api.ipEvents(ip, limit),
+    queryFn: ({ signal }) => api.ipEvents(ip, limit, signal),
     enabled: !!ip && enabled,
   })
 }
@@ -526,7 +532,7 @@ export function useIngestDiagnostic(diagnosticId: string) {
 export function useDeviceFingerprintLibrary(enabled = true) {
   return useQuery({
     queryKey: queryKeys.deviceFingerprintLibrary,
-    queryFn: api.deviceFingerprintLibrary,
+    queryFn: ({ signal }) => api.deviceFingerprintLibrary(signal),
     enabled,
   })
 }
@@ -534,13 +540,14 @@ export function useDeviceFingerprintLibrary(enabled = true) {
 export function useDeviceRecognitionSummary(enabled = true, window = '15m') {
   return useQuery({
     queryKey: queryKeys.deviceRecognitionSummary(window),
-    queryFn: () => api.deviceRecognitionSummary(window),
+    queryFn: ({ signal }) => api.deviceRecognitionSummary(window, signal),
     enabled,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
+    // 503 仅做至多 2 次指数退避重试，避免过载期高频打库放大压力。
     retry: (failureCount, error) =>
-      error instanceof ApiError && error.status === 503 && failureCount < 6,
-    retryDelay: 800,
+      error instanceof ApiError && error.status === 503 && failureCount < 2,
+    retryDelay: (attempt) => Math.min(1_000 * 2 ** attempt, 4_000),
   })
 }
 
@@ -603,7 +610,7 @@ export function useCases(
 export function useCase(caseId: string) {
   return useQuery({
     queryKey: queryKeys.caseDetail(caseId),
-    queryFn: () => api.caseDetail(caseId),
+    queryFn: ({ signal }) => api.caseDetail(caseId, signal),
     enabled: !!caseId,
   })
 }
@@ -655,15 +662,20 @@ export function useCasesBatchMutation() {
 export function useOrganization(enabled = true) {
   return useQuery({
     queryKey: queryKeys.organization,
-    queryFn: api.organization,
+    queryFn: ({ signal }) => api.organization(signal),
     enabled,
   })
 }
-export function useOrganizationList<K extends OrganizationKind>(kind: K, query: ListQuery = {}) {
+export function useOrganizationList<K extends OrganizationKind>(
+  kind: K,
+  query: ListQuery = {},
+  enabled = true,
+) {
   return usePagedQuery(
     query,
     (value) => ['organization', kind, value] as const,
     (value, signal) => api.organizationList(kind, value, signal),
+    enabled,
   )
 }
 export function useOrganizationMutation() {
@@ -677,7 +689,7 @@ export function useOrganizationMutation() {
 export function useActionConnectors(enabled = true, manual = false) {
   return useQuery({
     queryKey: queryKeys.actionConnectors,
-    queryFn: api.actionConnectors,
+    queryFn: ({ signal }) => api.actionConnectors(signal),
     enabled,
     refetchInterval: manual ? false : undefined,
     refetchOnWindowFocus: manual ? false : undefined,
@@ -753,13 +765,18 @@ export function useCaseHistory(
 ) {
   return useQuery({
     queryKey: ['case-history', caseId, kind, cursor, limit],
-    queryFn: () => api.caseHistory(caseId, kind, cursor, limit),
+    queryFn: ({ signal }) => api.caseHistory(caseId, kind, cursor, limit, signal),
     enabled: enabled && !!caseId,
   })
 }
 
 export function useAIRelayUsages(query: AIRelayUsageQuery, enabled = true) {
-  return usePagedQuery(query, (value) => ['ai-relay-usages', value], api.aiRelayUsages, enabled)
+  return usePagedQuery(
+    query,
+    (value) => [...sharedQueryKeys.aiRelayUsagesPrefix, value],
+    api.aiRelayUsages,
+    enabled,
+  )
 }
 
 export function useLicenseStatus(enabled = true) {
@@ -818,6 +835,7 @@ export function useBehaviorAnomaliesList(
     queryKey: ['behavior-anomalies', 'list', query],
     queryFn: ({ signal }) => api.behaviorAnomaliesList(query, signal),
     enabled,
+    placeholderData: keepPreviousData,
   })
 }
 

@@ -90,20 +90,25 @@ export function EndpointTracePanel({ endpointId }: { endpointId: string }) {
     `/endpoints/${encodeURIComponent(endpointId)}/observations/metadata`,
     filters,
   )
+  const isFirstPage = tracePage === 1
   const traceQuery = { ...filters, as_of: metadata.data?.as_of }
   const position = useCursorPagePosition({
     path: `/endpoints/${encodeURIComponent(endpointId)}/observations/position`,
     query: traceQuery,
     page: tracePage,
     pageSize,
-    enabled: Boolean(metadata.data) && !metadata.isFetching,
+    enabled: !isFirstPage && Boolean(metadata.data) && !metadata.isFetching,
   })
+  // 第 1 页跳过 /position 瀑布；metadata 异常时仍允许首屏读取，避免统计超时锁死列表。
+  const pageReady = isFirstPage
+    ? !metadata.isFetching && (Boolean(metadata.data) || metadata.isError)
+    : position.ready
   const page = useEndpointObservations(
     endpointId,
     { ...traceQuery, limit: pageSize, cursor: position.cursor },
-    position.ready,
+    pageReady,
   )
-  const items = position.ready ? (page.data?.items ?? []) : []
+  const items = page.data?.items ?? []
   const update = (next: Partial<EndpointObservationQuery>) => {
     setFilters({ ...filters, ...next })
     setTracePage(1)
@@ -285,6 +290,7 @@ export function EndpointTracePanel({ endpointId }: { endpointId: string }) {
         page={tracePage}
         pageSize={pageSize}
         total={metadata.data?.total}
+        hasMore={Boolean(page.data?.next_cursor)}
         onChange={changePage}
         totalText={metadata.isError ? '数量读取失败' : undefined}
       />
