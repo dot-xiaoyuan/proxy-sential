@@ -28,6 +28,8 @@ let unauthorizedResetInFlight = false
 setUnauthorizedHandler(() => {
   if (unauthorizedResetInFlight) return
   unauthorizedResetInFlight = true
+  // 先清空已失效的会话缓存再清理业务查询，防止子查询带着旧 session 持续触发 401 死循环。
+  queryClient.setQueryData(queryKeys.session, undefined)
   queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.session[0] })
   void queryClient
     .invalidateQueries({ queryKey: queryKeys.session })

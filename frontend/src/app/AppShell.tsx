@@ -69,7 +69,8 @@ export function AppShell() {
   const location = useLocation()
   const navigate = useNavigate()
   const session = useSession()
-  const licenseStatus = useLicenseStatus(Boolean(session.data))
+  const sessionData = session.isError ? undefined : session.data
+  const licenseStatus = useLicenseStatus(Boolean(sessionData))
   const logout = useLogout()
   const owner = routeOwner(location.pathname, location.search)
   const ownerGroupKey = owner?.group.key
@@ -86,21 +87,18 @@ export function AppShell() {
   const isMockEnabled = !import.meta.env.PROD && import.meta.env.VITE_ENABLE_MOCKS !== 'false'
 
   useEffect(() => {
-    contentRef.current?.scrollTo({ top: 0, behavior: 'auto' })
+    contentRef.current?.scrollTo?.({ top: 0, behavior: 'auto' })
   }, [location.pathname, location.search])
 
-  const sessionData = session.data
   const licenseBlocked = Boolean(licenseStatus.data?.blocked)
   const navItems = useMemo(() => (sessionData ? buildNavItems(sessionData) : []), [sessionData])
 
-  if (session.isLoading || (sessionData && licenseStatus.isLoading)) {
+  if (session.isLoading) {
     return (
       <main className="app-bootstrap-loading" aria-busy="true">
         <SentinelLogo />
         <Spin size="large" />
-        <Typography.Text type="secondary">
-          {session.isLoading ? '正在恢复会话…' : '正在检查授权状态…'}
-        </Typography.Text>
+        <Typography.Text type="secondary">正在恢复会话…</Typography.Text>
       </main>
     )
   }
