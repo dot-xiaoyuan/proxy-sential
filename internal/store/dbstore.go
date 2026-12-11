@@ -66,11 +66,13 @@ func (s *DBStore) Health(ctx context.Context) error {
 
 func NewDBStore(opts Options) (*DBStore, error) {
 	pg, err := NewPostgresStore(PostgresOptions{
-		DSN:           opts.PostgresDSN,
-		SensorID:      opts.SensorID,
-		CollectorKind: opts.CollectorKind,
-		CollectorVer:  opts.CollectorVer,
-		InterfaceName: opts.InterfaceName,
+		DSN:                     opts.PostgresDSN,
+		SensorID:                opts.SensorID,
+		CollectorKind:           opts.CollectorKind,
+		CollectorVer:            opts.CollectorVer,
+		InterfaceName:           opts.InterfaceName,
+		InteractiveMaxOpenConns: opts.InteractiveMaxOpenConns,
+		BackgroundMaxOpenConns:  opts.BackgroundMaxOpenConns,
 	})
 	if err != nil {
 		return nil, err
@@ -574,6 +576,14 @@ func (s *DBStore) PostgresDB() *sql.DB {
 		return nil
 	}
 	return s.pg.DB()
+}
+
+// PostgresBackgroundDB 返回控制面后台/写入隔离连接池。
+func (s *DBStore) PostgresBackgroundDB() *sql.DB {
+	if s == nil || s.pg == nil {
+		return nil
+	}
+	return s.pg.BackgroundDB()
 }
 
 func (s *DBStore) ListIngestDiagnostics(ctx context.Context, query Query) ([]ingest.Diagnostic, error) {

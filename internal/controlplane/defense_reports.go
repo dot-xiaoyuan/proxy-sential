@@ -104,6 +104,10 @@ func (s *Server) handleSharedDecisionTrend(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusServiceUnavailable, "shared_trend_unavailable", "共享判定统计不可用")
 		return
 	}
+	trendDB := s.readDB
+	if trendDB == nil {
+		trendDB = s.productPolicies.db
+	}
 	to := time.Now().UTC().Truncate(interval)
 	from := to.Add(-window)
 	result := sharedDecisionTrend{
@@ -117,7 +121,7 @@ func (s *Server) handleSharedDecisionTrend(w http.ResponseWriter, r *http.Reques
 	defer cancel()
 	// 优先读取极轻量的 5 分钟聚合桶表，避免扫描千万级 policy_decision_records；若该窗口尚无桶数据则回退旧明细表。
 	usedBuckets := false
-	bucketRows, bucketErr := s.productPolicies.db.QueryContext(ctx, `SELECT date_bin($3::interval,bucket_start,$1::timestamptz),
+	bucketRows, bucketErr := trendDB.QueryContext(ctx, `SELECT date_bin($3::interval,bucket_start,$1::timestamptz),
  coalesce(sum(matched_count),0), coalesce(sum(insufficient_count),0), coalesce(sum(expired_count),0)
  FROM shared_decision_trend_buckets
  WHERE bucket_start >= $1 AND bucket_start < $2 GROUP BY 1`, from, to, minutes)

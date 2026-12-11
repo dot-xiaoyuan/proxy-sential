@@ -255,7 +255,7 @@ func (s *DBStore) processDomainBatch(ctx context.Context, batch domainBatch) err
 	}
 	if active != "" && active != batch.library.Version() {
 		var rules []byte
-		if err := s.pg.db.QueryRowContext(ctx, `SELECT rules FROM domain_rule_versions WHERE version=$1`, active).Scan(&rules); err != nil {
+		if err := s.pg.backgroundDB().QueryRowContext(ctx, `SELECT rules FROM domain_rule_versions WHERE version=$1`, active).Scan(&rules); err != nil {
 			return err
 		}
 		library, err := fingerprint.LoadDomainLibrary(active, rules)
@@ -330,7 +330,8 @@ func domainReconcileEmptyAdvance(scanStarted, cursor time.Time, cursorID string,
 }
 
 func (s *DBStore) reconcileDomainCursor(ctx context.Context, library *fingerprint.Library, kind string) error {
-	conn, err := s.pg.db.Conn(ctx)
+	bgDB := s.pg.backgroundDB()
+	conn, err := bgDB.Conn(ctx)
 	if err != nil {
 		return err
 	}
@@ -346,14 +347,14 @@ func (s *DBStore) reconcileDomainCursor(ctx context.Context, library *fingerprin
 	defer conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock(hashtext($1))`, lock)
 	now := time.Now().UTC()
 	since := now.Add(-fingerprint.BrandEvidenceWindow)
-	_, err = s.pg.db.ExecContext(ctx, `INSERT INTO domain_reconcile_cursors(sensor_id,rule_version,kind,cursor_timestamp) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, s.pg.sensorID, library.Version(), kind, since)
+	_, err = bgDB.ExecContext(ctx, `INSERT INTO domain_reconcile_cursors(sensor_id,rule_version,kind,cursor_timestamp) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, s.pg.sensorID, library.Version(), kind, since)
 	if err != nil {
 		return err
 	}
 	var cursor time.Time
 	var cursorID string
 	var completed sql.NullTime
-	err = s.pg.db.QueryRowContext(ctx, `SELECT cursor_timestamp,cursor_event_id,completed_at FROM domain_reconcile_cursors WHERE sensor_id=$1 AND rule_version=$2 AND kind=$3`, s.pg.sensorID, library.Version(), kind).Scan(&cursor, &cursorID, &completed)
+	err = bgDB.QueryRowContext(ctx, `SELECT cursor_timestamp,cursor_event_id,completed_at FROM domain_reconcile_cursors WHERE sensor_id=$1 AND rule_version=$2 AND kind=$3`, s.pg.sensorID, library.Version(), kind).Scan(&cursor, &cursorID, &completed)
 	if err != nil {
 		return err
 	}
@@ -373,7 +374,7 @@ func (s *DBStore) reconcileDomainCursor(ctx context.Context, library *fingerprin
 		}
 		if len(events) == 0 {
 			keepAt, keepID := domainReconcileEmptyAdvance(scanStarted, cursor, cursorID, highCursor, highID)
-			_, err = s.pg.db.ExecContext(ctx, `UPDATE domain_reconcile_cursors SET cursor_timestamp=$4,cursor_event_id=$5,completed_at=now() WHERE sensor_id=$1 AND rule_version=$2 AND kind=$3`, s.pg.sensorID, library.Version(), kind, keepAt, keepID)
+			_, err = bgDB.ExecContext(ctx, `UPDATE domain_reconcile_cursors SET cursor_timestamp=$4,cursor_event_id=$5,completed_at=now() WHERE sensor_id=$1 AND rule_version=$2 AND kind=$3`, s.pg.sensorID, library.Version(), kind, keepAt, keepID)
 			return err
 		}
 		if err := s.processDomainBatch(ctx, domainBatch{events: events, library: library}); err != nil {
@@ -385,7 +386,7 @@ func (s *DBStore) reconcileDomainCursor(ctx context.Context, library *fingerprin
 			return err
 		}
 		cursorID = last.EventID
-		_, err = s.pg.db.ExecContext(ctx, `UPDATE domain_reconcile_cursors SET cursor_timestamp=$4,cursor_event_id=$5,completed_at=NULL WHERE sensor_id=$1 AND rule_version=$2 AND kind=$3`, s.pg.sensorID, library.Version(), kind, cursor, cursorID)
+		_, err = bgDB.ExecContext(ctx, `UPDATE domain_reconcile_cursors SET cursor_timestamp=$4,cursor_event_id=$5,completed_at=NULL WHERE sensor_id=$1 AND rule_version=$2 AND kind=$3`, s.pg.sensorID, library.Version(), kind, cursor, cursorID)
 		if err != nil {
 			return err
 		}
@@ -401,7 +402,7 @@ func (s *DBStore) flushDomainDropped(parent context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	if _, err := s.pg.db.ExecContext(ctx, `INSERT INTO domain_recognition_state(singleton,active_version,dropped_batches) VALUES(true,$1,$2) ON CONFLICT(singleton) DO UPDATE SET dropped_batches=domain_recognition_state.dropped_batches+EXCLUDED.dropped_batches,updated_at=now()`, fingerprint.Default().Version(), dropped); err != nil {
+	if _, err := s.pg.backgroundDB().ExecContext(ctx, `INSERT INTO domain_recognition_state(singleton,active_version,dropped_batches) VALUES(true,$1,$2) ON CONFLICT(singleton) DO UPDATE SET dropped_batches=domain_recognition_state.dropped_batches+EXCLUDED.dropped_batches,updated_at=now()`, fingerprint.Default().Version(), dropped); err != nil {
 		s.domainDropped.Add(dropped)
 	}
 }
@@ -410,7 +411,7 @@ func (s *DBStore) recordDomainError(err error) {
 	if err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = s.pg.db.ExecContext(ctx, `UPDATE domain_recognition_state SET last_error='',updated_at=now() WHERE singleton AND last_error<>''`)
+		_, _ = s.pg.backgroundDB().ExecContext(ctx, `UPDATE domain_recognition_state SET last_error='',updated_at=now() WHERE singleton AND last_error<>''`)
 		return
 	}
 	if errors.Is(err, context.Canceled) {
@@ -419,12 +420,12 @@ func (s *DBStore) recordDomainError(err error) {
 	log.Printf("domain recognition failed; durable replay will retry: %v", err)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, _ = s.pg.db.ExecContext(ctx, `INSERT INTO domain_recognition_state(singleton,active_version,last_error) VALUES(true,$1,$2) ON CONFLICT(singleton) DO UPDATE SET last_error=EXCLUDED.last_error,updated_at=now()`, fingerprint.Default().Version(), err.Error())
+	_, _ = s.pg.backgroundDB().ExecContext(ctx, `INSERT INTO domain_recognition_state(singleton,active_version,last_error) VALUES(true,$1,$2) ON CONFLICT(singleton) DO UPDATE SET last_error=EXCLUDED.last_error,updated_at=now()`, fingerprint.Default().Version(), err.Error())
 }
 
 func (s *DBStore) activateDomainVersion(ctx context.Context, version string) error {
 	// A newer import owns pending_version; an older completing job cannot win.
-	result, err := s.pg.db.ExecContext(ctx, `UPDATE domain_recognition_state SET active_version=$1,pending_version='',last_error='',updated_at=now() WHERE singleton AND pending_version=$1`, version)
+	result, err := s.pg.backgroundDB().ExecContext(ctx, `UPDATE domain_recognition_state SET active_version=$1,pending_version='',last_error='',updated_at=now() WHERE singleton AND pending_version=$1`, version)
 	if err != nil {
 		return err
 	}

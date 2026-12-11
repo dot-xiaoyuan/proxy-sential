@@ -58,10 +58,11 @@ func TestDeviceInventoryMetadataIsIndependentAndLightPageOmitsTotal(t *testing.T
 		t.Fatalf("queries: %+v", reader.queries)
 	}
 }
-func TestDeviceInventoryListDoesNotUseFixedTTLCache(t *testing.T) {
+func TestDeviceInventoryListShortTTLCacheAndRefreshBypass(t *testing.T) {
 	s := NewServer(Options{ShadowDir: t.TempDir(), ReadOnly: true})
 	reader := &inventoryModeReader{Reader: s.reader}
 	s.reader = reader
+	// 第 1 次冷加载；第 2 次等价参数命中 5s 短 TTL 缓存；第 3 次 refresh=true 穿透缓存；第 4 次命中刷新后的缓存。
 	for _, query := range []string{"view=recent&window=24h", "window=24h&view=recent", "view=recent&window=24h&refresh=true", "window=24h&view=recent"} {
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/device-inventory?"+query, nil))
@@ -69,11 +70,11 @@ func TestDeviceInventoryListDoesNotUseFixedTTLCache(t *testing.T) {
 			t.Fatal(w.Body.String())
 		}
 	}
-	if len(reader.queries) != 4 {
-		t.Fatalf("reads=%d, want each list read to observe the current projection version", len(reader.queries))
+	if len(reader.queries) != 2 {
+		t.Fatalf("reads=%d, want 2 (initial load + refresh=true bypass)", len(reader.queries))
 	}
-	if reader.routerCalls != 4 {
-		t.Fatalf("cached enrichment reads=%d, want 4", reader.routerCalls)
+	if reader.routerCalls != 2 {
+		t.Fatalf("enrichment reads=%d, want 2", reader.routerCalls)
 	}
 }
 

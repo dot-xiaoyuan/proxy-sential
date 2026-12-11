@@ -39,6 +39,8 @@ func (c *deviceInventoryPageCache) get(ctx context.Context, key string, load fun
 	return c.getMode(ctx, key, false, load)
 }
 
+const deviceInventoryLoadTimeout = 10 * time.Second
+
 func (c *deviceInventoryPageCache) getMode(ctx context.Context, key string, refresh bool, load func(context.Context) (store.DeviceInventoryListPage, error)) (store.DeviceInventoryListPage, error) {
 	now := time.Now()
 	c.mu.Lock()
@@ -62,7 +64,15 @@ func (c *deviceInventoryPageCache) getMode(ctx context.Context, key string, refr
 	c.flights[key] = flight
 	c.mu.Unlock()
 
-	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	// 对齐外层请求预算（默认 10s），若调用方设置了更短 deadline 则继承该预算，
+	// 防止内部硬编码 15s 掩盖外层预算并在连接池抖动时拉长单飞阻塞。
+	budget := deviceInventoryLoadTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > 0 && remaining < budget {
+			budget = remaining
+		}
+	}
+	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
 	defer cancel()
 	completed := false
 	defer func() {
@@ -78,6 +88,7 @@ func (c *deviceInventoryPageCache) getMode(ctx context.Context, key string, refr
 	page, err := load(loadCtx)
 	c.mu.Lock()
 	flight.page, flight.err = page, err
+	// 仅在加载成功且未发生上下文错误时写入短缓存，绝不缓存失败/超时结果。
 	if err == nil && c.ttl > 0 {
 		c.entries[key] = deviceInventoryCacheEntry{page: page, expiresAt: time.Now().Add(c.ttl)}
 	}

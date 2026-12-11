@@ -62,7 +62,7 @@ func TestDeviceInventoryMetadataNeverReadsRowsOrHistories(t *testing.T) {
 	defer db.Close()
 	s := &PostgresStore{db: db}
 	mock.ExpectQuery(`SELECT bootstrap_complete,last_error,last_success_at,updated_at FROM endpoint_state_watermark`).WillReturnRows(sqlmock.NewRows([]string{"complete", "error", "success", "at"}).AddRow(true, "", time.Now(), time.Now()))
-	mock.ExpectQuery(`SELECT coalesce\(r.filter_brand,'unknown'\),coalesce\(r.filter_os_family,'unknown'\),count\(\*\).*i.last_seen >= \$1 AND i.last_seen <= \$2 GROUP BY 1,2`).
+	mock.ExpectQuery(`SELECT coalesce\(nullif\(i\.filter_brand,''\),'unknown'\),coalesce\(nullif\(i\.filter_os_family,''\),'unknown'\),count\(\*\).*FROM endpoint_inventory_lookup i WHERE i\.last_seen >= \$1 AND i\.last_seen <= \$2 GROUP BY 1,2`).
 		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"brand", "os", "count"}).AddRow("Dell", "Windows", 35000).AddRow("", "Windows", 1)).
 		RowsWillBeClosed()
@@ -158,10 +158,10 @@ func TestDeviceInventorySupportsDeviceTypeAndConfidenceLevelFilters(t *testing.T
 		level     string
 		wantRegex string
 	}{
-		{"high", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*device_type_confidence.*>= 0\.85 OR .*i\.endpoint_id IN \(SELECT ra\.endpoint_id FROM router_assessments ra.*i\.mac_key IN \(SELECT regexp_replace.*'confirmed', 'likely'`},
-		{"medium", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*NOT \(i\.endpoint_id IN \(SELECT ra\.endpoint_id FROM router_assessments ra.*< 0\.85 AND .*>= 0\.65 OR .*i\.endpoint_id IN \(SELECT ra\.endpoint_id FROM router_assessments ra`},
-		{"low", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*> 0 AND .*< 0\.65 AND NOT \(i\.endpoint_id IN \(SELECT ra\.endpoint_id FROM router_assessments ra`},
-		{"unidentified", `(?s)SELECT i.list_item,i.updated_at.*lower\(r.role\) IN \(\$3,\$4\).*<= 0 AND NOT \(i\.endpoint_id IN \(SELECT ra\.endpoint_id FROM router_assessments ra`},
+		{"high", `(?s)WITH active_routers AS MATERIALIZED .*SELECT i\.list_item,i\.updated_at FROM endpoint_inventory_lookup i WHERE .*lower\(i\.device_role\) IN \(\$3,\$4\).*i\.confidence_score >= 0\.85 OR \(i\.endpoint_id IN \(SELECT endpoint_id FROM active_routers WHERE is_high AND endpoint_id <> ''\).*i\.mac_key IN \(SELECT mac_key FROM active_routers WHERE is_high AND mac_key <> ''\)`},
+		{"medium", `(?s)WITH active_routers AS MATERIALIZED .*SELECT i\.list_item,i\.updated_at FROM endpoint_inventory_lookup i WHERE .*lower\(i\.device_role\) IN \(\$3,\$4\).*NOT \(i\.endpoint_id IN \(SELECT endpoint_id FROM active_routers WHERE is_high.*i\.confidence_score < 0\.85 AND \(i\.confidence_score >= 0\.65 OR \(i\.endpoint_id IN \(SELECT endpoint_id FROM active_routers WHERE endpoint_id <> ''\)`},
+		{"low", `(?s)WITH active_routers AS MATERIALIZED .*SELECT i\.list_item,i\.updated_at FROM endpoint_inventory_lookup i WHERE .*lower\(i\.device_role\) IN \(\$3,\$4\).*i\.confidence_score > 0 AND i\.confidence_score < 0\.65 AND NOT \(i\.endpoint_id IN \(SELECT endpoint_id FROM active_routers WHERE endpoint_id <> ''\)`},
+		{"unidentified", `(?s)WITH active_routers AS MATERIALIZED .*SELECT i\.list_item,i\.updated_at FROM endpoint_inventory_lookup i WHERE .*lower\(i\.device_role\) IN \(\$3,\$4\).*i\.confidence_score <= 0 AND NOT \(i\.endpoint_id IN \(SELECT endpoint_id FROM active_routers WHERE endpoint_id <> ''\)`},
 	} {
 		t.Run(tc.level, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
@@ -230,7 +230,7 @@ func TestDeviceInventoryExactSearchBypassesRecent15mCutoff(t *testing.T) {
 	s := &PostgresStore{db: db}
 	now := time.Now().UTC()
 	mock.ExpectQuery(`SELECT bootstrap_complete,last_error,last_success_at,updated_at FROM endpoint_state_watermark`).WillReturnRows(sqlmock.NewRows([]string{"complete", "error", "success", "at"}).AddRow(true, "", now, now))
-	mock.ExpectQuery(`(?s)SELECT i.list_item,i.updated_at.*WHERE e.entity_role='endpoint' AND i.endpoint_id IN\(`).
+	mock.ExpectQuery(`(?s)SELECT i\.list_item,i\.updated_at FROM endpoint_inventory_lookup i WHERE i\.endpoint_id IN\(`).
 		WithArgs("10.202.2.170", 21, 0).
 		WillReturnRows(sqlmock.NewRows([]string{"list_item", "updated_at"})).
 		RowsWillBeClosed()

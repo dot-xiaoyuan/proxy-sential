@@ -16,6 +16,12 @@ type PostgresDBProvider interface {
 	PostgresDB() *sql.DB
 }
 
+// PostgresBackgroundDBProvider 暴露控制面专用的后台/写入隔离连接池，
+// 与交互读/鉴权连接池彻底隔离，防止后台任务积压饿死前台接口。
+type PostgresBackgroundDBProvider interface {
+	PostgresBackgroundDB() *sql.DB
+}
+
 type IngestDiagnosticGetter interface {
 	GetIngestDiagnostic(ctx context.Context, diagnosticID string) (ingest.Diagnostic, bool, error)
 }
@@ -77,6 +83,7 @@ type SharedObservationArchiver interface {
 // Compile-time assertions that *DBStore satisfies every exported capability.
 var (
 	_ PostgresDBProvider                = (*DBStore)(nil)
+	_ PostgresBackgroundDBProvider      = (*DBStore)(nil)
 	_ IngestDiagnosticGetter            = (*DBStore)(nil)
 	_ ReadModelStatusReader             = (*DBStore)(nil)
 	_ ApplicationReadModelRunner        = (*DBStore)(nil)

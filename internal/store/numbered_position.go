@@ -59,7 +59,7 @@ func (s *DBStore) EndpointRegistrationPosition(ctx context.Context, q EndpointRe
 
 // inventoryPosition reuses the fully filtered lookup predicate. Only two sort
 // keys are returned; it does not read list_item JSON, evidence, or metadata.
-func inventoryPosition(ctx context.Context, conn *sql.Conn, q Query, whereSQL string, args []any, now time.Time, state InventoryProjectionState) (DeviceInventoryListPage, error) {
+func inventoryPosition(ctx context.Context, conn *sql.Conn, q Query, ctePrefix, whereSQL string, args []any, now time.Time, state InventoryProjectionState) (DeviceInventoryListPage, error) {
 	result := DeviceInventoryListPage{Items: []DeviceInventoryListItem{}, Page: Page{Limit: q.Limit}, AsOf: now.Format(time.RFC3339Nano), ReadModelState: &state}
 	offset, err := pagination.BoundaryOffset(q.InventoryPositionPage, q.Limit)
 	if err != nil {
@@ -71,7 +71,7 @@ func inventoryPosition(ctx context.Context, conn *sql.Conn, q Query, whereSQL st
 		return result, nil
 	}
 	args = append(append([]any{}, args...), offset)
-	rows, err := conn.QueryContext(ctx, `SELECT i.endpoint_id,i.last_seen`+whereSQL+` ORDER BY i.last_seen DESC NULLS LAST,i.endpoint_id LIMIT 2 OFFSET $`+fmt.Sprint(len(args)), args...)
+	rows, err := conn.QueryContext(ctx, ctePrefix+`SELECT i.endpoint_id,i.last_seen`+whereSQL+` ORDER BY i.last_seen DESC NULLS LAST,i.endpoint_id LIMIT 2 OFFSET $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
 		return result, err
 	}

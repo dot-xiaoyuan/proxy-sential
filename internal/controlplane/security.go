@@ -24,6 +24,15 @@ import (
 
 const sessionCookieName = "proxy_sentinel_session"
 const DefaultInitialAdminPassword = "Srun@4000"
+const (
+	postgresSessionCacheTTL        = 8 * time.Second
+	postgresSessionCacheMaxEntries = 1024
+)
+
+type cachedPostgresSession struct {
+	session   authSession
+	expiresAt time.Time
+}
 
 func validBootstrapPassword(password string) bool {
 	// Only the documented first-login credential is exempt from the normal
@@ -57,17 +66,20 @@ type loginAttempt struct {
 }
 
 type authManager struct {
-	mu             sync.Mutex
-	enabled        bool
-	users          map[string]localUser
-	sessions       map[string]authSession
-	attempts       map[string]loginAttempt
-	secure         bool
-	now            func() time.Time
-	db             *sql.DB
-	path           string
-	activityOnce   sync.Once
-	activityWrites chan struct{}
+	mu              sync.Mutex
+	enabled         bool
+	users           map[string]localUser
+	sessions        map[string]authSession
+	attempts        map[string]loginAttempt
+	secure          bool
+	now             func() time.Time
+	db              *sql.DB
+	path            string
+	activityOnce    sync.Once
+	activityWrites  chan struct{}
+	sessionCacheTTL time.Duration
+	sessionCacheGen uint64
+	pgSessionCache  map[string]cachedPostgresSession
 }
 
 type loginRequest struct {
@@ -80,7 +92,17 @@ func newAuthManager(path string, secure bool, postgresDSN string) (*authManager,
 }
 
 func newAuthManagerWithDB(path string, secure bool, postgresDSN string, sharedDB *sql.DB) (*authManager, error) {
-	manager := &authManager{enabled: strings.TrimSpace(path) != "" || strings.TrimSpace(postgresDSN) != "" || sharedDB != nil, users: map[string]localUser{}, sessions: map[string]authSession{}, attempts: map[string]loginAttempt{}, secure: secure, now: time.Now, path: path}
+	manager := &authManager{
+		enabled:         strings.TrimSpace(path) != "" || strings.TrimSpace(postgresDSN) != "" || sharedDB != nil,
+		users:           map[string]localUser{},
+		sessions:        map[string]authSession{},
+		attempts:        map[string]loginAttempt{},
+		secure:          secure,
+		now:             time.Now,
+		path:            path,
+		sessionCacheTTL: postgresSessionCacheTTL,
+		pgSessionCache:  map[string]cachedPostgresSession{},
+	}
 	if !manager.enabled {
 		return manager, nil
 	}
@@ -373,15 +395,53 @@ func (a *authManager) current(r *http.Request) (authSession, bool) {
 	return session, true
 }
 
+func (a *authManager) currentTime() time.Time {
+	if a != nil && a.now != nil {
+		return a.now()
+	}
+	return time.Now()
+}
+
+// invalidateSessionHash 在登出或单会话吊销时立即清除进程内短缓存并推进代次，
+// 防止并发中的旧 currentPostgres 查询在失效之后把已吊销会话回写进缓存。
+func (a *authManager) invalidateSessionHash(hash string) {
+	if a == nil || hash == "" {
+		return
+	}
+	a.mu.Lock()
+	a.sessionCacheGen++
+	delete(a.pgSessionCache, hash)
+	a.mu.Unlock()
+}
+
+// invalidateUserSessions 在改密、禁用或角色变更时立即清除目标用户的全部缓存会话并推进代次。
+func (a *authManager) invalidateUserSessions(userID string) {
+	if a == nil || userID == "" {
+		return
+	}
+	a.mu.Lock()
+	a.sessionCacheGen++
+	for hash, entry := range a.pgSessionCache {
+		if entry.session.User.ID == userID {
+			delete(a.pgSessionCache, hash)
+		}
+	}
+	a.mu.Unlock()
+}
+
 func (a *authManager) logout(r *http.Request) {
 	cookie, err := r.Cookie(sessionCookieName)
 	if err != nil {
 		return
 	}
 	if a.db != nil {
+		hash := tokenHash(cookie.Value)
+		a.invalidateSessionHash(hash)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = a.db.ExecContext(ctx, `DELETE FROM local_auth_sessions WHERE session_hash=$1`, tokenHash(cookie.Value))
+		_, _ = a.db.ExecContext(ctx, `DELETE FROM local_auth_sessions WHERE session_hash=$1`, hash)
+		// DELETE 完成后再次失效并推进代次，彻底阻断并发读在删库前读到旧行后回写缓存。
+		a.invalidateSessionHash(hash)
 		return
 	}
 	a.mu.Lock()
@@ -473,12 +533,27 @@ ON CONFLICT(remote_key) DO UPDATE SET
 }
 
 func (a *authManager) currentPostgres(token string) (authSession, bool) {
+	hash := tokenHash(token)
+	var gen uint64
+	if a.sessionCacheTTL > 0 {
+		now := a.currentTime()
+		a.mu.Lock()
+		gen = a.sessionCacheGen
+		if entry, ok := a.pgSessionCache[hash]; ok {
+			if now.Before(entry.expiresAt) && now.Before(entry.session.ExpiresAt) {
+				a.mu.Unlock()
+				return entry.session, true
+			}
+			delete(a.pgSessionCache, hash)
+		}
+		a.mu.Unlock()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var user localUser
 	var expiresAt time.Time
 	var touchDue bool
-	err := a.db.QueryRowContext(ctx, `SELECT u.user_id,u.username,u.display_name,u.role,u.password_hash,u.disabled,s.expires_at,s.last_seen_at < now()-interval '1 minute' FROM local_auth_sessions s JOIN local_users u ON u.user_id=s.user_id WHERE s.session_hash=$1 AND s.expires_at>now() AND u.disabled=false`, tokenHash(token)).Scan(&user.ID, &user.Username, &user.Name, &user.Role, &user.PasswordHash, &user.Disabled, &expiresAt, &touchDue)
+	err := a.db.QueryRowContext(ctx, `SELECT u.user_id,u.username,u.display_name,u.role,u.password_hash,u.disabled,s.expires_at,s.last_seen_at < now()-interval '1 minute' FROM local_auth_sessions s JOIN local_users u ON u.user_id=s.user_id WHERE s.session_hash=$1 AND s.expires_at>now() AND u.disabled=false`, hash).Scan(&user.ID, &user.Username, &user.Name, &user.Role, &user.PasswordHash, &user.Disabled, &expiresAt, &touchDue)
 	if err != nil {
 		return authSession{}, false
 	}
@@ -486,9 +561,48 @@ func (a *authManager) currentPostgres(token string) (authSession, bool) {
 	// cache. Keep revocation/role checks on every request, without serializing all
 	// concurrent reads behind a WAL flush and row lock on the same session.
 	if touchDue {
-		a.touchSessionActivity(tokenHash(token))
+		a.touchSessionActivity(hash)
 	}
-	return authSession{User: user, CSRFToken: csrfForToken(token), ExpiresAt: expiresAt}, true
+	session := authSession{User: user, CSRFToken: csrfForToken(token), ExpiresAt: expiresAt}
+	if a.sessionCacheTTL > 0 {
+		now := a.currentTime()
+		cacheUntil := now.Add(a.sessionCacheTTL)
+		if expiresAt.Before(cacheUntil) {
+			cacheUntil = expiresAt
+		}
+		if now.Before(cacheUntil) {
+			a.mu.Lock()
+			// 仅当查询期间未发生任何会话/用户失效操作（代次未变）时才回写缓存，消除并发 TOCTOU。
+			if a.sessionCacheGen == gen {
+				if a.pgSessionCache == nil {
+					a.pgSessionCache = map[string]cachedPostgresSession{}
+				}
+				if len(a.pgSessionCache) >= postgresSessionCacheMaxEntries {
+					for k, v := range a.pgSessionCache {
+						if !now.Before(v.expiresAt) || !now.Before(v.session.ExpiresAt) {
+							delete(a.pgSessionCache, k)
+						}
+					}
+					for len(a.pgSessionCache) >= postgresSessionCacheMaxEntries {
+						var oldestKey string
+						var oldest time.Time
+						for k, v := range a.pgSessionCache {
+							if oldest.IsZero() || v.expiresAt.Before(oldest) {
+								oldestKey, oldest = k, v.expiresAt
+							}
+						}
+						if oldestKey == "" {
+							break
+						}
+						delete(a.pgSessionCache, oldestKey)
+					}
+				}
+				a.pgSessionCache[hash] = cachedPostgresSession{session: session, expiresAt: cacheUntil}
+			}
+			a.mu.Unlock()
+		}
+	}
+	return session, true
 }
 
 func (a *authManager) touchSessionActivity(hash string) {

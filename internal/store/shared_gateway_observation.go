@@ -56,7 +56,7 @@ func (s *DBStore) enqueueSharedGateways(ctx context.Context, events []normalized
 	if err != nil {
 		return err
 	}
-	_, err = s.pg.db.ExecContext(ctx, `INSERT INTO shared_gateway_observation_jobs(job_id,sensor_id,campus_id,access_domain,gateway_mac,last_event_at,first_received_at,dirty_since)
+	_, err = s.pg.backgroundDB().ExecContext(ctx, `INSERT INTO shared_gateway_observation_jobs(job_id,sensor_id,campus_id,access_domain,gateway_mac,last_event_at,first_received_at,dirty_since)
  SELECT id,sensor,campus,domain,mac,at,COALESCE((SELECT started_at FROM ingest_batches WHERE batch_id=$2),now()),COALESCE((SELECT started_at FROM ingest_batches WHERE batch_id=$2),now()) FROM jsonb_to_recordset($1::jsonb) r(id text,sensor text,campus text,domain text,mac text,at timestamptz) ORDER BY id
  ON CONFLICT(job_id) DO UPDATE SET revision=shared_gateway_observation_jobs.revision+1,last_event_at=GREATEST(shared_gateway_observation_jobs.last_event_at,EXCLUDED.last_event_at),next_attempt_at=now(),expired=false,dirty_since=CASE WHEN shared_gateway_observation_jobs.revision=shared_gateway_observation_jobs.completed_revision THEN EXCLUDED.dirty_since ELSE LEAST(shared_gateway_observation_jobs.dirty_since,EXCLUDED.dirty_since) END`, raw, ctx.Value(sharedIngestBatchKey{}))
 	return err
@@ -65,7 +65,7 @@ func (s *DBStore) enqueueSharedGateways(ctx context.Context, events []normalized
 // Resolve at most one affected gateway. A missing lease stays pending until the
 // observation expires; storage errors roll back without advancing completion.
 func (s *DBStore) ResolveSharedGateway(ctx context.Context, cfg sharedaccess.Config, now time.Time) (did bool, err error) {
-	tx, err := s.pg.db.BeginTx(ctx, nil)
+	tx, err := s.pg.backgroundDB().BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
@@ -101,7 +101,7 @@ func (s *DBStore) ResolveSharedGateway(ctx context.Context, cfg sharedaccess.Con
 			_ = tx.Rollback()
 			report, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			_, reportErr := s.pg.db.ExecContext(report, `UPDATE shared_gateway_observation_jobs SET last_error='processing_failed',next_attempt_at=now()+interval '5 seconds' WHERE job_id=$1`, id)
+			_, reportErr := s.pg.backgroundDB().ExecContext(report, `UPDATE shared_gateway_observation_jobs SET last_error='processing_failed',next_attempt_at=now()+interval '5 seconds' WHERE job_id=$1`, id)
 			if reportErr != nil {
 				err = fmt.Errorf("%w; report: %v", err, reportErr)
 			}
@@ -342,7 +342,7 @@ func (s *DBStore) includeSharedGateway(ctx context.Context, scope SharedObservat
 	if !registered {
 		return handshake, item, nil
 	}
-	rows, err := s.pg.db.QueryContext(ctx, `SELECT gateway_mac FROM shared_gateway_observation_jobs WHERE sensor_id=$1 AND campus_id=$2 AND access_domain=$3 AND resolved_ip=$4::inet AND last_event_at>=$5
+	rows, err := s.pg.backgroundDB().QueryContext(ctx, `SELECT gateway_mac FROM shared_gateway_observation_jobs WHERE sensor_id=$1 AND campus_id=$2 AND access_domain=$3 AND resolved_ip=$4::inet AND last_event_at>=$5
  AND canceled_epoch='' AND generation_id=COALESCE((SELECT min(cancel_id) FROM stream_shared_source_cutovers c WHERE c.sensor_id=shared_gateway_observation_jobs.sensor_id AND c.state='active'),'')`+sharedGatewayEpochPredicate()+`
  ORDER BY gateway_mac LIMIT 3`, scope.SensorID, scope.CampusID, scope.AccessDomain, scope.IP, now.Add(-10*time.Minute))
 	if err != nil {
@@ -411,7 +411,7 @@ func (s *DBStore) includeSharedGateway(ctx context.Context, scope SharedObservat
 		// It is checked independently from account authentication and retained in proof.
 		var leaseID string
 		var observed, until time.Time
-		err = s.pg.db.QueryRowContext(ctx, `SELECT l.event_id,l.observed_at,l.valid_until FROM device_address_leases l
+		err = s.pg.backgroundDB().QueryRowContext(ctx, `SELECT l.event_id,l.observed_at,l.valid_until FROM device_address_leases l
  WHERE l.sensor_id=$1 AND l.campus_id=$2 AND l.endpoint_id=$3 AND l.ip=$4::inet AND l.action='ack' AND l.observed_at<=$5 AND l.valid_until>$6
  AND NOT EXISTS(SELECT 1 FROM device_address_leases n WHERE n.sensor_id=l.sensor_id AND n.campus_id=l.campus_id AND n.observed_at>=l.observed_at AND n.observed_at<=$6 AND
  ((n.action='stop' AND n.endpoint_id=l.endpoint_id AND n.ip=l.ip) OR (n.action='ack' AND ((n.ip=l.ip AND n.endpoint_id<>l.endpoint_id) OR (n.endpoint_id=l.endpoint_id AND n.ip<>l.ip))))) ORDER BY l.observed_at DESC,l.event_id LIMIT 1`, scope.SensorID, scope.CampusID, "mac:"+macs[0], scope.IP, w.From, now).Scan(&leaseID, &observed, &until)

@@ -967,27 +967,16 @@ func (s *PostgresStore) EndpointRouterEvidence(ctx context.Context, targets []Ro
 	if len(endpointIDs) == 0 && len(macHexes) == 0 {
 		return result, nil
 	}
-	eidJSON, err := json.Marshal(endpointIDs)
-	if err != nil {
-		return nil, err
-	}
-	macJSON, err := json.Marshal(macHexes)
-	if err != nil {
-		return nil, err
-	}
+	// 使用原生 text[] + ANY($1::text[]) / ANY($2::text[]) 直接命中
+	// router_assessment_identity 与 shared_device_profile_router_mac 索引，
+	// 避免 jsonb_array_elements_text 导致的笛卡尔扫描与全表正则过滤。
 	rows, err := s.db.QueryContext(ctx, `
-		WITH eid_keys AS (
-			SELECT value AS k FROM jsonb_array_elements_text($1::jsonb)
-		),
-		mac_keys AS (
-			SELECT value AS k FROM jsonb_array_elements_text($2::jsonb)
-		),
-		candidates AS (
+		WITH candidates AS (
 			SELECT r.assessment_id, r.endpoint_id, r.mac, r.role, r.status, r.confidence,
 			       r.brand, r.model, r.sources, r.last_seen
 			FROM router_assessments r
-			JOIN eid_keys ek ON r.endpoint_id = ek.k
-			WHERE r.expires_at > now()
+			WHERE r.endpoint_id = ANY($1::text[])
+			  AND r.expires_at > now()
 			  AND r.brand_reference_only = false
 			  AND r.infrastructure = false
 			  AND r.ambiguous = false
@@ -996,9 +985,9 @@ func (s *PostgresStore) EndpointRouterEvidence(ctx context.Context, targets []Ro
 			SELECT r.assessment_id, r.endpoint_id, r.mac, r.role, r.status, r.confidence,
 			       r.brand, r.model, r.sources, r.last_seen
 			FROM router_assessments r
-			JOIN mac_keys mk ON regexp_replace(lower(r.mac), '[^0-9a-f]', '', 'g') = mk.k
 			WHERE r.mac <> ''
-			  AND NOT EXISTS (SELECT 1 FROM eid_keys ek WHERE ek.k = r.endpoint_id)
+			  AND regexp_replace(lower(r.mac), '[^0-9a-f]', '', 'g') = ANY($2::text[])
+			  AND NOT (COALESCE(r.endpoint_id, '') = ANY($1::text[]))
 			  AND r.expires_at > now()
 			  AND r.brand_reference_only = false
 			  AND r.infrastructure = false
@@ -1021,7 +1010,7 @@ func (s *PostgresStore) EndpointRouterEvidence(ctx context.Context, targets []Ro
 		ORDER BY CASE c.status WHEN 'confirmed' THEN 3 WHEN 'likely' THEN 2 ELSE 1 END DESC,
 		         c.confidence DESC,
 		         c.last_seen DESC
-	`, string(eidJSON), string(macJSON))
+	`, endpointIDs, macHexes)
 	if err != nil {
 		return nil, err
 	}

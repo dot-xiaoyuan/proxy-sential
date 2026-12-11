@@ -112,6 +112,7 @@ type Server struct {
 	readOnly            bool
 	allowIdentityIngest bool
 	reader              store.Reader
+	readDB              *sql.DB
 	fingerprints        *fingerprint.Manager
 	fingerprintOffline  bool
 	auth                *authManager
@@ -461,7 +462,7 @@ func NewServerWithError(opts Options) (*Server, error) {
 			return nil, fmt.Errorf("verify PostgreSQL schema: %w", err)
 		}
 	}
-	reader, err := store.NewReader(store.Options{
+	storeOpts := store.Options{
 		Mode:          mode,
 		ShadowDir:     shadowDir,
 		SensorID:      sensorID,
@@ -470,13 +471,26 @@ func NewServerWithError(opts Options) (*Server, error) {
 		InterfaceName: opts.InterfaceName,
 		PostgresDSN:   opts.PostgresDSN,
 		ClickHouseDSN: opts.ClickHouseDSN,
-	})
+	}
+	if mode != store.ModeFile {
+		// 控制面将 PG 连接池拆分为交互读/鉴权池（14）与后台/写入隔离池（10），
+		// 总连接 24 在生产 max_connections=200 安全预算内，防止后台积压饿死 UI 读与鉴权。
+		storeOpts.InteractiveMaxOpenConns = 14
+		storeOpts.BackgroundMaxOpenConns = 10
+	}
+	reader, err := store.NewReader(storeOpts)
 	if err != nil {
 		return nil, err
 	}
-	var sharedPG *sql.DB
+	var readPG *sql.DB
 	if provider, ok := reader.(store.PostgresDBProvider); ok {
-		sharedPG = provider.PostgresDB()
+		readPG = provider.PostgresDB()
+	}
+	bgPG := readPG
+	if bgProvider, ok := reader.(store.PostgresBackgroundDBProvider); ok {
+		if isolated := bgProvider.PostgresBackgroundDB(); isolated != nil {
+			bgPG = isolated
+		}
 	}
 	fingerprints := fingerprint.NewManager(opts.FingerprintDir)
 	fingerprints.SetOffline(!opts.FingerprintAutoUpdate)
@@ -484,7 +498,8 @@ func NewServerWithError(opts Options) (*Server, error) {
 	if mode != store.ModeFile {
 		authDSN = opts.PostgresDSN
 	}
-	auth, err := newAuthManagerWithDB(opts.AuthFile, opts.AuthCookieSecure, authDSN, sharedPG)
+	// 鉴权使用交互读/鉴权池，彻底避开后台写入池争抢。
+	auth, err := newAuthManagerWithDB(opts.AuthFile, opts.AuthCookieSecure, authDSN, readPG)
 	if err != nil {
 		return nil, err
 	}
@@ -512,7 +527,8 @@ func NewServerWithError(opts Options) (*Server, error) {
 	if mode != store.ModeFile {
 		operationsDSN = opts.PostgresDSN
 	}
-	operations, err := newOperationsStateWithDB(operationsFile, operationsDSN, sharedPG)
+	// 运维/共享观察/处置等后台 worker 与写入路径统一隔离至后台/写入池。
+	operations, err := newOperationsStateWithDB(operationsFile, operationsDSN, bgPG)
 	if err != nil {
 		return nil, fmt.Errorf("load operations state: %w", err)
 	}
@@ -531,7 +547,8 @@ func NewServerWithError(opts Options) (*Server, error) {
 	}); ok {
 		operations.streamSharedEvidenceLoader = evidenceReader.ReadStreamSharedCaseEvidence
 	}
-	identityIngest, err := newIdentityIngestStateWithDB(opts.IdentityIngestKey, operationsDSN, sharedPG)
+	// 高频 POST /integrations/identity/* 写入隔离至后台/写入池。
+	identityIngest, err := newIdentityIngestStateWithDB(opts.IdentityIngestKey, operationsDSN, bgPG)
 	if err != nil {
 		return nil, err
 	}
@@ -542,10 +559,9 @@ func NewServerWithError(opts Options) (*Server, error) {
 	server := &Server{
 		managedIdentityFailures: &managedIdentityFailureCache{},
 		sharedReviews:           &sharedReviewRuntime{},
-		// List responses are versioned read-model snapshots; a fixed TTL could
-		// hide a committed result during the five-second visibility SLA. Keep
-		// request coalescing, but do not retain list pages between requests.
-		deviceInventory:         newDeviceInventoryPageCache(0),
+		// 主列表采用 5s 短 TTL 缓存 + 单飞合并（refresh=true 穿透，绝不缓存错误），
+		// 吸收前端连点、切页与多客户端并发重复查询，同时满足 5 秒可见性 SLA。
+		deviceInventory:         newDeviceInventoryPageCache(5 * time.Second),
 		deviceInventoryMetadata: newDeviceInventoryPageCache(30 * time.Second),
 		startedAt:               time.Now(),
 		runtimeSampler:          &runtimeSampler{},
@@ -563,6 +579,7 @@ func NewServerWithError(opts Options) (*Server, error) {
 		readOnly:                opts.ReadOnly,
 		allowIdentityIngest:     opts.AllowIdentityIngest,
 		reader:                  reader,
+		readDB:                  readPG,
 		fingerprints:            fingerprints,
 		fingerprintOffline:      !opts.FingerprintAutoUpdate,
 		auth:                    auth,
@@ -926,48 +943,66 @@ func (s *Server) handleDeviceRecognitionSummary(w http.ResponseWriter, r *http.R
 
 func (s *Server) runRecognitionCatalogWarmer(ctx context.Context, warmer store.EndpointRecognitionCatalogWarmer) {
 	windowWarmer, hasWindowWarmer := warmer.(store.EndpointRecognitionSummaryWindowWarmer)
-	warmWindows := []string{"15m", "1h"}
-	warmCatalogOnce := func(logSuccess bool) {
+	// 常规预热覆盖 15m/1h/24h；全量窗口 all 按低频周期（每 3 轮即 60s）刷新，
+	// 全部通过 WithBackgroundPool 走后台隔离连接池，绝不挤占交互读池。
+	warmWindows := []string{"15m", "1h", "24h"}
+	warmCatalogOnce := func(logSuccess, includeAll bool) {
 		started := time.Now()
-		warmCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		warmCtx, cancel := context.WithTimeout(store.WithBackgroundPool(ctx), 25*time.Second)
 		defer cancel()
 		if err := warmer.WarmEndpointRecognitionCatalog(warmCtx); err != nil {
 			log.Printf("endpoint_recognition_catalog_warm_failed duration_ms=%d err=%v", time.Since(started).Milliseconds(), err)
 			return
 		}
 		if hasWindowWarmer {
-			if err := windowWarmer.WarmEndpointRecognitionSummaryWindow(warmCtx, "1h"); err != nil {
-				log.Printf("endpoint_recognition_catalog_warm_window_failed window=1h duration_ms=%d err=%v", time.Since(started).Milliseconds(), err)
+			extra := []string{"1h", "24h"}
+			if includeAll {
+				extra = append(extra, "all")
+			}
+			for _, win := range extra {
+				if warmCtx.Err() != nil {
+					break
+				}
+				if err := windowWarmer.WarmEndpointRecognitionSummaryWindow(warmCtx, win); err != nil {
+					log.Printf("endpoint_recognition_catalog_warm_window_failed window=%s duration_ms=%d err=%v", win, time.Since(started).Milliseconds(), err)
+				}
 			}
 		}
 		if logSuccess {
 			log.Printf("endpoint_recognition_catalog_warmed duration_ms=%d", time.Since(started).Milliseconds())
 		}
 	}
-	warmSummaryCaches := func() {
+	warmSummaryCaches := func(includeAll bool) {
 		if s == nil || s.statistics == nil {
 			return
 		}
-		for _, window := range warmWindows {
+		targets := warmWindows
+		if includeAll {
+			targets = append(append([]string{}, warmWindows...), "all")
+		}
+		for _, window := range targets {
 			if ctx.Err() != nil {
 				return
 			}
-			warmCtx, cancel := context.WithTimeout(ctx, statisticsLoadLimit)
+			warmCtx, cancel := context.WithTimeout(store.WithBackgroundPool(ctx), statisticsLoadLimit)
 			s.statistics.warmRecognitionSummary(warmCtx, window, s.dispatchAPI)
 			cancel()
 		}
 	}
-	warmCatalogOnce(true)
-	warmSummaryCaches()
+	warmCatalogOnce(true, true)
+	warmSummaryCaches(true)
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
+	round := 0
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			warmCatalogOnce(false)
-			warmSummaryCaches()
+			round++
+			includeAll := round%3 == 0
+			warmCatalogOnce(false, includeAll)
+			warmSummaryCaches(includeAll)
 		}
 	}
 }
@@ -2483,19 +2518,44 @@ func (s *Server) handleDeviceInventoryMode(w http.ResponseWriter, r *http.Reques
 	_, _ = w.Write(raw)
 }
 
+// interactiveDB 返回用于前台交互只读查询的 PG 连接池；未拆池时回退至 operations.db。
+func (s *Server) interactiveDB() *sql.DB {
+	if s == nil {
+		return nil
+	}
+	if s.readDB != nil {
+		return s.readDB
+	}
+	if s.operations != nil {
+		return s.operations.db
+	}
+	return nil
+}
+
 func (s *Server) enrichDeviceInventory(ctx context.Context, page *store.DeviceInventoryListPage) {
+	if page == nil || len(page.Items) == 0 {
+		return
+	}
 	ids := make([]string, 0, len(page.Items))
+	targets := make([]store.RouterEndpointLookup, 0, len(page.Items))
 	for _, item := range page.Items {
 		ids = append(ids, item.EndpointID)
+		targets = append(targets, store.RouterEndpointLookup{
+			EndpointID: item.EndpointID,
+			MAC:        item.PrimaryMAC,
+		})
 	}
-	if s.operations != nil && s.operations.db != nil {
-		started := time.Now()
-		if summaries, summaryErr := (discovery.Repository{DB: s.operations.db}).Summaries(ctx, ids); summaryErr == nil {
-			for index := range page.Items {
-				page.Items[index].Discovery = summaries[page.Items[index].EndpointID]
+	// stream 模式下旧被动发现摘要表已停写为空，直接跳过无意义查库。
+	if !discoveryStreamCurrentReadEnabled() {
+		if db := s.interactiveDB(); db != nil {
+			started := time.Now()
+			if summaries, summaryErr := (discovery.Repository{DB: db}).Summaries(ctx, ids); summaryErr == nil {
+				for index := range page.Items {
+					page.Items[index].Discovery = summaries[page.Items[index].EndpointID]
+				}
 			}
+			store.RecordDeviceInventoryTiming(ctx, "discovery", time.Since(started))
 		}
-		store.RecordDeviceInventoryTiming(ctx, "discovery", time.Since(started))
 	}
 	if reader, ok := s.reader.(store.RouterObservationSummaryReader); ok {
 		started := time.Now()
@@ -2508,15 +2568,8 @@ func (s *Server) enrichDeviceInventory(ctx context.Context, page *store.DeviceIn
 		}
 		store.RecordDeviceInventoryTiming(ctx, "router", time.Since(started))
 	}
-	if reader, ok := s.reader.(store.EndpointRouterEvidenceReader); ok && len(page.Items) > 0 {
+	if reader, ok := s.reader.(store.EndpointRouterEvidenceReader); ok {
 		started := time.Now()
-		targets := make([]store.RouterEndpointLookup, 0, len(page.Items))
-		for _, item := range page.Items {
-			targets = append(targets, store.RouterEndpointLookup{
-				EndpointID: item.EndpointID,
-				MAC:        item.PrimaryMAC,
-			})
-		}
 		if evidenceMap, evidenceErr := reader.EndpointRouterEvidence(ctx, targets); evidenceErr == nil {
 			for index := range page.Items {
 				if ev, found := evidenceMap[page.Items[index].EndpointID]; found {

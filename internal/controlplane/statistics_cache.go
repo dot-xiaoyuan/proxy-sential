@@ -36,6 +36,7 @@ type statisticsCache struct {
 // single-flight refresh catches up.
 const (
 	statisticsLoadLimit               = 12 * time.Second
+	sharedSummaryRefreshAfter         = 20 * time.Second
 	recognitionStatisticsRefreshAfter = 2 * time.Minute
 	recognitionStatisticsMaxAge       = 5 * time.Minute
 	recognitionStatisticsRetryDelay   = 15 * time.Second
@@ -48,10 +49,16 @@ func newStatisticsCache() *statisticsCache {
 }
 func isStatisticsRoute(path string) bool {
 	switch path {
-	case "/overview", "/activity/overview", "/activity/reports", "/dpi/overview", "/dpi/trends", "/dpi/protocol-flows", "/dpi/fingerprint-conflicts", "/device-fingerprint-conflicts", "/device-recognition/summary", "/application-activity":
+	case "/overview", "/activity/overview", "/activity/reports", "/dpi/overview", "/dpi/trends", "/dpi/protocol-flows", "/dpi/fingerprint-conflicts", "/device-fingerprint-conflicts", "/device-recognition/summary", "/application-activity", "/shared-access/observations/summary":
 		return true
 	}
 	return false
+}
+func statisticsRefreshInterval(path string) time.Duration {
+	if path == "/shared-access/observations/summary" {
+		return sharedSummaryRefreshAfter
+	}
+	return 2 * time.Second
 }
 func statisticsKey(r *http.Request, path string) string {
 	// 设备识别汇总接口在进入统计缓存前已完成登录态与 identity:read 权限校验，
@@ -63,12 +70,17 @@ func statisticsKey(r *http.Request, path string) string {
 		}
 		return path + "?" + r.URL.Query().Encode()
 	}
+	query := r.URL.Query()
+	query.Del("refresh")
+	if path == "/shared-access/observations/summary" {
+		return path + "?" + query.Encode()
+	}
 	session := sessionFromContext(r.Context())
 	permissions := append([]string{}, session.Permissions...)
 	sort.Strings(permissions)
 	// Authentication and current permission checks run before this cache. These
 	// statistics are not actor-specific; network/account filters are in the URL.
-	return session.Role + ":" + strings.Join(permissions, ",") + ":" + path + "?" + r.URL.Query().Encode()
+	return session.Role + ":" + strings.Join(permissions, ",") + ":" + path + "?" + query.Encode()
 }
 
 func cloneDetachedStatisticsRequest(r *http.Request, ctx context.Context) *http.Request {
@@ -197,6 +209,8 @@ func (c *statisticsCache) serve(w http.ResponseWriter, r *http.Request, path str
 		return
 	}
 	key := statisticsKey(r, path)
+	forceRefresh := r.URL.Query().Get("refresh") == "true"
+	refreshAfter := statisticsRefreshInterval(path)
 	for {
 		c.mu.Lock()
 		entry := c.entries[key]
@@ -227,15 +241,15 @@ func (c *statisticsCache) serve(w http.ResponseWriter, r *http.Request, path str
 		age := time.Since(entry.value.asOf)
 		// Coalesce failed refreshes too. Otherwise every waiting reader becomes
 		// the next expensive retry and a 20-client failure turns into a long queue.
-		if entry.value.status >= 500 && age < time.Second {
+		if !forceRefresh && entry.value.status >= 500 && age < time.Second {
 			value := entry.value
 			c.mu.Unlock()
 			statisticsWriteRoute(w, path, value)
 			return
 		}
-		if entry.value.status == 200 {
+		if !forceRefresh && entry.value.status == 200 {
 			value := entry.value
-			if age >= 2*time.Second && entry.loading == nil {
+			if age >= refreshAfter && entry.loading == nil {
 				entry.loading = make(chan struct{})
 				baseCtx := context.WithoutCancel(r.Context())
 				detachedReq := cloneDetachedStatisticsRequest(r, baseCtx)
@@ -263,6 +277,7 @@ func (c *statisticsCache) serve(w http.ResponseWriter, r *http.Request, path str
 			c.mu.Unlock()
 			select {
 			case <-done:
+				forceRefresh = false
 				continue
 			case <-r.Context().Done():
 				writeError(w, 503, "statistics_cancelled", "statistics request cancelled")

@@ -200,6 +200,8 @@ func (a *authManager) updateUser(ctx context.Context, id, operation string, body
 		if err = tx.Commit(); err != nil {
 			return userView{}, err
 		}
+		// 改密、禁用或角色/资料变更提交后立即失效该用户的会话短缓存。
+		a.invalidateUserSessions(id)
 		return item, nil
 	}
 	a.mu.Lock()

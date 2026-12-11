@@ -273,7 +273,7 @@ func TestRouterSNMPReplayMigrationOnlyRewindsRecognitionCursor(t *testing.T) {
 }
 
 func TestEndpointRouterEvidenceMatchesByMACWhenAssessmentEndpointEmpty(t *testing.T) {
-	db, mock, err := sqlmock.New()
+	db, mock, err := sqlmock.New(sqlmock.ValueConverterOption(passthroughConverter{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestEndpointRouterEvidenceMatchesByMACWhenAssessmentEndpointEmpty(t *testin
 		"c4a7d374668bac72d36fb8c56255dd70", "", "f8:c9:03:8f:e5:ce",
 		"router", "candidate", 35, "TP-Link", "TL-WDR5666", []byte(`["ssdp"]`),
 	)
-	mock.ExpectQuery(`FROM router_assessments r`).
+	mock.ExpectQuery(`(?s)FROM router_assessments r.*r\.endpoint_id = ANY\(\$1::text\[\]\).*regexp_replace\(lower\(r\.mac\), '\[\^0-9a-f\]', '', 'g'\) = ANY\(\$2::text\[\]\)`).
 		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnRows(rows)
 

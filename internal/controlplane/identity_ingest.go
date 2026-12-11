@@ -20,12 +20,27 @@ import (
 	"proxy-sentinel/internal/store"
 )
 
+const (
+	identityIngestStatusCacheTTL   = 30 * time.Second
+	identityIngestExactCountCutoff = 10000
+)
+
+type identityIngestStatusSnapshot struct {
+	completed int
+	failed    int
+	lastSeen  string
+	expiresAt time.Time
+	valid     bool
+}
+
 type identityIngestState struct {
-	mu       sync.Mutex
-	key      string
-	batches  map[string]IdentityIngestBatch
-	lastSeen string
-	db       *sql.DB
+	mu          sync.Mutex
+	key         string
+	batches     map[string]IdentityIngestBatch
+	lastSeen    string
+	db          *sql.DB
+	statusMu    sync.Mutex
+	statusCache identityIngestStatusSnapshot
 }
 
 type IdentityIngestBatch struct {
@@ -251,16 +266,15 @@ func (s *Server) handleIdentityIngestStatus(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if s.identityIngest.db != nil {
-		var completed, failed int
-		var lastSeen sql.NullTime
-		err := s.identityIngest.db.QueryRowContext(r.Context(), `SELECT count(*) FILTER (WHERE status='completed'), count(*) FILTER (WHERE status='failed'), max(received_at) FROM identity_ingest_batches`).Scan(&completed, &failed, &lastSeen)
+		statusDB := s.interactiveDB()
+		if statusDB == nil {
+			statusDB = s.identityIngest.db
+		}
+		refresh := r.URL.Query().Get("refresh") == "true"
+		completed, failed, last, err := s.identityIngest.loadBatchStatus(r.Context(), statusDB, refresh)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "identity_status_failed", err.Error())
 			return
-		}
-		last := ""
-		if lastSeen.Valid {
-			last = lastSeen.Time.UTC().Format(time.RFC3339Nano)
 		}
 		materializer := map[string]any{}
 		if reader, ok := s.reader.(interface {
@@ -458,6 +472,61 @@ func (s *identityIngestState) getBatch(ctx context.Context, batchID string) (Ide
 	}
 	item.ReceivedAt = receivedAt.UTC().Format(time.RFC3339Nano)
 	return item, true, nil
+}
+
+// loadBatchStatus 使用索引点查 + 部分索引 + 大表估算与 30s 短缓存读取身份接入批次统计，
+// 避免对百万行级（GB 级）identity_ingest_batches 执行全表扫描导致接口超时。
+func (s *identityIngestState) loadBatchStatus(ctx context.Context, db *sql.DB, refresh bool) (completed int, failed int, lastSeen string, err error) {
+	now := time.Now()
+	if !refresh {
+		s.statusMu.Lock()
+		if s.statusCache.valid && now.Before(s.statusCache.expiresAt) {
+			snap := s.statusCache
+			s.statusMu.Unlock()
+			return snap.completed, snap.failed, snap.lastSeen, nil
+		}
+		s.statusMu.Unlock()
+	}
+
+	var latestAt sql.NullTime
+	err = db.QueryRowContext(ctx, `SELECT received_at FROM identity_ingest_batches ORDER BY received_at DESC LIMIT 1`).Scan(&latestAt)
+	if err != nil && err != sql.ErrNoRows {
+		return 0, 0, "", err
+	}
+	if err == nil && latestAt.Valid {
+		lastSeen = latestAt.Time.UTC().Format(time.RFC3339Nano)
+	}
+
+	var nonCompleted int
+	if err = db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE status='failed'), count(*) FROM identity_ingest_batches WHERE status <> 'completed'`).Scan(&failed, &nonCompleted); err != nil {
+		return 0, 0, "", err
+	}
+
+	var estTotal int64
+	if err = db.QueryRowContext(ctx, `SELECT COALESCE((SELECT reltuples::bigint FROM pg_class WHERE oid = 'identity_ingest_batches'::regclass AND reltuples >= 0), 0)`).Scan(&estTotal); err != nil {
+		return 0, 0, "", err
+	}
+	if estTotal >= identityIngestExactCountCutoff {
+		completed = int(estTotal) - nonCompleted
+		if completed < 0 {
+			completed = 0
+		}
+	} else {
+		if err = db.QueryRowContext(ctx, `SELECT count(*) FROM identity_ingest_batches WHERE status='completed'`).Scan(&completed); err != nil {
+			return 0, 0, "", err
+		}
+	}
+
+	s.statusMu.Lock()
+	s.statusCache = identityIngestStatusSnapshot{
+		completed: completed,
+		failed:    failed,
+		lastSeen:  lastSeen,
+		expiresAt: time.Now().Add(identityIngestStatusCacheTTL),
+		valid:     true,
+	}
+	s.statusMu.Unlock()
+	return completed, failed, lastSeen, nil
 }
 
 func hasRecentAccountingLifecycle(events []normalized.Event, now time.Time) bool {

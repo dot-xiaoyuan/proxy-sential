@@ -61,7 +61,7 @@ func (s *PostgresStore) ListDeviceInventory(ctx context.Context, query Query) (D
 
 	exactLookup := isExactDeviceInventoryLookup(query)
 	applyRecentTimeBounds := query.View == "recent" && !exactLookup
-	baseWhere := []string{"e.entity_role='endpoint'"}
+	baseWhere := []string{}
 	baseArgs := []any{}
 	if applyRecentTimeBounds {
 		baseArgs = append(baseArgs, deviceViewStart(query, now), now)
@@ -85,7 +85,9 @@ func (s *PostgresStore) ListDeviceInventory(ctx context.Context, query Query) (D
 			baseWhere = append(baseWhere, "(i.last_seen < "+lastArg+" OR (i.last_seen = "+lastArg+" AND i.endpoint_id > "+endpointArg+") OR i.last_seen IS NULL)")
 		}
 	}
-	baseSQL := " FROM endpoint_inventory_lookup i JOIN endpoint_entities e USING(endpoint_id) LEFT JOIN endpoint_recognition_summary r USING(endpoint_id) WHERE " + strings.Join(baseWhere, " AND ")
+	// endpoint_inventory_lookup 已按 entity_role='endpoint' 严格过滤并物化筛选列，
+	// 彻底消除三表 JOIN，让列表、metadata 与 position 全部单表走覆盖索引。
+	baseSQL := buildInventoryFromClause(baseWhere)
 
 	where := append([]string{}, baseWhere...)
 	args := append([]any{}, baseArgs...)
@@ -112,20 +114,20 @@ func (s *PostgresStore) ListDeviceInventory(ctx context.Context, query Query) (D
 	}
 	if query.Brand != "" {
 		if query.Brand == "unknown" {
-			add("lower(coalesce(nullif(r.filter_brand,''),'unknown'))=lower($N)", query.Brand)
+			add("lower(coalesce(nullif(i.filter_brand,''),'unknown'))=lower($N)", query.Brand)
 		} else {
-			add("lower(r.filter_brand)=lower($N)", query.Brand)
+			add("lower(i.filter_brand)=lower($N)", query.Brand)
 		}
 	}
 	if query.OSFamily != "" {
 		if query.OSFamily == "unknown" {
-			add("lower(coalesce(nullif(r.filter_os_family,''),'unknown'))=lower($N)", query.OSFamily)
+			add("lower(coalesce(nullif(i.filter_os_family,''),'unknown'))=lower($N)", query.OSFamily)
 		} else {
-			add("lower(r.filter_os_family)=lower($N)", query.OSFamily)
+			add("lower(i.filter_os_family)=lower($N)", query.OSFamily)
 		}
 	}
 	if query.Ecosystem != "" {
-		add("lower(r.ecosystem_hint)=lower($N)", query.Ecosystem)
+		add("lower(i.ecosystem_hint)=lower($N)", query.Ecosystem)
 	}
 	if query.DeviceType != "" {
 		types := strings.Split(query.DeviceType, ",")
@@ -138,13 +140,15 @@ func (s *PostgresStore) ListDeviceInventory(ctx context.Context, query Query) (D
 			args = append(args, item)
 			placeholders = append(placeholders, "$"+strconvArg(len(args)))
 		}
-		expr := "lower(r.role)"
+		expr := "lower(i.device_role)"
 		if hasUnknown {
-			expr = "coalesce(nullif(lower(r.role),''),'unknown')"
+			expr = "coalesce(nullif(lower(i.device_role),''),'unknown')"
 		}
 		where = append(where, expr+" IN ("+strings.Join(placeholders, ",")+")")
 	}
+	ctePrefix := ""
 	if query.ConfidenceLevel != "" {
+		ctePrefix = activeRoutersCTE()
 		baseConf := baseDeviceConfidenceSQL()
 		highRouter := uncorrelatedRouterMatchSQL("high")
 		anyRouter := uncorrelatedRouterMatchSQL("any")
@@ -186,12 +190,12 @@ func (s *PostgresStore) ListDeviceInventory(ctx context.Context, query Query) (D
 		add("i.dimensions @> jsonb_build_object('"+dimension.column+"',$N::text)", dimension.value)
 	}
 
-	whereSQL := " FROM endpoint_inventory_lookup i JOIN endpoint_entities e USING(endpoint_id) LEFT JOIN endpoint_recognition_summary r USING(endpoint_id) WHERE " + strings.Join(where, " AND ")
+	whereSQL := buildInventoryFromClause(where)
 	var total int
 	facets := DeviceFilterFacets{Brands: []string{}, OSFamilies: []string{}}
 	if !query.InventorySkipMetadata {
 		started = time.Now()
-		const facetColumns = "coalesce(r.filter_brand,'unknown'),coalesce(r.filter_os_family,'unknown')"
+		const facetColumns = "coalesce(nullif(i.filter_brand,''),'unknown'),coalesce(nullif(i.filter_os_family,''),'unknown')"
 		// Without extra filters, the facets and total cover the same rows.
 		// Count the groups in the same scan to avoid rereading the projection.
 		countWithFacets := len(where) == len(baseWhere)
@@ -239,7 +243,7 @@ func (s *PostgresStore) ListDeviceInventory(ctx context.Context, query Query) (D
 		inventoryTiming(ctx, "facets", started)
 		if !countWithFacets {
 			started = time.Now()
-			if err = conn.QueryRowContext(ctx, "SELECT count(*)"+whereSQL, args...).Scan(&total); err != nil {
+			if err = conn.QueryRowContext(ctx, ctePrefix+"SELECT count(*)"+whereSQL, args...).Scan(&total); err != nil {
 				return DeviceInventoryListPage{}, err
 			}
 			inventoryTiming(ctx, "count", started)
@@ -247,7 +251,7 @@ func (s *PostgresStore) ListDeviceInventory(ctx context.Context, query Query) (D
 	}
 	if query.InventoryPositionPage > 0 {
 		query.Limit = limit
-		return inventoryPosition(ctx, conn, query, whereSQL, args, now, state)
+		return inventoryPosition(ctx, conn, query, ctePrefix, whereSQL, args, now, state)
 	}
 	if query.InventoryMetadataOnly {
 		return DeviceInventoryListPage{ReadModelState: &state, Items: []DeviceInventoryListItem{}, Page: Page{Total: total}, Facets: facets, AsOf: now.Format(time.RFC3339Nano)}, nil
@@ -267,7 +271,7 @@ func (s *PostgresStore) ListDeviceInventory(ctx context.Context, query Query) (D
 		offsetSQL = " OFFSET $" + strconvArg(len(pageArgs))
 	}
 	started = time.Now()
-	rows, err := conn.QueryContext(ctx, `SELECT i.list_item,i.updated_at`+whereSQL+`
+	rows, err := conn.QueryContext(ctx, ctePrefix+`SELECT i.list_item,i.updated_at`+whereSQL+`
 ORDER BY i.last_seen DESC NULLS LAST,i.endpoint_id
 LIMIT $`+limitArg+offsetSQL, pageArgs...)
 	if err != nil {
@@ -340,11 +344,9 @@ LIMIT $`+limitArg+offsetSQL, pageArgs...)
 	page := Page{Limit: limit, NextCursor: next, Total: total}
 	result := DeviceInventoryListPage{ReadModelState: &state, Items: items, Page: page, Facets: facets}
 	started = time.Now()
-	result.ReadModelUpdating, err = s.deviceInventoryUpdating(ctx, conn)
-	result.ReadModelUpdating = result.ReadModelUpdating || state.Updating
-	if err != nil {
-		return DeviceInventoryListPage{}, err
-	}
+	// 更新角标探测采用短 TTL 缓存 + 短超时降级，探测异常绝不拖垮整页主列表。
+	updating, _ := s.deviceInventoryUpdating(ctx, conn)
+	result.ReadModelUpdating = updating || state.Updating
 	inventoryTiming(ctx, "read_model", started)
 	if !asOf.IsZero() {
 		result.AsOf = asOf.UTC().Format(time.RFC3339Nano)
@@ -352,73 +354,111 @@ LIMIT $`+limitArg+offsetSQL, pageArgs...)
 	return result, nil
 }
 
-type inventoryStatusCache struct {
-	mu        sync.Mutex
-	expiresAt time.Time
-	updating  bool
+func buildInventoryFromClause(clauses []string) string {
+	if len(clauses) == 0 {
+		return " FROM endpoint_inventory_lookup i"
+	}
+	return " FROM endpoint_inventory_lookup i WHERE " + strings.Join(clauses, " AND ")
 }
 
+const (
+	deviceInventoryUpdatingCacheTTL     = 10 * time.Second
+	deviceInventoryUpdatingRetryBackoff = 5 * time.Second
+	deviceInventoryUpdatingProbeTimeout = 1500 * time.Millisecond
+)
+
+type inventoryStatusCache struct {
+	mu          sync.Mutex
+	expiresAt   time.Time
+	updating    bool
+	initialized bool
+	inFlight    bool
+}
+
+// deviceInventoryUpdating 轻量探测识别任务队列是否存在待处理项：
+// 1. 只命中 endpoint_recognition_jobs 的 partial index（WHERE processed_generation < dirty_generation LIMIT 1），
+//    彻底移除全表 LEFT JOIN endpoint_recognition_summary 的 Anti Join；
+// 2. 锁外执行 + 10s 短 TTL 缓存 + 1.5s 短超时预算；
+// 3. 任何超时或 DB 抖动均优雅降级返回上次缓存值（首次为 false），绝不导致 /device-inventory 返回 500。
 func (s *PostgresStore) deviceInventoryUpdating(ctx context.Context, conn *sql.Conn) (bool, error) {
+	now := time.Now()
 	s.inventoryStatus.mu.Lock()
-	defer s.inventoryStatus.mu.Unlock()
-	if time.Now().Before(s.inventoryStatus.expiresAt) {
-		return s.inventoryStatus.updating, nil
+	if now.Before(s.inventoryStatus.expiresAt) {
+		cached := s.inventoryStatus.updating
+		s.inventoryStatus.mu.Unlock()
+		return cached, nil
 	}
-	statusSQL := `SELECT
- EXISTS(SELECT 1 FROM endpoint_recognition_jobs WHERE processed_generation<dirty_generation LIMIT 1)
- OR EXISTS(SELECT 1 FROM endpoint_entities e LEFT JOIN endpoint_recognition_summary r USING(endpoint_id)
-	           WHERE e.entity_role='endpoint' AND r.endpoint_id IS NULL LIMIT 1)`
+	if s.inventoryStatus.inFlight {
+		cached := s.inventoryStatus.updating
+		s.inventoryStatus.mu.Unlock()
+		return cached, nil
+	}
+	s.inventoryStatus.inFlight = true
+	fallback := s.inventoryStatus.updating
+	s.inventoryStatus.mu.Unlock()
+
+	probeCtx, cancel := context.WithTimeout(ctx, deviceInventoryUpdatingProbeTimeout)
+	defer cancel()
+	const statusSQL = `SELECT EXISTS(SELECT 1 FROM endpoint_recognition_jobs WHERE processed_generation < dirty_generation LIMIT 1)`
 	var updating bool
-	if err := conn.QueryRowContext(ctx, statusSQL).Scan(&updating); err != nil {
-		return false, err
+	err := conn.QueryRowContext(probeCtx, statusSQL).Scan(&updating)
+
+	s.inventoryStatus.mu.Lock()
+	s.inventoryStatus.inFlight = false
+	if err != nil {
+		// 探测失败或超时时短退避并降级返回缓存值（首次为 false），不向上抛错。
+		s.inventoryStatus.expiresAt = time.Now().Add(deviceInventoryUpdatingRetryBackoff)
+		s.inventoryStatus.mu.Unlock()
+		return fallback, nil
 	}
 	s.inventoryStatus.updating = updating
-	s.inventoryStatus.expiresAt = time.Now().Add(5 * time.Second)
+	s.inventoryStatus.initialized = true
+	s.inventoryStatus.expiresAt = time.Now().Add(deviceInventoryUpdatingCacheTTL)
+	s.inventoryStatus.mu.Unlock()
 	return updating, nil
 }
 
-// baseDeviceConfidenceSQL 读取终端摘要投影中的原始识别置信度（纯行内计算，零子查询），
-// 与前端 deviceRecognitionConfidence 的基础回退顺序保持一致。
+// baseDeviceConfidenceSQL 直接读取 endpoint_inventory_lookup 的物化置信度列（零每行 JSONB 解析，
+// 且位于覆盖索引 INCLUDE 列中），与前端 deviceRecognitionConfidence 基础回退口径保持一致。
 func baseDeviceConfidenceSQL() string {
-	return `(CASE
-		WHEN coalesce(nullif(lower(i.list_item->>'device_type'),''),'unknown') NOT IN ('unknown','未知','未识别')
-		     AND coalesce(NULLIF(i.list_item->>'device_type_confidence','')::double precision, 0) > 0
-			THEN (i.list_item->>'device_type_confidence')::double precision
-		WHEN coalesce(nullif(lower(i.list_item->>'brand'),''),'unknown') NOT IN ('unknown','未知','未识别')
-		     AND coalesce(NULLIF(i.list_item->>'brand_confidence','')::double precision, 0) > 0
-			THEN (i.list_item->>'brand_confidence')::double precision
-		WHEN coalesce(NULLIF(i.list_item->'brand_inference'->>'confidence','')::double precision, 0) > 0
-			THEN (i.list_item->'brand_inference'->>'confidence')::double precision
-		WHEN coalesce(nullif(lower(i.list_item->>'os_family'),''),'unknown') NOT IN ('unknown','未知','未识别')
-		     AND coalesce(NULLIF(i.list_item->>'os_family_confidence','')::double precision, 0) > 0
-			THEN (i.list_item->>'os_family_confidence')::double precision
-		ELSE 0
-	END)`
+	return `i.confidence_score`
 }
 
-// uncorrelatedRouterMatchSQL 构造不依赖外层表 i 的非关联哈希子查询，与后端路由协议提权逻辑等价：
+// activeRoutersCTE 单次物化当前有效活跃路由器集合（命中 router_assessments_active_role_idx 部分索引），
+// 消除 medium/low/unidentified 筛选中对 router_assessments 与 router_evidence_facts 的数十次重复扫描。
+func activeRoutersCTE() string {
+	return `WITH active_routers AS MATERIALIZED (
+		SELECT ra.endpoint_id,
+		       CASE WHEN ra.mac <> '' THEN regexp_replace(lower(ra.mac), '[^0-9a-f]', '', 'g') ELSE '' END AS mac_key,
+		       (ra.status IN ('confirmed', 'likely') OR (ra.status = 'candidate' AND (ra.brand <> '' OR ra.model <> '' OR ra.confidence >= 85))) AS is_high
+		FROM router_assessments ra
+		WHERE ra.expires_at > now()
+		  AND ra.brand_reference_only = false
+		  AND ra.infrastructure = false
+		  AND ra.ambiguous = false
+		  AND ra.role IN ('router', 'access_point', 'gateway')
+		  AND ra.status IN ('confirmed', 'likely', 'candidate')
+		  AND EXISTS (
+		      SELECT 1 FROM router_evidence_facts f
+		      WHERE f.assessment_id = ra.assessment_id
+		        AND f.expires_at > now()
+		        AND f.conflict = false
+		        AND f.exclusion = false
+		        AND COALESCE(f.data->>'brand_reference_only', 'false') = 'false'
+		        AND f.data->>'role' = ra.role
+		  )
+	) `
+}
+
+// uncorrelatedRouterMatchSQL 构造依赖单次物化 CTE active_routers 的非关联哈希子查询，与路由协议提权逻辑等价：
 // - tier == "high"：提权后 >= 0.85（confirmed / likely，或带品牌/型号/原始分 >= 85 的 candidate）；
 // - 其余（"any"）：所有有效活跃路由协议评估（candidate 起步 >= 0.75，不会落入 low/unidentified）。
-// 子查询内通过 endpoint_id <> '' 与 mac <> '' 过滤 NULL，外层使用 coalesce(i.mac_key,'') <> ''
-// 避免 NOT (...) 触发 SQL 三值逻辑漏行，使 4 档筛选严格互斥完备且 PostgreSQL 可单次物化哈希表。
+// 外层使用 coalesce(i.mac_key,'') <> '' 避免 NOT (...) 触发 SQL 三值逻辑漏行，使 4 档筛选严格互斥完备。
 func uncorrelatedRouterMatchSQL(tier string) string {
-	validCond := `ra.expires_at > now() AND ra.brand_reference_only = false
-		AND ra.infrastructure = false AND ra.ambiguous = false
-		AND ra.role IN ('router', 'access_point', 'gateway')
-		AND EXISTS (
-			SELECT 1 FROM router_evidence_facts f
-			WHERE f.assessment_id = ra.assessment_id
-			  AND f.expires_at > now()
-			  AND f.conflict = false
-			  AND f.exclusion = false
-			  AND COALESCE(f.data->>'brand_reference_only', 'false') = 'false'
-			  AND f.data->>'role' = ra.role
-		)`
+	cond := ""
 	if tier == "high" {
-		validCond += ` AND (ra.status IN ('confirmed', 'likely') OR (ra.status = 'candidate' AND (ra.brand <> '' OR ra.model <> '' OR ra.confidence >= 85)))`
-	} else {
-		validCond += ` AND ra.status IN ('confirmed', 'likely', 'candidate')`
+		cond = "is_high AND "
 	}
-	return `(i.endpoint_id IN (SELECT ra.endpoint_id FROM router_assessments ra WHERE ra.endpoint_id <> '' AND ` + validCond + `)
-		OR (coalesce(i.mac_key,'') <> '' AND i.mac_key IN (SELECT regexp_replace(lower(ra.mac), '[^0-9a-f]', '', 'g') FROM router_assessments ra WHERE ra.mac <> '' AND ` + validCond + `)))`
+	return `(i.endpoint_id IN (SELECT endpoint_id FROM active_routers WHERE ` + cond + `endpoint_id <> '')
+		OR (coalesce(i.mac_key,'') <> '' AND i.mac_key IN (SELECT mac_key FROM active_routers WHERE ` + cond + `mac_key <> '')))`
 }

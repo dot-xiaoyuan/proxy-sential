@@ -182,6 +182,8 @@ func (a *authManager) loginExternal(ctx context.Context, issuer, subject, name, 
 	if err := tx.Commit(); err != nil {
 		return "", authSession{}, err
 	}
+	// OIDC 重登录可能同步更新 display_name 或 role，提交后立即失效该用户旧会话缓存。
+	a.invalidateUserSessions(user.ID)
 	return token, authSession{User: user, CSRFToken: csrf, ExpiresAt: expiresAt}, nil
 }
 

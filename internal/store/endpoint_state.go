@@ -76,7 +76,7 @@ func (s *PostgresStore) processEndpointStateChanges(ctx context.Context, source 
 		last := changes[end-1]
 		next := endpointStateKey{At: last.stamp.UTC().Format(time.RFC3339Nano), ID: last.id}
 		encoded, _ := json.Marshal(next)
-		if _, err := s.db.ExecContext(ctx, `UPDATE endpoint_state_watermark SET cursors=jsonb_set(cursors,ARRAY[$1]::text[],$2::jsonb,true),updated_at=now() WHERE singleton`, source, encoded); err != nil {
+		if _, err := s.backgroundDB().ExecContext(ctx, `UPDATE endpoint_state_watermark SET cursors=jsonb_set(cursors,ARRAY[$1]::text[],$2::jsonb,true),updated_at=now() WHERE singleton`, source, encoded); err != nil {
 			return processed, fmt.Errorf("endpoint state %s cursor: %w", source, err)
 		}
 		*position = next
@@ -113,9 +113,9 @@ func (s *DBStore) RunEndpointStateUpdater(ctx context.Context) {
 		report, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		if err != nil && ctx.Err() == nil {
 			fmt.Fprintf(os.Stderr, "endpoint state round failed: %v\n", err)
-			_, _ = s.pg.db.ExecContext(report, `UPDATE endpoint_state_watermark SET last_error=$1,refreshed_endpoints=refreshed_endpoints+$2,updated_at=now() WHERE singleton`, err.Error(), refreshed)
+			_, _ = s.pg.backgroundDB().ExecContext(report, `UPDATE endpoint_state_watermark SET last_error=$1,refreshed_endpoints=refreshed_endpoints+$2,updated_at=now() WHERE singleton`, err.Error(), refreshed)
 		} else if err == nil {
-			_, _ = s.pg.db.ExecContext(report, `UPDATE endpoint_state_watermark SET last_error='',last_success_at=now(),refreshed_endpoints=refreshed_endpoints+$1,updated_at=now() WHERE singleton`, refreshed)
+			_, _ = s.pg.backgroundDB().ExecContext(report, `UPDATE endpoint_state_watermark SET last_error='',last_success_at=now(),refreshed_endpoints=refreshed_endpoints+$1,updated_at=now() WHERE singleton`, refreshed)
 		}
 		stop()
 		select {
@@ -131,7 +131,7 @@ func (s *PostgresStore) endpointStateRound(ctx context.Context) (int, error) {
 	var raw []byte
 	var bootstrapCursor string
 	var bootstrapComplete bool
-	if err := s.db.QueryRowContext(ctx, `SELECT cursors,bootstrap_cursor,bootstrap_complete FROM endpoint_state_watermark WHERE singleton`).Scan(&raw, &bootstrapCursor, &bootstrapComplete); err != nil {
+	if err := s.backgroundDB().QueryRowContext(ctx, `SELECT cursors,bootstrap_cursor,bootstrap_complete FROM endpoint_state_watermark WHERE singleton`).Scan(&raw, &bootstrapCursor, &bootstrapComplete); err != nil {
 		return 0, err
 	}
 	cursors := map[string]endpointStateKey{}
@@ -150,7 +150,7 @@ func (s *PostgresStore) endpointStateRound(ctx context.Context) (int, error) {
 	}
 	if initialized {
 		encoded, _ := json.Marshal(cursors)
-		if _, err := s.db.ExecContext(ctx, `UPDATE endpoint_state_watermark SET cursors=$1,updated_at=now() WHERE singleton`, encoded); err != nil {
+		if _, err := s.backgroundDB().ExecContext(ctx, `UPDATE endpoint_state_watermark SET cursors=$1,updated_at=now() WHERE singleton`, encoded); err != nil {
 			return 0, err
 		}
 	}
@@ -194,7 +194,7 @@ func (s *PostgresStore) refreshEndpointStateSource(ctx context.Context, source e
 		return 0, fmt.Errorf("invalid cursor: %w", err)
 	}
 	started := time.Now()
-	rows, err := s.db.QueryContext(ctx, source.query, at, position.ID, endpointStateSourceLimit)
+	rows, err := s.backgroundDB().QueryContext(ctx, source.query, at, position.ID, endpointStateSourceLimit)
 	if err != nil {
 		return 0, err
 	}
@@ -247,10 +247,10 @@ func (s *PostgresStore) refreshEndpointStateRange(ctx context.Context, cursor st
 			return refreshed, err
 		}
 		if bootstrap {
-			_, err = s.db.ExecContext(ctx, `UPDATE endpoint_state_watermark SET bootstrap_cursor=$1,updated_at=now() WHERE singleton`, ids[end-1])
+			_, err = s.backgroundDB().ExecContext(ctx, `UPDATE endpoint_state_watermark SET bootstrap_cursor=$1,updated_at=now() WHERE singleton`, ids[end-1])
 		} else {
 			encoded, _ := json.Marshal(endpointStateKey{ID: ids[end-1]})
-			_, err = s.db.ExecContext(ctx, `UPDATE endpoint_state_watermark SET cursors=jsonb_set(cursors,'{sweep}',$1::jsonb,true),updated_at=now() WHERE singleton`, encoded)
+			_, err = s.backgroundDB().ExecContext(ctx, `UPDATE endpoint_state_watermark SET cursors=jsonb_set(cursors,'{sweep}',$1::jsonb,true),updated_at=now() WHERE singleton`, encoded)
 		}
 		if err != nil {
 			return refreshed, err
@@ -259,16 +259,16 @@ func (s *PostgresStore) refreshEndpointStateRange(ctx context.Context, cursor st
 	}
 	if refreshed == len(ids) && len(ids) < endpointStateSweep {
 		if bootstrap {
-			_, err = s.db.ExecContext(ctx, `UPDATE endpoint_state_watermark SET bootstrap_complete=true,updated_at=now() WHERE singleton`)
+			_, err = s.backgroundDB().ExecContext(ctx, `UPDATE endpoint_state_watermark SET bootstrap_complete=true,updated_at=now() WHERE singleton`)
 		} else {
-			_, err = s.db.ExecContext(ctx, `UPDATE endpoint_state_watermark SET cursors=jsonb_set(cursors,'{sweep}','{"id":""}'::jsonb,true),updated_at=now() WHERE singleton`)
+			_, err = s.backgroundDB().ExecContext(ctx, `UPDATE endpoint_state_watermark SET cursors=jsonb_set(cursors,'{sweep}','{"id":""}'::jsonb,true),updated_at=now() WHERE singleton`)
 		}
 	}
 	return refreshed, err
 }
 
 func (s *PostgresStore) endpointIDsAfter(ctx context.Context, after string, limit int) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT endpoint_id FROM endpoint_entities WHERE endpoint_id>$1 ORDER BY endpoint_id LIMIT $2`, after, limit)
+	rows, err := s.backgroundDB().QueryContext(ctx, `SELECT endpoint_id FROM endpoint_entities WHERE entity_role='endpoint' AND endpoint_id>$1 ORDER BY endpoint_id LIMIT $2`, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -293,16 +293,22 @@ type endpointStateSession struct {
 }
 
 type endpointStateRow struct {
-	ID         string          `json:"endpoint_id"`
-	Item       json.RawMessage `json:"list_item"`
-	LastSeen   *time.Time      `json:"last_seen"`
-	Name       string          `json:"device_name"`
-	MACKey     string          `json:"mac_key"`
-	CurrentIP  string          `json:"current_ip"`
-	SearchText string          `json:"search_text"`
-	Dimensions json.RawMessage `json:"dimensions"`
-	Accounts   []string        `json:"accounts"`
-	AccountAt  *time.Time      `json:"account_at"`
+	ID              string          `json:"endpoint_id"`
+	Item            json.RawMessage `json:"list_item"`
+	LastSeen        *time.Time      `json:"last_seen"`
+	Name            string          `json:"device_name"`
+	MACKey          string          `json:"mac_key"`
+	CurrentIP       string          `json:"current_ip"`
+	SearchText      string          `json:"search_text"`
+	Dimensions      json.RawMessage `json:"dimensions"`
+	FilterBrand     string          `json:"filter_brand"`
+	FilterOSFamily  string          `json:"filter_os_family"`
+	DeviceRole      string          `json:"device_role"`
+	EcosystemHint   string          `json:"ecosystem_hint"`
+	ConfidenceScore float64         `json:"confidence_score"`
+	ConfidenceTier  int16           `json:"confidence_tier"`
+	Accounts        []string        `json:"accounts"`
+	AccountAt       *time.Time      `json:"account_at"`
 }
 
 // projectionCurrentSQL keeps a snapshot member current while its scope's latest projected snapshot is
@@ -339,8 +345,9 @@ proj_agg AS (
 SELECT e.endpoint_id,coalesce(r.list_item,'{}'::jsonb),coalesce(e.primary_mac,''),coalesce(nullif(n.value,''),r.device_name,''),coalesce(n.value,'')<>'',
  coalesce(e.owner_account,''),coalesce(e.owner_name,''),concat_ws(' ',e.owner_account,e.owner_name,e.owner_department,e.asset_tag),e.last_seen,
  coalesce(l.ip,''),l.observed_at,
- coalesce(sa.sessions,'[]'::jsonb)||coalesce(pa.sessions,'[]'::jsonb)
-FROM ids JOIN endpoint_entities e ON e.endpoint_id=ids.id
+ coalesce(sa.sessions,'[]'::jsonb)||coalesce(pa.sessions,'[]'::jsonb),
+ coalesce(r.filter_brand,''),coalesce(r.filter_os_family,''),coalesce(r.role,''),coalesce(r.ecosystem_hint,'')
+FROM ids JOIN endpoint_entities e ON e.endpoint_id=ids.id AND e.entity_role='endpoint'
 LEFT JOIN endpoint_recognition_summary r ON r.endpoint_id=e.endpoint_id
 LEFT JOIN device_name_notes n ON n.endpoint_id=e.endpoint_id
 LEFT JOIN LATERAL (SELECT host(d.ip) AS ip,d.observed_at FROM device_address_leases d WHERE d.endpoint_id=e.endpoint_id AND d.action='ack' ORDER BY d.observed_at DESC LIMIT 1) l ON true
@@ -360,7 +367,8 @@ func (s *PostgresStore) refreshEndpointStateChunk(ctx context.Context, ids []str
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := s.db.QueryContext(ctx, endpointStateSQL, ids, fmt.Sprintf("%d seconds", int(endpointSessionFreshness.Seconds())))
+	bgDB := s.backgroundDB()
+	rows, err := bgDB.QueryContext(ctx, endpointStateSQL, ids, fmt.Sprintf("%d seconds", int(endpointSessionFreshness.Seconds())))
 	if err != nil {
 		return err
 	}
@@ -372,7 +380,7 @@ func (s *PostgresStore) refreshEndpointStateChunk(ctx context.Context, ids []str
 		var in endpointStateInput
 		var leaseAt, seen sql.NullTime
 		var sessions []byte
-		if err = rows.Scan(&in.ID, &in.Item, &in.MAC, &in.Name, &in.Manual, &in.OwnerAccount, &in.OwnerName, &in.Owner, &seen, &in.LeaseIP, &leaseAt, &sessions); err != nil {
+		if err = rows.Scan(&in.ID, &in.Item, &in.MAC, &in.Name, &in.Manual, &in.OwnerAccount, &in.OwnerName, &in.Owner, &seen, &in.LeaseIP, &leaseAt, &sessions, &in.FilterBrand, &in.FilterOSFamily, &in.DeviceRole, &in.EcosystemHint); err != nil {
 			rows.Close()
 			return err
 		}
@@ -401,7 +409,7 @@ func (s *PostgresStore) refreshEndpointStateChunk(ctx context.Context, ids []str
 			missing = append(missing, id)
 		}
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := bgDB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -423,13 +431,13 @@ func (s *PostgresStore) refreshEndpointStateChunk(ctx context.Context, ids []str
 		if marshalErr != nil {
 			return marshalErr
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO endpoint_inventory_lookup(endpoint_id,list_item,last_seen,device_name,mac_key,current_ip,search_text,dimensions)
- SELECT r.endpoint_id,r.list_item,r.last_seen,r.device_name,r.mac_key,nullif(r.current_ip,'')::inet,r.search_text,coalesce(r.dimensions,'{}'::jsonb)
- FROM jsonb_to_recordset($1::jsonb) r(endpoint_id text,list_item jsonb,last_seen timestamptz,device_name text,mac_key text,current_ip text,search_text text,dimensions jsonb)
+		if _, err = tx.ExecContext(ctx, `INSERT INTO endpoint_inventory_lookup(endpoint_id,list_item,last_seen,device_name,mac_key,current_ip,search_text,dimensions,filter_brand,filter_os_family,device_role,ecosystem_hint,confidence_score,confidence_tier)
+ SELECT r.endpoint_id,r.list_item,r.last_seen,r.device_name,r.mac_key,nullif(r.current_ip,'')::inet,r.search_text,coalesce(r.dimensions,'{}'::jsonb),r.filter_brand,r.filter_os_family,r.device_role,r.ecosystem_hint,r.confidence_score,r.confidence_tier
+ FROM jsonb_to_recordset($1::jsonb) r(endpoint_id text,list_item jsonb,last_seen timestamptz,device_name text,mac_key text,current_ip text,search_text text,dimensions jsonb,filter_brand text,filter_os_family text,device_role text,ecosystem_hint text,confidence_score double precision,confidence_tier smallint)
  ORDER BY r.endpoint_id
- ON CONFLICT(endpoint_id) DO UPDATE SET list_item=EXCLUDED.list_item,last_seen=EXCLUDED.last_seen,device_name=EXCLUDED.device_name,mac_key=EXCLUDED.mac_key,current_ip=EXCLUDED.current_ip,search_text=EXCLUDED.search_text,dimensions=EXCLUDED.dimensions,updated_at=now()
- WHERE (endpoint_inventory_lookup.list_item,endpoint_inventory_lookup.last_seen,endpoint_inventory_lookup.device_name,endpoint_inventory_lookup.mac_key,endpoint_inventory_lookup.current_ip,endpoint_inventory_lookup.search_text,endpoint_inventory_lookup.dimensions)
-   IS DISTINCT FROM (EXCLUDED.list_item,EXCLUDED.last_seen,EXCLUDED.device_name,EXCLUDED.mac_key,EXCLUDED.current_ip,EXCLUDED.search_text,EXCLUDED.dimensions)`, body); err != nil {
+ ON CONFLICT(endpoint_id) DO UPDATE SET list_item=EXCLUDED.list_item,last_seen=EXCLUDED.last_seen,device_name=EXCLUDED.device_name,mac_key=EXCLUDED.mac_key,current_ip=EXCLUDED.current_ip,search_text=EXCLUDED.search_text,dimensions=EXCLUDED.dimensions,filter_brand=EXCLUDED.filter_brand,filter_os_family=EXCLUDED.filter_os_family,device_role=EXCLUDED.device_role,ecosystem_hint=EXCLUDED.ecosystem_hint,confidence_score=EXCLUDED.confidence_score,confidence_tier=EXCLUDED.confidence_tier,updated_at=now()
+ WHERE (endpoint_inventory_lookup.list_item,endpoint_inventory_lookup.last_seen,endpoint_inventory_lookup.device_name,endpoint_inventory_lookup.mac_key,endpoint_inventory_lookup.current_ip,endpoint_inventory_lookup.search_text,endpoint_inventory_lookup.dimensions,endpoint_inventory_lookup.filter_brand,endpoint_inventory_lookup.filter_os_family,endpoint_inventory_lookup.device_role,endpoint_inventory_lookup.ecosystem_hint,endpoint_inventory_lookup.confidence_score,endpoint_inventory_lookup.confidence_tier)
+   IS DISTINCT FROM (EXCLUDED.list_item,EXCLUDED.last_seen,EXCLUDED.device_name,EXCLUDED.mac_key,EXCLUDED.current_ip,EXCLUDED.search_text,EXCLUDED.dimensions,EXCLUDED.filter_brand,EXCLUDED.filter_os_family,EXCLUDED.device_role,EXCLUDED.ecosystem_hint,EXCLUDED.confidence_score,EXCLUDED.confidence_tier)`, body); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM endpoint_inventory_accounts a USING jsonb_to_recordset($1::jsonb) r(endpoint_id text,accounts text[])
@@ -448,6 +456,7 @@ func (s *PostgresStore) refreshEndpointStateChunk(ctx context.Context, ids []str
 
 type endpointStateInput struct {
 	ID, MAC, Name, OwnerAccount, OwnerName, Owner, LeaseIP string
+	FilterBrand, FilterOSFamily, DeviceRole, EcosystemHint string
 	Item                                                   []byte
 	Manual                                                 bool
 	Seen, LeaseAt                                          sql.NullTime
@@ -532,11 +541,19 @@ func buildEndpointStateWithZones(in endpointStateInput, now time.Time, zoneRules
 	}
 	row.MACKey = strings.ToLower(strings.NewReplacer(":", "", "-", "", ".", "").Replace(in.MAC))
 	row.SearchText = strings.ToLower(strings.Join([]string{in.ID, in.MAC, row.MACKey, item.CurrentIP, in.Name, strings.Join(item.CurrentAccountCandidates, " "), item.CurrentAccessID, in.Owner, item.Brand, item.Model, item.OSFamily, item.DeviceType}, " "))
-	compact, err := json.Marshal(ProjectDeviceInventoryListItem(item))
+	projected := ProjectDeviceInventoryListItem(item)
+	compact, err := json.Marshal(projected)
 	if err != nil {
 		return endpointStateRow{}, err
 	}
 	row.Item = compact
+	// 同步落盘高频筛选与识别度物化列，消除列表/metadata/汇总的跨表 JOIN 与逐行 JSONB 解析。
+	row.FilterBrand = resolveMaterializedFilterBrand(in.FilterBrand, projected)
+	row.FilterOSFamily = resolveMaterializedFilterOSFamily(in.FilterOSFamily, projected)
+	row.DeviceRole = resolveMaterializedDeviceRole(in.DeviceRole, projected)
+	row.EcosystemHint = strings.TrimSpace(firstNonEmpty(in.EcosystemHint, item.EcosystemHint))
+	row.ConfidenceScore = computeBaseDeviceConfidence(projected)
+	row.ConfidenceTier = computeConfidenceTier(row.ConfidenceScore)
 	if dimensions == nil {
 		dimensions = map[string]string{}
 	} else {
@@ -549,6 +566,92 @@ func buildEndpointStateWithZones(in endpointStateInput, now time.Time, zoneRules
 	enrichDimensionsFromZones(zoneRules, dimensions, row.CurrentIP)
 	row.Dimensions, _ = json.Marshal(dimensions)
 	return row, nil
+}
+
+func isUnknownRecognitionText(v string) bool {
+	lower := strings.ToLower(strings.TrimSpace(v))
+	return lower == "" || lower == "unknown" || lower == "未知" || lower == "未识别"
+}
+
+// resolveMaterializedFilterBrand 按 endpoint_recognition_summary 相同口径推导 filter_brand，
+// 保证写入值恒非空（未识别固定落盘为 "unknown"）。
+func resolveMaterializedFilterBrand(summaryBrand string, item DeviceInventoryListItem) string {
+	if trimmed := strings.TrimSpace(summaryBrand); trimmed != "" {
+		return trimmed
+	}
+	if item.RecognitionConflict {
+		if item.BrandInference != nil && item.BrandInference.Status == "inferred" && strings.TrimSpace(item.BrandInference.Brand) != "" {
+			return strings.TrimSpace(item.BrandInference.Brand)
+		}
+		return "unknown"
+	}
+	if trimmed := strings.TrimSpace(item.Brand); !isUnknownRecognitionText(trimmed) {
+		return trimmed
+	}
+	if item.BrandInference != nil && item.BrandInference.Status == "inferred" && strings.TrimSpace(item.BrandInference.Brand) != "" {
+		return strings.TrimSpace(item.BrandInference.Brand)
+	}
+	if (item.BrandInference == nil || item.BrandInference.Status == "" || item.BrandInference.Status == "insufficient") &&
+		item.BrandReference != nil && strings.TrimSpace(item.BrandReference.Brand) != "" {
+		return strings.TrimSpace(item.BrandReference.Brand)
+	}
+	return "unknown"
+}
+
+// resolveMaterializedFilterOSFamily 按 endpoint_recognition_summary 相同口径推导 filter_os_family。
+func resolveMaterializedFilterOSFamily(summaryOS string, item DeviceInventoryListItem) string {
+	if trimmed := strings.TrimSpace(summaryOS); trimmed != "" {
+		return trimmed
+	}
+	if item.RecognitionConflict {
+		return "unknown"
+	}
+	if trimmed := strings.TrimSpace(item.OSFamily); !isUnknownRecognitionText(trimmed) {
+		return trimmed
+	}
+	return "unknown"
+}
+
+// resolveMaterializedDeviceRole 归一化终端设备角色，未识别统一落盘为 "unknown"。
+func resolveMaterializedDeviceRole(summaryRole string, item DeviceInventoryListItem) string {
+	if trimmed := strings.ToLower(strings.TrimSpace(summaryRole)); trimmed != "" {
+		return trimmed
+	}
+	if trimmed := strings.ToLower(strings.TrimSpace(item.DeviceType)); trimmed != "" {
+		return trimmed
+	}
+	return "unknown"
+}
+
+// computeBaseDeviceConfidence 计算终端原始识别置信度（0~1），与历史 baseDeviceConfidenceSQL 口径完全一致。
+func computeBaseDeviceConfidence(item DeviceInventoryListItem) float64 {
+	if !isUnknownRecognitionText(item.DeviceType) && item.DeviceTypeConfidence > 0 {
+		return item.DeviceTypeConfidence
+	}
+	if !isUnknownRecognitionText(item.Brand) && item.BrandConfidence > 0 {
+		return item.BrandConfidence
+	}
+	if item.BrandInference != nil && item.BrandInference.Confidence > 0 {
+		return item.BrandInference.Confidence
+	}
+	if !isUnknownRecognitionText(item.OSFamily) && item.OSFamilyConfidence > 0 {
+		return item.OSFamilyConfidence
+	}
+	return 0
+}
+
+// computeConfidenceTier 将原始识别置信度映射为离散档位（3=高, 2=中, 1=低, 0=未识别）。
+func computeConfidenceTier(score float64) int16 {
+	switch {
+	case score >= 0.85:
+		return 3
+	case score >= 0.65:
+		return 2
+	case score > 0:
+		return 1
+	default:
+		return 0
+	}
 }
 
 // endpointStateProjection reports the updater's progress in the shape the list and
@@ -600,7 +703,7 @@ func (s *PostgresStore) markRecognitionForSessions(ctx context.Context, changed 
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	_, err := s.db.ExecContext(ctx, `SELECT mark_endpoint_recognition_dirty(id) FROM unnest($1::text[]) AS t(id) ORDER BY id`, ids)
+	_, err := s.backgroundDB().ExecContext(ctx, `SELECT mark_endpoint_recognition_dirty(id) FROM unnest($1::text[]) AS t(id) ORDER BY id`, ids)
 	return err
 }
 

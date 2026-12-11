@@ -22,11 +22,33 @@ import (
 const PostgresDDLPath = "migrations/postgres/001_production_schema.sql"
 
 type PostgresOptions struct {
-	DSN           string
-	SensorID      string
-	CollectorKind string
-	CollectorVer  string
-	InterfaceName string
+	DSN                     string
+	SensorID                string
+	CollectorKind           string
+	CollectorVer            string
+	InterfaceName           string
+	InteractiveMaxOpenConns int
+	BackgroundMaxOpenConns  int
+}
+
+type backgroundPoolContextKey struct{}
+
+// WithBackgroundPool 标记当前上下文应路由至后台/写入隔离连接池，
+// 用于预热、对账与后台巡检任务，避免占用前台交互读/鉴权连接池。
+func WithBackgroundPool(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, backgroundPoolContextKey{}, true)
+}
+
+// IsBackgroundPoolContext 判断上下文是否声明使用后台/写入隔离连接池。
+func IsBackgroundPoolContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(backgroundPoolContextKey{}).(bool)
+	return v
 }
 
 type PostgresStore struct {
@@ -43,6 +65,7 @@ type PostgresStore struct {
 	networkZones             networkZoneCache
 	identityAccept           identityAcceptCache
 	db                       *sql.DB
+	bgDB                     *sql.DB
 	dsn                      string
 	sensorID                 string
 	collectorKind            string
@@ -58,10 +81,31 @@ func NewPostgresStore(opts PostgresOptions) (*PostgresStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(PostgresPoolLimit(16))
-	db.SetMaxIdleConns(PostgresPoolLimit(8))
+	interactiveMax := 16
+	if opts.InteractiveMaxOpenConns > 0 {
+		interactiveMax = opts.InteractiveMaxOpenConns
+	}
+	interactiveIdle := min(interactiveMax, 8)
+	db.SetMaxOpenConns(PostgresPoolLimit(interactiveMax))
+	db.SetMaxIdleConns(PostgresPoolLimit(interactiveIdle))
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	db.SetConnMaxLifetime(30 * time.Minute)
+
+	var bgDB *sql.DB
+	if opts.BackgroundMaxOpenConns > 0 {
+		bgDB, err = sql.Open("pgx", opts.DSN)
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		bgMax := opts.BackgroundMaxOpenConns
+		bgIdle := min(bgMax, 5)
+		bgDB.SetMaxOpenConns(PostgresPoolLimit(bgMax))
+		bgDB.SetMaxIdleConns(PostgresPoolLimit(bgIdle))
+		bgDB.SetConnMaxIdleTime(5 * time.Minute)
+		bgDB.SetConnMaxLifetime(30 * time.Minute)
+	}
+
 	sensorID := opts.SensorID
 	if sensorID == "" {
 		sensorID = "office-30"
@@ -72,6 +116,7 @@ func NewPostgresStore(opts PostgresOptions) (*PostgresStore, error) {
 	// registered sensors row, and an undeclared field is left blank.
 	return &PostgresStore{
 		db:                   db,
+		bgDB:                 bgDB,
 		identityDeltaEnabled: LoadRuntimeFlags().IdentityDeltaEnabled,
 		dsn:                  opts.DSN,
 		sensorID:             sensorID,
@@ -117,10 +162,45 @@ func (s *PostgresStore) DSN() string {
 }
 
 func (s *PostgresStore) Close() error {
-	return s.db.Close()
+	var firstErr error
+	if s.bgDB != nil && s.bgDB != s.db {
+		if err := s.bgDB.Close(); err != nil {
+			firstErr = err
+		}
+	}
+	if s.db != nil {
+		if err := s.db.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 func (s *PostgresStore) DB() *sql.DB {
+	return s.db
+}
+
+// BackgroundDB 返回后台/写入隔离连接池；未开启拆池时回退至默认主连接池。
+func (s *PostgresStore) BackgroundDB() *sql.DB {
+	if s == nil {
+		return nil
+	}
+	if s.bgDB != nil {
+		return s.bgDB
+	}
+	return s.db
+}
+
+// backgroundDB 为包内后台任务与写入路径提供隔离连接池。
+func (s *PostgresStore) backgroundDB() *sql.DB {
+	return s.BackgroundDB()
+}
+
+// queryDB 按上下文池路由标记选择查询连接池：后台预热/巡检走后台池，交互读走主读池。
+func (s *PostgresStore) queryDB(ctx context.Context) *sql.DB {
+	if IsBackgroundPoolContext(ctx) {
+		return s.backgroundDB()
+	}
 	return s.db
 }
 

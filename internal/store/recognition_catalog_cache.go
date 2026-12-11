@@ -232,53 +232,62 @@ func (s *PostgresStore) fillRecognitionSummary(ctx context.Context, snapshot dom
 	return summary, started, err
 }
 
-// loadEndpointRecognitionSummarySQL 基于与终端列表一致的活跃索引视图（endpoint_inventory_lookup
-// 关联 endpoint_entities 与识别结果）通过单次物化 CTE 扫描完成覆盖率与 Top 维度汇总，
-// 避免重复 4 次全量表连接在单机械盘高峰期触发预热超时。
+// loadEndpointRecognitionSummarySQL 直接单表扫描已物化筛选列的 endpoint_inventory_lookup，
+// 消除 3 表 JOIN 并将 7 项覆盖率计数合并为单次 FILTER 聚合，避免重复扫描 CTE 触发预热超时。
 func (s *PostgresStore) loadEndpointRecognitionSummarySQL(ctx context.Context, window string) (DeviceRecognitionSummary, error) {
 	result := DeviceRecognitionSummary{Coverage: map[string]RecognitionCoverage{}}
 	_, duration, err := NormalizeRecognitionSummaryWindow(window)
 	if err != nil {
 		return result, err
 	}
-	whereClause := `WHERE e.entity_role = 'endpoint'`
+	whereClause := ``
 	var args []any
 	if duration > 0 {
 		args = append(args, time.Now().UTC().Add(-duration))
-		whereClause += ` AND i.last_seen >= $1`
+		whereClause = `WHERE i.last_seen >= $1`
 	}
 
 	var (
 		total, brandKnown, inferredBrandKnown, modelKnown, typeKnown, osKnown, ecoKnown int
 		typeBrandsRaw, brandsRaw, osRaw                                                 []byte
 	)
-	err = s.db.QueryRowContext(ctx, `WITH base AS MATERIALIZED (
+	err = s.queryDB(ctx).QueryRowContext(ctx, `WITH base AS MATERIALIZED (
  SELECT
-  coalesce(r.conflict, false) AS conflict,
-  coalesce(nullif(lower(r.brand), ''), 'unknown') AS lower_brand,
-  coalesce(nullif(lower(r.filter_brand), ''), 'unknown') AS lower_filter_brand,
-  coalesce(nullif(r.filter_brand, ''), 'unknown') AS filter_brand,
-  coalesce(nullif(lower(r.model), ''), 'unknown') AS lower_model,
-  coalesce(nullif(lower(r.role), ''), 'unknown') AS lower_role,
-  coalesce(nullif(lower(r.os_family), ''), 'unknown') AS lower_os,
-  coalesce(r.os_family, '') AS os_family,
-  coalesce(r.ecosystem_hint, '') AS ecosystem_hint
+  coalesce((i.list_item->>'recognition_conflict')::boolean, false) AS conflict,
+  coalesce(nullif(lower(i.list_item->>'brand'), ''), 'unknown') AS lower_brand,
+  coalesce(nullif(lower(i.filter_brand), ''), 'unknown') AS lower_filter_brand,
+  coalesce(nullif(i.filter_brand, ''), 'unknown') AS filter_brand,
+  coalesce(nullif(lower(i.list_item->>'model'), ''), 'unknown') AS lower_model,
+  coalesce(nullif(lower(i.device_role), ''), 'unknown') AS lower_role,
+  coalesce(nullif(lower(i.list_item->>'os_family'), ''), 'unknown') AS lower_os,
+  coalesce(i.list_item->>'os_family', '') AS os_family,
+  coalesce(i.ecosystem_hint, '') AS ecosystem_hint
  FROM endpoint_inventory_lookup i
- JOIN endpoint_entities e USING (endpoint_id)
- LEFT JOIN endpoint_recognition_summary r USING (endpoint_id)
  `+whereClause+`
+),
+counts AS (
+ SELECT
+  count(*) AS total,
+  count(*) FILTER (WHERE NOT conflict AND lower_brand <> 'unknown') AS brand_known,
+  count(*) FILTER (WHERE lower_filter_brand <> 'unknown' AND (conflict OR lower_brand = 'unknown')) AS inferred_brand_known,
+  count(*) FILTER (WHERE NOT conflict AND lower_model <> 'unknown') AS model_known,
+  count(*) FILTER (WHERE lower_role <> 'unknown') AS type_known,
+  count(*) FILTER (WHERE lower_os <> 'unknown') AS os_known,
+  count(*) FILTER (WHERE ecosystem_hint <> '') AS eco_known
+ FROM base
 )
 SELECT
- (SELECT count(*) FROM base),
- (SELECT count(*) FROM base WHERE NOT conflict AND lower_brand <> 'unknown'),
- (SELECT count(*) FROM base WHERE lower_filter_brand <> 'unknown' AND (conflict OR lower_brand = 'unknown')),
- (SELECT count(*) FROM base WHERE NOT conflict AND lower_model <> 'unknown'),
- (SELECT count(*) FROM base WHERE lower_role <> 'unknown'),
- (SELECT count(*) FROM base WHERE lower_os <> 'unknown'),
- (SELECT count(*) FROM base WHERE ecosystem_hint <> ''),
+ c.total,
+ c.brand_known,
+ c.inferred_brand_known,
+ c.model_known,
+ c.type_known,
+ c.os_known,
+ c.eco_known,
  COALESCE((SELECT jsonb_agg(t) FROM (SELECT lower_role AS device_type, filter_brand AS brand, count(*) AS count FROM base WHERE lower_role <> 'unknown' GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2 LIMIT 32) t), '[]'::jsonb),
  COALESCE((SELECT jsonb_agg(t) FROM (SELECT filter_brand AS brand, count(*) AS count FROM base WHERE lower_filter_brand <> 'unknown' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 24) t), '[]'::jsonb),
- COALESCE((SELECT jsonb_agg(t) FROM (SELECT os_family AS os, count(*) AS count FROM base WHERE lower_os <> 'unknown' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 16) t), '[]'::jsonb)`,
+ COALESCE((SELECT jsonb_agg(t) FROM (SELECT os_family AS os, count(*) AS count FROM base WHERE lower_os <> 'unknown' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 16) t), '[]'::jsonb)
+FROM counts c`,
 		args...).Scan(&total, &brandKnown, &inferredBrandKnown, &modelKnown, &typeKnown, &osKnown, &ecoKnown, &typeBrandsRaw, &brandsRaw, &osRaw)
 	if err != nil {
 		return result, err
@@ -409,8 +418,9 @@ func (s *PostgresStore) WarmEndpointRecognitionCatalog(ctx context.Context) erro
 	return s.WarmEndpointRecognitionSummaryWindow(ctx, defaultRecognitionSummaryWindow)
 }
 
-// WarmEndpointRecognitionSummaryWindow 预热指定时间窗口的终端识别汇总快照缓存。
+// WarmEndpointRecognitionSummaryWindow 预热指定时间窗口的终端识别汇总快照缓存（走后台隔离池）。
 func (s *PostgresStore) WarmEndpointRecognitionSummaryWindow(ctx context.Context, window string) error {
+	ctx = WithBackgroundPool(ctx)
 	normalizedWindow, _, err := NormalizeRecognitionSummaryWindow(window)
 	if err != nil {
 		return err

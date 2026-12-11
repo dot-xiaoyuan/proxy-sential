@@ -28,7 +28,7 @@ func TestInventoryPostgresNumberedPositionMatchesCursorPages(t *testing.T) {
 	for _, statement := range []string{
 		`CREATE TEMP TABLE endpoint_entities(endpoint_id text PRIMARY KEY,entity_role text)`,
 		`CREATE TEMP TABLE endpoint_recognition_summary(endpoint_id text PRIMARY KEY,filter_brand text)`,
-		`CREATE TEMP TABLE endpoint_inventory_lookup(endpoint_id text PRIMARY KEY,last_seen timestamptz,list_item jsonb,updated_at timestamptz)`,
+		`CREATE TEMP TABLE endpoint_inventory_lookup(endpoint_id text PRIMARY KEY,last_seen timestamptz,list_item jsonb,updated_at timestamptz,filter_brand text NOT NULL DEFAULT '',filter_os_family text NOT NULL DEFAULT '',device_role text NOT NULL DEFAULT '',ecosystem_hint text NOT NULL DEFAULT '',confidence_score double precision NOT NULL DEFAULT 0,confidence_tier smallint NOT NULL DEFAULT 0)`,
 		`CREATE TEMP TABLE endpoint_state_watermark(singleton bool,bootstrap_complete bool,last_error text,last_success_at timestamptz,updated_at timestamptz)`,
 		`INSERT INTO endpoint_state_watermark VALUES(true,true,'',now(),now())`,
 		`CREATE TEMP TABLE endpoint_recognition_jobs(processed_generation int,dirty_generation int)`,
@@ -60,7 +60,7 @@ func TestInventoryPostgresNumberedPositionMatchesCursorPages(t *testing.T) {
 		}{
 			{`INSERT INTO endpoint_entities VALUES($1,'endpoint')`, []any{id}},
 			{`INSERT INTO endpoint_recognition_summary VALUES($1,$2)`, []any{id, brand}},
-			{`INSERT INTO endpoint_inventory_lookup VALUES($1,$2,$3,$4)`, []any{id, at, raw, now}},
+			{`INSERT INTO endpoint_inventory_lookup(endpoint_id,last_seen,list_item,updated_at,filter_brand,filter_os_family,device_role) VALUES($1,$2,$3,$4,$5,'unknown','unknown')`, []any{id, at, raw, now, brand}},
 		} {
 			if _, err = db.ExecContext(ctx, insert.statement, insert.args...); err != nil {
 				t.Fatal(err)

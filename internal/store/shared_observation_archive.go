@@ -34,7 +34,8 @@ func (s *DBStore) ArchiveSharedObservation(ctx context.Context) (bool, error) {
 	var decisionID string
 	var raw, assessment []byte
 	var received time.Time
-	err = s.pg.db.QueryRowContext(ctx, `SELECT d.decision_id,d.document,o.observation,d.first_received_at FROM policy_decision_records d JOIN shared_behavior_observations o ON o.observation_id=d.observation_id
+	bgDB := s.pg.backgroundDB()
+	err = bgDB.QueryRowContext(ctx, `SELECT d.decision_id,d.document,o.observation,d.first_received_at FROM policy_decision_records d JOIN shared_behavior_observations o ON o.observation_id=d.observation_id
  WHERE d.trigger_type='shared_access' AND d.first_received_at<now()-interval '30 days'
  AND NOT EXISTS(SELECT 1 FROM shared_observation_archive_failures f WHERE f.decision_id=d.decision_id AND f.next_attempt_at>now())
  AND NOT EXISTS(SELECT 1 FROM shared_observation_jobs j WHERE revision>completed_revision AND NOT expired AND canceled_epoch=''
@@ -165,7 +166,7 @@ func (s *DBStore) ArchiveSharedObservation(ctx context.Context) (bool, error) {
 		return recordFailure(fmt.Errorf("archive content checksum mismatch"))
 	}
 	// Phase 3: Commit receipt and remove hot copies in a short bounded PG transaction.
-	tx, err := s.pg.db.BeginTx(ctx, nil)
+	tx, err := s.pg.backgroundDB().BeginTx(ctx, nil)
 	if err != nil {
 		return true, err
 	}
@@ -203,7 +204,7 @@ func (s *DBStore) ArchiveSharedObservation(ctx context.Context) (bool, error) {
 }
 
 func (s *DBStore) expireSharedObservationExecutions(ctx context.Context) (int64, error) {
-	tx, err := s.pg.db.BeginTx(ctx, nil)
+	tx, err := s.pg.backgroundDB().BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -229,7 +230,7 @@ func (s *DBStore) recordSharedArchiveFailure(ctx context.Context, decisionID str
 	if len(msg) > 512 {
 		msg = msg[:512]
 	}
-	_, _ = s.pg.db.ExecContext(ctx, `INSERT INTO shared_observation_archive_failures(decision_id,attempts,next_attempt_at,last_error,updated_at)
+	_, _ = s.pg.backgroundDB().ExecContext(ctx, `INSERT INTO shared_observation_archive_failures(decision_id,attempts,next_attempt_at,last_error,updated_at)
  VALUES($1,1,now()+interval '5 minutes',$2,now())
  ON CONFLICT(decision_id) DO UPDATE SET
   attempts=shared_observation_archive_failures.attempts+1,

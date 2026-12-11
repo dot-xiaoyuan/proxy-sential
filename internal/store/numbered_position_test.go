@@ -19,7 +19,7 @@ func TestInventoryPositionDoesNotLoadDevicePayloadOrMetadata(t *testing.T) {
 	s := &PostgresStore{db: db}
 	at := time.Now().UTC()
 	mock.ExpectQuery(`SELECT bootstrap_complete,last_error,last_success_at,updated_at FROM endpoint_state_watermark`).WillReturnRows(sqlmock.NewRows([]string{"complete", "error", "success", "at"}).AddRow(true, "", at, at))
-	mock.ExpectQuery(`(?s)SELECT i.endpoint_id,i.last_seen FROM endpoint_inventory_lookup.*lower\(r.filter_brand\).*LIMIT 2 OFFSET`).WithArgs("Dell", int64(39)).WillReturnRows(sqlmock.NewRows([]string{"endpoint_id", "last_seen"}).AddRow("end-40", at).AddRow("end-41", nil))
+	mock.ExpectQuery(`(?s)SELECT i.endpoint_id,i.last_seen FROM endpoint_inventory_lookup.*lower\(i.filter_brand\).*LIMIT 2 OFFSET`).WithArgs("Dell", int64(39)).WillReturnRows(sqlmock.NewRows([]string{"endpoint_id", "last_seen"}).AddRow("end-40", at).AddRow("end-41", nil))
 	page, err := s.ListDeviceInventory(context.Background(), Query{Limit: 20, Brand: "Dell", InventoryPositionPage: 3, InventorySkipMetadata: true})
 	if err != nil || len(page.Items) != 0 || page.Page.NextCursor == nil {
 		t.Fatalf("page=%+v err=%v", page, err)

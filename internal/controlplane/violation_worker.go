@@ -254,9 +254,11 @@ func (s *Server) observeLongOnline(ctx context.Context, now time.Time) {
 	if err != nil {
 		return
 	}
+	since8d := now.Add(-8 * 24 * time.Hour)
+	since7d := now.Add(-7 * 24 * time.Hour)
 	for _, account := range accounts {
 		rows, qerr := s.operations.db.QueryContext(ctx, `SELECT session_id,started_at,COALESCE(ended_at,$2) FROM account_sessions
-			WHERE account_id=$1 AND COALESCE(ended_at,$2)>=$2-interval '8 days' ORDER BY started_at DESC LIMIT 1000`, account, now)
+			WHERE account_id=$1 AND COALESCE(ended_at,$2)>=$3 ORDER BY started_at DESC LIMIT 1000`, account, now, since8d)
 		if qerr != nil {
 			continue
 		}
@@ -275,7 +277,8 @@ func (s *Server) observeLongOnline(ctx context.Context, now time.Time) {
 			continue
 		}
 		var recent bool
-		qerr = s.operations.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM violation_observations WHERE kind='拟核实提醒' AND target=$1 AND observed_at>$2-interval '7 days')`, account, now).Scan(&recent)
+		// 在 Go 侧预先计算截止时间，避免 PG 将 "$2 - interval '7 days'" 误推导为 interval 类型触发报错。
+		qerr = s.operations.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM violation_observations WHERE kind='拟核实提醒' AND target=$1 AND observed_at>$2)`, account, since7d).Scan(&recent)
 		if qerr != nil || recent {
 			continue
 		}

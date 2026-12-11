@@ -30,7 +30,8 @@ func TestInventorySearchTypeValidationAndCacheIsolation(t *testing.T) {
 			t.Fatal(w.Body.String())
 		}
 	}
-	if len(r.queries) != 3 || r.queries[0].Q != "Student-A" || r.queries[0].InventorySearchType != "account" || r.queries[1].InventorySearchType != "all" || r.queries[2].InventorySearchType != "account" {
+	// 第 1 次 account 与第 2 次 all 缓存键彼此隔离；第 3 次相同 account 查询命中 5s 短 TTL 缓存。
+	if len(r.queries) != 2 || r.queries[0].Q != "Student-A" || r.queries[0].InventorySearchType != "account" || r.queries[1].InventorySearchType != "all" {
 		t.Fatalf("search semantics: %+v", r.queries)
 	}
 }
@@ -58,7 +59,8 @@ func TestInventoryTypeAndConfidenceValidation(t *testing.T) {
 			t.Fatalf("%s: %s", q, w.Body.String())
 		}
 	}
-	if len(r.queries) != 3 || r.queries[0].DeviceType != "mobile,tablet" || r.queries[1].DeviceType != "mobile,tablet" || r.queries[0].ConfidenceLevel != "high" || r.queries[2].DeviceType != "unknown" || r.queries[2].ConfidenceLevel != "unidentified" {
+	// 第 2 次 tablet,mobile 归一化后与第 1 次 mobile,tablet 等价并命中 5s 短 TTL 缓存。
+	if len(r.queries) != 2 || r.queries[0].DeviceType != "mobile,tablet" || r.queries[0].ConfidenceLevel != "high" || r.queries[1].DeviceType != "unknown" || r.queries[1].ConfidenceLevel != "unidentified" {
 		t.Fatalf("unexpected parsed queries: %+v", r.queries)
 	}
 }

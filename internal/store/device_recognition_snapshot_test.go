@@ -105,7 +105,7 @@ func TestLoadEndpointRecognitionSummarySQL(t *testing.T) {
 	}
 	defer db.Close()
 
-	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*AND i\.last_seen >= \$1`).
+	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*FROM endpoint_inventory_lookup i\s+WHERE i\.last_seen >= \$1.*counts AS.*FROM counts c`).
 		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
 			AddRow(
@@ -140,7 +140,7 @@ func TestWarmEndpointRecognitionCatalogUsesSQLWithoutV1Flag(t *testing.T) {
 
 	mock.ExpectQuery(`SELECT active_version,enabled FROM domain_recognition_state WHERE singleton`).
 		WillReturnRows(sqlmock.NewRows([]string{"active_version", "enabled"}).AddRow("v-live", true))
-	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*AND i\.last_seen >= \$1`).
+	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*FROM endpoint_inventory_lookup i\s+WHERE i\.last_seen >= \$1.*counts AS.*FROM counts c`).
 		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
 			AddRow(
@@ -174,7 +174,7 @@ func TestRecognitionSummaryColdWindowWaitsForSQLFill(t *testing.T) {
 	}
 	defer db.Close()
 
-	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*AND i\.last_seen >= \$1`).
+	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*FROM endpoint_inventory_lookup i\s+WHERE i\.last_seen >= \$1.*counts AS.*FROM counts c`).
 		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
 			AddRow(
@@ -214,8 +214,8 @@ func TestNormalizeAndLoadRecognitionSummaryAllWindow(t *testing.T) {
 	}
 	defer db.Close()
 
-	// all 窗口不限制 i.last_seen，无时间绑定参数
-	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*WHERE e\.entity_role = 'endpoint'`).
+	// all 窗口不限制 i.last_seen，无时间绑定参数，直接单表扫描 endpoint_inventory_lookup
+	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*FROM endpoint_inventory_lookup i\s+\),.*counts AS.*FROM counts c`).
 		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
 			AddRow(47425, 111, 3119, 103, 8696, 356, 0, []byte(`[]`), []byte(`[]`), []byte(`[]`)))
 
@@ -297,7 +297,7 @@ func TestWarmEndpointRecognitionShortWindowEmptySkipsFullCatalogFallback(t *test
 
 	mock.ExpectQuery(`SELECT active_version,enabled FROM domain_recognition_state WHERE singleton`).
 		WillReturnRows(sqlmock.NewRows([]string{"active_version", "enabled"}).AddRow("v-live", true))
-	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*AND i\.last_seen >= \$1`).
+	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*FROM endpoint_inventory_lookup i\s+WHERE i\.last_seen >= \$1.*counts AS.*FROM counts c`).
 		WithArgs(sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
 			AddRow(0, 0, 0, 0, 0, 0, 0, []byte(`[]`), []byte(`[]`), []byte(`[]`)))
