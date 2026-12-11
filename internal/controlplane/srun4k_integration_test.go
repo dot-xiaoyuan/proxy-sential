@@ -115,8 +115,13 @@ func TestSRun4KConnectionContractOnlyAcceptsHostAndOptionalInterval(t *testing.T
 	request := httptest.NewRequest("POST", "/api/v1/integrations/srun4k", strings.NewReader(`{"host":"192.168.0.190"}`))
 	response := httptest.NewRecorder()
 	got, err := decodeSRunRequest(response, request)
-	if err != nil || got.Host != "192.168.0.190" || got.ReconcileIntervalHours != 6 {
+	if err != nil || got.Host != "192.168.0.190" || got.ReconcileIntervalHours != 6 || got.EventRedisHost != nil {
 		t.Fatalf("simplified 4K request rejected: %+v %v", got, err)
+	}
+	emptyEvent := httptest.NewRequest("PUT", "/api/v1/integrations/srun4k/one", strings.NewReader(`{"authorization_database_host":"192.168.0.190","online_redis_host":"192.168.0.190","catalog_redis_host":"192.168.0.190","event_redis_host":"","northbound_api_host":"192.168.0.190"}`))
+	cleared, err := decodeSRunRequest(httptest.NewRecorder(), emptyEvent)
+	if err != nil || cleared.EventRedisHost == nil || *cleared.EventRedisHost != "" {
+		t.Fatalf("explicit empty event_redis_host should be preserved as empty pointer: %+v %v", cleared, err)
 	}
 	request = httptest.NewRequest("POST", "/api/v1/integrations/srun4k", strings.NewReader(`{"host":"192.168.0.190","username":"must-not-be-http-input"}`))
 	if _, err = decodeSRunRequest(httptest.NewRecorder(), request); err == nil {
@@ -227,5 +232,97 @@ func TestSRun4KDatabaseFallsBackToEncryptedConfigurationForSameHost(t *testing.T
 	}
 	if configured.Host != "192.168.0.190" || configured.Username != "icc" || configured.Password != "database-secret" {
 		t.Fatalf("unexpected compatible database configuration: %#v", configured)
+	}
+}
+
+func TestSRun4KLoadPreservesEmptyEventRedisHost(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows := sqlmock.NewRows([]string{"connector_id", "host", "authorization_database_host", "online_redis_host", "catalog_redis_host", "event_redis_host", "northbound_api_host", "source", "sensor_id", "reconcile_interval_hours", "event_channel_state", "connection_state", "last_error", "last_tested_at", "last_synced_at", "identity_accounts", "identity_sessions", "products", "groups_count", "controls", "last_identity_poll_at", "last_identity_event_at", "authorization_refreshed_at", "authorization_ready", "authorization_database_state", "online_redis_state", "catalog_redis_state", "event_redis_state", "northbound_api_state", "credentials"}).
+		AddRow("one", "192.168.0.190", "192.168.0.190", "192.168.0.190", "192.168.0.190", "", "192.168.0.190", "srun4k:one", "one", 6, "waiting", "healthy", "", nil, nil, 0, 0, 0, 0, 0, nil, nil, nil, true, "healthy", "healthy", "healthy", "pending", "healthy", []byte("{}"))
+	mock.ExpectQuery(`SELECT connector_id,host,authorization_database_host`).WithArgs("one").WillReturnRows(rows)
+	server := &Server{operations: &operationsState{db: db}}
+	item, err := server.loadSRun4K(context.Background(), "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.EventRedisHost != "" {
+		t.Fatalf("empty event_redis_host was overwritten with default %q", item.EventRedisHost)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSRun4KSaveClearsEventRedisAndBridgeDesiredAddressWithoutDroppingRedisSecret(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	server := &Server{
+		actionMasterKey: []byte("srun4k-test-master-key-1234"),
+		operations:      &operationsState{db: db, doc: emptyOperationsDocument()},
+	}
+	encryptedRedis, err := server.encryptConnectorSecret("redis-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	storedCreds, _ := json.Marshal(srun4KStoredCredentials{
+		Revision:       "rev-initial",
+		EncryptedRedis: encryptedRedis,
+	})
+	mock.ExpectBegin()
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).WithArgs("srun4k-host:192.168.0.190").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT connector_id FROM srun4k_integrations WHERE host=\$1`).WithArgs("192.168.0.190").
+		WillReturnRows(sqlmock.NewRows([]string{"connector_id"}).AddRow("one"))
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).WithArgs("one").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT host,authorization_database_host,catalog_redis_host,event_redis_host,northbound_api_host,source,sensor_id`).WithArgs("one").
+		WillReturnRows(sqlmock.NewRows([]string{"host", "authorization_database_host", "catalog_redis_host", "event_redis_host", "northbound_api_host", "source", "sensor_id", "credentials"}).
+			AddRow("192.168.0.190", "192.168.0.190", "192.168.0.190", "192.168.0.190", "192.168.0.190", "srun4k:one", "srun4k-direct:one", storedCreds))
+	mock.ExpectExec(`INSERT INTO enforcement_connectors`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`INSERT INTO srun4k_integrations`).
+		WithArgs("one", "192.168.0.190", "192.168.0.190", "192.168.0.190", "192.168.0.190", "", "192.168.0.190", "srun4k:one", "srun4k-direct:one", 6, "admin-test").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE srun4k_integrations SET last_tested_at=NULL`).
+		WithArgs("one", false, false, true, false).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`UPDATE identity_bridge_configs SET desired_host=\$2`).
+		WithArgs(ncuIdentityBridgeID, "192.168.0.190", "", "admin-test").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`INSERT INTO audit_logs`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	mock.ExpectQuery(`SELECT connector_id, name, endpoint_url, action_mapping`).
+		WithArgs("one").
+		WillReturnRows(sqlmock.NewRows([]string{"connector_id", "name", "endpoint_url", "action_mapping", "encrypted_secret", "mode", "enabled", "shadow_ready", "circuit_open_until", "consecutive_failures", "shadow_started_at", "shadow_validation_since", "shadow_candidate_count", "shadow_reviewed_count", "shadow_accuracy", "updated_at", "connector_type", "certificate_pem"}))
+	mock.ExpectQuery(`SELECT connector_id,host,authorization_database_host`).WithArgs("one").
+		WillReturnRows(sqlmock.NewRows([]string{"connector_id", "host", "authorization_database_host", "online_redis_host", "catalog_redis_host", "event_redis_host", "northbound_api_host", "source", "sensor_id", "reconcile_interval_hours", "event_channel_state", "connection_state", "last_error", "last_tested_at", "last_synced_at", "identity_accounts", "identity_sessions", "products", "groups_count", "controls", "last_identity_poll_at", "last_identity_event_at", "authorization_refreshed_at", "authorization_ready", "authorization_database_state", "online_redis_state", "catalog_redis_state", "event_redis_state", "northbound_api_state", "credentials"}).
+			AddRow("one", "192.168.0.190", "192.168.0.190", "192.168.0.190", "192.168.0.190", "", "192.168.0.190", "srun4k:one", "srun4k-direct:one", 6, "waiting", "pending", "", nil, nil, 0, 0, 0, 0, 0, nil, nil, nil, true, "healthy", "healthy", "healthy", "pending", "healthy", storedCreds))
+	mock.ExpectQuery(`SELECT northbound_app_id,encrypted_northbound_app_secret`).WithArgs("one").
+		WillReturnRows(sqlmock.NewRows([]string{"northbound_app_id", "encrypted_northbound_app_secret"}).AddRow("", []byte{}))
+	mock.ExpectQuery(`SELECT connector_id,host,authorization_database_host`).WithArgs("one").
+		WillReturnRows(sqlmock.NewRows([]string{"connector_id", "host", "authorization_database_host", "online_redis_host", "catalog_redis_host", "event_redis_host", "northbound_api_host", "source", "sensor_id", "reconcile_interval_hours", "event_channel_state", "connection_state", "last_error", "last_tested_at", "last_synced_at", "identity_accounts", "identity_sessions", "products", "groups_count", "controls", "last_identity_poll_at", "last_identity_event_at", "authorization_refreshed_at", "authorization_ready", "authorization_database_state", "online_redis_state", "catalog_redis_state", "event_redis_state", "northbound_api_state", "credentials"}).
+			AddRow("one", "192.168.0.190", "192.168.0.190", "192.168.0.190", "192.168.0.190", "", "192.168.0.190", "srun4k:one", "srun4k-direct:one", 6, "waiting", "pending", "", nil, nil, 0, 0, 0, 0, 0, nil, nil, nil, true, "healthy", "healthy", "healthy", "pending", "healthy", storedCreds))
+
+	actor := Session{User: User{ID: "admin-test"}, Role: "admin"}
+	ctx := context.WithValue(context.Background(), sessionContextKey{}, actor)
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/integrations/srun4k/one", strings.NewReader(`{"authorization_database_host":"192.168.0.190","online_redis_host":"192.168.0.190","catalog_redis_host":"192.168.0.190","event_redis_host":"","northbound_api_host":"192.168.0.190","reconcile_interval_hours":6}`)).WithContext(ctx)
+	recorder := httptest.NewRecorder()
+	server.saveSRun4K(recorder, req, "one")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("save failed: status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var saved srun4KIntegration
+	if err := json.Unmarshal(recorder.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.EventRedisHost != "" || !saved.Credentials.RedisConfigured {
+		t.Fatalf("expected cleared event_redis_host with preserved redis credential: %+v", saved)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

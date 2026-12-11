@@ -116,7 +116,7 @@ type srun4KConnectionRequest struct {
 	AuthorizationDatabaseHost string                 `json:"authorization_database_host,omitempty"`
 	OnlineRedisHost           string                 `json:"online_redis_host,omitempty"`
 	CatalogRedisHost          string                 `json:"catalog_redis_host,omitempty"`
-	EventRedisHost            string                 `json:"event_redis_host,omitempty"`
+	EventRedisHost            *string                `json:"event_redis_host,omitempty"`
 	NorthboundAPIHost         string                 `json:"northbound_api_host,omitempty"`
 	ReconcileIntervalHours    int                    `json:"reconcile_interval_hours,omitempty"`
 	Credentials               srun4KCredentialsInput `json:"credentials,omitempty"`
@@ -305,7 +305,10 @@ func decodeSRunRequest(w http.ResponseWriter, r *http.Request) (srun4KConnection
 	request.AuthorizationDatabaseHost = strings.TrimSpace(request.AuthorizationDatabaseHost)
 	request.OnlineRedisHost = strings.TrimSpace(request.OnlineRedisHost)
 	request.CatalogRedisHost = strings.TrimSpace(request.CatalogRedisHost)
-	request.EventRedisHost = strings.TrimSpace(request.EventRedisHost)
+	if request.EventRedisHost != nil {
+		trimmed := strings.TrimSpace(*request.EventRedisHost)
+		request.EventRedisHost = &trimmed
+	}
 	request.NorthboundAPIHost = strings.TrimSpace(request.NorthboundAPIHost)
 	// Compatibility for the former single-host API: all data/API endpoints
 	// inherit the old address, while the event Redis keeps its deployment value.
@@ -319,7 +322,7 @@ func decodeSRunRequest(w http.ResponseWriter, r *http.Request) (srun4KConnection
 	if request.ReconcileIntervalHours == 0 {
 		request.ReconcileIntervalHours = 6
 	}
-	if !validSRunHost(request.AuthorizationDatabaseHost) || !validSRunHost(request.OnlineRedisHost) || !validSRunHost(request.CatalogRedisHost) || !validSRunHost(request.NorthboundAPIHost) || request.EventRedisHost != "" && !validSRunHost(request.EventRedisHost) || request.ReconcileIntervalHours < 1 || request.ReconcileIntervalHours > 168 {
+	if !validSRunHost(request.AuthorizationDatabaseHost) || !validSRunHost(request.OnlineRedisHost) || !validSRunHost(request.CatalogRedisHost) || !validSRunHost(request.NorthboundAPIHost) || (request.EventRedisHost != nil && *request.EventRedisHost != "" && !validSRunHost(*request.EventRedisHost)) || request.ReconcileIntervalHours < 1 || request.ReconcileIntervalHours > 168 {
 		return request, fmt.Errorf("请分别填写有效的授权数据库、在线Redis、目录Redis、北向API地址和1至168小时的校准周期")
 	}
 	return request, request.Credentials.validate()
@@ -389,21 +392,20 @@ func (s *Server) saveSRun4K(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	defaults := s.srun4KDefaults.normalized()
 	apiEndpoint := (&url.URL{Scheme: defaults.APIScheme, Host: net.JoinHostPort(request.NorthboundAPIHost, strconv.Itoa(defaults.APIPort))}).String()
-	eventHost := request.EventRedisHost
-	if eventHost == "" {
-		eventHost = previousEventHost
+	// 未传入 event_redis_host（兼容旧单主机接口）时保留原有配置；显式传入空字符串时清零并切回 RADIUS 审计模式。
+	eventHost := previousEventHost
+	if request.EventRedisHost != nil {
+		eventHost = *request.EventRedisHost
 	}
-	if eventHost == "" {
-		eventHost = redisHostFromAddress(s.identityBridge.normalized().EventRedisAddr)
-	}
-	if !validSRunHost(eventHost) {
+	if eventHost != "" && !validSRunHost(eventHost) {
 		writeError(w, http.StatusBadRequest, "bad_srun4k_configuration", "请填写有效的上下线事件Redis地址")
 		return
 	}
-	redisChanged := previousHost != "" && (onlineChanged || previousCatalogHost != request.CatalogRedisHost || previousEventHost != eventHost)
+	eventHostChanged := previousHost != "" && previousEventHost != eventHost
+	redisCredentialChanged := previousHost != "" && (onlineChanged || previousCatalogHost != request.CatalogRedisHost || (eventHost != "" && previousEventHost != eventHost))
 	apiChanged := previousAPIHost != "" && previousAPIHost != request.NorthboundAPIHost
-	endpointChanged := redisChanged || authorizationChanged || apiChanged
-	credentials, err := s.saveSRun4KCredentials(r.Context(), tx, id, request.Credentials, previousCredentials, authorizationChanged, redisChanged, apiChanged)
+	endpointChanged := redisCredentialChanged || eventHostChanged || authorizationChanged || apiChanged
+	credentials, err := s.saveSRun4KCredentials(r.Context(), tx, id, request.Credentials, previousCredentials, authorizationChanged, redisCredentialChanged, apiChanged)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "srun4k_save_failed", "4K凭据保存失败")
 		return
@@ -425,10 +427,13 @@ func (s *Server) saveSRun4K(w http.ResponseWriter, r *http.Request, id string) {
 		}
 	}
 	if err == nil {
-		// The identity bridge consumes the online and event Redis endpoints from
-		// this same managed configuration. Only the online endpoint advances its
-		// identity epoch; event-only changes are picked up without re-keying users.
-		_, err = tx.ExecContext(r.Context(), `UPDATE identity_bridge_configs SET desired_host=$2,config_version=CASE WHEN desired_host<>$2 THEN config_version+1 ELSE config_version END,desired_event_redis_addr=$3,updated_by=$4,updated_at=CASE WHEN desired_host<>$2 OR desired_event_redis_addr<>$3 THEN now() ELSE updated_at END WHERE bridge_id=$1`, s.identityBridge.normalized().BridgeID, request.OnlineRedisHost, net.JoinHostPort(eventHost, strconv.Itoa(defaults.EventRedisPort)), sessionFromContext(r.Context()).User.ID)
+		// 认证同步服务消费同一份管理配置中的在线 Redis 与事件来源地址；
+		// 当 event_redis_host 置空时清空 desired_event_redis_addr 以切回 RADIUS 流控审计。
+		desiredEventRedisAddr := ""
+		if eventHost != "" {
+			desiredEventRedisAddr = net.JoinHostPort(eventHost, strconv.Itoa(defaults.EventRedisPort))
+		}
+		_, err = tx.ExecContext(r.Context(), `UPDATE identity_bridge_configs SET desired_host=$2,config_version=CASE WHEN desired_host<>$2 THEN config_version+1 ELSE config_version END,desired_event_redis_addr=$3,updated_by=$4,updated_at=CASE WHEN desired_host<>$2 OR desired_event_redis_addr<>$3 THEN now() ELSE updated_at END WHERE bridge_id=$1`, s.identityBridge.normalized().BridgeID, request.OnlineRedisHost, desiredEventRedisAddr, sessionFromContext(r.Context()).User.ID)
 	}
 	if err == nil && onlineChanged {
 		_, err = tx.ExecContext(r.Context(), `UPDATE srun4k_integrations SET event_channel_state='waiting',authorization_database_state='pending',online_redis_state='pending',catalog_redis_state='pending',event_redis_state='pending',northbound_api_state='pending',last_tested_at=NULL,last_synced_at=NULL,last_test_result_order=0,last_sync_result_order=0,last_health_result_order=0,identity_accounts=0,identity_sessions=0,products=0,groups_count=0,controls=0 WHERE connector_id=$1`, id)
@@ -503,9 +508,6 @@ func (s *Server) loadSRun4K(ctx context.Context, id string) (srun4KIntegration, 
 	}
 	if item.NorthboundAPIHost == "" {
 		item.NorthboundAPIHost = item.Host
-	}
-	if item.EventRedisHost == "" {
-		item.EventRedisHost = redisHostFromAddress(s.identityBridge.normalized().EventRedisAddr)
 	}
 	if tested.Valid {
 		item.LastTestedAt = &tested.Time

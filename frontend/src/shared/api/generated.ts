@@ -6455,7 +6455,7 @@ export interface components {
             authorization_database_host: string;
             online_redis_host: string;
             catalog_redis_host: string;
-            /** @description Optional until the event transport has been connected and accepted. */
+            /** @description Optional event Redis host; empty string switches back to RADIUS audit unless overridden by deployment lock. */
             event_redis_host?: string;
             northbound_api_host: string;
             /** @default 6 */
@@ -6631,6 +6631,10 @@ export interface components {
             config_version: number;
             online_redis_addr: string;
             event_redis_addr: string;
+            /** @enum {string} */
+            event_source_mode?: "event_redis" | "radius_audit";
+            event_source_mode_locked?: boolean;
+            radius_listen_addr?: string;
             online_list: string;
             event_list: string;
             processing_list: string;

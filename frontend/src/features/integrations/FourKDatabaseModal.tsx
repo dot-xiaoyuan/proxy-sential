@@ -30,10 +30,10 @@ function stateLabel(value?: string) {
   return ''
 }
 
-function channelItems(channels?: Record<string, string>) {
+function channelItems(channels?: Record<string, string>, showEventRedis = true) {
   if (!channels) return []
   return Object.entries(channelLabels)
-    .filter(([key]) => channels[key])
+    .filter(([key]) => channels[key] && (showEventRedis || key !== 'event_redis'))
     .map(([key, label]) => ({ key, label, children: stateLabel(channels[key]) }))
 }
 
@@ -51,9 +51,9 @@ export function FourKDatabaseModal({
   const [form] = Form.useForm<ConnectionForm>()
   const queryClient = useContext(QueryClientContext)
   const bridgeSnapshot = queryClient?.getQueryData<{
-    config?: { event_source_mode?: string }
+    config?: { event_source_mode?: string; event_source_mode_locked?: boolean }
   }>(['identity-bridge'])
-  const isRadiusAudit = bridgeSnapshot?.config?.event_source_mode === 'radius_audit'
+  const isRadiusAuditLocked = Boolean(bridgeSnapshot?.config?.event_source_mode_locked)
   const watched = Form.useWatch([], form) as ConnectionForm | undefined
   const [integration, setIntegration] = useState<SRun4KIntegration>()
   const [check, setCheck] = useState<SRun4KTestResult>()
@@ -61,6 +61,7 @@ export function FourKDatabaseModal({
   const [loading, setLoading] = useState(Boolean(connectorId))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const normalizeHost = (value?: string) => (value ?? '').trim()
   const onlineChanged = Boolean(
     integration &&
     watched?.online_redis_host?.trim() &&
@@ -70,11 +71,14 @@ export function FourKDatabaseModal({
   const endpointChanged = Boolean(
     integration &&
     watched &&
-    (watched.authorization_database_host !== integration.authorization_database_host ||
-      watched.online_redis_host !== integration.online_redis_host ||
-      watched.catalog_redis_host !== integration.catalog_redis_host ||
-      watched.event_redis_host !== integration.event_redis_host ||
-      watched.northbound_api_host !== integration.northbound_api_host ||
+    (normalizeHost(watched.authorization_database_host) !==
+      normalizeHost(integration.authorization_database_host) ||
+      normalizeHost(watched.online_redis_host) !== normalizeHost(integration.online_redis_host) ||
+      normalizeHost(watched.catalog_redis_host) !==
+        normalizeHost(integration.catalog_redis_host) ||
+      normalizeHost(watched.event_redis_host) !== normalizeHost(integration.event_redis_host) ||
+      normalizeHost(watched.northbound_api_host) !==
+        normalizeHost(integration.northbound_api_host) ||
       credentialsChanged),
   )
 
@@ -102,7 +106,7 @@ export function FourKDatabaseModal({
           authorization_database_host: value.authorization_database_host,
           online_redis_host: value.online_redis_host,
           catalog_redis_host: value.catalog_redis_host,
-          event_redis_host: value.event_redis_host,
+          event_redis_host: value.event_redis_host ?? '',
           northbound_api_host: value.northbound_api_host,
           reconcile_interval_hours: value.reconcile_interval_hours,
         })
@@ -123,9 +127,15 @@ export function FourKDatabaseModal({
     const value = await form.validateFields().catch(() => undefined)
     if (!value) return
     const { credentials, ...addresses } = value
+    const normalizedAddresses = isRadiusAuditLocked
+      ? addresses
+      : {
+          ...addresses,
+          event_redis_host: (addresses.event_redis_host ?? '').trim(),
+        }
     const request = Object.values(credentials ?? {}).some(Boolean)
-      ? { ...addresses, credentials }
-      : addresses
+      ? { ...normalizedAddresses, credentials }
+      : normalizedAddresses
     setBusy(true)
     setError('')
     setCheck(undefined)
@@ -137,6 +147,7 @@ export function FourKDatabaseModal({
         : await api.createSRun4KIntegration(request)
       setIntegration(saved)
       form.setFieldsValue({
+        event_redis_host: saved.event_redis_host ?? '',
         credentials: {
           database_username: '',
           database_password: '',
@@ -266,13 +277,16 @@ export function FourKDatabaseModal({
           >
             <Input placeholder="产品与控制目录所在主机" />
           </Form.Item>
-          {!isRadiusAudit && (
+          {!isRadiusAuditLocked && (
             <Form.Item
               name="event_redis_host"
-              label="上下线事件 Redis 地址（可选，已切 RADIUS 审计时留空）"
+              label="上下线事件 Redis 地址（留空使用 RADIUS）"
               rules={[{ pattern: /^[a-zA-Z0-9.:[\]-]+$/, message: '请输入有效的IP或主机名' }]}
             >
-              <Input placeholder="未启用 RADIUS 流控审计时填写" />
+              <Input
+                allowClear
+                placeholder="留空则使用 RADIUS 接收上下线事件，填写则使用 Redis 队列"
+              />
             </Form.Item>
           )}
           <Form.Item
@@ -349,7 +363,10 @@ export function FourKDatabaseModal({
             column={1}
             size="small"
             title="通道状态"
-            items={channelItems(channels)}
+            items={channelItems(
+              channels,
+              Boolean(integration?.event_redis_host?.trim()) && !isRadiusAuditLocked,
+            )}
           />
         )}
         {check && (

@@ -80,3 +80,29 @@ func TestTransient503RequiresThreeFailuresBeforeDegrading(t *testing.T) {
 		t.Fatalf("third consecutive 503 must degrade bridge: %+v", state)
 	}
 }
+
+func TestResolveRemoteEventModeSwitchesBetweenRedisAndRadius(t *testing.T) {
+	mode, radiusAddr, eventAddr := resolveRemoteEventMode("redis", bridgeRuntimeConfig{
+		EventSourceMode:  "radius_audit",
+		RadiusListenAddr: "0.0.0.0:1813",
+	})
+	if mode != "radius" || radiusAddr != "0.0.0.0:1813" || eventAddr != "" {
+		t.Fatalf("expected switch to radius: mode=%s radius=%s event=%s", mode, radiusAddr, eventAddr)
+	}
+
+	mode, radiusAddr, eventAddr = resolveRemoteEventMode("radius", bridgeRuntimeConfig{
+		EventSourceMode: "event_redis",
+		EventRedisAddr:  "192.168.0.190:16384",
+	})
+	if mode != "redis" || radiusAddr != "" || eventAddr != "192.168.0.190:16384" {
+		t.Fatalf("expected switch to redis: mode=%s radius=%s event=%s", mode, radiusAddr, eventAddr)
+	}
+
+	mode, radiusAddr, eventAddr = resolveRemoteEventMode("radius", bridgeRuntimeConfig{
+		EventSourceMode: "event_redis",
+		EventRedisAddr:  "",
+	})
+	if mode != "radius" || radiusAddr != "" || eventAddr != "" {
+		t.Fatalf("expected no switch when event_redis_addr is blank: mode=%s radius=%s event=%s", mode, radiusAddr, eventAddr)
+	}
+}

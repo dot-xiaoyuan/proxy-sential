@@ -137,4 +137,35 @@ describe('4K channel configuration', () => {
     expect(await screen.findByText('已验证')).toBeInTheDocument()
     expect(screen.queryByText(/AppSecret|token|password/i)).not.toBeInTheDocument()
   })
+
+  it('explicitly submits empty event_redis_host and hides event_redis channel after clearing to switch to RADIUS', async () => {
+    const clearedIntegration = {
+      ...initial,
+      event_redis_host: '',
+    }
+    requests.update.mockResolvedValueOnce(clearedIntegration)
+    requests.test.mockResolvedValueOnce({
+      channels: initial.channels,
+      online_total: 81,
+    })
+    render(<FourKDatabaseModal connectorId="isolated-controller" onClose={() => undefined} />)
+    const eventInput = await screen.findByRole('textbox', { name: /上下线事件 Redis 地址/ })
+    await waitFor(() => expect(eventInput).toHaveValue('192.0.2.13'))
+    expect(screen.getByText('上下线事件 Redis')).toBeInTheDocument()
+
+    fireEvent.change(eventInput, { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存并测试' }))
+
+    await waitFor(() =>
+      expect(requests.update).toHaveBeenCalledWith(
+        'isolated-controller',
+        expect.objectContaining({
+          event_redis_host: '',
+        }),
+      ),
+    )
+    await waitFor(() => expect(requests.test).toHaveBeenCalledWith('isolated-controller'))
+    expect(eventInput).toHaveValue('')
+    expect(screen.queryByText('上下线事件 Redis')).not.toBeInTheDocument()
+  })
 })

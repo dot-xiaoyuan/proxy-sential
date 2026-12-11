@@ -1,6 +1,7 @@
 package controlplane
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,7 +19,7 @@ func TestIdentityBridgeRuntimeConfigIsTemplateBoundAndSecretFree(t *testing.T) {
 	defer db.Close()
 	now := time.Now().UTC()
 	mock.ExpectQuery(`SELECT desired_host,desired_event_redis_addr,config_version,updated_by,updated_at`).WithArgs(ncuIdentityBridgeID).WillReturnRows(sqlmock.NewRows([]string{"desired_host", "desired_event_redis_addr", "config_version", "updated_by", "updated_at"}).AddRow("222.204.3.224", "222.204.3.227:16384", 3, "operator", now))
-	mock.ExpectQuery(`SELECT catalog_redis_host FROM srun4k_integrations`).WithArgs("222.204.3.224").WillReturnRows(sqlmock.NewRows([]string{"catalog_redis_host"}).AddRow("192.0.2.222"))
+	mock.ExpectQuery(`SELECT catalog_redis_host,event_redis_host FROM srun4k_integrations`).WithArgs("222.204.3.224").WillReturnRows(sqlmock.NewRows([]string{"catalog_redis_host", "event_redis_host"}).AddRow("192.0.2.222", "222.204.3.227"))
 	server := &Server{
 		identityBridge: IdentityBridgeDefaults{},
 		identityIngest: &identityIngestState{key: "identity-token"},
@@ -90,4 +91,86 @@ func TestIdentityBridgeHeartbeatPreservesSnapshotOnSameHostRestart(t *testing.T)
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestIdentityBridgeRuntimeConfigDerivesEventSourceMode(t *testing.T) {
+	now := time.Now().UTC()
+	t.Run("cleared_srun4k_event_redis_uses_radius_audit", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		mock.ExpectQuery(`SELECT desired_host,desired_event_redis_addr,config_version,updated_by,updated_at`).WithArgs(ncuIdentityBridgeID).
+			WillReturnRows(sqlmock.NewRows([]string{"desired_host", "desired_event_redis_addr", "config_version", "updated_by", "updated_at"}).AddRow("192.168.0.190", "", 2, "operator", now))
+		mock.ExpectQuery(`SELECT catalog_redis_host,event_redis_host FROM srun4k_integrations`).WithArgs("192.168.0.190").
+			WillReturnRows(sqlmock.NewRows([]string{"catalog_redis_host", "event_redis_host"}).AddRow("192.168.0.190", ""))
+		server := &Server{
+			identityBridge: IdentityBridgeDefaults{EventSourceMode: "event_redis"},
+			operations:     &operationsState{db: db},
+		}
+		cfg, err := server.identityBridgeRuntimeConfig(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg["event_source_mode"] != "radius_audit" || cfg["event_redis_addr"] != "" || cfg["event_source_mode_locked"] != false {
+			t.Fatalf("unexpected derived radius config: %#v", cfg)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("configured_srun4k_event_redis_uses_event_redis", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		mock.ExpectQuery(`SELECT desired_host,desired_event_redis_addr,config_version,updated_by,updated_at`).WithArgs(ncuIdentityBridgeID).
+			WillReturnRows(sqlmock.NewRows([]string{"desired_host", "desired_event_redis_addr", "config_version", "updated_by", "updated_at"}).AddRow("192.168.0.190", "", 2, "operator", now))
+		mock.ExpectQuery(`SELECT catalog_redis_host,event_redis_host FROM srun4k_integrations`).WithArgs("192.168.0.190").
+			WillReturnRows(sqlmock.NewRows([]string{"catalog_redis_host", "event_redis_host"}).AddRow("192.168.0.190", "192.168.0.190"))
+		server := &Server{
+			identityBridge: IdentityBridgeDefaults{EventSourceMode: "event_redis"},
+			operations:     &operationsState{db: db},
+		}
+		cfg, err := server.identityBridgeRuntimeConfig(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg["event_source_mode"] != "event_redis" || cfg["event_redis_addr"] != "192.168.0.190:16384" {
+			t.Fatalf("unexpected event_redis config: %#v", cfg)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("locked_radius_audit_ignores_stored_event_redis", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		mock.ExpectQuery(`SELECT desired_host,desired_event_redis_addr,config_version,updated_by,updated_at`).WithArgs(ncuIdentityBridgeID).
+			WillReturnRows(sqlmock.NewRows([]string{"desired_host", "desired_event_redis_addr", "config_version", "updated_by", "updated_at"}).AddRow("192.168.0.190", "192.168.0.190:16384", 2, "operator", now))
+		mock.ExpectQuery(`SELECT catalog_redis_host,event_redis_host FROM srun4k_integrations`).WithArgs("192.168.0.190").
+			WillReturnRows(sqlmock.NewRows([]string{"catalog_redis_host", "event_redis_host"}).AddRow("192.168.0.190", "192.168.0.190"))
+		server := &Server{
+			identityBridge: IdentityBridgeDefaults{EventSourceMode: "radius_audit"},
+			operations:     &operationsState{db: db},
+		}
+		cfg, err := server.identityBridgeRuntimeConfig(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(cfg)
+		if cfg["event_source_mode"] != "radius_audit" || cfg["event_source_mode_locked"] != true || cfg["event_redis_addr"] != "" {
+			t.Fatalf("locked radius_audit overridden: %s", raw)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

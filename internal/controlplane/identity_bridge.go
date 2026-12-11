@@ -173,17 +173,44 @@ func (s *Server) identityBridgeRuntimeConfig(ctx context.Context) (map[string]an
 		return nil, err
 	}
 	host = normalizeIdentityBridgeHost(host)
-	if strings.TrimSpace(eventRedisAddr) == "" {
+	catalogHost := host
+	var srunCatalogHost, srunEventRedisHost string
+	hasSRunConfig := false
+	if scanErr := s.operations.db.QueryRowContext(ctx, `SELECT catalog_redis_host,event_redis_host FROM srun4k_integrations WHERE online_redis_host=$1 ORDER BY updated_at DESC LIMIT 1`, host).Scan(&srunCatalogHost, &srunEventRedisHost); scanErr == nil {
+		hasSRunConfig = true
+		if strings.TrimSpace(srunCatalogHost) != "" {
+			catalogHost = strings.TrimSpace(srunCatalogHost)
+		}
+	}
+	// 部署环境变量显式指定 radius_audit 时锁定为 RADIUS 审计；否则若已有独立 4K 配置，则按其上下线事件 Redis 是否置空动态切换 RADIUS / Redis 模式。
+	eventSourceModeLocked := defaults.EventSourceMode == "radius_audit"
+	eventSourceMode := defaults.EventSourceMode
+	eventRedisAddr = strings.TrimSpace(eventRedisAddr)
+	srunEventRedisHost = strings.TrimSpace(srunEventRedisHost)
+	if eventSourceModeLocked {
+		eventRedisAddr = ""
+	} else if hasSRunConfig {
+		if srunEventRedisHost == "" && eventRedisAddr == "" {
+			eventSourceMode = "radius_audit"
+		} else {
+			eventSourceMode = "event_redis"
+			if eventRedisAddr == "" {
+				eventRedisAddr = net.JoinHostPort(srunEventRedisHost, fmt.Sprintf("%d", defaults.EventRedisPort))
+			}
+		}
+	} else if eventRedisAddr == "" {
 		eventRedisAddr = defaults.EventRedisAddr
 	}
-	catalogHost := host
-	_ = s.operations.db.QueryRowContext(ctx, `SELECT catalog_redis_host FROM srun4k_integrations WHERE online_redis_host=$1 ORDER BY updated_at DESC LIMIT 1`, host).Scan(&catalogHost)
 	return map[string]any{
 		"bridge_id": defaults.BridgeID, "host": host, "config_version": version,
-		"online_redis_addr":  net.JoinHostPort(host, fmt.Sprintf("%d", defaults.OnlinePort)),
-		"catalog_redis_addr": net.JoinHostPort(catalogHost, fmt.Sprintf("%d", defaults.CatalogRedisPort)),
-		"event_redis_addr":   eventRedisAddr, "event_source_mode": defaults.EventSourceMode, "radius_listen_addr": defaults.RadiusListenAddr, "online_list": defaults.OnlineList,
-		"event_list": defaults.EventList, "processing_list": defaults.EventList + ":proxy-sentinel-processing",
+		"online_redis_addr":        net.JoinHostPort(host, fmt.Sprintf("%d", defaults.OnlinePort)),
+		"catalog_redis_addr":       net.JoinHostPort(catalogHost, fmt.Sprintf("%d", defaults.CatalogRedisPort)),
+		"event_redis_addr":         eventRedisAddr,
+		"event_source_mode":        eventSourceMode,
+		"event_source_mode_locked": eventSourceModeLocked,
+		"radius_listen_addr":       defaults.RadiusListenAddr,
+		"online_list":              defaults.OnlineList,
+		"event_list":               defaults.EventList, "processing_list": defaults.EventList + ":proxy-sentinel-processing",
 		"source": defaults.Source, "sensor_id": defaults.SensorID, "campus_id": defaults.CampusID,
 		"access_domain": defaults.AccessDomain, "batch_size": defaults.BatchSize,
 		"reconcile_interval_seconds": defaults.ReconcileIntervalSeconds, "updated_by": updatedBy, "updated_at": updatedAt,

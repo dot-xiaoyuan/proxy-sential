@@ -6845,7 +6845,7 @@ components:
         authorization_database_host: { type: string, minLength: 1, maxLength: 253 }
         online_redis_host: { type: string, minLength: 1, maxLength: 253 }
         catalog_redis_host: { type: string, minLength: 1, maxLength: 253 }
-        event_redis_host: { type: string, minLength: 1, maxLength: 253, description: Optional until the event transport has been connected and accepted. }
+        event_redis_host: { type: string, maxLength: 253, description: Optional event Redis host; empty string switches back to RADIUS audit unless overridden by deployment lock. }
         northbound_api_host: { type: string, minLength: 1, maxLength: 253 }
         reconcile_interval_hours: { type: integer, minimum: 1, maximum: 168, default: 6 }
         credentials:
@@ -7024,6 +7024,9 @@ components:
         config_version: { type: integer }
         online_redis_addr: { type: string }
         event_redis_addr: { type: string }
+        event_source_mode: { type: string, enum: [event_redis, radius_audit] }
+        event_source_mode_locked: { type: boolean }
+        radius_listen_addr: { type: string }
         online_list: { type: string }
         event_list: { type: string }
         processing_list: { type: string }

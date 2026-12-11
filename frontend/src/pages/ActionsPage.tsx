@@ -1,6 +1,6 @@
 import '../styles/pages/system.css'
 import { useEffect, useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   App as AntApp,
   Button,
@@ -43,6 +43,7 @@ type ConnectorForm = {
 }
 
 export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
+  const queryClient = useQueryClient()
   const connectors = useActionConnectors(true, true)
   const fourKIntegrations = useQuery({
     queryKey: ['srun4k-integrations'],
@@ -387,6 +388,7 @@ export function ActionsPage({ embedded = false }: { embedded?: boolean } = {}) {
           onSaved={() => {
             void connectors.refetch()
             void fourKIntegrations.refetch()
+            void queryClient.invalidateQueries({ queryKey: ['identity-bridge'] })
           }}
           onClose={() => setFourKConnector(undefined)}
         />
