@@ -230,7 +230,7 @@ type SubdomainBurstObservation struct {
 	LastSeen              time.Time
 }
 
-// BeaconObservation 表示 RITA 风格的周期心跳候选（含 MADM、7 天全校流行度与主机域名多样性）。
+// BeaconObservation 表示 RITA 风格的周期心跳候选（含 MADM、连续占空比、7 天全校流行度与主机域名多样性）。
 type BeaconObservation struct {
 	SubjectIP             string
 	CampusID              string
@@ -238,6 +238,7 @@ type BeaconObservation struct {
 	Domain                string
 	Count                 int64
 	SpanHours             float64
+	ContinuityRatio       float64 // 有效周期总时长占观测总跨度比例（0~1），用于剔除长时间断档的伪持续心跳
 	AvgIntervalS          float64
 	MedianIntervalS       float64
 	MADMIntervalS         float64

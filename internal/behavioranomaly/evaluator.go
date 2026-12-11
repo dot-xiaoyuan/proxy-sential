@@ -254,6 +254,10 @@ func (e *Evaluator) evalDomainIndicators(obs []DomainObservation, bucketDate str
 
 	out := make([]Finding, 0, len(grouped))
 	for k, g := range grouped {
+		// 单次或偶发 PCDN 边缘探测不构成持续占网挂机，需累计至少 10 次持续调度命中
+		if k.ruleKey == "pcdn_bandwidth_abuse" && g.totalHits < 10 {
+			continue
+		}
 		sampleList := topKeys(g.domains, 5)
 		primary := ""
 		if len(sampleList) > 0 {
@@ -393,6 +397,12 @@ const (
 	beaconMinHostUniqueRoots = 6
 	// RITA 原生 MADM 离散度上限（秒）
 	beaconMaxMADMSeconds = 30.0
+	// 无交叉印证的孤立周期外连附加收紧门槛，剔除长断档轮询与 15~30 分钟软件更新检查
+	beaconMinContinuityRatio = 0.75
+	beaconSoloMaxIntervalS   = 600.0
+	beaconSoloMinCount       = 48
+	beaconSoloMinSpanHours   = 6.0
+	beaconSoloMaxMADMSeconds = 10.0
 )
 
 func (e *Evaluator) evalBeacons(
@@ -432,7 +442,7 @@ func (e *Evaluator) evalBeacons(
 		if item.HostUniqueRoots24h > 0 && item.HostUniqueRoots24h < beaconMinHostUniqueRoots {
 			continue
 		}
-		// 第五层：RITA 原生 MADM（中位数绝对偏差）与持续跨度校验
+		// 第五层：RITA 原生 MADM（中位数绝对偏差）、CV 与持续跨度校验
 		if item.Count < int64(e.cfg.BeaconMinCount) || item.SpanHours < e.cfg.BeaconMinSpanHours {
 			continue
 		}
@@ -444,12 +454,32 @@ func (e *Evaluator) evalBeacons(
 			if item.MADMIntervalS > beaconMaxMADMSeconds || dispersionRatio > e.cfg.BeaconMaxCV {
 				continue
 			}
+			// 修复离散度集中但尾部存在大偏移导致 MADM=0 绕过 CV 检查的场景
+			if item.CV > 0 && item.CV > e.cfg.BeaconMaxCV {
+				continue
+			}
 		} else if item.CV > e.cfg.BeaconMaxCV {
 			continue
 		}
 
-		// 严格分级：纯时间规律统计默认仅标「建议留意（中风险）」，只有与独立异常交叉印证时才升为「重点关注（高危）」
+		// 孤立周期外连严格降噪：缺少其他独立异常交叉印证时，屏蔽间歇断档轮询与 >=15min 软件定期检查更新
 		_, corroborated := corroboratedIPs[ip]
+		if !corroborated {
+			if item.ContinuityRatio > 0 && item.ContinuityRatio < beaconMinContinuityRatio {
+				continue
+			}
+			if intervalDisplay > beaconSoloMaxIntervalS {
+				continue
+			}
+			if item.Count < beaconSoloMinCount || item.SpanHours < beaconSoloMinSpanHours {
+				continue
+			}
+			if item.MedianIntervalS > 0 && item.MADMIntervalS > beaconSoloMaxMADMSeconds {
+				continue
+			}
+		}
+
+		// 严格分级：纯时间规律统计默认仅标「建议留意（中风险）」，只有与独立异常交叉印证时才升为「重点关注（高危）」
 		regularity := math.Max(0, 1.0-(dispersionRatio/math.Max(e.cfg.BeaconMaxCV, 0.01)))
 		score := int(math.Round(66 + regularity*8)) // 66 ~ 74
 		sev := SeverityMedium
@@ -498,6 +528,7 @@ func (e *Evaluator) evalBeacons(
 				"domain":                   domain,
 				"beacon_count":             item.Count,
 				"span_hours":               math.Round(item.SpanHours*100) / 100,
+				"continuity_ratio":         math.Round(item.ContinuityRatio*1000) / 1000,
 				"avg_interval_s":           math.Round(intervalDisplay*10) / 10,
 				"median_interval_s":        math.Round(item.MedianIntervalS*10) / 10,
 				"madm_interval_s":          math.Round(item.MADMIntervalS*100) / 100,
@@ -788,12 +819,16 @@ func (e *Evaluator) evalPortFanouts(obs []PortObservation, bucketDate string, no
 }
 
 var passiveSocialWidgetHosts = map[string]struct{}{
-	"connect.facebook.net":    {},
-	"analytics.twitter.com":   {},
-	"platform.twitter.com":    {},
-	"syndication.twitter.com": {},
-	"static.ads-twitter.com":  {},
-	"analytics.tiktok.com":    {},
+	"connect.facebook.net":         {},
+	"analytics.twitter.com":        {},
+	"platform.twitter.com":         {},
+	"syndication.twitter.com":      {},
+	"static.ads-twitter.com":       {},
+	"analytics.tiktok.com":         {},
+	"tr.snapchat.com":              {},
+	"tr6.snapchat.com":             {},
+	"sc-static.net":                {},
+	"natdetection.onethingpcs.com": {},
 }
 
 func (e *Evaluator) matchDomainIndicator(domain string) (DomainIndicator, bool) {

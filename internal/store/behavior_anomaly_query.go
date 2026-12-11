@@ -155,7 +155,7 @@ FORMAT JSONEachRow`, lookback, cfg.DNSTunnelMinSubdomains, cfg.DNSTunnelMinLabel
 		})
 	}
 
-	// 3. RITA 风格周期性心跳信标（最近 12 小时，回传样本间隔由 Go 精确计算 RITA 原生 MADM）
+	// 3. RITA 风格周期性心跳信标（最近 12 小时，保留长断档跨度并统计 continuity_ratio 与 MADM）
 	beaconHours := lookback
 	if beaconHours > 12 {
 		beaconHours = 12
@@ -187,16 +187,16 @@ SELECT
   any(campus_id) AS campus_id,
   any(sensor_id) AS sensor_id,
   domain,
-  count() AS beacons,
+  countIf(dt >= 20 AND dt <= 7200) AS beacons,
   round(dateDiff('second', min(timestamp), max(timestamp)) / 3600.0, 2) AS span_h,
-  round(avg(dt), 1) AS avg_dt_s,
-  round(stddevPop(dt), 2) AS std_dt_s,
-  round(if(avg(dt) > 0, stddevPop(dt) / avg(dt), 99), 4) AS cv,
-  groupArray(512)(toInt64(dt)) AS sample_dts,
+  round(sumIf(dt, dt >= 20 AND dt <= 7200) / greatest(dateDiff('second', min(timestamp), max(timestamp)), 1), 4) AS continuity_ratio,
+  round(avgIf(dt, dt >= 20 AND dt <= 7200), 1) AS avg_dt_s,
+  round(stddevPopIf(dt, dt >= 20 AND dt <= 7200), 2) AS std_dt_s,
+  round(if(avgIf(dt, dt >= 20 AND dt <= 7200) > 0, stddevPopIf(dt, dt >= 20 AND dt <= 7200) / avgIf(dt, dt >= 20 AND dt <= 7200), 99), 4) AS cv,
+  groupArrayIf(512)(toInt64(dt), dt >= 20 AND dt <= 7200) AS sample_dts,
   formatDateTime(min(timestamp),'%%Y-%%m-%%dT%%H:%%i:%%SZ','UTC') AS first_seen,
   formatDateTime(max(timestamp),'%%Y-%%m-%%dT%%H:%%i:%%SZ','UTC') AS last_seen
 FROM intervals
-WHERE dt >= 20 AND dt <= 7200
 GROUP BY subject_ip, domain
 HAVING beacons >= %d AND span_h >= %.2f AND cv <= %.4f
 ORDER BY cv ASC, beacons DESC
@@ -206,18 +206,19 @@ FORMAT JSONEachRow`, beaconHours, cfg.BeaconMinCount, cfg.BeaconMinSpanHours, br
 	if data, err := s.query(ctx, beaconSQL); err == nil {
 		_ = scanJSONLines(data, func(line []byte) error {
 			var row struct {
-				SubjectIP string  `json:"subject_ip"`
-				CampusID  string  `json:"campus_id"`
-				SensorID  string  `json:"sensor_id"`
-				Domain    string  `json:"domain"`
-				Beacons   int64   `json:"beacons"`
-				SpanH     float64 `json:"span_h"`
-				AvgDtS    float64 `json:"avg_dt_s"`
-				StdDtS    float64 `json:"std_dt_s"`
-				CV        float64 `json:"cv"`
-				SampleDts []int64 `json:"sample_dts"`
-				FirstSeen string  `json:"first_seen"`
-				LastSeen  string  `json:"last_seen"`
+				SubjectIP       string  `json:"subject_ip"`
+				CampusID        string  `json:"campus_id"`
+				SensorID        string  `json:"sensor_id"`
+				Domain          string  `json:"domain"`
+				Beacons         int64   `json:"beacons"`
+				SpanH           float64 `json:"span_h"`
+				ContinuityRatio float64 `json:"continuity_ratio"`
+				AvgDtS          float64 `json:"avg_dt_s"`
+				StdDtS          float64 `json:"std_dt_s"`
+				CV              float64 `json:"cv"`
+				SampleDts       []int64 `json:"sample_dts"`
+				FirstSeen       string  `json:"first_seen"`
+				LastSeen        string  `json:"last_seen"`
 			}
 			if err := json.Unmarshal(line, &row); err != nil {
 				return err
@@ -230,6 +231,7 @@ FORMAT JSONEachRow`, beaconHours, cfg.BeaconMinCount, cfg.BeaconMinSpanHours, br
 				Domain:          row.Domain,
 				Count:           row.Beacons,
 				SpanHours:       row.SpanH,
+				ContinuityRatio: row.ContinuityRatio,
 				AvgIntervalS:    row.AvgDtS,
 				MedianIntervalS: medDt,
 				MADMIntervalS:   madmDt,
@@ -511,6 +513,8 @@ SELECT
   formatDateTime(max(window_start),'%%Y-%%m-%%dT%%H:%%i:%%SZ','UTC') AS last_seen
 FROM discovery_observed_flow_ports_10m
 WHERE window_start >= now() - INTERVAL %d HOUR
+  AND proto != 'icmp'
+  AND dst_port > 0
 GROUP BY src_ip
 HAVING uniq_ports_24h >= %d
 ORDER BY uniq_ports_24h DESC

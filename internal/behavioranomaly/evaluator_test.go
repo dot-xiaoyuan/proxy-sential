@@ -65,6 +65,7 @@ func TestBuiltinOpenSourcePacksAndFalsePositiveHygiene(t *testing.T) {
 		"report-miner.onethingpcs.com": "pcdn_bandwidth_abuse",
 		"agent.eipedge.com":            "pcdn_bandwidth_abuse",
 		"node.ttnode.com":              "pcdn_bandwidth_abuse",
+		"c2.phantomstealer.st":         "malware_c2_domain",
 	}
 	for dom, wantRule := range expectHit {
 		ind, ok := eval.matchDomainIndicator(dom)
@@ -98,6 +99,16 @@ func TestBuiltinOpenSourcePacksAndFalsePositiveHygiene(t *testing.T) {
 		"conf-darwin.xycdn.com",
 		"alicoccdncmnet-hd.inter.71edge.com",
 		"audiopay.pcdn.xmcdn.com",
+		"dat.ruanmei.com",
+		"myapi.ruanmei.com",
+		"dl.haozip.com",
+		"api.huduntech.com",
+		"img.zbjimg.com",
+		"demo.edgeone.dev",
+		"image.3001.net",
+		"tr.snapchat.com",
+		"tr6.snapchat.com",
+		"natdetection.onethingpcs.com",
 	}
 	for _, dom := range mustNotHit {
 		if ind, ok := eval.matchDomainIndicator(dom); ok {
@@ -185,12 +196,30 @@ func TestBeaconFourLayerNoiseReductionAndMADM(t *testing.T) {
 			{SubjectIP: "210.35.148.131", Domain: "agent.eipedge.com", Count: 120, SpanHours: 10, AvgIntervalS: 300, MedianIntervalS: 300, MADMIntervalS: 1, CV: 0.01, CampusPrevalenceIPs7d: 1, HostUniqueRoots24h: 382},
 			// 6) MADM 离散度过大（> 30s）-> 过滤
 			{SubjectIP: "10.202.88.9", Domain: "jittery.rare-c2-test.xyz", Count: 60, SpanHours: 8, AvgIntervalS: 400, MedianIntervalS: 400, MADMIntervalS: 45, CV: 0.12, CampusPrevalenceIPs7d: 1, HostUniqueRoots24h: 80},
-			// 7) 孤立罕见域名稳定心跳 -> 保留但仅给 SeverityMedium（建议留意，不乱打 90 分）
-			{SubjectIP: "10.202.88.1", Domain: "c2.rare-solo-test.xyz", Count: 120, SpanHours: 10, AvgIntervalS: 60, MedianIntervalS: 60, MADMIntervalS: 1.0, CV: 0.02, CampusPrevalenceIPs7d: 1, HostUniqueRoots24h: 120},
-			// 8) 罕见域名稳定心跳 + 基线暴涨交叉印证 -> 升级为 SeverityHigh（重点关注）
-			{SubjectIP: "10.202.88.2", Domain: "c2.rare-combo-test.xyz", Count: 120, SpanHours: 10, AvgIntervalS: 60, MedianIntervalS: 60, MADMIntervalS: 1.0, CV: 0.02, CampusPrevalenceIPs7d: 1, HostUniqueRoots24h: 120},
+			// 7) 办公网真实样本：cn.eagle.cool 30分钟检查更新 + CV 0.2088 + 白名单 -> 过滤
+			{SubjectIP: "192.168.0.50", Domain: "cn.eagle.cool", Count: 25, SpanHours: 11, AvgIntervalS: 1800, MedianIntervalS: 1800, MADMIntervalS: 0, CV: 0.2088, ContinuityRatio: 1.0, CampusPrevalenceIPs7d: 1, HostUniqueRoots24h: 167},
+			// 8) 办公网真实样本：60.191.14.74 中间断档 7 小时（continuity_ratio=0.409）-> 过滤
+			{SubjectIP: "192.168.0.74", Domain: "60.191.14.74", Count: 58, SpanHours: 11.9, AvgIntervalS: 302.6, MedianIntervalS: 300, MADMIntervalS: 0, CV: 0.0635, ContinuityRatio: 0.409, CampusPrevalenceIPs7d: 1, HostUniqueRoots24h: 111},
+			// 9) 冷门软件 30 分钟稳定自动检查更新（>= 15 分钟且无交叉印证）-> 过滤
+			{SubjectIP: "192.168.0.51", Domain: "update.rare-app.example", Count: 30, SpanHours: 11, AvgIntervalS: 1800, MedianIntervalS: 1800, MADMIntervalS: 0, CV: 0.01, ContinuityRatio: 0.98, CampusPrevalenceIPs7d: 1, HostUniqueRoots24h: 80},
+			// 10) 孤立罕见域名高频稳定心跳 -> 保留但仅给 SeverityMedium（建议留意，不乱打 90 分）
+			{SubjectIP: "10.202.88.1", Domain: "c2.rare-solo-test.xyz", Count: 120, SpanHours: 10, AvgIntervalS: 60, MedianIntervalS: 60, MADMIntervalS: 1.0, CV: 0.02, ContinuityRatio: 0.99, CampusPrevalenceIPs7d: 1, HostUniqueRoots24h: 120},
+			// 11) 罕见域名稳定心跳 + 基线暴涨交叉印证 -> 升级为 SeverityHigh（重点关注）
+			{SubjectIP: "10.202.88.2", Domain: "c2.rare-combo-test.xyz", Count: 120, SpanHours: 10, AvgIntervalS: 60, MedianIntervalS: 60, MADMIntervalS: 1.0, CV: 0.02, ContinuityRatio: 0.99, CampusPrevalenceIPs7d: 1, HostUniqueRoots24h: 120},
 		},
 	})
+
+	// 验证 PCDN 持续性门槛：1 次偶发访问不触发，>=10 次持续调度正常检出
+	pcdnFindings := eval.Evaluate(ObservationBatch{
+		Now: now,
+		DomainHits: []DomainObservation{
+			{SubjectIP: "192.168.0.43", Domain: "report.onethingpcs.com", Hits: 1, FirstSeen: now.Add(-time.Hour), LastSeen: now},
+			{SubjectIP: "10.202.1.88", Domain: "report.onethingpcs.com", Hits: 15, FirstSeen: now.Add(-2 * time.Hour), LastSeen: now},
+		},
+	})
+	if len(pcdnFindings) != 1 || pcdnFindings[0].SubjectIP != "10.202.1.88" || pcdnFindings[0].RuleKey != "pcdn_bandwidth_abuse" {
+		t.Fatalf("expected only sustained >=10 hits PCDN finding (10.202.1.88), got %+v", pcdnFindings)
+	}
 
 	beacons := map[string]Finding{}
 	for _, f := range findings {

@@ -9,7 +9,7 @@ import (
 )
 
 // BuiltinPackVersion 表示当前离线内置开源情报与校园噪声校准规则包版本。
-const BuiltinPackVersion = "builtin-oss-2026.12.08-v3"
+const BuiltinPackVersion = "builtin-oss-2026.12.11-v4"
 
 //go:embed data/mining_domains.txt
 var embeddedMiningDomains string
@@ -279,4 +279,6 @@ var BuiltinCampusNoiseWhitelist = []string{
 	"steamcontent.com", "steampowered.com", "epicgames.com", "mozilla.org", "mozilla.com", "grammarly.com",
 	"cloudflare.com", "akamai.net", "akamaiedge.net", "fastly.net", "cdnhwc1.com", "cdnhwc2.com", "kunlungr.com",
 	"digicert.com", "sectigo.com", "letsencrypt.org", "globalsign.com", "verisign.com", "entrust.net", "ntp.org",
+	"eagle.cool", "fnnas.com", "wiz.cn", "deepseek.com", "deepseeksvc.com", "dingtalkapps.com",
+	"lenovomm.com", "lenovomm.cn", "lenovo.com.cn", "u-tools.cn", "coding.net", "ximalaya.com", "ruanmei.com", "ithome.com",
 }
