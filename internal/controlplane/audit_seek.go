@@ -34,7 +34,23 @@ func (s *Server) handleAuditLogsSeek(w http.ResponseWriter, r *http.Request, rea
 		writeError(w, code, label, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, page)
+	items := make([]AuditLog, 0, len(page.Logs))
+	for _, item := range page.Logs {
+		items = append(items, AuditLog{
+			AuditID:   item.AuditID,
+			Actor:     item.Actor,
+			Action:    item.Action,
+			Target:    item.Target,
+			Outcome:   item.Outcome,
+			CreatedAt: item.CreatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"logs":        items,
+		"next_cursor": page.NextCursor,
+		"has_more":    page.HasMore,
+		"snapshot":    page.Snapshot,
+	})
 }
 
 func (s *Server) handleAuditLogDirect(w http.ResponseWriter, r *http.Request, rawAuditID string, reader auditDetailReader) {

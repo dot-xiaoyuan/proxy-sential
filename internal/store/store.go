@@ -225,12 +225,12 @@ type Overview struct {
 }
 
 type AuditLog struct {
-	AuditID   string
-	Actor     string
-	Action    string
-	Target    string
-	Outcome   string
-	CreatedAt string
+	AuditID   string `json:"audit_id"`
+	Actor     string `json:"actor"`
+	Action    string `json:"action"`
+	Target    string `json:"target"`
+	Outcome   string `json:"outcome"`
+	CreatedAt string `json:"created_at"`
 }
 
 type AuditAppender interface {
