@@ -1232,7 +1232,9 @@ func (s *PostgresStore) ListAuditLogs(ctx context.Context, limit int) ([]AuditLo
 	}
 	rows, err := s.db.QueryContext(ctx, `
 SELECT audit_id, actor, action, target, outcome, created_at
-FROM audit_logs ORDER BY created_at DESC LIMIT $1`, limit)
+FROM audit_logs
+WHERE action NOT IN ('collector.run', 'identity.snapshot.commit', 'integration.identity.groups')
+ORDER BY created_at DESC, audit_id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1257,10 +1259,10 @@ func (s *PostgresStore) ListAuditLogsPage(ctx context.Context, query Query) ([]A
 	}
 	pattern := "%" + strings.ToLower(strings.TrimSpace(query.Q)) + "%"
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_logs WHERE $1='' OR lower(actor||' '||action||' '||target||' '||outcome) LIKE $2`, strings.TrimSpace(query.Q), pattern).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_logs WHERE action NOT IN ('collector.run', 'identity.snapshot.commit', 'integration.identity.groups') AND ($1='' OR lower(actor||' '||action||' '||target||' '||outcome) LIKE $2)`, strings.TrimSpace(query.Q), pattern).Scan(&total); err != nil {
 		return nil, Page{}, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT audit_id,actor,action,target,outcome,created_at FROM audit_logs WHERE $1='' OR lower(actor||' '||action||' '||target||' '||outcome) LIKE $2 ORDER BY created_at DESC,audit_id DESC LIMIT $3 OFFSET $4`, strings.TrimSpace(query.Q), pattern, limit, max(query.Cursor, 0))
+	rows, err := s.db.QueryContext(ctx, `SELECT audit_id,actor,action,target,outcome,created_at FROM audit_logs WHERE action NOT IN ('collector.run', 'identity.snapshot.commit', 'integration.identity.groups') AND ($1='' OR lower(actor||' '||action||' '||target||' '||outcome) LIKE $2) ORDER BY created_at DESC,audit_id DESC LIMIT $3 OFFSET $4`, strings.TrimSpace(query.Q), pattern, limit, max(query.Cursor, 0))
 	if err != nil {
 		return nil, Page{}, err
 	}
@@ -1579,14 +1581,7 @@ ON CONFLICT(run_id) DO UPDATE SET
 		run.RunID, run.SensorID, run.StartedAt, run.FinishedAt, run.PreviousOffset, run.NewOffset, run.Truncated, run.Normalized.Read, run.Normalized.Emitted, run.Normalized.Skipped, run.Normalized.Malformed, run.EvidenceCount, run.RiskCount, run.RiskListCount, summary); err != nil {
 		return err
 	}
-	auditID := "audit-collector-" + run.RunID
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO audit_logs(audit_id, actor, action, target, outcome, created_at)
-VALUES($1, 'system', 'collector.run', $2, $3, $4)
-ON CONFLICT(audit_id) DO UPDATE SET outcome = EXCLUDED.outcome`,
-		auditID, run.RunID, fmt.Sprintf("risk_list_count=%d", run.RiskListCount), run.FinishedAt); err != nil {
-		return err
-	}
+	// 采集批次运行记录已持久化至 collector_runs 表，不再高频写入 audit_logs 污染人工操作审计日志。
 	return tx.Commit()
 }
 

@@ -1,5 +1,4 @@
 import '../styles/pages/system.css'
-import { statusText } from '../shared/ui/status'
 import { detailPath } from '../shared/routing/returnTo'
 import { useUrlState } from '../shared/ui/useUrlState'
 import { Tag, Typography } from 'antd'
@@ -20,6 +19,7 @@ import {
   formatDateTime,
   useRecordCursorPagination,
 } from '../shared/ui'
+import { formatAuditAction, formatAuditActor, formatAuditOutcome } from './auditLabels'
 
 export function AuditPage() {
   const location = useLocation()
@@ -50,25 +50,31 @@ export function AuditPage() {
     {
       title: '操作者',
       dataIndex: 'actor',
-      width: 160,
-      render: (value: string) => (
-        <Typography.Text className="list-cell-nowrap" title={value}>
-          {value}
-        </Typography.Text>
-      ),
+      width: 150,
+      render: (value: string) => {
+        const display = formatAuditActor(value)
+        return (
+          <Typography.Text className="list-cell-nowrap" title={value}>
+            {display}
+          </Typography.Text>
+        )
+      },
     },
     {
-      title: '动作',
+      title: '操作类型',
       dataIndex: 'action',
       width: 180,
-      render: (value: string) => (
-        <Tag className="compact-tag" color="purple">
-          {value}
-        </Tag>
-      ),
+      render: (value: string) => {
+        const meta = formatAuditAction(value)
+        return (
+          <Tag className="compact-tag" color={meta.color} title={value}>
+            {meta.label}
+          </Tag>
+        )
+      },
     },
     {
-      title: '目标',
+      title: '操作对象',
       dataIndex: 'target',
       render: (value: string, row) => (
         <Link
@@ -79,33 +85,36 @@ export function AuditPage() {
             location.pathname + location.search,
           )}
         >
-          {value}
+          {value || '—'}
         </Link>
       ),
     },
     {
       title: '结果',
       dataIndex: 'outcome',
-      width: 200,
-      render: (value: string) => (
-        <Typography.Text className="list-cell-nowrap" title={value}>
-          {statusText(value)}
-        </Typography.Text>
-      ),
+      width: 180,
+      render: (value: string) => {
+        const meta = formatAuditOutcome(value)
+        return (
+          <Tag className="compact-tag" color={meta.color} title={value}>
+            {meta.label}
+          </Tag>
+        )
+      },
     },
   ]
   return (
     <main className="page">
-      {logs.isError && <AppErrorAlert title="审计日志读取失败" message={logs.error.message} />}
+      {logs.isError && <AppErrorAlert title="操作日志读取失败" message={logs.error.message} />}
       <AppTableBar
         onClearFilters={() => setQuery('')}
         onSearchChange={setQuery}
-        searchPlaceholder="搜索操作者、动作、目标或结果"
+        searchPlaceholder="搜索操作者、操作类型、对象或结果"
         searchValue={query}
       />
       <section className="surface">
         <AppListHeader
-          title="审计日志"
+          title="操作日志"
           count={`${logs.data?.logs.length ?? 0} 条`}
           actions={<CsvExportButton kind="audit" label="导出审计 CSV" />}
         />

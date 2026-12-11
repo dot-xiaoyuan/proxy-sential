@@ -7,6 +7,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 
 import { useAuditLog, useEvent, useIngestDiagnostic } from '../shared/api/queries'
 import { AppErrorAlert, AppLoadingState, AppPageHeader } from '../shared/ui'
+import { formatAuditAction, formatAuditActor, formatAuditOutcome } from './auditLabels'
 
 export function EventDetailsPage() {
   const { eventId = '' } = useParams()
@@ -91,11 +92,17 @@ function RecordPage({
               : '否'
             : key === 'severity'
               ? severityText(String(value))
-              : ['outcome', 'zeek_status'].includes(key)
-                ? statusText(String(value))
-                : key === 'sensor_id'
-                  ? displayField(String(value))
-                  : String(value)}
+              : key === 'actor'
+                ? formatAuditActor(String(value))
+                : key === 'action'
+                  ? formatAuditAction(String(value)).label
+                  : key === 'outcome'
+                    ? formatAuditOutcome(String(value)).label
+                    : key === 'zeek_status'
+                      ? statusText(String(value))
+                      : key === 'sensor_id'
+                        ? displayField(String(value))
+                        : String(value)}
         </Typography.Text>
       ),
     }))

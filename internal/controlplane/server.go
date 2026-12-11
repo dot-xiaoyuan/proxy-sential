@@ -1192,7 +1192,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	token, current, err := s.auth.login(r.RemoteAddr, request.Username, request.Password)
 	if err != nil {
-		s.appendAudit(r.Context(), "security.login", strings.TrimSpace(request.Username), "failed")
+		loginActor := strings.TrimSpace(request.Username)
+		if loginActor == "" {
+			loginActor = "anonymous"
+		}
+		failedCtx := context.WithValue(r.Context(), sessionContextKey{}, Session{User: User{ID: loginActor}})
+		s.appendAudit(failedCtx, "security.login", loginActor, "failed")
 		msg := "invalid credentials"
 		if err.Error() == "too many login attempts" {
 			msg = "too many login attempts"
@@ -1204,7 +1209,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	session := sessionForUser(current.User)
 	session.CSRFToken = current.CSRFToken
 	session.HideDiscoveryMenu = s.hideDiscoveryMenu
-	s.appendAudit(r.Context(), "security.login", current.User.ID, "succeeded")
+	s.appendAudit(context.WithValue(r.Context(), sessionContextKey{}, session), "security.login", current.User.ID, "succeeded")
 	writeJSON(w, http.StatusOK, session)
 }
 
@@ -1223,7 +1228,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auth.logout(r)
-	s.appendAudit(r.Context(), "security.logout", current.User.ID, "succeeded")
+	s.appendAudit(context.WithValue(r.Context(), sessionContextKey{}, sessionForUser(current.User)), "security.logout", current.User.ID, "succeeded")
 	http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: "", Path: "/", HttpOnly: true, Secure: s.auth.secure, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 	w.WriteHeader(http.StatusNoContent)
 }
