@@ -112,6 +112,79 @@ type OnlineAccountListResponse struct {
 	Page              OnlineAccountPage   `json:"page"`
 }
 
+// OnlineIPQuery 定义「认证在线 IP」主列表的筛选与分页参数。
+type OnlineIPQuery struct {
+	RiskScope  string
+	IPFamily   string
+	Q          string
+	DeviceType string
+	Brand      string
+	Page       int
+	Limit      int
+	Refresh    bool
+}
+
+// OnlineIPItem 表示防代理主列表中的一行「当前认证在线 IP」（严格一 IP 一行，IPv4 与 IPv6 独立展示）。
+type OnlineIPItem struct {
+	IP              string  `json:"ip"`
+	IPFamily        string  `json:"ip_family"`
+	AccountID       string  `json:"account_id"`
+	CampusID        string  `json:"campus_id,omitempty"`
+	EndpointID      string  `json:"endpoint_id,omitempty"`
+	MAC             string  `json:"mac,omitempty"`
+	VLAN            string  `json:"vlan,omitempty"`
+	NASIP           string  `json:"nas_ip,omitempty"`
+	DeviceName      string  `json:"device_name,omitempty"`
+	DeviceType      string  `json:"device_type,omitempty"`
+	Brand           string  `json:"brand,omitempty"`
+	Model           string  `json:"model,omitempty"`
+	OSFamily        string  `json:"os_family,omitempty"`
+	ConfidenceScore float64 `json:"confidence_score,omitempty"`
+	ConfidenceTier  int     `json:"confidence_tier,omitempty"`
+	IsRouter        bool    `json:"is_router"`
+	RouterStatus    string  `json:"router_status,omitempty"`
+	RouterBrand     string  `json:"router_brand,omitempty"`
+	RouterModel     string  `json:"router_model,omitempty"`
+	RiskStatus      string  `json:"risk_status"`
+	RiskReason      string  `json:"risk_reason,omitempty"`
+	SharedOutcome   string  `json:"shared_outcome,omitempty"`
+	StartedAt       string  `json:"started_at,omitempty"`
+	LastConfirmedAt string  `json:"last_confirmed_at,omitempty"`
+	LastSeen        string  `json:"last_seen,omitempty"`
+	LastFindingAt   string  `json:"last_finding_at,omitempty"`
+	searchBlob      string
+	deviceTypeKey   string
+	brandKey        string
+}
+
+// OnlineIPCounts 表示认证在线 IP 列表的快捷分组与盘子基数统计。
+type OnlineIPCounts struct {
+	TotalIPs      int `json:"total_ips"`
+	IPv4IPs       int `json:"ipv4_ips"`
+	IPv6IPs       int `json:"ipv6_ips"`
+	TotalAccounts int `json:"total_accounts"`
+	TotalDevices  int `json:"total_devices"`
+	Confirmed     int `json:"confirmed"`
+	Suspected     int `json:"suspected"`
+	Normal        int `json:"normal"`
+	Exempt        int `json:"exempt"`
+}
+
+// OnlineIPListResponse 是 GET /api/v1/online-ips 的完整响应结构。
+type OnlineIPListResponse struct {
+	AsOf              string              `json:"as_of"`
+	IdentityConnected bool                `json:"identity_connected"`
+	Counts            OnlineIPCounts      `json:"counts"`
+	Facets            OnlineAccountFacets `json:"facets"`
+	Items             []OnlineIPItem      `json:"items"`
+	Page              OnlineAccountPage   `json:"page"`
+}
+
+// OnlineIPReader 由存储层实现，供控制面读取按认证在线 IP 展示的主列表。
+type OnlineIPReader interface {
+	ListOnlineIPs(ctx context.Context, query OnlineIPQuery) (OnlineIPListResponse, error)
+}
+
 // OnlineAccountReader 由存储层实现，供控制面读取认证在线账号列表与预热快照。
 type OnlineAccountReader interface {
 	ListOnlineAccounts(ctx context.Context, query OnlineAccountQuery) (OnlineAccountListResponse, error)
@@ -127,6 +200,8 @@ type onlineAccountSnapshot struct {
 	identityConnected bool
 	accounts          []OnlineAccountItem
 	counts            OnlineAccountCounts
+	ips               []OnlineIPItem
+	ipCounts          OnlineIPCounts
 	facets            OnlineAccountFacets
 	summary           DeviceRecognitionSummary
 }
@@ -193,12 +268,37 @@ func sharedOutcomeRank(outcome string) int {
 	}
 }
 
+func ipRiskRank(status string) int {
+	switch status {
+	case "confirmed":
+		return 0
+	case "router":
+		return 1
+	case "suspected":
+		return 2
+	case "normal":
+		return 3
+	case "exempt":
+		return 4
+	default:
+		return 5
+	}
+}
+
 // WarmOnlineAccountSnapshot 在后台隔离连接池刷新一次认证在线账号快照。
 func (s *DBStore) WarmOnlineAccountSnapshot(ctx context.Context) error {
 	if s == nil || s.pg == nil {
 		return nil
 	}
 	return s.pg.WarmOnlineAccountSnapshot(ctx)
+}
+
+// ListOnlineIPs 读取按单个认证在线 IP 展示的主列表（内存快照毫秒级过滤分页）。
+func (s *DBStore) ListOnlineIPs(ctx context.Context, query OnlineIPQuery) (OnlineIPListResponse, error) {
+	if s == nil || s.pg == nil {
+		return OnlineIPListResponse{}, errors.New("online ips store unavailable")
+	}
+	return s.pg.ListOnlineIPs(ctx, query)
 }
 
 // ListOnlineAccounts 读取认证在线账号主列表（内存快照过滤分页，交互毫秒级响应）。
@@ -318,6 +418,103 @@ func (s *PostgresStore) OnlineAccountRecognitionSummary(ctx context.Context) (De
 		return DeviceRecognitionSummary{}, time.Time{}, err
 	}
 	return snap.summary, snap.asOf, nil
+}
+
+// ListOnlineIPs 基于已预热的认证在线快照在内存完成筛选与分页（严格一 IP 一行，IPv4 与 IPv6 独立展示）。
+func (s *PostgresStore) ListOnlineIPs(ctx context.Context, query OnlineIPQuery) (OnlineIPListResponse, error) {
+	snap, err := s.getOnlineAccountSnapshot(ctx, query.Refresh)
+	if err != nil {
+		return OnlineIPListResponse{}, err
+	}
+	page := query.Page
+	if page < 1 {
+		page = 1
+	}
+	limit := query.Limit
+	if limit < 1 {
+		limit = 20
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	riskScope := strings.ToLower(strings.TrimSpace(query.RiskScope))
+	if riskScope == "" {
+		riskScope = "all"
+	}
+	ipFamily := strings.ToLower(strings.TrimSpace(query.IPFamily))
+	if ipFamily == "" {
+		ipFamily = "all"
+	}
+	keyword := strings.ToLower(strings.TrimSpace(query.Q))
+	keywordMAC := normalizeOnlineMAC(keyword)
+	deviceType := strings.ToLower(strings.TrimSpace(query.DeviceType))
+	brand := strings.ToLower(strings.TrimSpace(query.Brand))
+
+	filtered := make([]OnlineIPItem, 0, min(len(snap.ips), 64))
+	for _, item := range snap.ips {
+		switch riskScope {
+		case "all":
+		case "confirmed":
+			if item.RiskStatus != "confirmed" {
+				continue
+			}
+		case "suspected":
+			if item.RiskStatus != "suspected" && item.RiskStatus != "router" {
+				continue
+			}
+		case "normal":
+			if item.RiskStatus != "normal" {
+				continue
+			}
+		case "exempt":
+			if item.RiskStatus != "exempt" {
+				continue
+			}
+		}
+		if ipFamily != "all" && item.IPFamily != ipFamily {
+			continue
+		}
+		if deviceType != "" && item.deviceTypeKey != deviceType {
+			continue
+		}
+		if brand != "" && item.brandKey != brand {
+			continue
+		}
+		if keyword != "" {
+			matched := strings.Contains(item.searchBlob, keyword)
+			if !matched && len(keywordMAC) >= 6 {
+				matched = strings.Contains(item.searchBlob, keywordMAC)
+			}
+			if !matched {
+				continue
+			}
+		}
+		filtered = append(filtered, item)
+	}
+
+	total := len(filtered)
+	offset := (page - 1) * limit
+	var pageItems []OnlineIPItem
+	if offset >= total {
+		pageItems = []OnlineIPItem{}
+	} else {
+		end := min(offset+limit, total)
+		pageItems = append([]OnlineIPItem(nil), filtered[offset:end]...)
+	}
+
+	return OnlineIPListResponse{
+		AsOf:              snap.asOf.UTC().Format(time.RFC3339Nano),
+		IdentityConnected: snap.identityConnected,
+		Counts:            snap.ipCounts,
+		Facets:            snap.facets,
+		Items:             pageItems,
+		Page: OnlineAccountPage{
+			Page:    page,
+			Limit:   limit,
+			Total:   total,
+			HasMore: offset+len(pageItems) < total,
+		},
+	}, nil
 }
 
 // ListOnlineAccounts 基于已预热的认证在线快照在内存完成筛选与分页，保证亚 10ms 响应。
@@ -457,6 +654,7 @@ type onlineAccountFindingSummary struct {
 	hasRouter     bool
 	lastFindingAt time.Time
 	ipOutcome     map[string]string
+	ipFindingAt   map[string]time.Time
 }
 
 func (s *PostgresStore) loadOnlineAccountSnapshot(ctx context.Context) (*onlineAccountSnapshot, error) {
@@ -622,7 +820,7 @@ WHERE observed_at >= now() - interval '24 hours'
 			}
 			entry := findingsByAccount[acct]
 			if entry == nil {
-				entry = &onlineAccountFindingSummary{ipOutcome: map[string]string{}}
+				entry = &onlineAccountFindingSummary{ipOutcome: map[string]string{}, ipFindingAt: map[string]time.Time{}}
 				findingsByAccount[acct] = entry
 			}
 			switch outcome {
@@ -641,6 +839,9 @@ WHERE observed_at >= now() - interval '24 hours'
 			}
 			if ip != "" && sharedOutcomeRank(outcome) > sharedOutcomeRank(entry.ipOutcome[ip]) {
 				entry.ipOutcome[ip] = outcome
+			}
+			if ip != "" && observedAt.After(entry.ipFindingAt[ip]) {
+				entry.ipFindingAt[ip] = observedAt
 			}
 		}
 		findingRows.Close()
@@ -1154,9 +1355,227 @@ func buildOnlineAccountSnapshot(
 		typeFacets = append(typeFacets, tp.DeviceType)
 	}
 
+	// 同步按「单个认证在线 IP（严格一 IP 一行，不合并 IPv4/IPv6 双栈）」构建在线 IP 列表。
+	type ipRowAcc struct {
+		ip              string
+		accountID       string
+		campusID        string
+		endpointID      string
+		mac             string
+		vlan            string
+		nasIP           string
+		startedAt       time.Time
+		lastConfirmedAt time.Time
+	}
+	ipAccMap := make(map[string]*ipRowAcc, len(sessions))
+	for _, sess := range sessions {
+		accountID := strings.TrimSpace(sess.accountID)
+		ip := strings.TrimSpace(sess.ip)
+		if accountID == "" || ip == "" {
+			continue
+		}
+		key := ip + "\x00" + accountID
+		r := ipAccMap[key]
+		if r == nil {
+			r = &ipRowAcc{
+				ip:              ip,
+				accountID:       accountID,
+				campusID:        sess.campusID,
+				endpointID:      strings.TrimSpace(sess.endpointID),
+				mac:             strings.TrimSpace(sess.mac),
+				vlan:            sess.vlan,
+				nasIP:           sess.nasIP,
+				startedAt:       sess.startedAt,
+				lastConfirmedAt: sess.confirmedAt,
+			}
+			ipAccMap[key] = r
+			continue
+		}
+		if r.campusID == "" && sess.campusID != "" {
+			r.campusID = sess.campusID
+		}
+		if r.endpointID == "" && sess.endpointID != "" {
+			r.endpointID = strings.TrimSpace(sess.endpointID)
+		}
+		if r.mac == "" && sess.mac != "" {
+			r.mac = strings.TrimSpace(sess.mac)
+		}
+		if r.vlan == "" && sess.vlan != "" {
+			r.vlan = sess.vlan
+		}
+		if r.nasIP == "" && sess.nasIP != "" {
+			r.nasIP = sess.nasIP
+		}
+		if !sess.startedAt.IsZero() && (r.startedAt.IsZero() || sess.startedAt.Before(r.startedAt)) {
+			r.startedAt = sess.startedAt
+		}
+		if sess.confirmedAt.After(r.lastConfirmedAt) {
+			r.lastConfirmedAt = sess.confirmedAt
+		}
+	}
+
+	ipCounts := OnlineIPCounts{
+		TotalAccounts: counts.TotalAccounts,
+		TotalDevices:  counts.TotalDevices,
+	}
+	ipItems := make([]OnlineIPItem, 0, len(ipAccMap))
+	for _, r := range ipAccMap {
+		meta := epMeta[r.endpointID]
+		rm, okRouter := routerByEP[r.endpointID]
+		if !okRouter && r.mac != "" {
+			rm, okRouter = routerByMAC[normalizeOnlineMAC(r.mac)]
+		}
+		devRole := strings.ToLower(strings.TrimSpace(meta.deviceRole))
+		if okRouter && (devRole == "" || devRole == "unknown") {
+			devRole = "router"
+		}
+		devTypeKey := devRole
+		if devTypeKey == "" {
+			devTypeKey = "unknown"
+		}
+		displayBrand := strings.TrimSpace(firstNonEmpty(meta.filterBrand, meta.rawBrand))
+		if okRouter && displayBrand == "" && rm.brand != "" {
+			displayBrand = rm.brand
+		}
+		displayModel := strings.TrimSpace(meta.model)
+		if okRouter && displayModel == "" && rm.model != "" {
+			displayModel = rm.model
+		}
+		displayOS := strings.TrimSpace(meta.filterOSFamily)
+		family := "ipv4"
+		if isIPv6Address(r.ip) {
+			family = "ipv6"
+			ipCounts.IPv6IPs++
+		} else {
+			ipCounts.IPv4IPs++
+		}
+		ipCounts.TotalIPs++
+
+		finding := findingsByAccount[r.accountID]
+		ipOutcome := ""
+		var ipFindingAt time.Time
+		if finding != nil {
+			ipOutcome = finding.ipOutcome[r.ip]
+			ipFindingAt = finding.ipFindingAt[r.ip]
+		}
+		riskStatus := "normal"
+		riskReason := ""
+		switch {
+		case ipOutcome == "confirmed":
+			riskStatus = "confirmed"
+			if okRouter {
+				riskReason = "确认路由器共享"
+			} else {
+				riskReason = "确认共享上网"
+			}
+			ipCounts.Confirmed++
+		case okRouter:
+			riskStatus = "router"
+			riskReason = "挂接路由器"
+			ipCounts.Suspected++
+		case ipOutcome == "router_pending":
+			riskStatus = "router"
+			riskReason = "待复核路由"
+			ipCounts.Suspected++
+		case ipOutcome == "candidate":
+			riskStatus = "suspected"
+			riskReason = "疑似共享"
+			ipCounts.Suspected++
+		case ipOutcome == "exempt":
+			riskStatus = "exempt"
+			riskReason = "白名单豁免"
+			ipCounts.Exempt++
+		default:
+			ipCounts.Normal++
+		}
+
+		var ipSearchParts []string
+		ipSearchParts = append(ipSearchParts, strings.ToLower(r.ip), strings.ToLower(r.accountID))
+		if r.campusID != "" {
+			ipSearchParts = append(ipSearchParts, strings.ToLower(r.campusID))
+		}
+		if r.mac != "" {
+			ipSearchParts = append(ipSearchParts, strings.ToLower(r.mac), normalizeOnlineMAC(r.mac))
+		}
+		if displayBrand != "" {
+			ipSearchParts = append(ipSearchParts, strings.ToLower(displayBrand))
+		}
+		if displayModel != "" {
+			ipSearchParts = append(ipSearchParts, strings.ToLower(displayModel))
+		}
+		if displayOS != "" {
+			ipSearchParts = append(ipSearchParts, strings.ToLower(displayOS))
+		}
+		if meta.deviceName != "" {
+			ipSearchParts = append(ipSearchParts, strings.ToLower(meta.deviceName))
+		}
+		if r.vlan != "" {
+			ipSearchParts = append(ipSearchParts, strings.ToLower(r.vlan))
+		}
+		if r.nasIP != "" {
+			ipSearchParts = append(ipSearchParts, strings.ToLower(r.nasIP))
+		}
+
+		ipItem := OnlineIPItem{
+			IP:              r.ip,
+			IPFamily:        family,
+			AccountID:       r.accountID,
+			CampusID:        r.campusID,
+			EndpointID:      r.endpointID,
+			MAC:             r.mac,
+			VLAN:            r.vlan,
+			NASIP:           r.nasIP,
+			DeviceName:      meta.deviceName,
+			DeviceType:      devRole,
+			Brand:           displayBrand,
+			Model:           displayModel,
+			OSFamily:        displayOS,
+			ConfidenceScore: meta.confidenceScore,
+			ConfidenceTier:  meta.confidenceTier,
+			IsRouter:        okRouter,
+			RouterStatus:    rm.status,
+			RouterBrand:     rm.brand,
+			RouterModel:     rm.model,
+			RiskStatus:      riskStatus,
+			RiskReason:      riskReason,
+			SharedOutcome:   ipOutcome,
+			searchBlob:      strings.Join(ipSearchParts, " "),
+			deviceTypeKey:   devTypeKey,
+			brandKey:        strings.ToLower(displayBrand),
+		}
+		if !r.startedAt.IsZero() {
+			ipItem.StartedAt = r.startedAt.UTC().Format(time.RFC3339)
+		}
+		if !r.lastConfirmedAt.IsZero() {
+			ipItem.LastConfirmedAt = r.lastConfirmedAt.UTC().Format(time.RFC3339)
+		}
+		if !meta.lastSeen.IsZero() {
+			ipItem.LastSeen = meta.lastSeen.UTC().Format(time.RFC3339)
+		}
+		if !ipFindingAt.IsZero() {
+			ipItem.LastFindingAt = ipFindingAt.UTC().Format(time.RFC3339)
+		}
+		ipItems = append(ipItems, ipItem)
+	}
+
+	sort.Slice(ipItems, func(i, j int) bool {
+		ri, rj := ipRiskRank(ipItems[i].RiskStatus), ipRiskRank(ipItems[j].RiskStatus)
+		if ri != rj {
+			return ri < rj
+		}
+		if ipItems[i].StartedAt != ipItems[j].StartedAt {
+			return ipItems[i].StartedAt > ipItems[j].StartedAt
+		}
+		if ipItems[i].IP != ipItems[j].IP {
+			return ipItems[i].IP < ipItems[j].IP
+		}
+		return ipItems[i].AccountID < ipItems[j].AccountID
+	})
+
 	totalDevices := counts.TotalDevices
 	summary := DeviceRecognitionSummary{
 		TotalEndpoints:      totalDevices,
+		AuthOnlineIPs:       ipCounts.TotalIPs,
 		AuthOnlineEndpoints: totalDevices,
 		AuthOnlineAccounts:  counts.TotalAccounts,
 		Coverage: map[string]RecognitionCoverage{
@@ -1180,6 +1599,8 @@ func buildOnlineAccountSnapshot(
 		identityConnected: identityConnected,
 		accounts:          items,
 		counts:            counts,
+		ips:               ipItems,
+		ipCounts:          ipCounts,
 		facets: OnlineAccountFacets{
 			Brands:      brandFacets,
 			DeviceTypes: typeFacets,

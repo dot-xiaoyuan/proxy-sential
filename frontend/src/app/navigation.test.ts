@@ -35,7 +35,7 @@ describe('五大域菜单与溯源导航', () => {
       } as Session)
         .find((g) => g.key === 'assets')
         ?.items.map((item) => item.title),
-    ).toEqual(['在线账号与终端', '路由器'])
+    ).toEqual(['认证在线 IP', '路由器'])
     expect(navigation.find((g) => g.key === 'strategy')?.items.map((item) => item.title)).toEqual([
       '防代理策略',
       '白名单',

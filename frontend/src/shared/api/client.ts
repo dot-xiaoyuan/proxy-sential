@@ -69,6 +69,8 @@ import type {
   ObservedDevice,
   OnlineAccountListResponse,
   OnlineAccountQuery,
+  OnlineIPListResponse,
+  OnlineIPQuery,
   Overview,
   SystemStatus,
   ProxyReviewQuery,
@@ -346,6 +348,8 @@ export const api = {
     request<DeviceListResponse>(`/devices${search(query)}`, { signal }),
   deviceInventory: (query: DeviceQuery, signal?: AbortSignal) =>
     request<DeviceInventoryListResponse>(`/device-inventory${search(query)}`, { signal }),
+  onlineIPs: (query: OnlineIPQuery, signal?: AbortSignal) =>
+    request<OnlineIPListResponse>(`/online-ips${search(query)}`, { signal }),
   onlineAccounts: (query: OnlineAccountQuery, signal?: AbortSignal) =>
     request<OnlineAccountListResponse>(`/online-accounts${search(query)}`, { signal }),
   inventoryDetail: (id: string, signal?: AbortSignal) =>

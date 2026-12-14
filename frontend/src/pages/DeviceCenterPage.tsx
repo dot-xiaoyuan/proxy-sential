@@ -3,7 +3,7 @@ import '../styles/pages/shared-access.css'
 import { Navigate, useSearchParams } from 'react-router-dom'
 import { deviceCenterTab } from '../shared/routing/returnTo'
 import { DevicesPage } from './DevicesPage'
-import { OnlineAccountsPanel } from './OnlineAccountsPanel'
+import { OnlineIPsPanel } from './OnlineIPsPanel'
 import { RouterObservationsPanel } from './RouterObservationsPanel'
 
 const legacyDiscoveryTabs = new Set(['discovery', 'iot', 'records'])
@@ -11,7 +11,7 @@ const legacyDiscoveryTabs = new Set(['discovery', 'iot', 'records'])
 function shouldRenderInventoryMode(params: URLSearchParams): boolean {
   const mode = params.get('terminal_view')
   if (mode === 'inventory') return true
-  if (mode === 'accounts') return false
+  if (mode === 'ips' || mode === 'accounts') return false
   // 兼容从共享/案件/详情页按精确条件或历史窗口直达原终端台账的深链。
   return Boolean(
     params.get('view') ||
@@ -24,7 +24,7 @@ function shouldRenderInventoryMode(params: URLSearchParams): boolean {
   )
 }
 
-// 资产台账默认以「认证在线账号与终端」为主表（?tab=terminal），保留全部终端检索与路由器台账（?tab=network）。
+// 资产台账默认以「认证在线 IP」为主表（?tab=terminal），保留全部终端检索与路由器台账（?tab=network）。
 export function DeviceCenterPage() {
   const [params] = useSearchParams()
   const rawTab = params.get('tab') || ''
@@ -51,7 +51,7 @@ export function DeviceCenterPage() {
       ) : showInventory ? (
         <DevicesPage embedded />
       ) : (
-        <OnlineAccountsPanel />
+        <OnlineIPsPanel />
       )}
     </main>
   )

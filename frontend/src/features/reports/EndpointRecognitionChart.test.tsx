@@ -104,7 +104,7 @@ describe('EndpointRecognitionChart', () => {
       </MemoryRouter>,
     )
 
-    expect(screen.getByText('认证在线终端')).toBeVisible()
+    expect(screen.getByText('认证在线设备')).toBeVisible()
     expect(screen.getByText('1,000 台')).toBeVisible()
     expect(screen.getByText('类型识别率')).toBeVisible()
     expect(screen.getByText('32.0%')).toBeVisible()
@@ -115,25 +115,25 @@ describe('EndpointRecognitionChart', () => {
 
     // 默认展示操作系统分布，不重复渲染设备类型分布环形图
     expect(screen.getByRole('img', { name: '终端操作系统 Top 分布' })).toBeVisible()
-    expect(screen.queryByRole('img', { name: '认证在线终端类型分布环形图' })).toBeNull()
+    expect(screen.queryByRole('img', { name: '认证在线设备类型分布环形图' })).toBeNull()
 
     fireEvent.click(screen.getByText('终端厂商'))
     expect(screen.getByRole('img', { name: '终端厂商 Top 分布' })).toBeVisible()
   })
 
-  it('认证在线基准下存在在线账号数时并列展示认证在线账号链接', () => {
+  it('认证在线基准下存在在线 IP 数时并列展示认证在线 IP 链接', () => {
     render(
       <MemoryRouter>
         <EndpointRecognitionChart
-          summary={{ ...baseSummary, auth_online_accounts: 680 }}
+          summary={{ ...baseSummary, auth_online_ips: 34131, auth_online_accounts: 14114 }}
           window="auth_online"
         />
       </MemoryRouter>,
     )
 
-    expect(screen.getByText('认证在线账号')).toBeVisible()
-    expect(screen.getByText('认证在线终端')).toBeVisible()
-    const link = screen.getByRole('link', { name: '680 个' })
+    expect(screen.getByText('认证在线 IP')).toBeVisible()
+    expect(screen.getByText('认证在线设备')).toBeVisible()
+    const link = screen.getByRole('link', { name: '34,131 个' })
     expect(link.getAttribute('href')).toBe('/devices?tab=terminal')
   })
 
@@ -189,7 +189,7 @@ describe('EndpointCoverageReport', () => {
     )
 
     expect(
-      screen.getByRole('heading', { name: '认证在线终端识别覆盖率' }),
+      screen.getByRole('heading', { name: '认证在线设备识别覆盖率' }),
     ).toBeVisible()
     expect(screen.getByRole('img', { name: '终端操作系统 Top 分布' })).toBeVisible()
     expect(screen.queryByRole('img', { name: '当前在线终端类型分布环形图' })).toBeNull()

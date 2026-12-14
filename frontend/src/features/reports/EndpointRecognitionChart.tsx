@@ -162,7 +162,7 @@ function RecognitionRankBarChart({
 }
 
 const ACTIVE_WINDOW_LABELS: Record<string, string> = {
-  auth_online: '认证在线终端',
+  auth_online: '认证在线设备',
   '15m': '近 15 分钟活跃终端',
   '1h': '近 1 小时活跃终端',
   '24h': '近 24 小时活跃终端',
@@ -180,9 +180,9 @@ export function EndpointRecognitionChart({
   window?: string
 }) {
   const totalEndpoints = summary?.total_endpoints ?? 0
-  const authOnlineAccounts = summary?.auth_online_accounts ?? 0
+  const authOnlineIPs = summary?.auth_online_ips ?? 0
   const isAuthOnline = window === 'auth_online'
-  const activeLabel = ACTIVE_WINDOW_LABELS[window] ?? '认证在线终端'
+  const activeLabel = ACTIVE_WINDOW_LABELS[window] ?? '认证在线设备'
   const typeRate = summary?.coverage?.device_type?.rate
   const osRate = summary?.coverage?.os_family?.rate ?? summary?.coverage?.os?.rate
   const brandRate = summary?.coverage?.brand?.rate
@@ -221,12 +221,12 @@ export function EndpointRecognitionChart({
   return (
     <div className="ps-type-dist">
       <dl className="report-facts report-facts-4">
-        {isAuthOnline && authOnlineAccounts > 0 && (
+        {isAuthOnline && authOnlineIPs > 0 && (
           <div>
-            <dt>认证在线账号</dt>
+            <dt>认证在线 IP</dt>
             <dd>
               <Link to="/devices?tab=terminal">
-                {authOnlineAccounts.toLocaleString('zh-CN')} 个
+                {authOnlineIPs.toLocaleString('zh-CN')} 个
               </Link>
             </dd>
           </div>
@@ -247,7 +247,7 @@ export function EndpointRecognitionChart({
             <dd>{(osRate * 100).toFixed(1)}%</dd>
           </div>
         )}
-        {(!isAuthOnline || authOnlineAccounts === 0) && typeof brandRate === 'number' && (
+        {(!isAuthOnline || authOnlineIPs === 0) && typeof brandRate === 'number' && (
           <div>
             <dt>厂商识别率</dt>
             <dd>{(brandRate * 100).toFixed(1)}%</dd>

@@ -398,6 +398,21 @@ export type DeviceFingerprintLibraryStatus = components['schemas']['DeviceFinger
 export type DeviceFingerprintBundleSource = components['schemas']['DeviceFingerprintBundleSource']
 export type DeviceFingerprintBundleManifest = components['schemas']['DeviceFingerprintBundleManifest']
 export type DeviceRecognitionSummary = components['schemas']['DeviceRecognitionSummary']
+export type OnlineIPListResponse = components['schemas']['OnlineIPListResponse']
+export type OnlineIPItem = components['schemas']['OnlineIPItem']
+export type OnlineIPCounts = components['schemas']['OnlineIPCounts']
+
+export type OnlineIPQuery = {
+  risk_scope?: 'all' | 'confirmed' | 'suspected' | 'normal' | 'exempt'
+  ip_family?: 'all' | 'ipv4' | 'ipv6'
+  q?: string
+  device_type?: string
+  brand?: string
+  page?: number
+  limit?: number
+  refresh?: boolean
+}
+
 export type OnlineAccountListResponse = components['schemas']['OnlineAccountListResponse']
 export type OnlineAccountItem = components['schemas']['OnlineAccountItem']
 export type OnlineAccountDevice = components['schemas']['OnlineAccountDevice']

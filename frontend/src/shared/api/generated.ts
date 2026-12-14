@@ -3500,6 +3500,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/online-ips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Authenticated online IP list (one row per online IP, preserving IPv4 and IPv6 independently) with device recognition and sharing risk status. */
+        get: operations["listOnlineIPs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/online-accounts": {
         parameters: {
             query?: never;
@@ -7550,6 +7567,60 @@ export interface components {
             event_count: number;
             mac_attributed_count: number;
         };
+        OnlineIPItem: {
+            ip: string;
+            /** @enum {string} */
+            ip_family: "ipv4" | "ipv6";
+            account_id: string;
+            campus_id?: string;
+            endpoint_id?: string;
+            mac?: string;
+            vlan?: string;
+            nas_ip?: string;
+            device_name?: string;
+            device_type?: string;
+            brand?: string;
+            model?: string;
+            os_family?: string;
+            confidence_score?: number;
+            confidence_tier?: number;
+            is_router: boolean;
+            router_status?: string;
+            router_brand?: string;
+            router_model?: string;
+            /** @enum {string} */
+            risk_status: "confirmed" | "router" | "suspected" | "exempt" | "normal";
+            risk_reason?: string;
+            shared_outcome?: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            last_confirmed_at?: string;
+            /** Format: date-time */
+            last_seen?: string;
+            /** Format: date-time */
+            last_finding_at?: string;
+        };
+        OnlineIPCounts: {
+            total_ips: number;
+            ipv4_ips: number;
+            ipv6_ips: number;
+            total_accounts: number;
+            total_devices: number;
+            confirmed: number;
+            suspected: number;
+            normal: number;
+            exempt: number;
+        };
+        OnlineIPListResponse: {
+            /** Format: date-time */
+            as_of: string;
+            identity_connected: boolean;
+            counts: components["schemas"]["OnlineIPCounts"];
+            facets: components["schemas"]["OnlineAccountFacets"];
+            items: components["schemas"]["OnlineIPItem"][];
+            page: components["schemas"]["OnlineAccountPage"];
+        };
         OnlineAccountTypeCount: {
             device_type: string;
             count: number;
@@ -7637,6 +7708,8 @@ export interface components {
             domain_window?: string;
             domain_processing_error?: string;
             total_endpoints: number;
+            /** @description 当前存在有效未下线认证会话的在线 IP 总数（IPv4 与 IPv6 分别计数） */
+            auth_online_ips?: number;
             /** @description 当前存在有效未下线认证会话的终端台数（独立于流量活跃窗口） */
             auth_online_endpoints?: number;
             /** @description 当前存在有效未下线认证会话的账号数（独立于流量活跃窗口） */
@@ -16845,6 +16918,37 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
+        };
+    };
+    listOnlineIPs: {
+        parameters: {
+            query?: {
+                risk_scope?: "all" | "confirmed" | "suspected" | "normal" | "exempt";
+                ip_family?: "all" | "ipv4" | "ipv6";
+                q?: string;
+                device_type?: string;
+                brand?: string;
+                page?: number;
+                limit?: number;
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authenticated online IPs with device recognition and sharing status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnlineIPListResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
     listOnlineAccounts: {

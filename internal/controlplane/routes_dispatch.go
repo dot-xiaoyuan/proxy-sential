@@ -94,6 +94,8 @@ func (s *Server) dispatchAssetsAndDiscoveryAPI(w http.ResponseWriter, r *http.Re
 		s.handleRouterObservations(w, r, path)
 	case r.Method == http.MethodGet && path == "/devices":
 		s.handleDevices(w, r)
+	case r.Method == http.MethodGet && path == "/online-ips":
+		s.handleOnlineIPs(w, r)
 	case r.Method == http.MethodGet && path == "/online-accounts":
 		s.handleOnlineAccounts(w, r)
 	case r.Method == http.MethodGet && path == "/device-inventory":

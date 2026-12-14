@@ -93,7 +93,7 @@ export const navigation: NavigationGroup[] = [
     title: '资产台账',
     items: [
       {
-        ...item('devices', '在线账号与终端', '/devices?tab=terminal', 'identity:read'),
+        ...item('devices', '认证在线 IP', '/devices?tab=terminal', 'identity:read'),
         owns: (p, q) =>
           (p === '/devices' && deviceCenterTab(q) === 'terminal') ||
           (p.startsWith('/devices/') && !p.startsWith('/devices/network/')) ||

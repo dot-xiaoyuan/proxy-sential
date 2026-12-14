@@ -268,7 +268,7 @@ export function EndpointCoverageReport() {
   if (!canReadIdentity) return null
 
   return (
-    <ReportPanel icon={<LaptopOutlined />} title="认证在线终端识别覆盖率" query={query}>
+    <ReportPanel icon={<LaptopOutlined />} title="认证在线设备识别覆盖率" query={query}>
       {(summary) => (
         <>
           <EndpointRecognitionChart summary={summary} window="auth_online" />
@@ -277,7 +277,7 @@ export function EndpointCoverageReport() {
               <time dateTime={summary.as_of}>{formatDateTime(summary.as_of)}</time> · 认证在线基准
             </span>
             <Link className="report-link" to="/devices?tab=terminal">
-              查看在线账号与终端
+              查看认证在线 IP
             </Link>
           </footer>
         </>

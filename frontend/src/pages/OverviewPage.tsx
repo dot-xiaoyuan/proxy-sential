@@ -173,8 +173,9 @@ export function OverviewPage() {
   const degradedComponents = healthComponents.filter(([, item]) =>
     ['unavailable', 'degraded', 'stale', 'delayed'].includes(item.status ?? ''),
   )
+  const onlineIPsCount =
+    recognitionSummary.data?.auth_online_ips ?? recognitionSummary.data?.total_endpoints ?? 0
   const onlineAccountsCount = recognitionSummary.data?.auth_online_accounts ?? 0
-  const onlineEndpointsCount = recognitionSummary.data?.total_endpoints ?? totalRiskObjects
   const typeRecognitionRate = recognitionSummary.data?.coverage?.device_type?.rate
   const hostRuntime = system.data?.runtime?.host
   const hostCpuText =
@@ -232,14 +233,14 @@ export function OverviewPage() {
               icon={<LaptopOutlined className="text-primary-color" />}
               statusColor="blue"
               statusText={
-                onlineEndpointsCount > 0
-                  ? `在线终端 ${onlineEndpointsCount.toLocaleString('zh-CN')} 台`
+                onlineAccountsCount > 0
+                  ? `在线账号 ${onlineAccountsCount.toLocaleString('zh-CN')} 个`
                   : typeof typeRecognitionRate === 'number'
                     ? `类型识别 ${(typeRecognitionRate * 100).toFixed(1)}%`
-                    : '查看在线账号'
+                    : '查看在线 IP'
               }
-              title="认证在线账号"
-              value={onlineAccountsCount}
+              title="认证在线 IP"
+              value={onlineIPsCount}
             />
           </Link>
         ) : (
@@ -313,10 +314,10 @@ export function OverviewPage() {
           <Card className="surface-card overview-panel" size="small">
             <PanelHeader
               icon={<LaptopOutlined />}
-              title="认证在线终端类型分布"
+              title="认证在线设备类型分布"
               meta={
                 <Link className="overview-panel-link" to="/devices?tab=terminal">
-                  在线账号与终端 <RightOutlined />
+                  认证在线 IP <RightOutlined />
                 </Link>
               }
             />

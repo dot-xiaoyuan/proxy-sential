@@ -571,11 +571,11 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
                 aria-label="终端视角切换"
                 value="inventory"
                 options={[
-                  { label: '认证在线账号', value: 'accounts' },
+                  { label: '认证在线 IP', value: 'ips' },
                   { label: '全部终端检索', value: 'inventory' },
                 ]}
                 onChange={(val) => {
-                  if (val === 'accounts') {
+                  if (val === 'ips') {
                     setParams(
                       (current) => {
                         const next = new URLSearchParams()

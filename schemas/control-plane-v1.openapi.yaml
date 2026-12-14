@@ -3842,6 +3842,52 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+  /online-ips:
+    get:
+      operationId: listOnlineIPs
+      description: Authenticated online IP list (one row per online IP, preserving IPv4 and IPv6 independently) with device recognition and sharing risk status.
+      parameters:
+        - name: risk_scope
+          in: query
+          schema:
+            type: string
+            enum: [all, confirmed, suspected, normal, exempt]
+            default: all
+        - name: ip_family
+          in: query
+          schema:
+            type: string
+            enum: [all, ipv4, ipv6]
+            default: all
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: device_type
+          in: query
+          schema: { type: string }
+        - name: brand
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: refresh
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Authenticated online IPs with device recognition and sharing status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnlineIPListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /online-accounts:
     get:
       operationId: listOnlineAccounts
@@ -7937,6 +7983,61 @@ components:
         source_event_type: { type: string }
         event_count: { type: integer }
         mac_attributed_count: { type: integer }
+    OnlineIPItem:
+      type: object
+      required: [ip, ip_family, account_id, is_router, risk_status]
+      properties:
+        ip: { type: string }
+        ip_family: { type: string, enum: [ipv4, ipv6] }
+        account_id: { type: string }
+        campus_id: { type: string }
+        endpoint_id: { type: string }
+        mac: { type: string }
+        vlan: { type: string }
+        nas_ip: { type: string }
+        device_name: { type: string }
+        device_type: { type: string }
+        brand: { type: string }
+        model: { type: string }
+        os_family: { type: string }
+        confidence_score: { type: number }
+        confidence_tier: { type: integer }
+        is_router: { type: boolean }
+        router_status: { type: string }
+        router_brand: { type: string }
+        router_model: { type: string }
+        risk_status: { type: string, enum: [confirmed, router, suspected, exempt, normal] }
+        risk_reason: { type: string }
+        shared_outcome: { type: string }
+        started_at: { type: string, format: date-time }
+        last_confirmed_at: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time }
+        last_finding_at: { type: string, format: date-time }
+    OnlineIPCounts:
+      type: object
+      required: [total_ips, ipv4_ips, ipv6_ips, total_accounts, total_devices, confirmed, suspected, normal, exempt]
+      properties:
+        total_ips: { type: integer }
+        ipv4_ips: { type: integer }
+        ipv6_ips: { type: integer }
+        total_accounts: { type: integer }
+        total_devices: { type: integer }
+        confirmed: { type: integer }
+        suspected: { type: integer }
+        normal: { type: integer }
+        exempt: { type: integer }
+    OnlineIPListResponse:
+      type: object
+      required: [as_of, identity_connected, counts, facets, items, page]
+      properties:
+        as_of: { type: string, format: date-time }
+        identity_connected: { type: boolean }
+        counts: { $ref: "#/components/schemas/OnlineIPCounts" }
+        facets: { $ref: "#/components/schemas/OnlineAccountFacets" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/OnlineIPItem" }
+        page: { $ref: "#/components/schemas/OnlineAccountPage" }
     OnlineAccountTypeCount:
       type: object
       required: [device_type, count]
@@ -8051,6 +8152,7 @@ components:
         domain_window: { type: string }
         domain_processing_error: { type: string }
         total_endpoints: { type: integer }
+        auth_online_ips: { type: integer, description: 当前存在有效未下线认证会话的在线 IP 总数（IPv4 与 IPv6 分别计数） }
         auth_online_endpoints: { type: integer, description: 当前存在有效未下线认证会话的终端台数（独立于流量活跃窗口） }
         auth_online_accounts: { type: integer, description: 当前存在有效未下线认证会话的账号数（独立于流量活跃窗口） }
         coverage:

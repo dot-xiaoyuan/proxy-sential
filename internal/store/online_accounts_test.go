@@ -84,4 +84,17 @@ func TestBuildOnlineAccountSnapshotMergesDualStackAndPrioritizesRisk(t *testing.
 	if err != nil || respSearch.Page.Total != 1 || respSearch.Items[0].AccountID != "stu-confirmed" {
 		t.Fatalf("unexpected IPv6 search result: err=%v resp=%+v", err, respSearch)
 	}
+
+	// 验证 ListOnlineIPs 严格一 IP 一行、不合并双栈（6 条会话 = 5 IPv4 + 1 IPv6 = 6 行），同时分布分母仍为去重 5 台设备
+	if snap.summary.AuthOnlineIPs != 6 || snap.ipCounts.TotalIPs != 6 || snap.ipCounts.IPv4IPs != 5 || snap.ipCounts.IPv6IPs != 1 {
+		t.Fatalf("unexpected online IP counts: summary=%+v counts=%+v", snap.summary, snap.ipCounts)
+	}
+	ipRespAll, err := pg.ListOnlineIPs(context.Background(), OnlineIPQuery{Page: 1, Limit: 20})
+	if err != nil || ipRespAll.Page.Total != 6 || ipRespAll.Items[0].IP != "10.1.1.10" || ipRespAll.Items[0].RiskStatus != "confirmed" {
+		t.Fatalf("unexpected ListOnlineIPs all result: err=%v resp=%+v", err, ipRespAll)
+	}
+	ipRespV6, err := pg.ListOnlineIPs(context.Background(), OnlineIPQuery{IPFamily: "ipv6", Page: 1, Limit: 20})
+	if err != nil || ipRespV6.Page.Total != 1 || ipRespV6.Items[0].IP != "2001:250:6c04::10" || ipRespV6.Items[0].IPFamily != "ipv6" {
+		t.Fatalf("unexpected ListOnlineIPs ipv6 result: err=%v resp=%+v", err, ipRespV6)
+	}
 }

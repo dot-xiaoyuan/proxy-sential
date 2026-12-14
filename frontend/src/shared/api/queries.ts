@@ -13,6 +13,7 @@ import type {
   IdentityQuery,
   ListQuery,
   OnlineAccountQuery,
+  OnlineIPQuery,
   ProxyReviewQuery,
   RiskQuery,
   OrganizationKind,
@@ -263,6 +264,32 @@ export function useDevices(query: DeviceQuery, enabled = true) {
         queryKey,
         queryFn: ({ signal }) =>
           api.deviceInventory({ ...query, include_metadata: false, refresh: true }, signal),
+        staleTime: 0,
+      })
+    },
+  }
+}
+
+export function useOnlineIPs(query: OnlineIPQuery, enabled = true) {
+  const client = useQueryClient()
+  const queryKey = ['online-ips', query] as const
+  const result = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => api.onlineIPs(query, signal),
+    enabled,
+    placeholderData: (previous) => previous,
+    retry: false,
+    staleTime: 20_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  return {
+    ...result,
+    refresh: async () => {
+      await client.cancelQueries({ queryKey })
+      return client.fetchQuery({
+        queryKey,
+        queryFn: ({ signal }) => api.onlineIPs({ ...query, refresh: true }, signal),
         staleTime: 0,
       })
     },

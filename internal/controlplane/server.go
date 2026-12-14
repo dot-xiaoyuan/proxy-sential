@@ -1338,7 +1338,7 @@ func requiredPermission(method, path string) string {
 	if method == http.MethodGet && (path == "/shared-access/observations" || strings.HasPrefix(path, "/shared-access/observations/")) {
 		return "cases:read"
 	}
-	if method == http.MethodGet && (path == "/online-accounts" || path == "/shared-access/status") {
+	if method == http.MethodGet && (path == "/online-ips" || path == "/online-accounts" || path == "/shared-access/status") {
 		return "identity:read"
 	}
 	if _, ok := managedIdentityPath("/api/v1" + path); ok {
