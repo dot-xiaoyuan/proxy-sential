@@ -3887,6 +3887,10 @@ paths:
         - name: confidence_level
           in: query
           schema: { type: string, enum: [high, medium, low, unidentified] }
+        - name: auth_online
+          in: query
+          description: 仅返回当前在认证会话表中存在未下线在线会话的终端（独立于流量活跃时间窗）。
+          schema: { type: boolean }
         - $ref: "#/components/parameters/CampusIdQuery"
         - $ref: "#/components/parameters/DepartmentQuery"
         - $ref: "#/components/parameters/PersonTypeQuery"
@@ -7901,6 +7905,8 @@ components:
         domain_window: { type: string }
         domain_processing_error: { type: string }
         total_endpoints: { type: integer }
+        auth_online_endpoints: { type: integer, description: 当前存在有效未下线认证会话的终端台数（独立于流量活跃窗口） }
+        auth_online_accounts: { type: integer, description: 当前存在有效未下线认证会话的账号数（独立于流量活跃窗口） }
         coverage:
           type: object
           additionalProperties: { $ref: "#/components/schemas/RecognitionCoverage" }

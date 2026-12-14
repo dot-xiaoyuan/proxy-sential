@@ -161,13 +161,26 @@ function RecognitionRankBarChart({
   )
 }
 
+const ACTIVE_WINDOW_LABELS: Record<string, string> = {
+  '15m': '近 15 分钟活跃终端',
+  '1h': '近 1 小时活跃终端',
+  '24h': '近 24 小时活跃终端',
+  '7d': '近 7 天活跃终端',
+  '30d': '近 30 天活跃终端',
+  all: '累计台账终端',
+}
+
 // 统计报表专用的终端识别覆盖率与系统/厂商分布面板，与总览页的设备类型环形图互补去重。
 export function EndpointRecognitionChart({
   summary,
+  window = '15m',
 }: {
   summary?: DeviceRecognitionSummary
+  window?: string
 }) {
   const totalEndpoints = summary?.total_endpoints ?? 0
+  const authOnlineEndpoints = summary?.auth_online_endpoints ?? 0
+  const activeLabel = ACTIVE_WINDOW_LABELS[window] ?? '活跃终端'
   const typeRate = summary?.coverage?.device_type?.rate
   const osRate = summary?.coverage?.os_family?.rate ?? summary?.coverage?.os?.rate
   const brandRate = summary?.coverage?.brand?.rate
@@ -207,9 +220,19 @@ export function EndpointRecognitionChart({
     <div className="ps-type-dist">
       <dl className="report-facts report-facts-4">
         <div>
-          <dt>当前在线终端</dt>
+          <dt>{activeLabel}</dt>
           <dd>{totalEndpoints.toLocaleString('zh-CN')} 台</dd>
         </div>
+        {authOnlineEndpoints > 0 && (
+          <div>
+            <dt>认证在线终端</dt>
+            <dd>
+              <Link to="/devices?tab=terminal&view=history&auth_online=true">
+                {authOnlineEndpoints.toLocaleString('zh-CN')} 台
+              </Link>
+            </dd>
+          </div>
+        )}
         {typeof typeRate === 'number' && (
           <div>
             <dt>类型识别率</dt>
@@ -222,7 +245,7 @@ export function EndpointRecognitionChart({
             <dd>{(osRate * 100).toFixed(1)}%</dd>
           </div>
         )}
-        {typeof brandRate === 'number' && (
+        {authOnlineEndpoints === 0 && typeof brandRate === 'number' && (
           <div>
             <dt>厂商识别率</dt>
             <dd>{(brandRate * 100).toFixed(1)}%</dd>

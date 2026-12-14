@@ -163,6 +163,9 @@ func (s *PostgresStore) ListDeviceInventory(ctx context.Context, query Query) (D
 			where = append(where, "("+baseConf+" <= 0 AND NOT "+anyRouter+")")
 		}
 	}
+	if query.AuthOnline {
+		where = append(where, `EXISTS(SELECT 1 FROM endpoint_inventory_accounts a WHERE a.endpoint_id=i.endpoint_id)`)
+	}
 	if ip := net.ParseIP(strings.TrimSpace(query.SrcIP)); ip != nil {
 		addExactIP(ip.String())
 	}

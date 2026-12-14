@@ -7539,6 +7539,10 @@ export interface components {
             domain_window?: string;
             domain_processing_error?: string;
             total_endpoints: number;
+            /** @description 当前存在有效未下线认证会话的终端台数（独立于流量活跃窗口） */
+            auth_online_endpoints?: number;
+            /** @description 当前存在有效未下线认证会话的账号数（独立于流量活跃窗口） */
+            auth_online_accounts?: number;
             coverage: {
                 [key: string]: components["schemas"]["RecognitionCoverage"];
             };
@@ -16765,6 +16769,8 @@ export interface operations {
                 /** @description Comma-separated device types to filter (e.g. mobile,tablet or unknown). */
                 device_type?: string;
                 confidence_level?: "high" | "medium" | "low" | "unidentified";
+                /** @description 仅返回当前在认证会话表中存在未下线在线会话的终端（独立于流量活跃时间窗）。 */
+                auth_online?: boolean;
                 campus_id?: components["parameters"]["CampusIdQuery"];
                 department?: components["parameters"]["DepartmentQuery"];
                 person_type?: components["parameters"]["PersonTypeQuery"];
@@ -16815,6 +16821,8 @@ export interface operations {
                 /** @description Comma-separated device types to filter (e.g. mobile,tablet or unknown). */
                 device_type?: string;
                 confidence_level?: "high" | "medium" | "low" | "unidentified";
+                /** @description 仅返回当前在认证会话表中存在未下线在线会话的终端（独立于流量活跃时间窗）。 */
+                auth_online?: boolean;
                 campus_id?: components["parameters"]["CampusIdQuery"];
                 department?: components["parameters"]["DepartmentQuery"];
                 person_type?: components["parameters"]["PersonTypeQuery"];

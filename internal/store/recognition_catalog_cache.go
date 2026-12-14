@@ -249,6 +249,7 @@ func (s *PostgresStore) loadEndpointRecognitionSummarySQL(ctx context.Context, w
 
 	var (
 		total, brandKnown, inferredBrandKnown, modelKnown, typeKnown, osKnown, ecoKnown int
+		authOnlineEndpoints, authOnlineAccounts                                         int
 		typeBrandsRaw, brandsRaw, osRaw                                                 []byte
 	)
 	err = s.queryDB(ctx).QueryRowContext(ctx, `WITH base AS MATERIALIZED (
@@ -286,13 +287,17 @@ SELECT
  c.eco_known,
  COALESCE((SELECT jsonb_agg(t) FROM (SELECT lower_role AS device_type, filter_brand AS brand, count(*) AS count FROM base WHERE lower_role <> 'unknown' GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2 LIMIT 32) t), '[]'::jsonb),
  COALESCE((SELECT jsonb_agg(t) FROM (SELECT filter_brand AS brand, count(*) AS count FROM base WHERE lower_filter_brand <> 'unknown' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 24) t), '[]'::jsonb),
- COALESCE((SELECT jsonb_agg(t) FROM (SELECT os_family AS os, count(*) AS count FROM base WHERE lower_os <> 'unknown' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 16) t), '[]'::jsonb)
+ COALESCE((SELECT jsonb_agg(t) FROM (SELECT os_family AS os, count(*) AS count FROM base WHERE lower_os <> 'unknown' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 16) t), '[]'::jsonb),
+ COALESCE((SELECT count(DISTINCT endpoint_id) FROM endpoint_inventory_accounts), 0),
+ COALESCE((SELECT count(DISTINCT account_id) FROM endpoint_inventory_accounts), 0)
 FROM counts c`,
-		args...).Scan(&total, &brandKnown, &inferredBrandKnown, &modelKnown, &typeKnown, &osKnown, &ecoKnown, &typeBrandsRaw, &brandsRaw, &osRaw)
+		args...).Scan(&total, &brandKnown, &inferredBrandKnown, &modelKnown, &typeKnown, &osKnown, &ecoKnown, &typeBrandsRaw, &brandsRaw, &osRaw, &authOnlineEndpoints, &authOnlineAccounts)
 	if err != nil {
 		return result, err
 	}
 	result.TotalEndpoints = total
+	result.AuthOnlineEndpoints = authOnlineEndpoints
+	result.AuthOnlineAccounts = authOnlineAccounts
 	result.Coverage["vendor"] = coverage(brandKnown, total)
 	result.Coverage["brand"] = coverage(brandKnown, total)
 	result.Coverage["brand_inferred"] = coverage(inferredBrandKnown, total)

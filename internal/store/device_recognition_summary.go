@@ -57,6 +57,8 @@ type DeviceRecognitionSummary struct {
 	DomainWindow            string                         `json:"domain_window"`
 	DomainProcessingError   string                         `json:"domain_processing_error,omitempty"`
 	TotalEndpoints          int                            `json:"total_endpoints"`
+	AuthOnlineEndpoints     int                            `json:"auth_online_endpoints,omitempty"`
+	AuthOnlineAccounts      int                            `json:"auth_online_accounts,omitempty"`
 	Coverage                map[string]RecognitionCoverage `json:"coverage"`
 	EventCount              int                            `json:"event_count"`
 	AttributedEventCount    int                            `json:"attributed_event_count"`

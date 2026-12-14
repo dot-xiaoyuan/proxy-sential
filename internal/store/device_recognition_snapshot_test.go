@@ -107,12 +107,13 @@ func TestLoadEndpointRecognitionSummarySQL(t *testing.T) {
 
 	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*FROM endpoint_inventory_lookup i\s+WHERE i\.last_seen >= \$1.*counts AS.*FROM counts c`).
 		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
+		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list", "auth_online_endpoints", "auth_online_accounts"}).
 			AddRow(
 				20097, 6200, 1100, 1800, 4092, 5900, 3200,
 				[]byte(`[{"device_type":"desktop","brand":"unknown","count":2736},{"device_type":"printer","brand":"HP","count":332},{"device_type":"router","brand":"TP-Link","count":457},{"device_type":"mobile","brand":"Apple","count":120}]`),
 				[]byte(`[{"brand":"Apple","count":1200},{"brand":"HP","count":332}]`),
 				[]byte(`[{"os":"Windows","count":4100},{"os":"iOS","count":464}]`),
+				11200, 9500,
 			))
 
 	s := &PostgresStore{db: db}
@@ -142,12 +143,13 @@ func TestWarmEndpointRecognitionCatalogUsesSQLWithoutV1Flag(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"active_version", "enabled"}).AddRow("v-live", true))
 	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*FROM endpoint_inventory_lookup i\s+WHERE i\.last_seen >= \$1.*counts AS.*FROM counts c`).
 		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
+		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list", "auth_online_endpoints", "auth_online_accounts"}).
 			AddRow(
 				20034, 111, 3119, 103, 4084, 356, 0,
 				[]byte(`[{"device_type":"desktop","brand":"unknown","count":2736},{"device_type":"printer","brand":"HP","count":332}]`),
 				[]byte(`[{"brand":"HP","count":332}]`),
 				[]byte(`[{"os":"Windows","count":300}]`),
+				12345, 9876,
 			))
 
 	s := &PostgresStore{db: db}
@@ -159,7 +161,7 @@ func TestWarmEndpointRecognitionCatalogUsesSQLWithoutV1Flag(t *testing.T) {
 	if err != nil {
 		t.Fatalf("endpointRecognitionSummarySnapshot failed after warm: %v", err)
 	}
-	if summary.TotalEndpoints != 20034 || summary.Coverage["device_type"].Known != 4084 || len(summary.TopTypeBrands) != 2 {
+	if summary.TotalEndpoints != 20034 || summary.AuthOnlineEndpoints != 12345 || summary.AuthOnlineAccounts != 9876 || summary.Coverage["device_type"].Known != 4084 || len(summary.TopTypeBrands) != 2 {
 		t.Fatalf("unexpected warmed summary: %+v", summary)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -176,12 +178,13 @@ func TestRecognitionSummaryColdWindowWaitsForSQLFill(t *testing.T) {
 
 	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*FROM endpoint_inventory_lookup i\s+WHERE i\.last_seen >= \$1.*counts AS.*FROM counts c`).
 		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
+		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list", "auth_online_endpoints", "auth_online_accounts"}).
 			AddRow(
 				8120, 420, 1200, 310, 5600, 4900, 0,
 				[]byte(`[{"device_type":"mobile","brand":"Apple","count":2100}]`),
 				[]byte(`[{"brand":"Apple","count":2100}]`),
 				[]byte(`[{"os":"iOS","count":2100}]`),
+				6400, 5800,
 			))
 
 	s := &PostgresStore{db: db}
@@ -216,8 +219,8 @@ func TestNormalizeAndLoadRecognitionSummaryAllWindow(t *testing.T) {
 
 	// all 窗口不限制 i.last_seen，无时间绑定参数，直接单表扫描 endpoint_inventory_lookup
 	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*FROM endpoint_inventory_lookup i\s+\),.*counts AS.*FROM counts c`).
-		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
-			AddRow(47425, 111, 3119, 103, 8696, 356, 0, []byte(`[]`), []byte(`[]`), []byte(`[]`)))
+		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list", "auth_online_endpoints", "auth_online_accounts"}).
+			AddRow(47425, 111, 3119, 103, 8696, 356, 0, []byte(`[]`), []byte(`[]`), []byte(`[]`), 15200, 14100))
 
 	s := &PostgresStore{db: db}
 	summary, err := s.loadEndpointRecognitionSummarySQL(context.Background(), "all")
@@ -299,8 +302,8 @@ func TestWarmEndpointRecognitionShortWindowEmptySkipsFullCatalogFallback(t *test
 		WillReturnRows(sqlmock.NewRows([]string{"active_version", "enabled"}).AddRow("v-live", true))
 	mock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*FROM endpoint_inventory_lookup i\s+WHERE i\.last_seen >= \$1.*counts AS.*FROM counts c`).
 		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
-			AddRow(0, 0, 0, 0, 0, 0, 0, []byte(`[]`), []byte(`[]`), []byte(`[]`)))
+		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list", "auth_online_endpoints", "auth_online_accounts"}).
+			AddRow(0, 0, 0, 0, 0, 0, 0, []byte(`[]`), []byte(`[]`), []byte(`[]`), 0, 0))
 
 	s := &PostgresStore{db: db}
 	if err := s.WarmEndpointRecognitionCatalog(context.Background()); err != nil {

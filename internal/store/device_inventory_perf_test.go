@@ -45,8 +45,8 @@ func TestPostgresStoreBackgroundPoolIsolationAndRouting(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"active_version", "enabled"}).AddRow("v-iso", true))
 	bgMock.ExpectQuery(`(?s)WITH base AS MATERIALIZED.*FROM endpoint_inventory_lookup i\s+WHERE i\.last_seen >= \$1.*counts AS.*FROM counts c`).
 		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list"}).
-			AddRow(12, 8, 2, 4, 10, 9, 1, []byte(`[]`), []byte(`[]`), []byte(`[]`)))
+		WillReturnRows(sqlmock.NewRows([]string{"total", "brand_known", "inferred", "model", "type", "os", "eco", "type_brands", "brands", "os_list", "auth_online_endpoints", "auth_online_accounts"}).
+			AddRow(12, 8, 2, 4, 10, 9, 1, []byte(`[]`), []byte(`[]`), []byte(`[]`), 7, 6))
 
 	if err := pg.WarmEndpointRecognitionSummaryWindow(context.Background(), "24h"); err != nil {
 		t.Fatalf("WarmEndpointRecognitionSummaryWindow err=%v", err)

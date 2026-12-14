@@ -262,7 +262,7 @@ it('retains independent identity counts and access conflicts with the unified vi
     },
   ]
   setup('/devices?view=history&search_type=ip&q=192.0.2.9')
-  expect(document.querySelector('.asset-result-total')).toHaveTextContent('历史累计台账 123 台终端')
+  expect(document.querySelector('.asset-result-total')).toHaveTextContent('累计台账 123 台终端')
   expect(screen.getByRole('img', { name: '打印机' })).toBeVisible()
   expect(screen.getByText('Linux')).toBeVisible()
   expect(screen.getByText('95%')).toBeVisible()
@@ -321,7 +321,7 @@ it('顺序翻下一页直接复用 next_cursor 跳过 /position 瀑布，并支�
   setup('/devices?view=recent&window=15m')
 
   // 无筛选时复用 recognitionSummary 总数，不触发 metadata 重查。
-  expect(document.querySelector('.asset-result-total')).toHaveTextContent('当前在线 120 台终端')
+  expect(document.querySelector('.asset-result-total')).toHaveTextContent('近 15 分钟活跃 120 台终端')
   expect(fixture.metadataCalls).toHaveBeenLastCalledWith(expect.anything(), false)
 
   fireEvent.click(screen.getByTitle('Next Page'))
@@ -366,9 +366,19 @@ it('defaults terminal ledger to realtime 15m window and synchronizes recognition
   fixture.nextCursor = null
   fixture.items = [{ endpoint_id: 'online-15m', current_ip: '192.0.2.15' }]
   setup('/devices?tab=terminal')
-  expect(document.querySelector('.asset-result-total')).toHaveTextContent('当前在线 20,034 台终端')
+  expect(document.querySelector('.asset-result-total')).toHaveTextContent('近 15 分钟活跃 20,034 台终端')
   expect(screen.getByTestId('location')).toHaveTextContent('window=15m')
   expect(fixture.diagnostics).toHaveBeenCalledWith(true, '15m')
+})
+it('supports independent auth_online filter without forcing 15m traffic window', () => {
+  fixture.total = 456
+  fixture.items = [{ endpoint_id: 'auth-ep-1', current_ip: '192.0.2.25' }]
+  setup('/devices?tab=terminal&view=history&auth_online=true')
+  expect(document.querySelector('.asset-result-total')).toHaveTextContent('当前认证在线 456 台终端')
+  expect(fixture.devicesCalls).toHaveBeenLastCalledWith(
+    expect.objectContaining({ view: 'history', auth_online: true }),
+    true,
+  )
 })
 it('supports quick device_type pills without mounting deprecated campus filters', async () => {
   fixture.diagnosticsData = {

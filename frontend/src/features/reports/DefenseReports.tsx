@@ -82,6 +82,20 @@ const windowOptions = [
   { value: '1h', label: '近 1 小时' },
 ]
 
+const recognitionWindowOptions = [
+  { value: '15m', label: '近 15 分钟' },
+  { value: '1h', label: '近 1 小时' },
+  { value: '24h', label: '近 24 小时' },
+  { value: '7d', label: '近 7 天' },
+]
+
+const recognitionWindowFooterLabels: Record<string, string> = {
+  '15m': '近 15 分钟活跃',
+  '1h': '近 1 小时活跃',
+  '24h': '近 24 小时活跃',
+  '7d': '近 7 天活跃',
+}
+
 function ReportPanel<T>({
   icon,
   title,
@@ -223,7 +237,7 @@ export function RouterReport() {
           <>
             <div className="report-total">
               <strong>{total.toLocaleString('zh-CN')}</strong>
-              <span>台当前在线路由（已确认 {confirmed.toLocaleString('zh-CN')} 台）</span>
+              <span>台有效观测路由（已确认 {confirmed.toLocaleString('zh-CN')} 台）</span>
             </div>
             <dl className="report-facts">
               <div>
@@ -263,20 +277,36 @@ export function RouterReport() {
 export function EndpointCoverageReport() {
   const { data: session } = useSession()
   const canReadIdentity = can(session, 'identity:read')
-  const query = useDeviceRecognitionSummary(canReadIdentity)
+  const [window, setWindow] = useUrlState('recognition_window', '15m', ['15m', '1h', '24h', '7d'])
+  const query = useDeviceRecognitionSummary(canReadIdentity, window)
 
   if (!canReadIdentity) return null
 
   return (
-    <ReportPanel icon={<LaptopOutlined />} title="终端识别覆盖率与系统/厂商分布" query={query}>
+    <ReportPanel
+      icon={<LaptopOutlined />}
+      title="终端识别覆盖率与系统/厂商分布"
+      query={query}
+      extra={
+        <Select
+          className="report-select"
+          aria-label="终端统计时段"
+          value={window}
+          options={recognitionWindowOptions}
+          onChange={setWindow}
+          virtual={false}
+        />
+      }
+    >
       {(summary) => (
         <>
-          <EndpointRecognitionChart summary={summary} />
+          <EndpointRecognitionChart summary={summary} window={window} />
           <footer className="report-panel-footer">
             <span className="report-meta">
-              <time dateTime={summary.as_of}>{formatDateTime(summary.as_of)}</time> · 近 15 分钟活跃
+              <time dateTime={summary.as_of}>{formatDateTime(summary.as_of)}</time> ·{' '}
+              {recognitionWindowFooterLabels[window] ?? '近 15 分钟活跃'}
             </span>
-            <Link className="report-link" to="/devices?tab=terminal">
+            <Link className="report-link" to={`/devices?tab=terminal&window=${window}`}>
               查看终端列表
             </Link>
           </footer>

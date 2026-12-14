@@ -12,7 +12,7 @@ import (
 
 func TestRecognitionStatisticsCacheDoesNotServeExpiredBody(t *testing.T) {
 	value := statisticsResponse{body: []byte(`{"total_endpoints":42}`), contentType: "application/json", status: http.StatusOK,
-		asOf: time.Now().Add(-5*time.Minute - time.Second)}
+		asOf: time.Now().Add(-recognitionStatisticsMaxAge - time.Second)}
 	response := httptest.NewRecorder()
 	statisticsWriteRoute(response, "/device-recognition/summary", value)
 	if response.Code != http.StatusServiceUnavailable || strings.Contains(response.Body.String(), "total_endpoints") ||

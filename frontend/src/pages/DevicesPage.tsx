@@ -39,19 +39,23 @@ import {
 import { observedTimeLabel } from '../shared/ui/observedTime'
 
 const WINDOW_OPTIONS = [
-  { label: '实时在线', value: '15m' },
+  { label: '近 15 分钟', value: '15m' },
+  { label: '近 1 小时', value: '1h' },
   { label: '近 24 小时', value: '24h' },
   { label: '近 7 天', value: '7d' },
-  { label: '历史全部', value: 'all' },
+  { label: '全部', value: 'all' },
 ]
 
 const TOTAL_SCOPE_LABELS: Record<string, string> = {
-  all: '历史累计台账 ',
+  all: '累计台账 ',
   '10m': '近 10 分钟活跃 ',
-  '15m': '当前在线 ',
+  '15m': '近 15 分钟活跃 ',
+  '1h': '近 1 小时活跃 ',
   '24h': '近 24 小时活跃 ',
   '7d': '近 7 天活跃 ',
 }
+
+const AUTH_ONLINE_OPTIONS = [{ value: 'online', label: '当前认证在线' }]
 
 const CONFIDENCE_OPTIONS = [
   { value: 'high', label: '高可信 (≥85%)' },
@@ -89,6 +93,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
   const confidenceLevel = (params.get('confidence_level') || '') as
     | NonNullable<DeviceQuery['confidence_level']>
     | ''
+  const authOnline = params.get('auth_online') === 'true'
   const brand = params.get('brand') || undefined
   const osFamily = params.get('os_family') || undefined
   const ecosystem = params.get('ecosystem') || undefined
@@ -151,7 +156,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
   const windowControlValue =
     view === 'history'
       ? 'all'
-      : ['10m', '15m', '24h', '7d'].includes(quickWindow)
+      : ['10m', '15m', '1h', '24h', '7d'].includes(quickWindow)
         ? quickWindow
         : '15m'
   const summaryWindow = view === 'history' ? 'all' : windowControlValue
@@ -159,7 +164,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
 
   const sensorId = params.get('sensor_id') || undefined
   const hasFilters = Boolean(
-    query || deviceType || brand || confidenceLevel || osFamily || ecosystem || sensorId,
+    query || deviceType || brand || confidenceLevel || authOnline || osFamily || ecosystem || sensorId,
   )
 
   const baseListQuery: DeviceQuery = useMemo(
@@ -170,6 +175,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
       q: query,
       device_type: deviceType || undefined,
       confidence_level: confidenceLevel || undefined,
+      auth_online: authOnline || undefined,
       brand,
       os_family: osFamily,
       ecosystem,
@@ -183,6 +189,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
       query,
       deviceType,
       confidenceLevel,
+      authOnline,
       brand,
       osFamily,
       ecosystem,
@@ -331,6 +338,7 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
       device_type: undefined,
       brand: undefined,
       confidence_level: undefined,
+      auth_online: undefined,
       os_family: undefined,
       ecosystem: undefined,
     })
@@ -371,10 +379,10 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
                 className={`asset-online-dot ${dotClass}`}
                 title={
                   dotClass === 'is-online'
-                    ? '实时在线（15 分钟内活跃）'
+                    ? '近 15 分钟活跃'
                     : dotClass === 'is-recent'
-                      ? '近期活跃'
-                      : '离线静默'
+                      ? '近 24 小时活跃'
+                      : '静默记录'
                 }
               />
               <Link to={detailURL(row)} className="mono asset-id-ip-link">
@@ -535,6 +543,22 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
             onChange={(value) => change({ confidence_level: value })}
           />
 
+          <Select
+            allowClear
+            className="asset-clean-select"
+            aria-label="按认证状态筛选"
+            placeholder="认证状态"
+            value={authOnline ? 'online' : undefined}
+            options={AUTH_ONLINE_OPTIONS}
+            onChange={(value) => {
+              if (value === 'online') {
+                change({ auth_online: 'true', view: 'history', window: undefined })
+              } else {
+                change({ auth_online: undefined })
+              }
+            }}
+          />
+
           {hasFilters && (
             <Button type="link" size="small" onClick={clearAll}>
               重置筛选
@@ -636,7 +660,11 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
               <div className="asset-result-total">
                 {total !== undefined ? (
                   <Typography.Text type="secondary">
-                    {TOTAL_SCOPE_LABELS[windowControlValue] ?? '累计台账 '}
+                    {authOnline
+                      ? view === 'recent'
+                        ? `当前认证在线 · ${TOTAL_SCOPE_LABELS[windowControlValue] ?? ''}`
+                        : '当前认证在线 '
+                      : (TOTAL_SCOPE_LABELS[windowControlValue] ?? '累计台账 ')}
                     <strong className="tabular-num">{total.toLocaleString('zh-CN')}</strong> 台终端
                   </Typography.Text>
                 ) : metadata.isError ? (

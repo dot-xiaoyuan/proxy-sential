@@ -957,7 +957,7 @@ func (s *Server) runRecognitionCatalogWarmer(ctx context.Context, warmer store.E
 		if hasWindowWarmer {
 			extra := []string{"1h", "24h"}
 			if includeAll {
-				extra = append(extra, "all")
+				extra = append(extra, "7d", "30d", "all")
 			}
 			for _, win := range extra {
 				if warmCtx.Err() != nil {
@@ -978,7 +978,7 @@ func (s *Server) runRecognitionCatalogWarmer(ctx context.Context, warmer store.E
 		}
 		targets := warmWindows
 		if includeAll {
-			targets = append(append([]string{}, warmWindows...), "all")
+			targets = append(append([]string{}, warmWindows...), "7d", "30d", "all")
 		}
 		for _, window := range targets {
 			if ctx.Err() != nil {
@@ -2358,6 +2358,13 @@ func (s *Server) handleDeviceInventoryMode(w http.ResponseWriter, r *http.Reques
 	query.InventorySearchType = r.URL.Query().Get("search_type")
 	query.DeviceType = r.URL.Query().Get("device_type")
 	query.ConfidenceLevel = r.URL.Query().Get("confidence_level")
+	if rawAuthOnline := r.URL.Query().Get("auth_online"); rawAuthOnline != "" {
+		if rawAuthOnline != "true" && rawAuthOnline != "false" {
+			writeError(w, 400, "bad_device_query", "invalid auth_online")
+			return
+		}
+		query.AuthOnline = rawAuthOnline == "true"
+	}
 	if err := store.NormalizeInventorySearch(&query); err != nil {
 		writeError(w, 400, "bad_device_query", err.Error())
 		return

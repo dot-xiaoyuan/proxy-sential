@@ -38,7 +38,7 @@ const (
 	statisticsLoadLimit               = 12 * time.Second
 	sharedSummaryRefreshAfter         = 20 * time.Second
 	recognitionStatisticsRefreshAfter = 2 * time.Minute
-	recognitionStatisticsMaxAge       = 5 * time.Minute
+	recognitionStatisticsMaxAge       = 15 * time.Minute
 	recognitionStatisticsRetryDelay   = 15 * time.Second
 	recognitionCatalogRetryDelay      = 500 * time.Millisecond
 	recognitionCatalogRetryAttempts   = 4

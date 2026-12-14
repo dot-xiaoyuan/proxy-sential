@@ -41,6 +41,7 @@ type Query struct {
 	OSFamily        string
 	DeviceType      string
 	ConfidenceLevel string
+	AuthOnline      bool
 	From            string
 	To              string
 	Window          string

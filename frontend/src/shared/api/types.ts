@@ -408,6 +408,7 @@ export type DeviceQuery = {
   os_family?: string
   device_type?: string
   confidence_level?: 'high' | 'medium' | 'low' | 'unidentified'
+  auth_online?: boolean
   sensor_id?: string
   campus_id?: string
   department?: string

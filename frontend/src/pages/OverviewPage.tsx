@@ -99,21 +99,18 @@ export function OverviewPage() {
   const recognitionWindow = quickWindow === '10m' ? '15m' : quickWindow
   const recognitionSummary = useDeviceRecognitionSummary(canReadIdentity, recognitionWindow)
 
-  const deviceLinkWindow = ['15m', '24h', '7d'].includes(recognitionWindow)
+  const deviceLinkWindow = ['15m', '1h', '24h', '7d'].includes(recognitionWindow)
     ? recognitionWindow
     : '15m'
   const terminalWindowLabels: Record<string, string> = {
-    '15m': '当前在线终端',
+    '15m': '近 15 分钟活跃终端',
     '1h': '近 1 小时活跃终端',
     '24h': '近 24 小时活跃终端',
     '7d': '近 7 天活跃终端',
     '30d': '近 30 天活跃终端',
   }
-  const terminalMetricTitle = terminalWindowLabels[recognitionWindow] || '当前在线终端'
-  const distributionTitle =
-    recognitionWindow === '15m'
-      ? '当前在线终端类型分布'
-      : `${terminalMetricTitle.replace('活跃终端', '')}终端类型分布`
+  const terminalMetricTitle = terminalWindowLabels[recognitionWindow] || '近 15 分钟活跃终端'
+  const distributionTitle = `${terminalMetricTitle.replace('活跃终端', '')}终端类型分布`
 
   const routerSummary = useQuery({
     queryKey: sharedQueryKeys.routerSummary,
@@ -248,9 +245,11 @@ export function OverviewPage() {
               icon={<LaptopOutlined className="text-primary-color" />}
               statusColor="blue"
               statusText={
-                typeof typeRecognitionRate === 'number'
-                  ? `类型识别 ${(typeRecognitionRate * 100).toFixed(1)}%`
-                  : '查看终端'
+                (recognitionSummary.data?.auth_online_endpoints ?? 0) > 0
+                  ? `认证在线 ${(recognitionSummary.data?.auth_online_endpoints ?? 0).toLocaleString('zh-CN')} 台`
+                  : typeof typeRecognitionRate === 'number'
+                    ? `类型识别 ${(typeRecognitionRate * 100).toFixed(1)}%`
+                    : '查看终端'
               }
               title={terminalMetricTitle}
               value={onlineEndpointsCount}
@@ -288,7 +287,7 @@ export function OverviewPage() {
               statusText={
                 routerSummary.data ? `已确认 ${routerSummary.data.confirmed} 台` : '查看路由器'
               }
-              title="在线路由器数"
+              title="有效观测路由"
               value={routerTotal ?? 0}
             />
           </Link>
@@ -296,7 +295,7 @@ export function OverviewPage() {
           <AppMetricCard
             icon={<CheckCircleOutlined className="text-success-color" />}
             statusColor="green"
-            statusText="当前在线"
+            statusText="近期活跃"
             title="异常账号"
             value={overview.data.throughput.risks}
           />
