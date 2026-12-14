@@ -49,13 +49,14 @@ func newStatisticsCache() *statisticsCache {
 }
 func isStatisticsRoute(path string) bool {
 	switch path {
-	case "/overview", "/activity/overview", "/activity/reports", "/dpi/overview", "/dpi/trends", "/dpi/protocol-flows", "/dpi/fingerprint-conflicts", "/device-fingerprint-conflicts", "/device-recognition/summary", "/application-activity", "/shared-access/observations/summary":
+	case "/overview", "/activity/overview", "/activity/reports", "/dpi/overview", "/dpi/trends", "/dpi/protocol-flows", "/dpi/fingerprint-conflicts", "/device-fingerprint-conflicts", "/device-recognition/summary", "/application-activity", "/shared-access/observations/summary", "/router-observations/summary", "/policy-decisions/shared-trend":
 		return true
 	}
 	return false
 }
 func statisticsRefreshInterval(path string) time.Duration {
-	if path == "/shared-access/observations/summary" {
+	switch path {
+	case "/shared-access/observations/summary", "/router-observations/summary", "/policy-decisions/shared-trend":
 		return sharedSummaryRefreshAfter
 	}
 	return 2 * time.Second
@@ -72,7 +73,8 @@ func statisticsKey(r *http.Request, path string) string {
 	}
 	query := r.URL.Query()
 	query.Del("refresh")
-	if path == "/shared-access/observations/summary" {
+	switch path {
+	case "/shared-access/observations/summary", "/router-observations/summary", "/policy-decisions/shared-trend":
 		return path + "?" + query.Encode()
 	}
 	session := sessionFromContext(r.Context())

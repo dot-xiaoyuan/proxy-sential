@@ -121,10 +121,20 @@ func apiDiagnosticRoute(request *http.Request) string {
 		return "reports.outbox.item"
 	case path == "/behavior-reports/channels" || strings.HasPrefix(path, "/behavior-reports/channels/"):
 		return "reports.channels"
+	case path == "/overview":
+		return "overview"
 	case path == "/router-observations":
 		return "router_observations.list"
+	case path == "/router-observations/summary":
+		return "router_observations.summary"
 	case strings.HasPrefix(path, "/router-observations/"):
 		return "router_observations.item"
+	case path == "/shared-access/observations/summary":
+		return "shared_access.summary"
+	case path == "/policy-decisions/shared-trend":
+		return "policy_decisions.shared_trend"
+	case path == "/device-recognition/summary":
+		return "device_recognition.summary"
 	case path == "/discovery/devices":
 		if request.URL.Query().Get("mode") == "passive" {
 			kind := request.URL.Query().Get("type")

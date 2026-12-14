@@ -37,7 +37,7 @@ func (s *PostgresStore) GetRouterObservationReport(ctx context.Context) (RouterO
 	var report RouterObservationReport
 	var topBrandsRaw []byte
 	err = s.db.QueryRowContext(ctx, `WITH current_routers AS MATERIALIZED (
- SELECT DISTINCT ON (device_key) status, COALESCE(NULLIF(trim(assessment->>'brand'), ''), '') AS brand
+ SELECT DISTINCT ON (device_key) status, COALESCE(NULLIF(trim(brand), ''), '') AS brand
  FROM router_assessments `+where+`
  ORDER BY device_key,status_rank DESC,confidence DESC,(endpoint_id<>'') DESC,last_seen DESC,assessment_id
 )

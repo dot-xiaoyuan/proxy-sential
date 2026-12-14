@@ -222,8 +222,17 @@ func TestIdentityIngestLoadBatchStatusUsesIndexedFastPathAndCache(t *testing.T) 
 }
 
 func TestSharedAccessSummaryUsesStatisticsCacheAndRefreshBypass(t *testing.T) {
-	if !isStatisticsRoute("/shared-access/observations/summary") {
-		t.Fatal("/shared-access/observations/summary must be routed through statisticsCache")
+	for _, path := range []string{
+		"/shared-access/observations/summary",
+		"/router-observations/summary",
+		"/policy-decisions/shared-trend",
+	} {
+		if !isStatisticsRoute(path) {
+			t.Fatalf("%s must be routed through statisticsCache", path)
+		}
+		if got := statisticsRefreshInterval(path); got != sharedSummaryRefreshAfter {
+			t.Fatalf("%s refresh interval = %v, want %v", path, got, sharedSummaryRefreshAfter)
+		}
 	}
 	cache := newStatisticsCache()
 	calls := 0
