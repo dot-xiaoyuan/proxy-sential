@@ -73,7 +73,7 @@ func TestProjectionMarksSnapshotProjected(t *testing.T) {
 	mock.ExpectExec(regexp.QuoteMeta(snapshotLogProjectedSQL)).
 		WithArgs(reconcileScope.Source, reconcileScope.SensorID, reconcileScope.CampusID, reconcileScope.AccessDomain, "snap-p").
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectQuery(`UPDATE account_identity_session_projection p SET document=jsonb_set.*NOT EXISTS`).WillReturnRows(sqlmock.NewRows([]string{"ip"}))
+	mock.ExpectQuery(`WITH to_close AS MATERIALIZED[\s\S]*NOT EXISTS[\s\S]*UPDATE account_identity_session_projection p[\s\S]*SET document=jsonb_set`).WillReturnRows(sqlmock.NewRows([]string{"ip"}))
 	mock.ExpectExec(`UPDATE shared_observation_wakes SET received_at`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectCommit()
 	tx, err := db.Begin()
@@ -101,7 +101,7 @@ func TestProjectionRecordsChangedAndEndedIPs(t *testing.T) {
 	mock.ExpectQuery(`INSERT INTO account_identity_projection_sources`).WillReturnRows(sqlmock.NewRows([]string{"latest"}).AddRow(true))
 	mock.ExpectExec(regexp.QuoteMeta(snapshotLogProjectedSQL)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`INSERT INTO account_identity_session_projection`).WillReturnRows(sqlmock.NewRows([]string{"ip"}).AddRow("192.0.2.7"))
-	mock.ExpectQuery(`UPDATE account_identity_session_projection p SET document=jsonb_set.*NOT EXISTS`).WillReturnRows(sqlmock.NewRows([]string{"ip"}).AddRow("192.0.2.8"))
+	mock.ExpectQuery(`WITH to_close AS MATERIALIZED[\s\S]*NOT EXISTS[\s\S]*UPDATE account_identity_session_projection p[\s\S]*SET document=jsonb_set`).WillReturnRows(sqlmock.NewRows([]string{"ip"}).AddRow("192.0.2.8"))
 	mock.ExpectExec(`INSERT INTO shared_observation_wakes`).WillReturnResult(sqlmock.NewResult(0, 2))
 	mock.ExpectExec(`UPDATE shared_observation_wakes SET received_at`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()

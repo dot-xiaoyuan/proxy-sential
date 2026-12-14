@@ -215,10 +215,25 @@ func projectIdentitySnapshot(ctx context.Context, tx *sql.Tx, snapshot IdentityS
 	if err = flush(); err != nil {
 		return err
 	}
-	// A snapshot can contain tens of thousands of members. NOT (... = ANY(array))
-	// compares every open session against the whole array; the anti join builds
-	// one hash table of the snapshot keys and probes it once per open session.
-	rows, err := tx.QueryContext(ctx, `UPDATE account_identity_session_projection p SET document=jsonb_set(jsonb_set(p.document,'{ended_at}',to_jsonb($7::text)), '{session_status}','"stop"'::jsonb),confirmed_at=$5::timestamptz WHERE p.source=$1 AND p.sensor_id=$2 AND p.campus_id=$3 AND p.access_domain=$4 AND p.confirmed_at<=$5::timestamptz AND COALESCE(p.document->>'ended_at','')='' AND NOT EXISTS (SELECT 1 FROM unnest($6::text[]) AS snapshot_member(key) WHERE snapshot_member.key=p.session_id||chr(31)||p.ip) RETURNING p.ip`, snapshot.Source, snapshot.SensorID, snapshot.CampusID, snapshot.AccessDomain, snapshot.ObservedAt, keys, snapshot.ObservedAt.UTC().Format(time.RFC3339Nano))
+	// A snapshot can contain tens of thousands of members. 先在 CTE 内通过覆盖部分索引
+	// account_identity_projection_open_reconcile_idx 做纯 Index Only Scan + Hash Anti Join，
+	// 只筛出真正已下线的少数主键，再按主键点查回表 UPDATE，避免 PG 将全部上万条活跃行提前回表加锁。
+	rows, err := tx.QueryContext(ctx, `WITH to_close AS MATERIALIZED (
+ SELECT p.session_id, p.ip
+ FROM account_identity_session_projection p
+ WHERE p.source=$1 AND p.sensor_id=$2 AND p.campus_id=$3 AND p.access_domain=$4
+   AND p.confirmed_at<=$5::timestamptz
+   AND COALESCE(p.document->>'ended_at','')=''
+   AND NOT EXISTS (SELECT 1 FROM unnest($6::text[]) AS snapshot_member(key) WHERE snapshot_member.key=p.session_id||chr(31)||p.ip)
+)
+UPDATE account_identity_session_projection p
+SET document=jsonb_set(jsonb_set(p.document,'{ended_at}',to_jsonb($7::text)), '{session_status}','"stop"'::jsonb),
+    confirmed_at=$5::timestamptz
+FROM to_close c
+WHERE p.source=$1 AND p.sensor_id=$2 AND p.campus_id=$3 AND p.access_domain=$4
+  AND p.session_id=c.session_id AND p.ip=c.ip
+  AND COALESCE(p.document->>'ended_at','')=''
+RETURNING p.ip`, snapshot.Source, snapshot.SensorID, snapshot.CampusID, snapshot.AccessDomain, snapshot.ObservedAt, keys, snapshot.ObservedAt.UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return err
 	}

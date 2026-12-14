@@ -25,6 +25,10 @@ func TestEndpointStateReadsCurrentSnapshotMembers(t *testing.T) {
 	if !strings.Contains(projectionCurrentSQL, "src.observed_at>=now()-make_interval(secs=>GREATEST(60,LEAST(86400,COALESCE(NULLIF(p.document->>'reconcile_interval_seconds','')::int,1800)))*3)") {
 		t.Fatalf("projection freshness differs from the router binding rule: %s", projectionCurrentSQL)
 	}
+	// 确保 sess_agg 显式携带非空 endpoint_id 谓词，以命中 account_sessions_active_endpoint_lookup_idx 部分索引。
+	if !strings.Contains(endpointStateSQL, "WHERE s.ended_at IS NULL AND s.endpoint_id IS NOT NULL AND s.endpoint_id<>''") {
+		t.Fatalf("endpoint state sess_agg lacks partial index predicate: %s", endpointStateSQL)
+	}
 }
 
 // Projection membership changes (a member joins, changes or ends) must reach the terminal row through

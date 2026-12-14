@@ -329,7 +329,7 @@ sess_agg AS (
    'dims',jsonb_strip_nulls(jsonb_build_object('campus_id',nullif(s.campus_id::text,''),'building_id',nullif(s.building_id::text,''),'network_zone_id',nullif(s.network_zone_id::text,''),'department',nullif(s.department::text,''),'person_type',nullif(s.person_type::text,''),
      'ssid',nullif(s.ssid::text,''),'vlan',nullif(s.vlan::text,''),'ap',nullif(s.ap::text,''),'nas_ip',host(s.nas_ip))))) AS sessions
  FROM account_sessions s JOIN ids ON s.endpoint_id=ids.id
- WHERE s.ended_at IS NULL AND (s.last_confirmed_at>now()-$2::interval OR (s.last_confirmed_at IS NULL AND s.updated_at>now()-$2::interval))
+ WHERE s.ended_at IS NULL AND s.endpoint_id IS NOT NULL AND s.endpoint_id<>'' AND (s.last_confirmed_at>now()-$2::interval OR (s.last_confirmed_at IS NULL AND s.updated_at>now()-$2::interval))
  GROUP BY s.endpoint_id
 ),
 proj_agg AS (
