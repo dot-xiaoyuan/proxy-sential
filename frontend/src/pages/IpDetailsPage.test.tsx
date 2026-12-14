@@ -6,15 +6,13 @@ import { IpDetailsPage } from './IpDetailsPage'
 
 const data = vi.hoisted(() => ({ risk: {} as RiskSnapshot, inventory: {} as IpDeviceInventory }))
 vi.mock('../shared/api/queries', () => ({
-  useSession: () => ({ data: { permissions: ['identity:read'] } }),
+  useSession: () => ({ data: { permissions: ['identity:read', 'evidence:read'] } }),
   useIpRisk: () => ({ data: data.risk }),
   useIpDevices: () => ({ data: data.inventory }),
   useIpEvidence: () => ({}),
   useIpEvents: () => ({}),
-  useIpActivity: () => ({}),
   useCreateLabel: () => ({ isPending: false, mutate: vi.fn() }),
 }))
-vi.mock('../features/applications/ApplicationActivity', () => ({ ApplicationActivity: () => null }))
 afterEach(cleanup)
 const risk: RiskSnapshot = {
   ip: '192.0.2.82',
@@ -192,4 +190,30 @@ it('撤销的历史系统推测弱化展示，原始值和 MAC 身份可追溯',
   expect(
     screen.getByTitle('mac-proof').closest('.device-signal-token')?.querySelector('.ant-tag-green'),
   ).toBeInTheDocument()
+})
+
+it('聚焦防代理双核心标签页并支持直达终端档案', () => {
+  setup(risk, {
+    ...inventory,
+    devices: [
+      {
+        ...inventory.devices[0],
+        device_id: 'mac:80:ae:54:88:c3:a6',
+        endpoint_id: 'mac:80:ae:54:88:c3:a6',
+        label: '路由器 TP-LINK',
+        brand: 'TP-LINK',
+        device_type: 'router',
+        confidence: 0.88,
+      },
+    ],
+  })
+  expect(screen.getByRole('tab', { name: '终端识别与流量观察' })).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: '共享与路由证据' })).toBeInTheDocument()
+  expect(screen.queryByRole('tab', { name: '访问行为概览' })).toBeNull()
+  expect(screen.queryByRole('tab', { name: '应用访问' })).toBeNull()
+  expect(screen.getByText('路由器')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '查看终端档案' })).toHaveAttribute(
+    'href',
+    expect.stringContaining('/devices/mac%3A80%3Aae%3A54%3A88%3Ac3%3Aa6'),
+  )
 })

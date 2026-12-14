@@ -240,7 +240,50 @@ export function IpTrafficObservations({
           {page.status === 'ready' && (
             <>
               {page.events.length === 0 ? (
-                <p>该范围内没有已记录的流量摘要。</p>
+                <div className="ip-traffic-empty-hint">
+                  <p>该范围内没有已记录的流量摘要。</p>
+                  <div className="ip-traffic-actions">
+                    {owner === 'handshake-sidecar' && (
+                      <Button
+                        size="small"
+                        onClick={() => {
+                          setOwner('packet-sidecar')
+                          setProtocol('')
+                          setPageNumber(1)
+                          setSelected(null)
+                          setQuery((prev) => ({
+                            ...prev,
+                            source_owner: 'packet-sidecar',
+                            protocol: undefined,
+                          }))
+                        }}
+                      >
+                        切换数据包采集（TTL）
+                      </Button>
+                    )}
+                    {identityLastSeen &&
+                      Number.isFinite(Date.parse(identityLastSeen)) &&
+                      Date.parse(identityLastSeen) < Date.parse(page.from) && (
+                        <Button
+                          size="small"
+                          onClick={() => {
+                            const endMs = Math.min(Date.now(), Date.parse(identityLastSeen) + 60_000)
+                            const startMs = endMs - 15 * 60_000
+                            const nextFrom = new Date(startMs).toISOString()
+                            const nextTo = new Date(endMs).toISOString()
+                            setFrom(localTime(nextFrom))
+                            setTo(localTime(nextTo))
+                            setValidation('')
+                            setPageNumber(1)
+                            setSelected(null)
+                            setQuery((prev) => ({ ...prev, from: nextFrom, to: nextTo }))
+                          }}
+                        >
+                          定位到最近活跃 15 分钟
+                        </Button>
+                      )}
+                  </div>
+                </div>
               ) : (
                 <p className="ip-traffic-page-count">本页 {page.events.length} 条观测摘要</p>
               )}

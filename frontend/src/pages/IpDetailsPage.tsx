@@ -3,19 +3,18 @@ import '../styles/pages/shared-access.css'
 import { Notice as Alert } from '../shared/ui/Notice'
 import { safeReturnTo } from '../shared/routing/returnTo'
 import { useUrlState } from '../shared/ui/useUrlState'
-import { ApplicationActivity } from '../features/applications/ApplicationActivity'
 import { IpTrafficObservations } from '../widgets/IpTrafficObservations'
 
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Descriptions, Progress, Skeleton, Space, Statistic, Tabs, Tag, Typography } from 'antd'
 
+import { deviceTypeLabel } from '../entities/device/DeviceInventoryCells'
 import { EvidenceList } from '../entities/evidence/EvidenceList'
 import { RiskLevelTag } from '../entities/risk/RiskLevelTag'
 import { RiskScore } from '../entities/risk/RiskScore'
 import { ReviewStatusTag } from '../entities/risk/ReviewStatusTag'
 import { LabelPanel } from '../features/labels/LabelPanel'
 import {
-  useIpActivity,
   useIpDevices,
   useIpEvidence,
   useIpEvents,
@@ -23,8 +22,6 @@ import {
   useSession,
 } from '../shared/api/queries'
 import type {
-  ActivityAccess,
-  ActivityCount,
   DeviceConflict,
   DeviceSignal,
   IpDeviceInventory,
@@ -35,17 +32,13 @@ import type {
 } from '../shared/api/types'
 import { can } from '../shared/auth/permissions'
 import { displayField, statusText } from '../shared/ui/status'
-import { AppErrorAlert, AppFactBar, AppListHeader, AppTable, formatDateTime } from '../shared/ui'
+import { AppErrorAlert, AppFactBar, formatDateTime } from '../shared/ui'
 
 export function IpDetailsPage() {
   const ip = useParams().ip ?? ''
+  const location = useLocation()
   const [params] = useSearchParams()
-  const [activeTab, setActiveTab] = useUrlState('tab', 'devices', [
-    'devices',
-    'activity',
-    'applications',
-    'evidence',
-  ])
+  const [activeTab, setActiveTab] = useUrlState('tab', 'devices', ['devices', 'evidence'])
   const session = useSession()
   const risk = useIpRisk(ip)
   const evidence = useIpEvidence(
@@ -53,7 +46,6 @@ export function IpDetailsPage() {
     { limit: 20 },
     activeTab === 'evidence' && can(session.data, 'evidence:read'),
   )
-  const activity = useIpActivity(ip, activeTab === 'activity' && can(session.data, 'dpi:read'))
   const devices = useIpDevices(
     ip,
     {
@@ -76,10 +68,9 @@ export function IpDetailsPage() {
 
   const evidenceItems = evidence.data?.evidence ?? []
   const eventItems = events.data?.events ?? []
-  const profile = activity.data
   const deviceInventory = devices.data
-  const recentAccesses = profile?.recent_accesses.slice(0, 8) ?? []
   const hasRiskAssessment = Boolean(risk.data.window) && risk.data.window !== 'none'
+  const currentReturnTo = `${location.pathname}${location.search}`
 
   return (
     <main className="page ip-details-page">
@@ -89,7 +80,7 @@ export function IpDetailsPage() {
             {ip}
           </Typography.Title>
           <Typography.Text type="secondary">
-            风险解释、终端识别、访问行为概览、证据时间线和人工标注。
+            共享风险解释、终端识别、流量观测和路由器与共享证据。
           </Typography.Text>
         </div>
         <Space wrap>
@@ -219,19 +210,11 @@ export function IpDetailsPage() {
           activeKey={activeTab}
           onChange={setActiveTab}
           items={[
-            { key: 'devices', label: '终端识别' },
-            { key: 'activity', label: '访问行为概览' },
-            { key: 'applications', label: '应用访问' },
-            { key: 'evidence', label: '证据与技术信息' },
+            { key: 'devices', label: '终端识别与流量观察' },
+            { key: 'evidence', label: '共享与路由证据' },
           ]}
         />
       </section>
-
-      {activeTab === 'applications' && (
-        <section className="surface">
-          <ApplicationActivity ip={ip} />
-        </section>
-      )}
 
       {activeTab === 'devices' && (
         <section className="surface">
@@ -241,7 +224,7 @@ export function IpDetailsPage() {
           ) : devices.isError ? (
             <Alert showIcon title="终端识别读取失败" type="warning" />
           ) : deviceInventory ? (
-            renderDeviceInventory(deviceInventory)
+            renderDeviceInventory(deviceInventory, currentReturnTo)
           ) : null}
         </section>
       )}
@@ -255,179 +238,38 @@ export function IpDetailsPage() {
         />
       )}
 
-      {activeTab === 'activity' && (
-        <section className="surface">
-          <Typography.Title level={4}>访问行为概览</Typography.Title>
-          {activity.isLoading ? (
-            <Skeleton active paragraph={{ rows: 4 }} />
-          ) : activity.isError ? (
-            <Alert showIcon title="访问行为概览读取失败" type="warning" />
-          ) : !profile || profile.event_count === 0 ? (
-            <Typography.Text type="secondary">暂无该 IP 的近期访问行为统计</Typography.Text>
-          ) : (
-            <Space className="full-width" orientation="vertical" size="middle">
-              <div className="metric-grid">
-                <div className="surface metric-card">
-                  <Statistic title="分析样本" value={profile.event_count} />
-                </div>
-                <div className="surface metric-card">
-                  <Statistic title="访问域名" value={profile.top_domains.length} />
-                </div>
-                <div className="surface metric-card">
-                  <Statistic title="目的 IP" value={profile.top_dst_ips.length} />
-                </div>
-                <div className="surface metric-card">
-                  <Statistic title="目的端口" value={profile.top_dst_ports.length} />
-                </div>
-              </div>
-
-              <section className="activity-insight-grid">
-                <div className="activity-insight-panel">
-                  <div className="section-title-row">
-                    <Typography.Title level={5}>主要访问对象</Typography.Title>
-                    <Typography.Text type="secondary">
-                      Top {Math.min(profile.top_domains.length, 8)}
-                    </Typography.Text>
-                  </div>
-                  {renderRankList(profile.top_domains, '暂无 DNS/HTTP Host/SNI')}
-                </div>
-                <div className="activity-insight-panel">
-                  <div className="section-title-row">
-                    <Typography.Title level={5}>目的分布</Typography.Title>
-                    <Typography.Text type="secondary">端口 / 协议</Typography.Text>
-                  </div>
-                  {renderRankList(
-                    [...profile.top_dst_ports, ...profile.protocol_counts],
-                    '暂无端口或协议分布',
-                    6,
-                  )}
-                </div>
-                <div className="activity-insight-panel">
-                  <div className="section-title-row">
-                    <Typography.Title level={5}>客户端特征</Typography.Title>
-                    <Typography.Text type="secondary">UA / TLS</Typography.Text>
-                  </div>
-                  <Typography.Text className="activity-subtitle" type="secondary">
-                    User-Agent 弱信号
-                  </Typography.Text>
-                  {renderRankList(profile.top_user_agents, '暂无 User-Agent 弱信号', 4)}
-                  <Typography.Text className="activity-subtitle" type="secondary">
-                    TLS 指纹
-                  </Typography.Text>
-                  {renderRankList(profile.top_tls_fingerprints, '暂无 JA3/JA4', 4)}
-                </div>
-                <div className="activity-insight-panel">
-                  <div className="section-title-row">
-                    <Typography.Title level={5}>分协议对象</Typography.Title>
-                    <Typography.Text type="secondary">HTTP / TLS</Typography.Text>
-                  </div>
-                  <Typography.Text className="activity-subtitle" type="secondary">
-                    HTTP Host
-                  </Typography.Text>
-                  {renderRankList(profile.top_http_hosts, '暂无 HTTP Host', 4)}
-                  <Typography.Text className="activity-subtitle" type="secondary">
-                    TLS SNI
-                  </Typography.Text>
-                  {renderRankList(profile.top_tls_sni, '暂无 TLS SNI', 4)}
-                </div>
-              </section>
-
-              <div>
-                <AppListHeader
-                  title="最近访问样本"
-                  count={`${recentAccesses.length} 条`}
-                  description="仅展示最近记录，完整明细见流量记录样本"
-                />
-                <AppTable<ActivityAccess>
-                  columns={[
-                    {
-                      title: '时间',
-                      dataIndex: 'timestamp',
-                      width: 170,
-                      render: (value: string) => formatDateTime(value),
-                    },
-                    {
-                      title: '类型',
-                      dataIndex: 'type',
-                      width: 80,
-                      render: (value: string) => <Tag className="compact-tag">{value}</Tag>,
-                    },
-                    {
-                      title: '访问对象',
-                      dataIndex: 'target',
-                      render: (value: string, row) => (
-                        <Space orientation="vertical" size={0}>
-                          <Typography.Text className="mono wrap-text">{value}</Typography.Text>
-                          <Typography.Text type="secondary" className="font-size-sm">
-                            {row.target_kind}
-                          </Typography.Text>
-                        </Space>
-                      ),
-                    },
-                    {
-                      title: '目的',
-                      width: 160,
-                      render: (_, row) => (
-                        <Typography.Text className="mono">
-                          {row.dst_ip ?? ''}
-                          {row.dst_port ? `:${row.dst_port}` : ''}
-                        </Typography.Text>
-                      ),
-                    },
-                    {
-                      title: 'UA 弱信号 / 方法',
-                      render: (_, row) => (
-                        <Typography.Text className="wrap-text">
-                          {[row.method, row.user_agent].filter(Boolean).join(' / ') || ''}
-                        </Typography.Text>
-                      ),
-                    },
-                  ]}
-                  dataSource={recentAccesses}
-                  pagination={false}
-                  rowKey="event_id"
-                  scroll={{ x: 720 }}
-                  size="small"
-                />
-              </div>
-            </Space>
-          )}
-        </section>
-      )}
-
       {activeTab === 'evidence' && (
         <section className="surface">
-          <Typography.Title level={4}>证据时间线</Typography.Title>
-          <Typography.Text type="secondary">
-            默认展示摘要，完整原始字段请进入事件检索按 event_id 下钻。
-          </Typography.Text>
-          <Tabs
-            className="audit-sample-tabs"
-            items={[
-              {
-                key: 'evidence',
-                label: `证据摘要 ${evidenceItems.length}`,
-                children: evidence.isLoading ? (
-                  <Skeleton active paragraph={{ rows: 4 }} />
-                ) : evidence.isError ? (
-                  <Alert showIcon title="证据摘要读取失败" type="warning" />
-                ) : (
-                  <EvidenceList evidence={evidenceItems} />
-                ),
-              },
-              {
-                key: 'events',
-                label: `流量记录 ${eventItems.length}`,
-                children: events.isLoading ? (
-                  <Skeleton active paragraph={{ rows: 4 }} />
-                ) : events.isError ? (
-                  <Alert showIcon title="流量记录样本读取失败" type="warning" />
-                ) : (
-                  renderEventSamples(eventItems)
-                ),
-              },
-            ]}
-          />
+          <Typography.Title level={4}>共享与路由证据</Typography.Title>
+          {evidence.isLoading ? (
+            <Skeleton active paragraph={{ rows: 4 }} />
+          ) : evidence.isError ? (
+            <Alert showIcon title="证据摘要读取失败" type="warning" />
+          ) : eventItems.length === 0 ? (
+            <EvidenceList evidence={evidenceItems} />
+          ) : (
+            <Tabs
+              className="audit-sample-tabs"
+              items={[
+                {
+                  key: 'evidence',
+                  label: `证据摘要 ${evidenceItems.length}`,
+                  children: <EvidenceList evidence={evidenceItems} />,
+                },
+                {
+                  key: 'events',
+                  label: `流量记录 ${eventItems.length}`,
+                  children: events.isLoading ? (
+                    <Skeleton active paragraph={{ rows: 4 }} />
+                  ) : events.isError ? (
+                    <Alert showIcon title="流量记录样本读取失败" type="warning" />
+                  ) : (
+                    renderEventSamples(eventItems)
+                  ),
+                },
+              ]}
+            />
+          )}
         </section>
       )}
     </main>
@@ -478,10 +320,14 @@ function negativeEvidenceLabel(type: NegativeEvidence['type']) {
   return labels[type] ?? type
 }
 
-function renderDeviceInventory(inventory: IpDeviceInventory) {
+function renderDeviceInventory(inventory: IpDeviceInventory, returnTo: string) {
   const confidencePercent = Math.round(inventory.confidence * 100)
-  const hasDHCPStrongSignal = inventory.signals.some(
-    (signal) => signal.strength === 'strong' && signal.source === 'dhcp',
+  const hasStrongIdentitySignal = inventory.signals.some(
+    (signal) =>
+      signal.strength === 'strong' &&
+      (signal.source === 'dhcp' ||
+        signal.source === 'auth_session' ||
+        signal.source === 'router_protocol'),
   )
   return (
     <Space className="full-width" orientation="vertical" size="middle">
@@ -523,7 +369,7 @@ function renderDeviceInventory(inventory: IpDeviceInventory) {
         </div>
       </div>
 
-      {!hasDHCPStrongSignal && (
+      {!hasStrongIdentitySignal && (
         <AppFactBar
           label="终端识别信号"
           items={[
@@ -537,7 +383,7 @@ function renderDeviceInventory(inventory: IpDeviceInventory) {
         <Typography.Text type="secondary">当前 IP 没有足够信号生成终端候选。</Typography.Text>
       ) : (
         <div className="device-card-grid">
-          {inventory.devices.map((device) => renderObservedDevice(device))}
+          {inventory.devices.map((device) => renderObservedDevice(device, returnTo))}
         </div>
       )}
 
@@ -553,12 +399,15 @@ function renderDeviceInventory(inventory: IpDeviceInventory) {
   )
 }
 
-function renderObservedDevice(device: ObservedDevice) {
+function renderObservedDevice(device: ObservedDevice, returnTo: string) {
   const historicalHint = (signal: DeviceSignal) =>
     (signal.source === 'dhcp' || signal.source === 'software') &&
     (((signal.kind === 'os_family' || signal.kind === 'device_hint') &&
       !displayField(device.os_family)) ||
       (signal.kind === 'device_type' && !displayField(device.device_type)))
+  const endpointId =
+    device.endpoint_id || (device.device_id.startsWith('mac:') ? device.device_id : '')
+  const typeText = displayField(device.device_type) ? deviceTypeLabel(device.device_type) : ''
   return (
     <div className="device-card" key={device.device_id}>
       <div className="device-card-header">
@@ -566,6 +415,13 @@ function renderObservedDevice(device: ObservedDevice) {
           <Typography.Text className="wrap-text" strong>
             {displayField(device.label)}
           </Typography.Text>
+          {endpointId && (
+            <Link
+              to={`/devices/${encodeURIComponent(endpointId)}?return_to=${encodeURIComponent(returnTo)}`}
+            >
+              查看终端档案
+            </Link>
+          )}
         </div>
         <Progress
           className="device-confidence"
@@ -577,7 +433,7 @@ function renderObservedDevice(device: ObservedDevice) {
         <DeviceAttribute label="品牌" value={device.brand} />
         <DeviceAttribute label="厂商" value={device.vendor} />
         <DeviceAttribute label="系统" value={device.os_family} />
-        <DeviceAttribute label="类型" value={device.device_type} />
+        <DeviceAttribute label="类型" value={typeText} />
         <DeviceAttribute label="型号" value={device.model} />
       </div>
       <Typography.Paragraph className="device-summary" type="secondary">
@@ -771,6 +627,9 @@ function signalStrengthText(strength: string) {
 
 function signalSourceText(source: string) {
   if (source === 'dhcp' || source === 'device') return 'DHCP'
+  if (source === 'auth_session') return '认证会话'
+  if (source === 'router_protocol') return '路由协议'
+  if (source === 'endpoint_profile') return '终端画像'
   if (source === 'http_ua') return 'UA'
   if (source === 'tls_fingerprint') return 'TLS'
   if (source === 'tcp_stack') return 'TCP'
@@ -790,30 +649,4 @@ function deviceStatusText(status: string) {
     default:
       return '终端信号不足'
   }
-}
-
-function renderRankList(items: ActivityCount[], empty: string, limit = 8) {
-  if (items.length === 0) {
-    return <Typography.Paragraph type="secondary">{empty}</Typography.Paragraph>
-  }
-  const visibleItems = items.slice(0, limit)
-  const hiddenCount = items.length - visibleItems.length
-  return (
-    <div className="rank-compact-list">
-      {visibleItems.map((item, index) => (
-        <div className="rank-compact-row" key={`${item.value}-${item.count}`}>
-          <span className="rank-compact-index">{index + 1}</span>
-          <Typography.Text className="mono rank-compact-value" ellipsis={{ tooltip: item.value }}>
-            {item.value}
-          </Typography.Text>
-          <Typography.Text className="rank-compact-count">×{item.count}</Typography.Text>
-        </div>
-      ))}
-      {hiddenCount > 0 && (
-        <Typography.Text className="compact-muted-row" type="secondary">
-          已收起 {hiddenCount} 项长尾对象
-        </Typography.Text>
-      )}
-    </div>
-  )
 }

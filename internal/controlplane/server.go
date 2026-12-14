@@ -2252,6 +2252,14 @@ func (s *Server) handleIPEvidence(w http.ResponseWriter, r *http.Request, ip str
 		return
 	}
 	items = append(proxyItems, items...)
+	// 当旧版 evidence 表无记录时，回退读取新链路共享行为观测与路由器协议证据。
+	if len(items) == 0 {
+		if fbReader, ok := s.reader.(store.IPEvidenceFallbackReader); ok {
+			if fbItems, fbErr := fbReader.GetIPEvidenceFallback(ctx, ip, limit); fbErr == nil && len(fbItems) > 0 {
+				items = fbItems
+			}
+		}
+	}
 	if len(items) > limit {
 		items = items[:limit]
 	}
@@ -2286,6 +2294,14 @@ func (s *Server) handleIPDevices(w http.ResponseWriter, r *http.Request, ip stri
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "read_ip_devices_failed", err.Error())
 		return
+	}
+	// 当旧版 device_inventory_current 表无记录时，回退读取认证在线快照 / 终端台账融合结果。
+	if inventory.Status == "insufficient_signal" && len(inventory.Devices) == 0 && len(inventory.Signals) == 0 {
+		if fbReader, ok := s.reader.(store.IPDeviceInventoryFallbackReader); ok {
+			if fbInv, found, fbErr := fbReader.GetIPDeviceInventoryFallback(ctx, ip, query.Window); fbErr == nil && found {
+				inventory = fbInv
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, inventory)
 }

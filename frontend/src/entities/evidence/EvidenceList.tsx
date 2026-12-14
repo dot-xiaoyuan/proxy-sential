@@ -2,10 +2,23 @@ import { ProxyProtocolView } from './ProxyProtocolView'
 import { Tag, Typography } from 'antd'
 
 import type { Evidence } from '../../shared/api/types'
+import { formatDateTime } from '../../shared/ui'
 import { severityText } from '../../shared/ui/status'
 
 const maxVisibleEvidence = 6
 const maxSamplesPerEvidence = 3
+
+const evidenceTypeLabels: Record<string, string> = {
+  router_shared_access: '认证路由器共享确认',
+  shared_access_observation: '共享上网行为观测',
+  router_protocol_fact: '路由器协议证据',
+}
+
+const evidenceWindowLabels: Record<string, string> = {
+  current: '实时在线',
+  '24h': '近 24 小时',
+  active: '有效期内',
+}
 
 export function EvidenceList({ evidence }: { evidence: Evidence[] }) {
   if (evidence.length === 0) {
@@ -24,12 +37,16 @@ export function EvidenceList({ evidence }: { evidence: Evidence[] }) {
           ) : (
             <div className="evidence-compact-main">
               <div className="evidence-item__head">
-                <Typography.Text className="evidence-type-title">{item.type}</Typography.Text>
+                <Typography.Text className="evidence-type-title">
+                  {evidenceTypeLabels[item.type] ?? item.type}
+                </Typography.Text>
                 <Tag className="compact-tag" color={severityColor(item.severity)}>
                   {severityText(item.severity)}
                 </Tag>
                 <Typography.Text className="evidence-meta-text">
-                  {item.score} 分 · 信号可信度 {Math.round(item.confidence * 100)}% · {item.window}
+                  {item.score} 分 · 信号可信度 {Math.round(item.confidence * 100)}% ·{' '}
+                  {evidenceWindowLabels[item.window] ?? item.window}
+                  {item.created_at ? ` · ${formatDateTime(item.created_at)}` : ''}
                 </Typography.Text>
               </div>
               <Typography.Text className="evidence-reason-text wrap-text">

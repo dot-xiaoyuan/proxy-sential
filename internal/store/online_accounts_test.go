@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"proxy-sentinel/internal/evidence"
 )
 
 func TestBuildOnlineAccountSnapshotMergesDualStackAndPrioritizesRisk(t *testing.T) {
@@ -167,19 +169,24 @@ func TestOnlineSnapshotCleansUnknownAndLiftsRouterConfidence(t *testing.T) {
 		EventIDs: []string{"evt-1"},
 	}
 	doc.Router = &struct {
-		Role           string `json:"role"`
-		Brand          string `json:"brand"`
-		Model          string `json:"model"`
-		Status         string `json:"status"`
-		RoleSource     string `json:"role_source"`
-		RoleEvidenceID string `json:"role_evidence_id"`
-		AssessmentID   string `json:"assessment_id"`
+		Role             string `json:"role"`
+		Brand            string `json:"brand"`
+		Model            string `json:"model"`
+		Status           string `json:"status"`
+		RoleSource       string `json:"role_source"`
+		RoleRule         string `json:"role_rule"`
+		RoleEvidenceID   string `json:"role_evidence_id"`
+		RoleValueExcerpt string `json:"role_value_excerpt"`
+		AssessmentID     string `json:"assessment_id"`
 	}{
-		Role:           "router",
-		Brand:          "TP-LINK",
-		Status:         "likely",
-		RoleSource:     "ssdp",
-		RoleEvidenceID: "ev-router-1",
+		Role:             "router",
+		Brand:            "TP-LINK",
+		Status:           "likely",
+		RoleSource:       "ssdp",
+		RoleRule:         "ssdp-advertised-internet-gateway",
+		RoleEvidenceID:   "ev-router-1",
+		RoleValueExcerpt: "uuid:abc::urn:schemas-upnp-org:device:InternetGatewayDevice:1",
+		AssessmentID:     "assess-1",
 	}
 	fb := buildSharedBehaviorRiskSnapshot("10.186.0.34", "obs-1", "confirmed", 95, "authenticated_router", []string{"router_identity"}, 0, now, true, doc)
 	if fb.Level != "high" || fb.Score != 95 || fb.Confidence != 0.95 || fb.Window != "current" {
@@ -187,5 +194,33 @@ func TestOnlineSnapshotCleansUnknownAndLiftsRouterConfidence(t *testing.T) {
 	}
 	if fb.DetectionBasis != "shared_device_divergence" || len(fb.EvidenceIDs) == 0 {
 		t.Fatalf("expected strong basis and evidence ids: %+v", fb)
+	}
+
+	// 验证 IP 维度终端识别回退与认证在线 IP 列表完全同源。
+	inv := buildOnlineIPDeviceInventory("10.186.0.34", "24h", snap.ips)
+	if inv.Status != "single_candidate" || len(inv.Devices) != 1 || inv.Devices[0].Brand != "TP-LINK" || inv.Devices[0].Confidence != 0.88 {
+		t.Fatalf("unexpected IP device inventory fallback: %+v", inv)
+	}
+	if len(inv.Signals) < 3 {
+		t.Fatalf("expected strong auth & router signals, got %+v", inv.Signals)
+	}
+
+	// 验证共享观测证据与路由器协议证据转换。
+	sharedEv := buildSharedBehaviorEvidence("10.186.0.34", "obs-1", "confirmed", 95, "authenticated_router", []string{"router_identity"}, now, true, doc)
+	if sharedEv.Type != "router_shared_access" || sharedEv.Severity != "high" || len(sharedEv.Samples) == 0 {
+		t.Fatalf("unexpected shared behavior evidence: %+v", sharedEv)
+	}
+	routerEv := buildRouterFactEvidence("10.186.0.34", evidence.RouterEvidence{
+		EvidenceID:  "ev-router-1",
+		Source:      "ssdp",
+		RuleID:      "ssdp-advertised-internet-gateway",
+		Brand:       "TP-LINK",
+		Strength:    "strong",
+		Score:       70,
+		Explanation: "SSDP 宣告为 InternetGatewayDevice",
+		RawValue:    "urn:schemas-upnp-org:device:InternetGatewayDevice:1",
+	}, now)
+	if routerEv.Type != "router_protocol_fact" || routerEv.Severity != "high" || len(routerEv.Samples) < 2 {
+		t.Fatalf("unexpected router fact evidence: %+v", routerEv)
 	}
 }
