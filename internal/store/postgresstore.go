@@ -62,6 +62,7 @@ type PostgresStore struct {
 	profileBeacon            sharedProfileBeacon
 	authPressure             authenticationPressureCache
 	recognitionCatalog       recognitionCatalogCache
+	onlineAccounts           onlineAccountCache
 	networkZones             networkZoneCache
 	identityAccept           identityAcceptCache
 	db                       *sql.DB

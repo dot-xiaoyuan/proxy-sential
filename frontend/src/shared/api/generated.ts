@@ -3500,6 +3500,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/online-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Authenticated online accounts list with merged dual-stack online devices and sharing risk status. */
+        get: operations["listOnlineAccounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/device-inventory": {
         parameters: {
             query?: never;
@@ -7532,6 +7549,87 @@ export interface components {
             source_event_type: string;
             event_count: number;
             mac_attributed_count: number;
+        };
+        OnlineAccountTypeCount: {
+            device_type: string;
+            count: number;
+        };
+        OnlineAccountDevice: {
+            device_key: string;
+            endpoint_id?: string;
+            mac?: string;
+            ipv4?: string;
+            ipv6?: string;
+            ips: string[];
+            vlan?: string;
+            nas_ip?: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            last_confirmed_at?: string;
+            /** Format: date-time */
+            last_seen?: string;
+            device_name?: string;
+            device_type?: string;
+            brand?: string;
+            model?: string;
+            os_family?: string;
+            confidence_score?: number;
+            confidence_tier?: number;
+            is_router: boolean;
+            router_status?: string;
+            router_brand?: string;
+            router_model?: string;
+            shared_outcome?: string;
+        };
+        OnlineAccountItem: {
+            account_id: string;
+            campus_id?: string;
+            device_count: number;
+            session_count: number;
+            /** @enum {string} */
+            risk_status: "confirmed" | "router" | "suspected" | "exempt" | "normal";
+            risk_reason?: string;
+            has_router: boolean;
+            ips: string[];
+            vlans?: string[];
+            nas_ips?: string[];
+            device_type_summary?: components["schemas"]["OnlineAccountTypeCount"][];
+            /** Format: date-time */
+            latest_started_at?: string;
+            /** Format: date-time */
+            last_confirmed_at?: string;
+            /** Format: date-time */
+            last_finding_at?: string;
+            devices: components["schemas"]["OnlineAccountDevice"][];
+        };
+        OnlineAccountCounts: {
+            total_accounts: number;
+            total_devices: number;
+            confirmed: number;
+            suspected: number;
+            multi_device: number;
+            normal: number;
+            exempt: number;
+        };
+        OnlineAccountFacets: {
+            brands: string[];
+            device_types: string[];
+        };
+        OnlineAccountPage: {
+            page: number;
+            limit: number;
+            total: number;
+            has_more: boolean;
+        };
+        OnlineAccountListResponse: {
+            /** Format: date-time */
+            as_of: string;
+            identity_connected: boolean;
+            counts: components["schemas"]["OnlineAccountCounts"];
+            facets: components["schemas"]["OnlineAccountFacets"];
+            items: components["schemas"]["OnlineAccountItem"][];
+            page: components["schemas"]["OnlineAccountPage"];
         };
         DeviceRecognitionSummary: {
             brand_inference_conflicts?: number;
@@ -16749,6 +16847,36 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    listOnlineAccounts: {
+        parameters: {
+            query?: {
+                risk_scope?: "all" | "confirmed" | "suspected" | "multi_device" | "normal" | "exempt";
+                q?: string;
+                device_type?: string;
+                brand?: string;
+                page?: number;
+                limit?: number;
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authenticated online accounts and their online terminals. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnlineAccountListResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
     listDeviceInventory: {
         parameters: {
             query?: {
@@ -16993,7 +17121,7 @@ export interface operations {
     getDeviceRecognitionSummary: {
         parameters: {
             query?: {
-                window?: "10m" | "15m" | "1h" | "24h" | "7d" | "30d" | "all";
+                window?: "auth_online" | "10m" | "15m" | "1h" | "24h" | "7d" | "30d" | "all";
             };
             header?: never;
             path?: never;

@@ -566,6 +566,30 @@ export function DevicesPage({ embedded = false }: { embedded?: boolean }) {
           )}
 
           <div className="asset-clean-actions">
+            {embedded && (
+              <Segmented
+                aria-label="终端视角切换"
+                value="inventory"
+                options={[
+                  { label: '认证在线账号', value: 'accounts' },
+                  { label: '全部终端检索', value: 'inventory' },
+                ]}
+                onChange={(val) => {
+                  if (val === 'accounts') {
+                    setParams(
+                      (current) => {
+                        const next = new URLSearchParams()
+                        next.set('tab', 'terminal')
+                        const existingQ = current.get('q')
+                        if (existingQ) next.set('q', existingQ)
+                        return next
+                      },
+                      { replace: true },
+                    )
+                  }
+                }}
+              />
+            )}
             <Segmented
               aria-label="时间范围"
               value={windowControlValue}

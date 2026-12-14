@@ -3842,6 +3842,46 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "500":
           $ref: "#/components/responses/InternalError"
+  /online-accounts:
+    get:
+      operationId: listOnlineAccounts
+      description: Authenticated online accounts list with merged dual-stack online devices and sharing risk status.
+      parameters:
+        - name: risk_scope
+          in: query
+          schema:
+            type: string
+            enum: [all, confirmed, suspected, multi_device, normal, exempt]
+            default: all
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: device_type
+          in: query
+          schema: { type: string }
+        - name: brand
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: refresh
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Authenticated online accounts and their online terminals.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnlineAccountListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
   /device-inventory:
     get:
       operationId: listDeviceInventory
@@ -4094,6 +4134,7 @@ paths:
           schema:
             type: string
             enum:
+              - auth_online
               - 10m
               - 15m
               - 1h
@@ -7896,6 +7937,111 @@ components:
         source_event_type: { type: string }
         event_count: { type: integer }
         mac_attributed_count: { type: integer }
+    OnlineAccountTypeCount:
+      type: object
+      required: [device_type, count]
+      properties:
+        device_type: { type: string }
+        count: { type: integer }
+    OnlineAccountDevice:
+      type: object
+      required: [device_key, ips, is_router]
+      properties:
+        device_key: { type: string }
+        endpoint_id: { type: string }
+        mac: { type: string }
+        ipv4: { type: string }
+        ipv6: { type: string }
+        ips:
+          type: array
+          items: { type: string }
+        vlan: { type: string }
+        nas_ip: { type: string }
+        started_at: { type: string, format: date-time }
+        last_confirmed_at: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time }
+        device_name: { type: string }
+        device_type: { type: string }
+        brand: { type: string }
+        model: { type: string }
+        os_family: { type: string }
+        confidence_score: { type: number }
+        confidence_tier: { type: integer }
+        is_router: { type: boolean }
+        router_status: { type: string }
+        router_brand: { type: string }
+        router_model: { type: string }
+        shared_outcome: { type: string }
+    OnlineAccountItem:
+      type: object
+      required: [account_id, device_count, session_count, risk_status, has_router, ips, devices]
+      properties:
+        account_id: { type: string }
+        campus_id: { type: string }
+        device_count: { type: integer }
+        session_count: { type: integer }
+        risk_status: { type: string, enum: [confirmed, router, suspected, exempt, normal] }
+        risk_reason: { type: string }
+        has_router: { type: boolean }
+        ips:
+          type: array
+          items: { type: string }
+        vlans:
+          type: array
+          items: { type: string }
+        nas_ips:
+          type: array
+          items: { type: string }
+        device_type_summary:
+          type: array
+          items: { $ref: "#/components/schemas/OnlineAccountTypeCount" }
+        latest_started_at: { type: string, format: date-time }
+        last_confirmed_at: { type: string, format: date-time }
+        last_finding_at: { type: string, format: date-time }
+        devices:
+          type: array
+          items: { $ref: "#/components/schemas/OnlineAccountDevice" }
+    OnlineAccountCounts:
+      type: object
+      required: [total_accounts, total_devices, confirmed, suspected, multi_device, normal, exempt]
+      properties:
+        total_accounts: { type: integer }
+        total_devices: { type: integer }
+        confirmed: { type: integer }
+        suspected: { type: integer }
+        multi_device: { type: integer }
+        normal: { type: integer }
+        exempt: { type: integer }
+    OnlineAccountFacets:
+      type: object
+      required: [brands, device_types]
+      properties:
+        brands:
+          type: array
+          items: { type: string }
+        device_types:
+          type: array
+          items: { type: string }
+    OnlineAccountPage:
+      type: object
+      required: [page, limit, total, has_more]
+      properties:
+        page: { type: integer }
+        limit: { type: integer }
+        total: { type: integer }
+        has_more: { type: boolean }
+    OnlineAccountListResponse:
+      type: object
+      required: [as_of, identity_connected, counts, facets, items, page]
+      properties:
+        as_of: { type: string, format: date-time }
+        identity_connected: { type: boolean }
+        counts: { $ref: "#/components/schemas/OnlineAccountCounts" }
+        facets: { $ref: "#/components/schemas/OnlineAccountFacets" }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/OnlineAccountItem" }
+        page: { $ref: "#/components/schemas/OnlineAccountPage" }
     DeviceRecognitionSummary:
       type: object
       required: [total_endpoints, coverage, event_count, attributed_event_count, event_attribution_rate, ecosystem_matched, ecosystem_attributed, ecosystem_unattributed, ecosystem_conflicts, backfill_processed, as_of, window]

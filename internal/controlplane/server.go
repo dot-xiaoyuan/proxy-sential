@@ -943,13 +943,19 @@ func (s *Server) handleDeviceRecognitionSummary(w http.ResponseWriter, r *http.R
 
 func (s *Server) runRecognitionCatalogWarmer(ctx context.Context, warmer store.EndpointRecognitionCatalogWarmer) {
 	windowWarmer, hasWindowWarmer := warmer.(store.EndpointRecognitionSummaryWindowWarmer)
-	// 常规预热覆盖 15m/1h/24h；全量窗口 all 按低频周期（每 3 轮即 60s）刷新，
+	onlineWarmer, hasOnlineWarmer := s.reader.(store.OnlineAccountSnapshotWarmer)
+	// 常规预热覆盖认证在线基准 auth_online 及 15m/1h/24h；全量与长周期窗口按低频周期（每 3 轮即 60s）刷新，
 	// 全部通过 WithBackgroundPool 走后台隔离连接池，绝不挤占交互读池。
-	warmWindows := []string{"15m", "1h", "24h"}
+	warmWindows := []string{"auth_online", "15m", "1h", "24h"}
 	warmCatalogOnce := func(logSuccess, includeAll bool) {
 		started := time.Now()
 		warmCtx, cancel := context.WithTimeout(store.WithBackgroundPool(ctx), 25*time.Second)
 		defer cancel()
+		if hasOnlineWarmer {
+			if err := onlineWarmer.WarmOnlineAccountSnapshot(warmCtx); err != nil {
+				log.Printf("online_accounts_snapshot_warm_failed duration_ms=%d err=%v", time.Since(started).Milliseconds(), err)
+			}
+		}
 		if err := warmer.WarmEndpointRecognitionCatalog(warmCtx); err != nil {
 			log.Printf("endpoint_recognition_catalog_warm_failed duration_ms=%d err=%v", time.Since(started).Milliseconds(), err)
 			return
@@ -1332,7 +1338,7 @@ func requiredPermission(method, path string) string {
 	if method == http.MethodGet && (path == "/shared-access/observations" || strings.HasPrefix(path, "/shared-access/observations/")) {
 		return "cases:read"
 	}
-	if method == http.MethodGet && path == "/shared-access/status" {
+	if method == http.MethodGet && (path == "/online-accounts" || path == "/shared-access/status") {
 		return "identity:read"
 	}
 	if _, ok := managedIdentityPath("/api/v1" + path); ok {

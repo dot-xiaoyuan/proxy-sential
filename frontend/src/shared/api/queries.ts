@@ -12,6 +12,7 @@ import type {
   EvidenceQuery,
   IdentityQuery,
   ListQuery,
+  OnlineAccountQuery,
   ProxyReviewQuery,
   RiskQuery,
   OrganizationKind,
@@ -262,6 +263,32 @@ export function useDevices(query: DeviceQuery, enabled = true) {
         queryKey,
         queryFn: ({ signal }) =>
           api.deviceInventory({ ...query, include_metadata: false, refresh: true }, signal),
+        staleTime: 0,
+      })
+    },
+  }
+}
+
+export function useOnlineAccounts(query: OnlineAccountQuery, enabled = true) {
+  const client = useQueryClient()
+  const queryKey = ['online-accounts', query] as const
+  const result = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => api.onlineAccounts(query, signal),
+    enabled,
+    placeholderData: (previous) => previous,
+    retry: false,
+    staleTime: 20_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  return {
+    ...result,
+    refresh: async () => {
+      await client.cancelQueries({ queryKey })
+      return client.fetchQuery({
+        queryKey,
+        queryFn: ({ signal }) => api.onlineAccounts({ ...query, refresh: true }, signal),
         staleTime: 0,
       })
     },

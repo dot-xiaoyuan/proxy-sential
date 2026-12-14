@@ -82,20 +82,6 @@ const windowOptions = [
   { value: '1h', label: '近 1 小时' },
 ]
 
-const recognitionWindowOptions = [
-  { value: '15m', label: '近 15 分钟' },
-  { value: '1h', label: '近 1 小时' },
-  { value: '24h', label: '近 24 小时' },
-  { value: '7d', label: '近 7 天' },
-]
-
-const recognitionWindowFooterLabels: Record<string, string> = {
-  '15m': '近 15 分钟活跃',
-  '1h': '近 1 小时活跃',
-  '24h': '近 24 小时活跃',
-  '7d': '近 7 天活跃',
-}
-
 function ReportPanel<T>({
   icon,
   title,
@@ -277,37 +263,21 @@ export function RouterReport() {
 export function EndpointCoverageReport() {
   const { data: session } = useSession()
   const canReadIdentity = can(session, 'identity:read')
-  const [window, setWindow] = useUrlState('recognition_window', '15m', ['15m', '1h', '24h', '7d'])
-  const query = useDeviceRecognitionSummary(canReadIdentity, window)
+  const query = useDeviceRecognitionSummary(canReadIdentity, 'auth_online')
 
   if (!canReadIdentity) return null
 
   return (
-    <ReportPanel
-      icon={<LaptopOutlined />}
-      title="终端识别覆盖率与系统/厂商分布"
-      query={query}
-      extra={
-        <Select
-          className="report-select"
-          aria-label="终端统计时段"
-          value={window}
-          options={recognitionWindowOptions}
-          onChange={setWindow}
-          virtual={false}
-        />
-      }
-    >
+    <ReportPanel icon={<LaptopOutlined />} title="认证在线终端识别覆盖率" query={query}>
       {(summary) => (
         <>
-          <EndpointRecognitionChart summary={summary} window={window} />
+          <EndpointRecognitionChart summary={summary} window="auth_online" />
           <footer className="report-panel-footer">
             <span className="report-meta">
-              <time dateTime={summary.as_of}>{formatDateTime(summary.as_of)}</time> ·{' '}
-              {recognitionWindowFooterLabels[window] ?? '近 15 分钟活跃'}
+              <time dateTime={summary.as_of}>{formatDateTime(summary.as_of)}</time> · 认证在线基准
             </span>
-            <Link className="report-link" to={`/devices?tab=terminal&window=${window}`}>
-              查看终端列表
+            <Link className="report-link" to="/devices?tab=terminal">
+              查看在线账号与终端
             </Link>
           </footer>
         </>

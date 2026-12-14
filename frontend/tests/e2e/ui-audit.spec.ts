@@ -163,7 +163,7 @@ test.describe('Automated UI/UX Designer Probe & Design System Audit', () => {
   test('desktop navigation and header stay fixed while content scrolls', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/devices')
-    await expect(page.getByRole('heading', { name: '终端列表', level: 1 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '在线账号与终端', level: 1 })).toBeVisible()
     await page.locator('.app-content').evaluate((element) => {
       const probe = document.createElement('div')
       probe.dataset.scrollProbe = 'true'

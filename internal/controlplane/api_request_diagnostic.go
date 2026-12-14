@@ -149,6 +149,8 @@ func apiDiagnosticRoute(request *http.Request) string {
 		return "discovery.other"
 	case path == "/shared-access" || strings.HasPrefix(path, "/shared-access/"):
 		return "shared_access"
+	case path == "/online-accounts":
+		return "online_accounts.list"
 	case path == "/device-inventory" || strings.HasPrefix(path, "/device-inventory/"):
 		return "device_inventory"
 	case path == "/events" || strings.HasPrefix(path, "/events/"):

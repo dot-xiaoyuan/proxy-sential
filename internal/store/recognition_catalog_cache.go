@@ -38,18 +38,21 @@ const (
 )
 
 // NormalizeRecognitionSummaryWindow 校验并标准化设备识别汇总的时间窗口；
-// 默认返回 15m（近 15 分钟实时在线终端口径），"all" 表示全量历史台账。
+// 支持 auth_online（当前认证在线终端口径）、10m/15m/1h/24h/7d/30d 活跃窗口及 all 全量台账。
 func NormalizeRecognitionSummaryWindow(raw string) (string, time.Duration, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || trimmed == defaultRecognitionSummaryWindow {
 		return defaultRecognitionSummaryWindow, 15 * time.Minute, nil
+	}
+	if trimmed == authOnlineWindowName {
+		return authOnlineWindowName, 0, nil
 	}
 	if trimmed == "all" {
 		return "all", 0, nil
 	}
 	name, duration, err := NormalizeActivityWindow(trimmed)
 	if err != nil {
-		return "", 0, fmt.Errorf("window must be one of 10m, 15m, 1h, 24h, 7d, 30d, all")
+		return "", 0, fmt.Errorf("window must be one of auth_online, 10m, 15m, 1h, 24h, 7d, 30d, all")
 	}
 	return name, duration, nil
 }

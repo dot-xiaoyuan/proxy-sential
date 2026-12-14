@@ -162,6 +162,7 @@ function RecognitionRankBarChart({
 }
 
 const ACTIVE_WINDOW_LABELS: Record<string, string> = {
+  auth_online: '认证在线终端',
   '15m': '近 15 分钟活跃终端',
   '1h': '近 1 小时活跃终端',
   '24h': '近 24 小时活跃终端',
@@ -173,14 +174,15 @@ const ACTIVE_WINDOW_LABELS: Record<string, string> = {
 // 统计报表专用的终端识别覆盖率与系统/厂商分布面板，与总览页的设备类型环形图互补去重。
 export function EndpointRecognitionChart({
   summary,
-  window = '15m',
+  window = 'auth_online',
 }: {
   summary?: DeviceRecognitionSummary
   window?: string
 }) {
   const totalEndpoints = summary?.total_endpoints ?? 0
-  const authOnlineEndpoints = summary?.auth_online_endpoints ?? 0
-  const activeLabel = ACTIVE_WINDOW_LABELS[window] ?? '活跃终端'
+  const authOnlineAccounts = summary?.auth_online_accounts ?? 0
+  const isAuthOnline = window === 'auth_online'
+  const activeLabel = ACTIVE_WINDOW_LABELS[window] ?? '认证在线终端'
   const typeRate = summary?.coverage?.device_type?.rate
   const osRate = summary?.coverage?.os_family?.rate ?? summary?.coverage?.os?.rate
   const brandRate = summary?.coverage?.brand?.rate
@@ -219,20 +221,20 @@ export function EndpointRecognitionChart({
   return (
     <div className="ps-type-dist">
       <dl className="report-facts report-facts-4">
-        <div>
-          <dt>{activeLabel}</dt>
-          <dd>{totalEndpoints.toLocaleString('zh-CN')} 台</dd>
-        </div>
-        {authOnlineEndpoints > 0 && (
+        {isAuthOnline && authOnlineAccounts > 0 && (
           <div>
-            <dt>认证在线终端</dt>
+            <dt>认证在线账号</dt>
             <dd>
-              <Link to="/devices?tab=terminal&view=history&auth_online=true">
-                {authOnlineEndpoints.toLocaleString('zh-CN')} 台
+              <Link to="/devices?tab=terminal">
+                {authOnlineAccounts.toLocaleString('zh-CN')} 个
               </Link>
             </dd>
           </div>
         )}
+        <div>
+          <dt>{activeLabel}</dt>
+          <dd>{totalEndpoints.toLocaleString('zh-CN')} 台</dd>
+        </div>
         {typeof typeRate === 'number' && (
           <div>
             <dt>类型识别率</dt>
@@ -245,7 +247,7 @@ export function EndpointRecognitionChart({
             <dd>{(osRate * 100).toFixed(1)}%</dd>
           </div>
         )}
-        {authOnlineEndpoints === 0 && typeof brandRate === 'number' && (
+        {(!isAuthOnline || authOnlineAccounts === 0) && typeof brandRate === 'number' && (
           <div>
             <dt>厂商识别率</dt>
             <dd>{(brandRate * 100).toFixed(1)}%</dd>

@@ -398,6 +398,21 @@ export type DeviceFingerprintLibraryStatus = components['schemas']['DeviceFinger
 export type DeviceFingerprintBundleSource = components['schemas']['DeviceFingerprintBundleSource']
 export type DeviceFingerprintBundleManifest = components['schemas']['DeviceFingerprintBundleManifest']
 export type DeviceRecognitionSummary = components['schemas']['DeviceRecognitionSummary']
+export type OnlineAccountListResponse = components['schemas']['OnlineAccountListResponse']
+export type OnlineAccountItem = components['schemas']['OnlineAccountItem']
+export type OnlineAccountDevice = components['schemas']['OnlineAccountDevice']
+export type OnlineAccountCounts = components['schemas']['OnlineAccountCounts']
+export type OnlineAccountTypeCount = components['schemas']['OnlineAccountTypeCount']
+
+export type OnlineAccountQuery = {
+  risk_scope?: 'all' | 'confirmed' | 'suspected' | 'multi_device' | 'normal' | 'exempt'
+  q?: string
+  device_type?: string
+  brand?: string
+  page?: number
+  limit?: number
+  refresh?: boolean
+}
 
 export type DeviceQuery = {
   search_type?: 'all' | 'account' | 'ip' | 'mac' | 'name'

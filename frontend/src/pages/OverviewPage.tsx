@@ -96,21 +96,7 @@ export function OverviewPage() {
     sensor_id: sensorId || undefined,
   })
   const system = useSystemStatus()
-  const recognitionWindow = quickWindow === '10m' ? '15m' : quickWindow
-  const recognitionSummary = useDeviceRecognitionSummary(canReadIdentity, recognitionWindow)
-
-  const deviceLinkWindow = ['15m', '1h', '24h', '7d'].includes(recognitionWindow)
-    ? recognitionWindow
-    : '15m'
-  const terminalWindowLabels: Record<string, string> = {
-    '15m': '近 15 分钟活跃终端',
-    '1h': '近 1 小时活跃终端',
-    '24h': '近 24 小时活跃终端',
-    '7d': '近 7 天活跃终端',
-    '30d': '近 30 天活跃终端',
-  }
-  const terminalMetricTitle = terminalWindowLabels[recognitionWindow] || '近 15 分钟活跃终端'
-  const distributionTitle = `${terminalMetricTitle.replace('活跃终端', '')}终端类型分布`
+  const recognitionSummary = useDeviceRecognitionSummary(canReadIdentity, 'auth_online')
 
   const routerSummary = useQuery({
     queryKey: sharedQueryKeys.routerSummary,
@@ -187,6 +173,7 @@ export function OverviewPage() {
   const degradedComponents = healthComponents.filter(([, item]) =>
     ['unavailable', 'degraded', 'stale', 'delayed'].includes(item.status ?? ''),
   )
+  const onlineAccountsCount = recognitionSummary.data?.auth_online_accounts ?? 0
   const onlineEndpointsCount = recognitionSummary.data?.total_endpoints ?? totalRiskObjects
   const typeRecognitionRate = recognitionSummary.data?.coverage?.device_type?.rate
   const hostRuntime = system.data?.runtime?.host
@@ -240,19 +227,19 @@ export function OverviewPage() {
         data-guide="overview-metrics"
       >
         {canReadIdentity ? (
-          <Link className="overview-metric-link" to={`/devices?tab=terminal&window=${deviceLinkWindow}`}>
+          <Link className="overview-metric-link" to="/devices?tab=terminal">
             <AppMetricCard
               icon={<LaptopOutlined className="text-primary-color" />}
               statusColor="blue"
               statusText={
-                (recognitionSummary.data?.auth_online_endpoints ?? 0) > 0
-                  ? `认证在线 ${(recognitionSummary.data?.auth_online_endpoints ?? 0).toLocaleString('zh-CN')} 台`
+                onlineEndpointsCount > 0
+                  ? `在线终端 ${onlineEndpointsCount.toLocaleString('zh-CN')} 台`
                   : typeof typeRecognitionRate === 'number'
                     ? `类型识别 ${(typeRecognitionRate * 100).toFixed(1)}%`
-                    : '查看终端'
+                    : '查看在线账号'
               }
-              title={terminalMetricTitle}
-              value={onlineEndpointsCount}
+              title="认证在线账号"
+              value={onlineAccountsCount}
             />
           </Link>
         ) : (
@@ -326,10 +313,10 @@ export function OverviewPage() {
           <Card className="surface-card overview-panel" size="small">
             <PanelHeader
               icon={<LaptopOutlined />}
-              title={distributionTitle}
+              title="认证在线终端类型分布"
               meta={
-                <Link className="overview-panel-link" to={`/devices?tab=terminal&window=${deviceLinkWindow}`}>
-                  终端列表 <RightOutlined />
+                <Link className="overview-panel-link" to="/devices?tab=terminal">
+                  在线账号与终端 <RightOutlined />
                 </Link>
               }
             />

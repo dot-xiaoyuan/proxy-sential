@@ -123,7 +123,7 @@ export function DeviceTypeDistributionChart({
       },
       title: {
         text: totalEndpoints.toLocaleString('zh-CN'),
-        subtext: '活跃终端(台)',
+        subtext: '认证在线终端(台)',
         left: 'center',
         top: '38%',
         itemGap: 4,
@@ -177,7 +177,7 @@ export function DeviceTypeDistributionChart({
         <div className="ps-type-donut-layout">
           <div className="ps-type-donut-canvas">
             <AppChart
-              ariaLabel="活跃终端类型分布环形图"
+              ariaLabel="认证在线终端类型分布环形图"
               className="ps-type-donut-chart"
               option={donutOption}
             />

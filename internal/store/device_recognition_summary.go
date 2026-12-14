@@ -129,7 +129,15 @@ func (s *DBStore) GetDeviceRecognitionSummaryWindow(ctx context.Context, version
 	result.BrandInferenceEnabled = enabled
 	var processingError string
 	_ = s.pg.db.QueryRowContext(ctx, `SELECT last_error FROM domain_recognition_state WHERE singleton`).Scan(&processingError)
-	prepared, catalogAsOf, err := s.pg.endpointRecognitionSummarySnapshotForWindow(ctx, normalizedWindow)
+	var (
+		prepared    DeviceRecognitionSummary
+		catalogAsOf time.Time
+	)
+	if normalizedWindow == authOnlineWindowName {
+		prepared, catalogAsOf, err = s.pg.OnlineAccountRecognitionSummary(ctx)
+	} else {
+		prepared, catalogAsOf, err = s.pg.endpointRecognitionSummarySnapshotForWindow(ctx, normalizedWindow)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -138,7 +146,11 @@ func (s *DBStore) GetDeviceRecognitionSummaryWindow(ctx context.Context, version
 	result.DomainWindow = "7d"
 	result.BrandInferenceEnabled = enabled
 	result.DomainProcessingError = processingError
-	result.Window = "24h"
+	if normalizedWindow == authOnlineWindowName {
+		result.Window = authOnlineWindowName
+	} else {
+		result.Window = "24h"
+	}
 	result.AsOf = catalogAsOf.UTC().Format(time.RFC3339Nano)
 	// ClickHouse 24 小时事件归因、按源可观测性与 7 天域名生态匹配仅作补充指标；
 	// 合并 normalized_events 扫描并与域名查询并发执行（共享 2 秒硬上限），任一失败均静默降级，

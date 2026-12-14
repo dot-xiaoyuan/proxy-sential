@@ -67,6 +67,8 @@ import type {
   Label,
   NormalizedEventSummary,
   ObservedDevice,
+  OnlineAccountListResponse,
+  OnlineAccountQuery,
   Overview,
   SystemStatus,
   ProxyReviewQuery,
@@ -344,6 +346,8 @@ export const api = {
     request<DeviceListResponse>(`/devices${search(query)}`, { signal }),
   deviceInventory: (query: DeviceQuery, signal?: AbortSignal) =>
     request<DeviceInventoryListResponse>(`/device-inventory${search(query)}`, { signal }),
+  onlineAccounts: (query: OnlineAccountQuery, signal?: AbortSignal) =>
+    request<OnlineAccountListResponse>(`/online-accounts${search(query)}`, { signal }),
   inventoryDetail: (id: string, signal?: AbortSignal) =>
     request<InventoryDetail>(`/device-inventory/${encodeURIComponent(id)}`, { signal }),
   endpointObservations: (id: string, query: EndpointObservationQuery, signal?: AbortSignal) =>
