@@ -4,7 +4,7 @@ import { Alert, Button, Input, Pagination, Segmented, Select, Tag, Typography } 
 import type { ColumnsType } from 'antd/es/table'
 import { Link, useSearchParams } from 'react-router-dom'
 
-import { AssetTypeCell } from '../entities/device/AssetRecognitionCells'
+import { AssetTypeCell, isMeaningfulAssetValue } from '../entities/device/AssetRecognitionCells'
 import { deviceTypeLabel } from '../entities/device/DeviceInventoryCells'
 import { useOnlineIPs } from '../shared/api/queries'
 import type { OnlineIPItem, OnlineIPQuery } from '../shared/api/types'
@@ -210,8 +210,10 @@ export function OnlineIPsPanel() {
         key: 'device',
         width: 245,
         render: (_, row) => {
-          const hw = [row.brand, row.model].filter(Boolean).join(' ')
-          const meta = [row.os_family, row.device_name].filter(Boolean).join(' · ')
+          const hw = [row.brand, row.model].filter((v) => isMeaningfulAssetValue(v)).join(' ')
+          const meta = [row.os_family, row.device_name]
+            .filter((v) => isMeaningfulAssetValue(v))
+            .join(' · ')
           const hasType = Boolean(row.device_type && row.device_type !== 'unknown')
           return (
             <div className="online-account-id-cell">
@@ -245,7 +247,9 @@ export function OnlineIPsPanel() {
         width: 170,
         render: (_, row) => {
           const routerInfo = row.is_router
-            ? [row.router_brand, row.router_model].filter(Boolean).join(' ')
+            ? [row.router_brand, row.router_model]
+                .filter((v) => isMeaningfulAssetValue(v))
+                .join(' ')
             : ''
           return (
             <div className="online-account-id-cell">

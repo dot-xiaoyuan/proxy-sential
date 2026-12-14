@@ -98,3 +98,94 @@ func TestBuildOnlineAccountSnapshotMergesDualStackAndPrioritizesRisk(t *testing.
 		t.Fatalf("unexpected ListOnlineIPs ipv6 result: err=%v resp=%+v", err, ipRespV6)
 	}
 }
+
+func TestOnlineSnapshotCleansUnknownAndLiftsRouterConfidence(t *testing.T) {
+	now := time.Now().UTC()
+	sessions := []rawOnlineSession{
+		{
+			accountID:   "092703",
+			ip:          "10.186.0.34",
+			endpointID:  "mac:80:ae:54:88:c3:a6",
+			mac:         "80:ae:54:88:c3:a6",
+			startedAt:   now.Add(-15 * time.Minute),
+			confirmedAt: now.Add(-time.Minute),
+		},
+	}
+	// 复现 184 现场：endpoint_inventory_lookup 的 filter_brand/filter_os_family 落盘为 "unknown"，基础置信度 0.4。
+	epMeta := map[string]onlineEndpointMeta{
+		"mac:80:ae:54:88:c3:a6": {
+			deviceRole:      "router",
+			filterBrand:     "unknown",
+			rawBrand:        "",
+			filterOSFamily:  "unknown",
+			model:           "unknown",
+			deviceName:      "unknown",
+			confidenceScore: 0.4,
+			confidenceTier:  1,
+		},
+	}
+	findings := map[string]*onlineAccountFindingSummary{
+		"092703": {
+			confirmed:     true,
+			hasRouter:     true,
+			lastFindingAt: now.Add(-2 * time.Minute),
+			ipOutcome:     map[string]string{"10.186.0.34": "confirmed"},
+			ipFindingAt:   map[string]time.Time{"10.186.0.34": now.Add(-2 * time.Minute)},
+		},
+	}
+	routersByMAC := map[string]onlineRouterMeta{
+		"80ae5488c3a6": {
+			role:              "router",
+			status:            "likely",
+			brand:             "TP-LINK",
+			confidence:        70,
+			protocolConfirmed: true,
+		},
+	}
+
+	snap := buildOnlineAccountSnapshot(now, true, sessions, epMeta, findings, map[string]onlineRouterMeta{}, routersByMAC)
+	if len(snap.ips) != 1 {
+		t.Fatalf("expected 1 online IP, got %d", len(snap.ips))
+	}
+	got := snap.ips[0]
+	if got.Brand != "TP-LINK" {
+		t.Fatalf("expected router brand TP-LINK instead of unknown, got %q", got.Brand)
+	}
+	if got.OSFamily != "" || got.Model != "" || got.DeviceName != "" {
+		t.Fatalf("expected unknown placeholders stripped, got os=%q model=%q name=%q", got.OSFamily, got.Model, got.DeviceName)
+	}
+	if got.ConfidenceScore != 0.88 || got.ConfidenceTier != 3 {
+		t.Fatalf("expected likely router protocol confidence lifted to 0.88 (tier 3), got score=%v tier=%d", got.ConfidenceScore, got.ConfidenceTier)
+	}
+	if got.RiskStatus != "confirmed" || got.RiskReason != "确认路由器共享" {
+		t.Fatalf("unexpected risk status: %+v", got)
+	}
+
+	// 验证共享行为观测回退构建 IP 风险摘要（与 10.186.0.34 列表状态一致）。
+	doc := sharedBehaviorObservationDoc{
+		Reasons:  []string{"认证出口的镜像活动与明确路由器角色证据一致"},
+		EventIDs: []string{"evt-1"},
+	}
+	doc.Router = &struct {
+		Role           string `json:"role"`
+		Brand          string `json:"brand"`
+		Model          string `json:"model"`
+		Status         string `json:"status"`
+		RoleSource     string `json:"role_source"`
+		RoleEvidenceID string `json:"role_evidence_id"`
+		AssessmentID   string `json:"assessment_id"`
+	}{
+		Role:           "router",
+		Brand:          "TP-LINK",
+		Status:         "likely",
+		RoleSource:     "ssdp",
+		RoleEvidenceID: "ev-router-1",
+	}
+	fb := buildSharedBehaviorRiskSnapshot("10.186.0.34", "obs-1", "confirmed", 95, "authenticated_router", []string{"router_identity"}, 0, now, true, doc)
+	if fb.Level != "high" || fb.Score != 95 || fb.Confidence != 0.95 || fb.Window != "current" {
+		t.Fatalf("unexpected shared behavior risk fallback: %+v", fb)
+	}
+	if fb.DetectionBasis != "shared_device_divergence" || len(fb.EvidenceIDs) == 0 {
+		t.Fatalf("expected strong basis and evidence ids: %+v", fb)
+	}
+}

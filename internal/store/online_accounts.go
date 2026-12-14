@@ -642,9 +642,63 @@ type onlineEndpointMeta struct {
 }
 
 type onlineRouterMeta struct {
-	status string
-	brand  string
-	model  string
+	role              string
+	status            string
+	brand             string
+	model             string
+	confidence        int
+	protocolConfirmed bool
+}
+
+// cleanOnlineDisplayValue 过滤物化表中的占位文本（如 "unknown"），避免透出到前端或拦截路由器品牌回填。
+func cleanOnlineDisplayValue(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	switch strings.ToLower(trimmed) {
+	case "", "unknown", "other_unknown", "-", "—", "n/a", "none", "未知", "未识别", "未获取", "未关联", "未观测":
+		return ""
+	default:
+		return trimmed
+	}
+}
+
+// onlineRouterLiftedConfidence 与控制面 device_router_enrichment.go 的 routerProtocolLiftedConfidence 严格同构，
+// 确保认证在线 IP、在线账号、全部终端检索与终端档案的「识别度」完全同值。
+func onlineRouterLiftedConfidence(rm onlineRouterMeta) float64 {
+	if !rm.protocolConfirmed {
+		return 0
+	}
+	base := float64(rm.confidence) / 100.0
+	var floor float64
+	switch strings.ToLower(strings.TrimSpace(rm.status)) {
+	case "confirmed":
+		floor = 0.95
+	case "likely":
+		floor = 0.88
+	case "candidate":
+		if cleanOnlineDisplayValue(rm.brand) != "" || cleanOnlineDisplayValue(rm.model) != "" {
+			floor = 0.85
+		} else {
+			floor = 0.75
+		}
+	default:
+		return 0
+	}
+	lifted := max(base, floor)
+	if lifted > 0.99 {
+		return 0.99
+	}
+	return lifted
+}
+
+func mappedOnlineRouterType(role string) string {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "access_point", "ap":
+		return "access_point"
+	case "router", "gateway":
+		return "router"
+	default:
+		return ""
+	}
 }
 
 type onlineAccountFindingSummary struct {
@@ -847,29 +901,45 @@ WHERE observed_at >= now() - interval '24 hours'
 		findingRows.Close()
 	}
 
-	// 6. 读取有效期内路由器评估（命中 router_assessments_active_role_idx）。
+	// 6. 读取有效期内路由/接入设备评估（命中 router_assessments_active_role_idx），
+	// 并判定是否存在有效未冲突的独立协议证据以对齐终端档案的识别度抬升口径。
 	routerByEP := map[string]onlineRouterMeta{}
 	routerByMAC := map[string]onlineRouterMeta{}
 	routerRows, rErr := db.QueryContext(ctx, `SELECT
- COALESCE(endpoint_id,''),
- COALESCE(mac,''),
- status,
- COALESCE(NULLIF(trim(brand),''),''),
- COALESCE(NULLIF(trim(model),''),'')
-FROM router_assessments
-WHERE expires_at > now()
-  AND NOT brand_reference_only
-  AND NOT infrastructure
-  AND NOT ambiguous
-  AND role = 'router'
-ORDER BY status_rank DESC, confidence DESC`)
+ COALESCE(r.endpoint_id,''),
+ COALESCE(r.mac,''),
+ COALESCE(r.role,''),
+ r.status,
+ COALESCE(NULLIF(trim(r.brand),''),''),
+ COALESCE(NULLIF(trim(r.model),''),''),
+ COALESCE(r.confidence, 0),
+ EXISTS (
+   SELECT 1
+   FROM router_evidence_facts f
+   WHERE f.assessment_id = r.assessment_id
+     AND f.expires_at > now()
+     AND f.conflict = false
+     AND f.exclusion = false
+     AND COALESCE(f.data->>'brand_reference_only', 'false') = 'false'
+     AND f.data->>'role' = r.role
+ ) AS protocol_confirmed
+FROM router_assessments r
+WHERE r.expires_at > now()
+  AND NOT r.brand_reference_only
+  AND NOT r.infrastructure
+  AND NOT r.ambiguous
+  AND r.role IN ('router', 'access_point', 'gateway')
+ORDER BY r.status_rank DESC, r.confidence DESC`)
 	if rErr == nil {
 		for routerRows.Next() {
 			var epID, mac string
 			var rm onlineRouterMeta
-			if scanErr := routerRows.Scan(&epID, &mac, &rm.status, &rm.brand, &rm.model); scanErr != nil {
+			if scanErr := routerRows.Scan(&epID, &mac, &rm.role, &rm.status, &rm.brand, &rm.model, &rm.confidence, &rm.protocolConfirmed); scanErr != nil {
 				break
 			}
+			rm.role = strings.ToLower(strings.TrimSpace(rm.role))
+			rm.brand = cleanOnlineDisplayValue(rm.brand)
+			rm.model = cleanOnlineDisplayValue(rm.model)
 			if epID != "" {
 				if _, exists := routerByEP[epID]; !exists {
 					routerByEP[epID] = rm
@@ -1027,40 +1097,62 @@ func buildOnlineAccountSnapshot(
 
 		for _, d := range a.devices {
 			meta := epMeta[d.endpointID]
-			rm, okRouter := routerByEP[d.endpointID]
-			if !okRouter && d.mac != "" {
-				rm, okRouter = routerByMAC[normalizeOnlineMAC(d.mac)]
+			rm, okNetDevice := routerByEP[d.endpointID]
+			if !okNetDevice && d.mac != "" {
+				rm, okNetDevice = routerByMAC[normalizeOnlineMAC(d.mac)]
 			}
+			// 仅 role=='router'（或旧单测未填 role 时默认 router）归入挂接路由器共享风控。
+			okRouter := okNetDevice && (rm.role == "" || rm.role == "router")
 			if okRouter {
 				hasRouter = true
 			}
 
-			devRole := strings.ToLower(strings.TrimSpace(meta.deviceRole))
-			if okRouter && (devRole == "" || devRole == "unknown") {
-				devRole = "router"
+			liftedConf := 0.0
+			if okNetDevice {
+				liftedConf = onlineRouterLiftedConfidence(rm)
 			}
-			displayBrand := strings.TrimSpace(firstNonEmpty(meta.filterBrand, meta.rawBrand))
-			if okRouter && displayBrand == "" && rm.brand != "" {
+			effConf := meta.confidenceScore
+			effTier := meta.confidenceTier
+			if liftedConf > effConf {
+				effConf = liftedConf
+				effTier = int(computeConfidenceTier(effConf))
+			}
+
+			devRole := strings.ToLower(strings.TrimSpace(meta.deviceRole))
+			if okNetDevice {
+				mappedType := mappedOnlineRouterType(rm.role)
+				if mappedType == "" && okRouter {
+					mappedType = "router"
+				}
+				if mappedType != "" && (devRole == "" || devRole == "unknown" || (liftedConf > 0 && meta.confidenceScore < liftedConf)) {
+					devRole = mappedType
+				}
+			}
+			cleanRawBrand := cleanOnlineDisplayValue(meta.rawBrand)
+			cleanFilterBrand := cleanOnlineDisplayValue(meta.filterBrand)
+			displayBrand := firstNonEmpty(cleanFilterBrand, cleanRawBrand)
+			if okNetDevice && rm.brand != "" && (displayBrand == "" || (liftedConf > 0 && meta.confidenceScore < liftedConf)) {
 				displayBrand = rm.brand
 			}
-			displayModel := strings.TrimSpace(meta.model)
-			if okRouter && displayModel == "" && rm.model != "" {
+			displayModel := cleanOnlineDisplayValue(meta.model)
+			if okNetDevice && rm.model != "" && (displayModel == "" || (liftedConf > 0 && meta.confidenceScore < liftedConf)) {
 				displayModel = rm.model
 			}
-			displayOS := strings.TrimSpace(meta.filterOSFamily)
+			displayOS := cleanOnlineDisplayValue(meta.filterOSFamily)
+			displayName := cleanOnlineDisplayValue(meta.deviceName)
 
 			// 统计认证在线终端识别覆盖率（严格以当前认证在线终端总台数为分母）。
 			counts.TotalDevices++
-			lowerRawBrand := strings.ToLower(strings.TrimSpace(meta.rawBrand))
+			lowerRawBrand := strings.ToLower(cleanRawBrand)
 			lowerFilterBrand := strings.ToLower(displayBrand)
 			lowerModel := strings.ToLower(displayModel)
 			lowerOS := strings.ToLower(displayOS)
-			if !meta.conflict && lowerRawBrand != "" && lowerRawBrand != "unknown" {
+			if !meta.conflict && lowerRawBrand != "" {
 				brandKnown++
-			} else if lowerFilterBrand != "" && lowerFilterBrand != "unknown" {
+			} else if lowerFilterBrand != "" {
 				inferredBrandKnown++
 			}
-			if !meta.conflict && lowerModel != "" && lowerModel != "unknown" {
+			if !meta.conflict && lowerModel != "" {
 				modelKnown++
 			}
 			if devRole != "" && devRole != "unknown" {
@@ -1077,11 +1169,11 @@ func buildOnlineAccountSnapshot(
 				typeSet["unknown"] = struct{}{}
 				typeFacetCount["unknown"]++
 			}
-			if lowerOS != "" && lowerOS != "unknown" {
+			if lowerOS != "" {
 				osKnown++
 				osCount[displayOS]++
 			}
-			if lowerFilterBrand != "" && lowerFilterBrand != "unknown" {
+			if lowerFilterBrand != "" {
 				brandSet[lowerFilterBrand] = struct{}{}
 				brandCount[displayBrand]++
 				brandFacetCount[displayBrand]++
@@ -1130,13 +1222,13 @@ func buildOnlineAccountSnapshot(
 				IPs:             d.ips,
 				VLAN:            d.vlan,
 				NASIP:           d.nasIP,
-				DeviceName:      meta.deviceName,
+				DeviceName:      displayName,
 				DeviceType:      devRole,
 				Brand:           displayBrand,
 				Model:           displayModel,
 				OSFamily:        displayOS,
-				ConfidenceScore: meta.confidenceScore,
-				ConfidenceTier:  meta.confidenceTier,
+				ConfidenceScore: effConf,
+				ConfidenceTier:  effTier,
 				IsRouter:        okRouter,
 				RouterStatus:    rm.status,
 				RouterBrand:     rm.brand,
@@ -1421,27 +1513,46 @@ func buildOnlineAccountSnapshot(
 	ipItems := make([]OnlineIPItem, 0, len(ipAccMap))
 	for _, r := range ipAccMap {
 		meta := epMeta[r.endpointID]
-		rm, okRouter := routerByEP[r.endpointID]
-		if !okRouter && r.mac != "" {
-			rm, okRouter = routerByMAC[normalizeOnlineMAC(r.mac)]
+		rm, okNetDevice := routerByEP[r.endpointID]
+		if !okNetDevice && r.mac != "" {
+			rm, okNetDevice = routerByMAC[normalizeOnlineMAC(r.mac)]
 		}
+		okRouter := okNetDevice && (rm.role == "" || rm.role == "router")
+		liftedConf := 0.0
+		if okNetDevice {
+			liftedConf = onlineRouterLiftedConfidence(rm)
+		}
+		effConf := meta.confidenceScore
+		effTier := meta.confidenceTier
+		if liftedConf > effConf {
+			effConf = liftedConf
+			effTier = int(computeConfidenceTier(effConf))
+		}
+
 		devRole := strings.ToLower(strings.TrimSpace(meta.deviceRole))
-		if okRouter && (devRole == "" || devRole == "unknown") {
-			devRole = "router"
+		if okNetDevice {
+			mappedType := mappedOnlineRouterType(rm.role)
+			if mappedType == "" && okRouter {
+				mappedType = "router"
+			}
+			if mappedType != "" && (devRole == "" || devRole == "unknown" || (liftedConf > 0 && meta.confidenceScore < liftedConf)) {
+				devRole = mappedType
+			}
 		}
 		devTypeKey := devRole
 		if devTypeKey == "" {
 			devTypeKey = "unknown"
 		}
-		displayBrand := strings.TrimSpace(firstNonEmpty(meta.filterBrand, meta.rawBrand))
-		if okRouter && displayBrand == "" && rm.brand != "" {
+		displayBrand := firstNonEmpty(cleanOnlineDisplayValue(meta.filterBrand), cleanOnlineDisplayValue(meta.rawBrand))
+		if okNetDevice && rm.brand != "" && (displayBrand == "" || (liftedConf > 0 && meta.confidenceScore < liftedConf)) {
 			displayBrand = rm.brand
 		}
-		displayModel := strings.TrimSpace(meta.model)
-		if okRouter && displayModel == "" && rm.model != "" {
+		displayModel := cleanOnlineDisplayValue(meta.model)
+		if okNetDevice && rm.model != "" && (displayModel == "" || (liftedConf > 0 && meta.confidenceScore < liftedConf)) {
 			displayModel = rm.model
 		}
-		displayOS := strings.TrimSpace(meta.filterOSFamily)
+		displayOS := cleanOnlineDisplayValue(meta.filterOSFamily)
+		displayName := cleanOnlineDisplayValue(meta.deviceName)
 		family := "ipv4"
 		if isIPv6Address(r.ip) {
 			family = "ipv6"
@@ -1506,8 +1617,8 @@ func buildOnlineAccountSnapshot(
 		if displayOS != "" {
 			ipSearchParts = append(ipSearchParts, strings.ToLower(displayOS))
 		}
-		if meta.deviceName != "" {
-			ipSearchParts = append(ipSearchParts, strings.ToLower(meta.deviceName))
+		if displayName != "" {
+			ipSearchParts = append(ipSearchParts, strings.ToLower(displayName))
 		}
 		if r.vlan != "" {
 			ipSearchParts = append(ipSearchParts, strings.ToLower(r.vlan))
@@ -1525,13 +1636,13 @@ func buildOnlineAccountSnapshot(
 			MAC:             r.mac,
 			VLAN:            r.vlan,
 			NASIP:           r.nasIP,
-			DeviceName:      meta.deviceName,
+			DeviceName:      displayName,
 			DeviceType:      devRole,
 			Brand:           displayBrand,
 			Model:           displayModel,
 			OSFamily:        displayOS,
-			ConfidenceScore: meta.confidenceScore,
-			ConfidenceTier:  meta.confidenceTier,
+			ConfidenceScore: effConf,
+			ConfidenceTier:  effTier,
 			IsRouter:        okRouter,
 			RouterStatus:    rm.status,
 			RouterBrand:     rm.brand,

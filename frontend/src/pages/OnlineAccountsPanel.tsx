@@ -9,7 +9,7 @@ import { Alert, Button, Input, Pagination, Segmented, Select, Table, Tag, Typogr
 import type { ColumnsType } from 'antd/es/table'
 import { Link, useSearchParams } from 'react-router-dom'
 
-import { AssetTypeCell } from '../entities/device/AssetRecognitionCells'
+import { AssetTypeCell, isMeaningfulAssetValue } from '../entities/device/AssetRecognitionCells'
 import { deviceTypeLabel } from '../entities/device/DeviceInventoryCells'
 import { useOnlineAccounts } from '../shared/api/queries'
 import type {
@@ -249,14 +249,16 @@ export function OnlineAccountsPanel() {
         key: 'profile',
         width: 200,
         render: (_, dev) => {
-          const hw = [dev.brand, dev.model].filter(Boolean).join(' ')
-          const meta = [dev.os_family, dev.device_name].filter(Boolean).join(' · ')
+          const hw = [dev.brand, dev.model].filter((v) => isMeaningfulAssetValue(v)).join(' ')
+          const meta = [dev.os_family, dev.device_name]
+            .filter((v) => isMeaningfulAssetValue(v))
+            .join(' · ')
           if (!hw && !meta) {
             return <Typography.Text type="secondary">暂未识别</Typography.Text>
           }
           return (
             <div className="online-account-id-cell">
-              <span>{hw || dev.os_family}</span>
+              <span>{hw || meta}</span>
               {hw && meta && <span className="online-account-meta-line">{meta}</span>}
             </div>
           )

@@ -110,7 +110,13 @@ export function IpDetailsPage() {
                     {Math.round(risk.data.confidence * 100)}%
                   </Typography.Text>
                 </Descriptions.Item>
-                <Descriptions.Item label="窗口">{risk.data.window}</Descriptions.Item>
+                <Descriptions.Item label="窗口">
+                  {risk.data.window === 'current'
+                    ? '实时在线'
+                    : risk.data.window === '24h'
+                      ? '近 24 小时'
+                      : risk.data.window}
+                </Descriptions.Item>
                 <Descriptions.Item label="检测依据">
                   <Space wrap>
                     <Tag>
@@ -131,7 +137,10 @@ export function IpDetailsPage() {
                             protocol_rule: '协议规则',
                             ttl_path: 'TTL 路径线索',
                             tls_client_stack: 'TLS 客户端线索',
+                            tls_stack: 'TLS 客户端线索',
                             ua_os: '软件系统线索',
+                            router_identity: '路由器身份证据',
+                            ieee1905_association: 'IEEE 1905 组网线索',
                             device_profile_reference: '设备特征线索',
                             identity_mac_reference: 'MAC 身份线索',
                             identity_access_reference: '接入身份线索',

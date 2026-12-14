@@ -2211,6 +2211,20 @@ func (s *Server) handleIPRisk(w http.ResponseWriter, r *http.Request, ip string)
 		writeError(w, http.StatusInternalServerError, "read_risks_failed", err.Error())
 		return
 	}
+	// 当旧版 risk_snapshots 无有效记录时，回退读取最新共享行为观测或有效路由器评估，
+	// 避免列表提示「确认路由器共享 / 挂接路由器」而 IP 详情却显示「未发现有效风险证据」。
+	if snapshot.Window == "" || snapshot.Window == "none" {
+		if fbReader, ok := s.reader.(store.IPSharedRiskFallbackReader); ok {
+			if fb, found, fbErr := fbReader.GetIPSharedRiskFallback(ctx, ip); fbErr == nil && found {
+				fb.ReviewStatus = snapshot.ReviewStatus
+				fb.ReviewLabelID = snapshot.ReviewLabelID
+				fb.ReviewReason = snapshot.ReviewReason
+				fb.ReviewedBy = snapshot.ReviewedBy
+				fb.ReviewedAt = snapshot.ReviewedAt
+				snapshot = fb
+			}
+		}
+	}
 	s.enrichRiskDevice(ctx, &snapshot)
 	if _, err := s.exceptions.apply(ctx, &snapshot, r.URL.Query().Get("campus_id")); err != nil {
 		writeError(w, http.StatusInternalServerError, "apply_risk_exceptions_failed", err.Error())

@@ -159,4 +159,33 @@ describe('OnlineIPsPanel', () => {
     renderPanel()
     expect(screen.getByText('暂未接入认证在线数据')).toBeVisible()
   })
+
+  it('过滤 unknown 占位文本，不向终端识别列透出原始占位值', () => {
+    fixture.data = {
+      ...fixture.data!,
+      items: [
+        {
+          ip: '10.186.0.34',
+          ip_family: 'ipv4',
+          account_id: '092703',
+          mac: '80:ae:54:88:c3:a6',
+          endpoint_id: 'mac:80:ae:54:88:c3:a6',
+          device_type: 'router',
+          brand: 'unknown',
+          model: 'unknown',
+          os_family: 'unknown',
+          device_name: 'unknown',
+          confidence_score: 0.88,
+          risk_status: 'confirmed',
+          risk_reason: '确认路由器共享',
+          is_router: true,
+          router_brand: 'unknown',
+        },
+      ],
+      page: { page: 1, limit: 20, total: 1, has_more: false },
+    }
+    renderPanel()
+    expect(screen.queryByText(/unknown/i)).toBeNull()
+    expect(screen.getByText('88%')).toBeVisible()
+  })
 })
