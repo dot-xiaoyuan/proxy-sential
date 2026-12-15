@@ -569,3 +569,15 @@ export type AIRelayUsageQuery = {
   limit?: number
   cursor?: string
 }
+
+export type APITokenRecord = components['schemas']['APITokenRecord']
+export type APITokenListResponse = components['schemas']['APITokenListResponse']
+export type APITokenCreateRequest = components['schemas']['APITokenCreateRequest']
+export type APITokenCreateResponse = components['schemas']['APITokenCreateResponse']
+export type OpenCurrentIPStatus = components['schemas']['OpenCurrentIPStatus']
+export type OpenHistoricalRecord = components['schemas']['OpenHistoricalRecord']
+export type OpenHistorySummary = components['schemas']['OpenHistorySummary']
+export type OpenIPRouterStatusResponse = components['schemas']['OpenIPRouterStatusResponse']
+export type OpenAccountRouterStatusResponse =
+  components['schemas']['OpenAccountRouterStatusResponse']
+export type OpenRouterListResponse = components['schemas']['OpenRouterListResponse']

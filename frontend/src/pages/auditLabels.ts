@@ -20,6 +20,9 @@ const EXACT_ACTIONS: Record<string, AuditActionDisplay> = {
 
   'license.activate': { label: '激活系统授权', color: 'geekblue' },
   'license.sync': { label: '在线同步授权', color: 'geekblue' },
+  'api_token.create': { label: '签发 API Token', color: 'geekblue' },
+  'api_token.revoke': { label: '吊销 API Token', color: 'orange' },
+  'api_token.delete': { label: '删除 API Token', color: 'default' },
 
   'policies.write': { label: '保存防代理策略', color: 'purple' },
   'policies.approve': { label: '审批策略执行', color: 'purple' },

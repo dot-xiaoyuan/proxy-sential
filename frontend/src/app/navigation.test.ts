@@ -47,6 +47,7 @@ describe('五大域菜单与溯源导航', () => {
       '通知与上报设置',
       '组织与权限',
       '操作日志',
+      '开放接口与 MCP',
       '授权管理',
     ])
 
@@ -158,10 +159,13 @@ describe('五大域菜单与溯源导航', () => {
     expect(routePermission('/actions', '?tab=actions')).toBe('actions:read')
     const viewerSession = { ...session, permissions: ['risks:read'] } as Session
     expect(visibleNavigation(viewerSession).find((g) => g.key === 'system')?.items.map((i) => i.key)).toEqual([
+      'open-api',
       'license',
     ])
+    expect(canAccessRoute(viewerSession, '/settings/open-api', '')).toBe(true)
     expect(canAccessRoute(viewerSession, '/settings/license', '')).toBe(true)
     const adminLicenseOnly = { ...session, role: 'admin', permissions: ['users:manage'] } as Session
+    expect(canAccessRoute(adminLicenseOnly, '/settings/open-api', '')).toBe(true)
     expect(canAccessRoute(adminLicenseOnly, '/settings/license', '')).toBe(true)
   })
 })

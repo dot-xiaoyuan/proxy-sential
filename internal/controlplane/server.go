@@ -116,6 +116,7 @@ type Server struct {
 	fingerprints        *fingerprint.Manager
 	fingerprintOffline  bool
 	auth                *authManager
+	apiTokens           *apiTokenManager
 	license             *license.Manager
 	oidc                *oidcManager
 	oidcError           string
@@ -143,6 +144,7 @@ type Session struct {
 	Permissions       []string `json:"permissions"`
 	CSRFToken         string   `json:"csrf_token,omitempty"`
 	HideDiscoveryMenu bool     `json:"device_discovery_menu_hidden,omitempty"`
+	isAPIToken        bool
 }
 
 type User struct {
@@ -583,6 +585,7 @@ func NewServerWithError(opts Options) (*Server, error) {
 		fingerprints:            fingerprints,
 		fingerprintOffline:      !opts.FingerprintAutoUpdate,
 		auth:                    auth,
+		apiTokens:               newAPITokenManager(operations.db, filepath.Join(shadowDir, "api-tokens.json")),
 		oidc:                    oidcAuth,
 		oidcError:               oidcError,
 		exports:                 exports,
@@ -732,7 +735,8 @@ func (s *Server) handleCORS(w http.ResponseWriter, r *http.Request) bool {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Set("Access-Control-Allow-Credentials", "true")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-CSRF-Token, Idempotency-Key")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key, X-CSRF-Token, Idempotency-Key, Mcp-Session-Id")
+		w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id")
 		w.Header().Set("Access-Control-Max-Age", "600")
 	}
 	if r.Method != http.MethodOptions {
@@ -863,12 +867,17 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "permission_denied", "required permission: "+permission)
 		return
 	}
+	if session.isAPIToken && path != "/mcp" && !strings.HasPrefix(path, "/open/") {
+		writeError(w, http.StatusForbidden, "permission_denied", "API token is restricted to open-api and mcp endpoints")
+		return
+	}
 	localObservationPost := r.Method == http.MethodPost && strings.HasPrefix(path, "/violation-cases/") && strings.HasSuffix(path, "/release-preview")
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.readOnly && !(r.Method == http.MethodPut && path == "/integrations/identity/bridge") && !(r.Method == http.MethodPost && path == "/integrations/identity/bridge/quarantine/clear") && !srun4KReadOnlyMutationAllowed(r.Method, path) && !organizationConfigurationAllowed(r.Method, path) && !endpointRegistrationAllowed(r.Method, path) && !licenseMutationAllowedInReadOnly(r.Method, path) && !behaviorAnomalyMutationAllowedInReadOnly(r.Method, path) && !sharedScoringConfigMutationAllowedInReadOnly(r.Method, path) && !localObservationPost && !(path == "/mcp" && r.Method == http.MethodPost) {
+	openReadOnlyPost := r.Method == http.MethodPost && path == "/open/router-status/batch"
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.readOnly && !(r.Method == http.MethodPut && path == "/integrations/identity/bridge") && !(r.Method == http.MethodPost && path == "/integrations/identity/bridge/quarantine/clear") && !srun4KReadOnlyMutationAllowed(r.Method, path) && !organizationConfigurationAllowed(r.Method, path) && !endpointRegistrationAllowed(r.Method, path) && !licenseMutationAllowedInReadOnly(r.Method, path) && !apiTokenMutationAllowedInReadOnly(r.Method, path) && !behaviorAnomalyMutationAllowedInReadOnly(r.Method, path) && !sharedScoringConfigMutationAllowedInReadOnly(r.Method, path) && !localObservationPost && !openReadOnlyPost && !(path == "/mcp" && (r.Method == http.MethodPost || r.Method == http.MethodDelete)) {
 		writeError(w, http.StatusForbidden, "read_only", "mutating operations are disabled by the global read-only switch")
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.auth.enabled {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.auth.enabled && !session.isAPIToken {
 		// Reuse the CSRF token already loaded by s.authenticate(r) to avoid a second DB lookup.
 		// Cookie-authenticated POST /mcp requests must also pass CSRF validation.
 		csrfToken := session.CSRFToken
@@ -1201,6 +1210,20 @@ func (s *Server) session() Session {
 type sessionContextKey struct{}
 
 func (s *Server) authenticate(r *http.Request) (Session, bool) {
+	if rawToken, presented := extractRequestAPIToken(r); presented && s.apiTokens != nil {
+		if rec, ok := s.apiTokens.Verify(r.Context(), rawToken, clientIPFromRequest(r)); ok {
+			return Session{
+				User:        User{ID: "api-token:" + rec.TokenID, Name: rec.Name},
+				Role:        "api_token",
+				Permissions: append([]string(nil), rec.Scopes...),
+				isAPIToken:  true,
+			}, true
+		}
+		// 显式携带 API Token 前缀或启用认证时，不静默回退为匿名/默认会话。
+		if strings.HasPrefix(rawToken, apiTokenPrefixLive) || (s.auth != nil && s.auth.enabled) {
+			return Session{}, false
+		}
+	}
 	if s.auth == nil || !s.auth.enabled {
 		return s.session(), true
 	}
@@ -1399,6 +1422,12 @@ func requiredPermission(method, path string) string {
 	}
 	if strings.HasPrefix(path, "/users") {
 		return "users:manage"
+	}
+	if path == "/api-tokens" || strings.HasPrefix(path, "/api-tokens/") {
+		return "users:manage"
+	}
+	if strings.HasPrefix(path, "/open/") {
+		return apiTokenScopeOpenAPIRead
 	}
 	if path == "/license" && (method == http.MethodGet || method == http.MethodHead) {
 		return "risks:read"

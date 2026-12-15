@@ -25,6 +25,7 @@ const loaders = {
   sources: () => import('../pages/SourcesPage'),
   notifications: () => import('../pages/NotificationsPage'),
   security: () => import('../pages/SecuritySettingsPage'),
+  openApi: () => import('../pages/OpenApiPage'),
   license: () => import('../pages/LicensePage'),
   audit: () => import('../pages/AuditPage'),
 } as const
@@ -46,6 +47,7 @@ const prefetchPathMap: Record<string, keyof typeof loaders> = {
   [ROUTE_PATHS.sources]: 'sources',
   [ROUTE_PATHS.notifications]: 'notifications',
   [ROUTE_PATHS.security]: 'security',
+  [ROUTE_PATHS.openApi]: 'openApi',
   [ROUTE_PATHS.license]: 'license',
   [ROUTE_PATHS.audit]: 'audit',
 }
@@ -119,6 +121,7 @@ const AIRelayPage = lazy(() => loaders.aiRelay().then((m) => ({ default: m.AIRel
 const BehaviorAnomaliesPage = lazy(() =>
   loaders.behaviorAnomalies().then((m) => ({ default: m.BehaviorAnomaliesPage })),
 )
+const OpenApiPage = lazy(() => loaders.openApi().then((m) => ({ default: m.OpenApiPage })))
 const LicensePage = lazy(() => loaders.license().then((m) => ({ default: m.LicensePage })))
 
 function RouteSuspense({ children }: { children: ReactNode }) {
@@ -311,6 +314,13 @@ export function LicenseRoute() {
   return (
     <RouteSuspense>
       <LicensePage />
+    </RouteSuspense>
+  )
+}
+export function OpenApiRoute() {
+  return (
+    <RouteSuspense>
+      <OpenApiPage />
     </RouteSuspense>
   )
 }

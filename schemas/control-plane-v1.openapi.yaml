@@ -6293,6 +6293,198 @@ paths:
           description: Invalid filters, page parameters or a page outside the current filtered result.
         '503':
           description: Required indexed storage or page positioning is unavailable.
+  /api-tokens:
+    get:
+      operationId: listApiTokens
+      summary: 列出已签发的外部 API Token（脱敏）
+      responses:
+        '200':
+          description: Token 列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APITokenListResponse'
+    post:
+      operationId: createApiToken
+      summary: 创建只读 API Token（明文仅返回一次）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/APITokenCreateRequest'
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APITokenCreateResponse'
+        '400':
+          description: 参数无效
+  /api-tokens/{token_id}/revoke:
+    post:
+      operationId: revokeApiToken
+      summary: 立即吊销指定 API Token
+      parameters:
+        - name: token_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 已吊销
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APITokenRecord'
+        '404':
+          description: Token 不存在
+  /api-tokens/{token_id}:
+    delete:
+      operationId: deleteApiToken
+      summary: 删除指定 API Token 记录
+      parameters:
+        - name: token_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 已删除
+        '404':
+          description: Token 不存在
+  /open/router-status/by-ip:
+    get:
+      operationId: openRouterStatusByIP
+      summary: 外部只读查询：按 IP 查询是否使用路由器或共享代理
+      parameters:
+        - name: ip
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: days
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 7
+      responses:
+        '200':
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenIPRouterStatusResponse'
+        '400':
+          description: 参数无效
+  /open/router-status/by-account:
+    get:
+      operationId: openRouterStatusByAccount
+      summary: 外部只读查询：按认证账号查询是否使用路由器或共享代理
+      parameters:
+        - name: account_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: days
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 7
+      responses:
+        '200':
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenAccountRouterStatusResponse'
+        '400':
+          description: 参数无效
+  /open/router-status/batch:
+    post:
+      operationId: openRouterStatusBatch
+      summary: 外部只读查询：批量查询多个 IP 或认证账号
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenBatchRouterStatusRequest'
+      responses:
+        '200':
+          description: 批量查询成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenBatchRouterStatusResponse'
+        '400':
+          description: 参数无效
+  /open/routers:
+    get:
+      operationId: openListRouters
+      summary: 外部只读查询：分页拉取路由器与共享代理名单
+      parameters:
+        - name: verdict
+          in: query
+          schema:
+            type: string
+            enum: [all, confirmed, suspected]
+        - name: category
+          in: query
+          schema:
+            type: string
+            enum: [all, router, shared_proxy]
+        - name: online_only
+          in: query
+          schema:
+            type: boolean
+        - name: days
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 查询成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenRouterListResponse'
+  /open/docs/guide.md:
+    get:
+      operationId: openDocsGuideMarkdown
+      summary: 下载开放查询 API 与 MCP 接入指南（Markdown）
+      responses:
+        '200':
+          description: Markdown 接入指南
+  /open/docs/openapi.yaml:
+    get:
+      operationId: openDocsOpenAPIYAML
+      summary: 下载开放查询 API 精简 OpenAPI 契约（YAML）
+      responses:
+        '200':
+          description: OpenAPI YAML 契约
 components:
   securitySchemes:
     SessionCookie:
@@ -11727,3 +11919,225 @@ components:
         recent_runs:
           type: array
           items: { $ref: "#/components/schemas/BehaviorAnomalyRun" }
+
+    APITokenRecord:
+      type: object
+      required: [token_id, name, token_prefix, scopes, status, created_by, created_at]
+      properties:
+        token_id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        token_prefix: { type: string }
+        scopes:
+          type: array
+          items: { type: string }
+        status: { type: string, enum: [active, expired, revoked] }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+        revoked_by: { type: string }
+        last_used_at: { type: string, format: date-time }
+        last_used_ip: { type: string }
+
+    APITokenListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/APITokenRecord" }
+
+    APITokenCreateRequest:
+      type: object
+      required: [name, scopes]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        scopes:
+          type: array
+          items: { type: string, enum: ["open-api:read", "mcp:read"] }
+        expires_in_days: { type: integer }
+
+    APITokenCreateResponse:
+      type: object
+      required: [token, plain_token]
+      properties:
+        token: { $ref: "#/components/schemas/APITokenRecord" }
+        plain_token: { type: string }
+
+    OpenCurrentIPStatus:
+      type: object
+      required: [online, ip, router_verdict, shared_proxy_verdict, is_router, confidence, evidence_summary]
+      properties:
+        online: { type: boolean }
+        ip: { type: string }
+        ip_family: { type: string }
+        account_id: { type: string }
+        campus_id: { type: string }
+        endpoint_id: { type: string }
+        mac: { type: string }
+        vlan: { type: string }
+        nas_ip: { type: string }
+        router_verdict: { type: string, enum: [confirmed, suspected, none] }
+        shared_proxy_verdict: { type: string, enum: [confirmed, suspected, none] }
+        is_router: { type: boolean }
+        device_type: { type: string }
+        brand: { type: string }
+        model: { type: string }
+        confidence: { type: integer }
+        risk_status: { type: string }
+        evidence_summary:
+          type: array
+          items: { type: string }
+        started_at: { type: string }
+        last_seen: { type: string }
+
+    OpenHistoricalRecord:
+      type: object
+      required: [source, record_id, router_verdict, shared_proxy_verdict, confidence, evidence_summary]
+      properties:
+        source: { type: string }
+        record_id: { type: string }
+        ip: { type: string }
+        account_id: { type: string }
+        mac: { type: string }
+        vlan: { type: string }
+        router_verdict: { type: string, enum: [confirmed, suspected, none] }
+        shared_proxy_verdict: { type: string, enum: [confirmed, suspected, none] }
+        brand: { type: string }
+        model: { type: string }
+        confidence: { type: integer }
+        evidence_summary:
+          type: array
+          items: { type: string }
+        first_seen: { type: string }
+        last_seen: { type: string }
+        matches_current_account: { type: boolean }
+
+    OpenHistorySummary:
+      type: object
+      required: [window_days, router_verdict, shared_proxy_verdict, record_count, records]
+      properties:
+        window_days: { type: integer }
+        router_verdict: { type: string, enum: [confirmed, suspected, none] }
+        shared_proxy_verdict: { type: string, enum: [confirmed, suspected, none] }
+        record_count: { type: integer }
+        records:
+          type: array
+          items: { $ref: "#/components/schemas/OpenHistoricalRecord" }
+
+    OpenIPRouterStatusResponse:
+      type: object
+      required: [query, as_of, router_verdict, shared_proxy_verdict, verdict_scope, summary, current, history]
+      properties:
+        query:
+          type: object
+          required: [ip, days]
+          properties:
+            ip: { type: string }
+            days: { type: integer }
+        as_of: { type: string }
+        router_verdict: { type: string, enum: [confirmed, suspected, none] }
+        shared_proxy_verdict: { type: string, enum: [confirmed, suspected, none] }
+        verdict_scope: { type: string, enum: [current, history, none] }
+        summary: { type: string }
+        current: { $ref: "#/components/schemas/OpenCurrentIPStatus" }
+        history: { $ref: "#/components/schemas/OpenHistorySummary" }
+
+    OpenAccountRouterStatusResponse:
+      type: object
+      required: [query, as_of, router_verdict, shared_proxy_verdict, verdict_scope, summary, online, online_device_count, online_devices, history]
+      properties:
+        query:
+          type: object
+          required: [account_id, days]
+          properties:
+            account_id: { type: string }
+            days: { type: integer }
+        as_of: { type: string }
+        router_verdict: { type: string, enum: [confirmed, suspected, none] }
+        shared_proxy_verdict: { type: string, enum: [confirmed, suspected, none] }
+        verdict_scope: { type: string, enum: [current, history, none] }
+        summary: { type: string }
+        online: { type: boolean }
+        campus_id: { type: string }
+        online_device_count: { type: integer }
+        online_devices:
+          type: array
+          items: { $ref: "#/components/schemas/OpenCurrentIPStatus" }
+        history: { $ref: "#/components/schemas/OpenHistorySummary" }
+
+    OpenBatchRouterStatusRequest:
+      type: object
+      properties:
+        ips:
+          type: array
+          items: { type: string }
+        account_ids:
+          type: array
+          items: { type: string }
+        days: { type: integer }
+
+    OpenBatchRouterStatusResponse:
+      type: object
+      required: [as_of, days, ips, accounts]
+      properties:
+        as_of: { type: string }
+        days: { type: integer }
+        ips:
+          type: array
+          items: { $ref: "#/components/schemas/OpenIPRouterStatusResponse" }
+        accounts:
+          type: array
+          items: { $ref: "#/components/schemas/OpenAccountRouterStatusResponse" }
+
+    OpenRouterListItem:
+      type: object
+      required: [online, ip, router_verdict, shared_proxy_verdict, confidence, evidence_summary]
+      properties:
+        online: { type: boolean }
+        ip: { type: string }
+        ip_family: { type: string }
+        account_id: { type: string }
+        campus_id: { type: string }
+        endpoint_id: { type: string }
+        mac: { type: string }
+        vlan: { type: string }
+        nas_ip: { type: string }
+        router_verdict: { type: string, enum: [confirmed, suspected, none] }
+        shared_proxy_verdict: { type: string, enum: [confirmed, suspected, none] }
+        brand: { type: string }
+        model: { type: string }
+        confidence: { type: integer }
+        evidence_summary:
+          type: array
+          items: { type: string }
+        last_seen: { type: string }
+
+    OpenRouterListResponse:
+      type: object
+      required: [as_of, counts, items, page]
+      properties:
+        as_of: { type: string }
+        counts:
+          type: object
+          required: [total, online, router_confirmed, router_suspected, shared_confirmed, shared_suspected]
+          properties:
+            total: { type: integer }
+            online: { type: integer }
+            router_confirmed: { type: integer }
+            router_suspected: { type: integer }
+            shared_confirmed: { type: integer }
+            shared_suspected: { type: integer }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/OpenRouterListItem" }
+        page:
+          type: object
+          required: [page, limit, total, has_more]
+          properties:
+            page: { type: integer }
+            limit: { type: integer }
+            total: { type: integer }
+            has_more: { type: boolean }

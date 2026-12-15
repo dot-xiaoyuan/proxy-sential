@@ -30,8 +30,20 @@ func sharedScoringConfigMutationAllowedInReadOnly(method, path string) bool {
 		(method == http.MethodPost && path == "/shared-access/scoring-config/reset")
 }
 
-// sessionAllowsScoringConfigRead 检查是否满足 GET /shared-access/scoring-config 的任意读取权限要求。
+// sessionAllowsRoutePermission 统一处理路由级权限兼容与 API Token 严格作用域隔离。
 func sessionAllowsRoutePermission(session Session, method, path, permission string) bool {
+	if session.isAPIToken {
+		if path == "/mcp" {
+			return sessionHasPermission(session, apiTokenScopeMCPRead)
+		}
+		if strings.HasPrefix(path, "/open/") {
+			return sessionHasPermission(session, apiTokenScopeOpenAPIRead)
+		}
+		return false
+	}
+	if strings.HasPrefix(path, "/open/") {
+		return sessionHasPermission(session, "risks:read") || sessionHasPermission(session, "identity:read")
+	}
 	if method == http.MethodGet && path == "/shared-access/scoring-config" {
 		return sessionHasPermission(session, "risks:read") || sessionHasPermission(session, "policies:read")
 	}

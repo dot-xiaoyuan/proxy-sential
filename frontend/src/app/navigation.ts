@@ -158,6 +158,10 @@ export const navigation: NavigationGroup[] = [
       },
       item('audit', '操作日志', '/audit', 'audit:read'),
       {
+        ...item('open-api', '开放接口与 MCP', ROUTE_PATHS.openApi, 'risks:read'),
+        readAlternatives: [{ permission: 'users:manage', to: ROUTE_PATHS.openApi }],
+      },
+      {
         ...item('license', '授权管理', ROUTE_PATHS.license, 'risks:read'),
         readAlternatives: [{ permission: 'users:manage', to: ROUTE_PATHS.license }],
       },
@@ -225,7 +229,7 @@ export function routeRequiredPermissions(path: string, search: string): Permissi
   ) {
     return ['behavior-reports:read', 'behavior-reports:manage']
   }
-  if (path === ROUTE_PATHS.license) {
+  if (path === ROUTE_PATHS.license || path === ROUTE_PATHS.openApi) {
     return ['risks:read', 'users:manage']
   }
   const single = routePermission(path, search)

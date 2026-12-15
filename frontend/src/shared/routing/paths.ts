@@ -16,6 +16,7 @@ export const ROUTE_PATHS = {
   sources: '/settings/sources',
   notifications: '/settings/notifications',
   security: '/settings/security',
+  openApi: '/settings/open-api',
   license: '/settings/license',
   audit: '/audit',
 } as const

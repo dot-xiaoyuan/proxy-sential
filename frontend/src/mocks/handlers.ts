@@ -568,6 +568,164 @@ export const handlers = [
       checked_at: new Date().toISOString(),
     }),
   ),
+  http.get('/api/v1/api-tokens', () =>
+    HttpResponse.json({
+      items: [
+        {
+          token_id: 'tok_demo_001',
+          name: '校内网管平台只读查询',
+          description: '供信息中心工单与排障脚本查询 IP/账号路由器状态',
+          token_prefix: 'ps_live_a1b2c3d4...',
+          scopes: ['open-api:read', 'mcp:read'],
+          status: 'active',
+          created_by: 'admin',
+          created_at: '2026-12-15T02:00:00Z',
+          last_used_at: '2026-12-15T04:10:00Z',
+          last_used_ip: '222.204.3.10',
+        },
+      ],
+    }),
+  ),
+  http.post('/api/v1/api-tokens', async ({ request }) => {
+    const body = (await request.json()) as {
+      name?: string
+      description?: string
+      scopes?: string[]
+    }
+    const now = new Date().toISOString()
+    return HttpResponse.json(
+      {
+        token: {
+          token_id: 'tok_demo_created',
+          name: body.name || '新 API Token',
+          description: body.description || '',
+          token_prefix: 'ps_live_9f8e7d6c...',
+          scopes: body.scopes?.length ? body.scopes : ['open-api:read'],
+          status: 'active',
+          created_by: 'admin',
+          created_at: now,
+        },
+        plain_token: 'ps_live_9f8e7d6c5b4a3210fedcba9876543210abcdef12',
+      },
+      { status: 201 },
+    )
+  }),
+  http.post('/api/v1/api-tokens/:id/revoke', ({ params }) =>
+    HttpResponse.json({
+      token_id: String(params.id),
+      name: '校内网管平台只读查询',
+      token_prefix: 'ps_live_a1b2c3d4...',
+      scopes: ['open-api:read', 'mcp:read'],
+      status: 'revoked',
+      created_by: 'admin',
+      created_at: '2026-12-15T02:00:00Z',
+      revoked_at: new Date().toISOString(),
+      revoked_by: 'admin',
+    }),
+  ),
+  http.delete('/api/v1/api-tokens/:id', ({ params }) =>
+    HttpResponse.json({ deleted: true, token_id: String(params.id) }),
+  ),
+  http.get('/api/v1/open/router-status/by-ip', ({ request }) => {
+    const url = new URL(request.url)
+    const ip = url.searchParams.get('ip') || '10.133.3.149'
+    const days = Number(url.searchParams.get('days') || '7')
+    return HttpResponse.json({
+      query: { ip, days },
+      as_of: '2026-12-15T04:15:00Z',
+      router_verdict: 'confirmed',
+      shared_proxy_verdict: 'none',
+      verdict_scope: 'current',
+      summary: '当前在线且已确认使用 TP-Link TL-XDR3010 路由器（当前绑定账号 416100260049）',
+      current: {
+        online: true,
+        ip,
+        ip_family: 'ipv4',
+        account_id: '416100260049',
+        endpoint_id: 'mac:9c:47:82:fa:15:fa',
+        mac: '9c:47:82:fa:15:fa',
+        vlan: '3391',
+        router_verdict: 'confirmed',
+        shared_proxy_verdict: 'none',
+        is_router: true,
+        device_type: 'router',
+        brand: 'TP-Link',
+        model: 'TL-XDR3010',
+        confidence: 88,
+        risk_status: 'confirmed',
+        evidence_summary: ['命中路由器协议指纹与 OUI 特征'],
+        last_seen: '2026-12-15T04:14:00Z',
+      },
+      history: {
+        window_days: days,
+        router_verdict: 'confirmed',
+        shared_proxy_verdict: 'none',
+        record_count: 1,
+        records: [
+          {
+            source: 'router_assessment',
+            record_id: 'ra-demo-1',
+            ip,
+            account_id: '416100260049',
+            mac: '9c:47:82:fa:15:fa',
+            vlan: '3391',
+            router_verdict: 'confirmed',
+            shared_proxy_verdict: 'none',
+            brand: 'TP-Link',
+            model: 'TL-XDR3010',
+            confidence: 88,
+            evidence_summary: ['命中特征来源: dhcp / oui'],
+            last_seen: '2026-12-15T04:14:00Z',
+            matches_current_account: true,
+          },
+        ],
+      },
+    })
+  }),
+  http.get('/api/v1/open/router-status/by-account', ({ request }) => {
+    const url = new URL(request.url)
+    const accountId = url.searchParams.get('account_id') || '416100260049'
+    const days = Number(url.searchParams.get('days') || '7')
+    return HttpResponse.json({
+      query: { account_id: accountId, days },
+      as_of: '2026-12-15T04:15:00Z',
+      router_verdict: 'confirmed',
+      shared_proxy_verdict: 'none',
+      verdict_scope: 'current',
+      summary: '账号当前在线（1 台设备），已确认正在使用路由器',
+      online: true,
+      campus_id: 'ncu-main',
+      online_device_count: 1,
+      online_devices: [
+        {
+          online: true,
+          ip: '10.133.3.149',
+          ip_family: 'ipv4',
+          account_id: accountId,
+          endpoint_id: 'mac:9c:47:82:fa:15:fa',
+          mac: '9c:47:82:fa:15:fa',
+          vlan: '3391',
+          router_verdict: 'confirmed',
+          shared_proxy_verdict: 'none',
+          is_router: true,
+          device_type: 'router',
+          brand: 'TP-Link',
+          model: 'TL-XDR3010',
+          confidence: 88,
+          risk_status: 'confirmed',
+          evidence_summary: ['命中路由器协议指纹与 OUI 特征'],
+          last_seen: '2026-12-15T04:14:00Z',
+        },
+      ],
+      history: {
+        window_days: days,
+        router_verdict: 'confirmed',
+        shared_proxy_verdict: 'none',
+        record_count: 0,
+        records: [],
+      },
+    })
+  }),
   http.get('/api/v1/behavior-anomalies/overview', () =>
     HttpResponse.json({
       enabled: true,

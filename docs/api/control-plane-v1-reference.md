@@ -141,8 +141,8 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 <!-- BEGIN GENERATED: OPENAPI_REFERENCE -->
 - **OpenAPI 契约版本**：`1.0.0`（OpenAPI `3.1.0`）
 - **服务基础路径**：`/api/v1`
-- **对外接口总数**：`297` 个 HTTP 操作
-- **公共 Schema / 响应组件数**：`269` 个模型定义，`5` 个公共错误响应
+- **对外接口总数**：`309` 个 HTTP 操作
+- **公共 Schema / 响应组件数**：`293` 个模型定义，`5` 个公共错误响应
 
 ### 业务域接口规模汇总
 
@@ -160,8 +160,8 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | 系统运维、审计、导出与权限 | 31 | 系统运行状态、导出任务、异步任务、审计日志与用户/组织/通知配置 |
 | 风险评分与 IP 取证 | 19 | 风险快照、流式当前态及取证明细查询 |
 | 运营总览与活动态势 | 3 | 运营总览工作台、在线指标与统计口径汇总 |
+| 其他接口 | 15 | 控制面扩展接口 |
 | 标准事件与采集诊断 | 13 | ClickHouse 标准事件明细、计数与索引/正文分离检索 |
-| 其他接口 | 3 | 控制面扩展接口 |
 
 ### 全量接口契约清单（与 `schemas/control-plane-v1.openapi.yaml` 同步）
 
@@ -342,8 +342,8 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `GET` | `/endpoints/registrations/metadata` | `getEndpointRegistrationMetadata` | mac(query), search(query), status(query), type(query), ownership_class(query) | 无 | 200:`object`; 400:BadRequest; 500:InternalError; 503 | Exact current registration count, independent from list pagination. Requires identity:read. |
 | `GET` | `/endpoints/{endpoint_id}/identity` | `getEndpointIdentity` | endpoint_id(path,必填), sensor_id(query), window(query), from(query), to(query), limit(query) | 无 | 200:`EndpointIdentityProfile`; 400:BadRequest; 404:NotFound; 500:InternalError | - |
 | `POST` | `/endpoints/{endpoint_id}/registration` | `updateEndpointRegistration` | endpoint_id(path,必填) | application/json (`UpdateEndpointRegistrationRequest`) | 200:`EndpointEntity`; 400:BadRequest; 403:Forbidden; 500:InternalError | - |
-| `GET` | `/device-inventory` | `listDeviceInventory` | search_type(query), include_metadata(query), refresh(query), view(query), sensor_id(query), window(query), ip(query), q(query), brand(query), os_family(query), ecosystem(query), device_type(query), confidence_level(query), campus_id(query), department(query), person_type(query), ssid(query), vlan(query), ap(query), nas_ip(query), limit(query), cursor(query) | 无 | 200:`DeviceInventoryListResponse`; 400:BadRequest; 500:InternalError | Lightweight terminal list backed by the incrementally maintained recognition read model. |
-| `GET` | `/device-inventory/metadata` | `getDeviceInventoryMetadata` | search_type(query), include_metadata(query), refresh(query), view(query), sensor_id(query), window(query), ip(query), q(query), brand(query), os_family(query), ecosystem(query), device_type(query), confidence_level(query), campus_id(query), department(query), person_type(query), ssid(query), vlan(query), ap(query), nas_ip(query), limit(query), cursor(query) | 无 | 200:`DeviceInventoryMetadataResponse`; 400:BadRequest; 500:InternalError | Exact filtered count and scope facets, independent of list pagination. Pagination and include_metadata parameters are ignored. |
+| `GET` | `/device-inventory` | `listDeviceInventory` | search_type(query), include_metadata(query), refresh(query), view(query), sensor_id(query), window(query), ip(query), q(query), brand(query), os_family(query), ecosystem(query), device_type(query), confidence_level(query), auth_online(query), campus_id(query), department(query), person_type(query), ssid(query), vlan(query), ap(query), nas_ip(query), limit(query), cursor(query) | 无 | 200:`DeviceInventoryListResponse`; 400:BadRequest; 500:InternalError | Lightweight terminal list backed by the incrementally maintained recognition read model. |
+| `GET` | `/device-inventory/metadata` | `getDeviceInventoryMetadata` | search_type(query), include_metadata(query), refresh(query), view(query), sensor_id(query), window(query), ip(query), q(query), brand(query), os_family(query), ecosystem(query), device_type(query), confidence_level(query), auth_online(query), campus_id(query), department(query), person_type(query), ssid(query), vlan(query), ap(query), nas_ip(query), limit(query), cursor(query) | 无 | 200:`DeviceInventoryMetadataResponse`; 400:BadRequest; 500:InternalError | Exact filtered count and scope facets, independent of list pagination. Pagination and include_metadata parameters are ignored. |
 | `GET` | `/device-inventory/{endpoint_id}` | `getDeviceInventoryDetail` | endpoint_id(path,必填) | 无 | 200:`InventoryDetail`; 404:NotFound; 503 | Prepared initial summary and up to 20 relation overviews; no raw histories. Incomplete coverage is explicitly reported. |
 | `GET` | `/endpoints/{endpoint_id}/observations` | `listEndpointObservations` | endpoint_id(path,必填), kind(query,必填), value(query), source(query), start(query), end(query), limit(query), cursor(query), as_of(query) | 无 | 200:`EndpointObservationPage`; 400:BadRequest; 503 | Endpoint-scoped trace, exact relation filters and stable opaque cursors. Observation timestamps do not establish continuous validity. |
 | `GET` | `/endpoints/{endpoint_id}/observations/{record_id}/evidence` | `getInventorySnapshotEvidence` | endpoint_id(path,必填), record_id(path,必填) | 无 | 200:object; 404:NotFound | Requires events:read, exactly like the existing raw-event entry. Returns only the referenced event in a retained immutable snapshot or the endpoint-scoped original authentication session; never the entire snapshot. |
@@ -506,6 +506,26 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `GET` | `/activity/overview` | `getActivityOverview` | sensor_id(query), window(query), campus_id(query), as_of(query) | 无 | 200:`ActivityOverview`; 400:BadRequest; 500:InternalError | - |
 | `GET` | `/activity/reports` | `getActivityReport` | dimension(query,必填), window(query), sensor_id(query), campus_id(query), as_of(query), limit(query) | 无 | 200:`ActivityReport`; 400:BadRequest | - |
 
+#### 其他接口（15）
+
+| 方法 | 路径（基于 `/api/v1`） | `operationId` | 参数 | 请求体 | 响应状态与模型 | 接口说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `GET` | `/online-ips` | `listOnlineIPs` | risk_scope(query), ip_family(query), q(query), device_type(query), brand(query), page(query), limit(query), refresh(query) | 无 | 200:`OnlineIPListResponse`; 400:BadRequest; 503:ServiceUnavailable | Authenticated online IP list (one row per online IP, preserving IPv4 and IPv6 independently) with device recognition and sharing risk status. |
+| `GET` | `/online-accounts` | `listOnlineAccounts` | risk_scope(query), q(query), device_type(query), brand(query), page(query), limit(query), refresh(query) | 无 | 200:`OnlineAccountListResponse`; 400:BadRequest; 503:ServiceUnavailable | Authenticated online accounts list with merged dual-stack online devices and sharing risk status. |
+| `GET` | `/application-activity` | `-` | window(query), from(query), to(query), sensor_id(query), campus_id(query), ip(query), application_id(query) | 无 | 200:`ApplicationReport`; 503 | 应用观测独立接口 |
+| `GET` | `/application-activity/observations` | `-` | window(query), from(query), to(query), sensor_id(query), campus_id(query), ip(query), application_id(query), offset(query), limit(query), cursor(query) | 无 | 200:`ApplicationObservationPage`; 503 | 应用观测独立接口 |
+| `POST` | `/application-activity/unknown-domains` | `-` | window(query), from(query), to(query), sensor_id(query), campus_id(query), ip(query), application_id(query) | 无 | 202:`ExportJob` | 提交未知域名异步导出任务，完成后通过 exports 下载 JSONL |
+| `GET` | `/api-tokens` | `listApiTokens` | 无 | 无 | 200:`APITokenListResponse` | 列出已签发的外部 API Token（脱敏） |
+| `POST` | `/api-tokens` | `createApiToken` | 无 | application/json (`APITokenCreateRequest`) | 201:`APITokenCreateResponse`; 400 | 创建只读 API Token（明文仅返回一次） |
+| `POST` | `/api-tokens/{token_id}/revoke` | `revokeApiToken` | token_id(path,必填) | 无 | 200:`APITokenRecord`; 404 | 立即吊销指定 API Token |
+| `DELETE` | `/api-tokens/{token_id}` | `deleteApiToken` | token_id(path,必填) | 无 | 200; 404 | 删除指定 API Token 记录 |
+| `GET` | `/open/router-status/by-ip` | `openRouterStatusByIP` | ip(query,必填), days(query) | 无 | 200:`OpenIPRouterStatusResponse`; 400 | 外部只读查询：按 IP 查询是否使用路由器或共享代理 |
+| `GET` | `/open/router-status/by-account` | `openRouterStatusByAccount` | account_id(query,必填), days(query) | 无 | 200:`OpenAccountRouterStatusResponse`; 400 | 外部只读查询：按认证账号查询是否使用路由器或共享代理 |
+| `POST` | `/open/router-status/batch` | `openRouterStatusBatch` | 无 | application/json (`OpenBatchRouterStatusRequest`) | 200:`OpenBatchRouterStatusResponse`; 400 | 外部只读查询：批量查询多个 IP 或认证账号 |
+| `GET` | `/open/routers` | `openListRouters` | verdict(query), category(query), online_only(query), days(query), q(query), page(query), limit(query) | 无 | 200:`OpenRouterListResponse` | 外部只读查询：分页拉取路由器与共享代理名单 |
+| `GET` | `/open/docs/guide.md` | `openDocsGuideMarkdown` | 无 | 无 | 200 | 下载开放查询 API 与 MCP 接入指南（Markdown） |
+| `GET` | `/open/docs/openapi.yaml` | `openDocsOpenAPIYAML` | 无 | 无 | 200 | 下载开放查询 API 精简 OpenAPI 契约（YAML） |
+
 #### 标准事件与采集诊断（13）
 
 | 方法 | 路径（基于 `/api/v1`） | `operationId` | 参数 | 请求体 | 响应状态与模型 | 接口说明 |
@@ -524,15 +544,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `GET` | `/events/stream-index/position` | `-` | scope_id(query,必填), from(query,必填), to(query,必填), protocol(query), page(query), limit(query) | 无 | 200:`NumberedPagePosition`; 400; 503 | Uses the same authorization, scope, filters and ordering as /events/stream-index. Reads existing indexed keys only; does not load preceding record payloads. An out-of-range page returns 400; it never silently falls back to the first page. |
 | `GET` | `/events/stream-index/metadata` | `-` | scope_id(query,必填), from(query,必填), to(query,必填), protocol(query) | 无 | 200:`IndexedPageMetadata`; 400; 503 | Uses the same authorization, scope, filters and ordering as /events/stream-index. Reads existing indexed keys only; does not load preceding record payloads. Count errors are not represented as an empty result. |
 
-#### 其他接口（3）
-
-| 方法 | 路径（基于 `/api/v1`） | `operationId` | 参数 | 请求体 | 响应状态与模型 | 接口说明 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `GET` | `/application-activity` | `-` | window(query), from(query), to(query), sensor_id(query), campus_id(query), ip(query), application_id(query) | 无 | 200:`ApplicationReport`; 503 | 应用观测独立接口 |
-| `GET` | `/application-activity/observations` | `-` | window(query), from(query), to(query), sensor_id(query), campus_id(query), ip(query), application_id(query), offset(query), limit(query), cursor(query) | 无 | 200:`ApplicationObservationPage`; 503 | 应用观测独立接口 |
-| `POST` | `/application-activity/unknown-domains` | `-` | window(query), from(query), to(query), sensor_id(query), campus_id(query), ip(query), application_id(query) | 无 | 202:`ExportJob` | 提交未知域名异步导出任务，完成后通过 exports 下载 JSONL |
-
-### OpenAPI 核心数据模型索引（共 269 个）
+### OpenAPI 核心数据模型索引（共 293 个）
 
 | 模型名称（`#/components/schemas/`） | 类型 | 必填字段 | 主要属性摘要 |
 | --- | --- | --- | --- |
@@ -544,6 +556,10 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `AIRelayPageInfo` | `object` | `limit`, `next_cursor`, `total` | `limit`, `next_cursor`, `total` |
 | `AIRelayUsage` | `object` | `ip`, `first_seen`, `last_seen`, `event_count`, `domains`, `domain_names`, `events` | `ip`, `account_id`, `first_seen`, `last_seen`, `event_count`, `domains`, `domain_names`, `events` |
 | `AIRelayUsagePage` | `object` | `items`, `page`, `indicator_version` | `items`, `page`, `indicator_version` |
+| `APITokenCreateRequest` | `object` | `name`, `scopes` | `name`, `description`, `scopes`, `expires_in_days` |
+| `APITokenCreateResponse` | `object` | `token`, `plain_token` | `token`, `plain_token` |
+| `APITokenListResponse` | `object` | `items` | `items` |
+| `APITokenRecord` | `object` | `token_id`, `name`, `token_prefix`, `scopes`, `status`, `created_by`, `created_at` | `token_id`, `name`, `description`, `token_prefix`, `scopes`, `status`, `created_by`, `created_at` 等 13 项 |
 | `AccountIdentityProfile` | `object` | `account_id`, `summary`, `endpoints`, `sessions`, `ip_history`, `access_history` | `account_id`, `summary`, `endpoints`, `sessions`, `ip_history`, `access_history`, `first_seen`, `last_seen` |
 | `AccountPolicy` | `object` | `name`, `trigger` | `policy_id`, `name`, `enabled`, `mode`, `trigger`, `action_model`, `priority`, `revision` 等 19 项 |
 | `AccountPolicyScope` | `object` | - | `accounts`, `sources`, `groups`, `products`, `campuses`, `vlans`, `cidrs`, `weekdays` 等 10 项 |
@@ -611,7 +627,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `DeviceInventoryMetadataResponse` | `object` | `total`, `facets` | `read_model_state`, `total`, `facets`, `as_of` |
 | `DeviceListResponse` | `object` | `items`, `page` | `device_names_disabled`, `facets_as_of`, `facets`, `items`, `page` |
 | `DeviceName` | `object` | `value`, `source`, `manual`, `status`, `multiple_names` | `value`, `source`, `manual`, `status`, `multiple_names` |
-| `DeviceRecognitionSummary` | `object` | `total_endpoints`, `coverage`, `event_count`, `attributed_event_count`, `event_attribution_rate`, `ecosystem_matched`, `ecosystem_attributed`, `ecosystem_unattributed`, `ecosystem_conflicts`, `backfill_processed`, `as_of`, `window` | `brand_inference_conflicts`, `brand_inference_enabled`, `domain_window`, `domain_processing_error`, `total_endpoints`, `coverage`, `event_count`, `attributed_event_count` 等 27 项 |
+| `DeviceRecognitionSummary` | `object` | `total_endpoints`, `coverage`, `event_count`, `attributed_event_count`, `event_attribution_rate`, `ecosystem_matched`, `ecosystem_attributed`, `ecosystem_unattributed`, `ecosystem_conflicts`, `backfill_processed`, `as_of`, `window` | `brand_inference_conflicts`, `brand_inference_enabled`, `domain_window`, `domain_processing_error`, `total_endpoints`, `auth_online_ips`, `auth_online_endpoints`, `auth_online_accounts` 等 30 项 |
 | `DeviceSignal` | `object` | `signal_id`, `ip`, `source`, `kind`, `value`, `normalized_value`, `strength`, `confidence`, `weight`, `event_ids` | `signal_id`, `ip`, `source`, `kind`, `value`, `normalized_value`, `strength`, `confidence` 等 18 项 |
 | `DiscoveryChassisCandidate` | `object` | `neighbor_mac`, `partner_mac`, `partner_ip`, `confidence`, `evidence` | `neighbor_mac`, `neighbor_name`, `partner_mac`, `partner_ip`, `partner_name`, `confidence`, `evidence` |
 | `DiscoveryChassisCandidateList` | `object` | `items` | `items` |
@@ -649,6 +665,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `EndpointIdentityProfile` | `object` | `endpoint_id`, `summary`, `endpoint`, `accounts`, `sessions`, `ip_history`, `access_history` | `discovery`, `device_names_disabled`, `device_name`, `recognition`, `brand_inference`, `endpoint_id`, `summary`, `endpoint` 等 15 项 |
 | `EndpointObservation` | `object` | `record_id`, `kind`, `value`, `source`, `observed_at`, `confidence`, `evidence_state` | `record_id`, `kind`, `value`, `source`, `observed_at`, `confidence`, `event_id`, `evidence_state` 等 12 项 |
 | `EndpointObservationPage` | `object` | `items`, `state` | `items`, `next_cursor`, `state` |
+| `EndpointOnlineStatus` | `object` | `online`, `risk_status`, `is_router` | `online`, `account_id`, `ips`, `vlan`, `nas_ip`, `risk_status`, `risk_reason`, `is_router` 等 14 项 |
 | `EndpointRegistrationDetails` | `object` | - | `name`, `device_type`, `manufacturer`, `model`, `serial_number`, `registered_ip`, `location` |
 | `EndpointRegistrationPage` | `object` | `items`, `next_cursor`, `has_more`, `limit`, `as_of` | `items`, `next_cursor`, `has_more`, `limit`, `as_of` |
 | `EndpointRegistrationRecord` | `object` | `endpoint_id`, `primary_mac`, `registration_status`, `owner_account`, `owner_name`, `owner_department`, `asset_tag`, `ownership_class`, `registration_note`, `registration_updated_at`, `registration_updated_by`, `registered_at`, `last_seen`, `merge_status`, `merged_into_endpoint_id`, `split_from_endpoint_id`, `source`, `registration_details` | `endpoint_id`, `primary_mac`, `registration_status`, `owner_account`, `owner_name`, `owner_department`, `asset_tag`, `ownership_class` 等 18 项 |
@@ -675,7 +692,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `FreshRecognitionProtocol` | `object` | `protocol`, `purpose`, `status`, `inputs`, `parsed`, `attributed`, `features`, `candidates`, `conclusions`, `conflict`, `processing`, `unattributed`, `insufficient`, `errors`, `overdue` | `protocol`, `purpose`, `status`, `inputs`, `parsed`, `attributed`, `features`, `candidates` 等 21 项 |
 | `IdentityAccessHistory` | `object` | `event_id`, `endpoint_id`, `account_id`, `access_id`, `seen_at`, `source` | `event_id`, `endpoint_id`, `account_id`, `access_id`, `vlan_id`, `switch_id`, `port_id`, `ap_id` 等 11 项 |
 | `IdentityBridge` | `object` | `config`, `runtime`, `checked_at`, `read_only` | `config`, `runtime`, `checked_at`, `read_only`, `four_k_address` |
-| `IdentityBridgeConfig` | `object` | `bridge_id`, `host`, `config_version`, `online_redis_addr`, `event_redis_addr`, `online_list`, `event_list`, `processing_list`, `source`, `sensor_id`, `campus_id`, `access_domain`, `batch_size`, `reconcile_interval_seconds` | `bridge_id`, `host`, `config_version`, `online_redis_addr`, `event_redis_addr`, `online_list`, `event_list`, `processing_list` 等 16 项 |
+| `IdentityBridgeConfig` | `object` | `bridge_id`, `host`, `config_version`, `online_redis_addr`, `event_redis_addr`, `online_list`, `event_list`, `processing_list`, `source`, `sensor_id`, `campus_id`, `access_domain`, `batch_size`, `reconcile_interval_seconds` | `bridge_id`, `host`, `config_version`, `online_redis_addr`, `event_redis_addr`, `event_source_mode`, `event_source_mode_locked`, `radius_listen_addr` 等 19 项 |
 | `IdentityBridgeRun` | `object` | `run_id`, `kind`, `status`, `records_read`, `records_emitted`, `records_skipped`, `records_malformed`, `retry_count`, `duration_ms`, `started_at` | `run_id`, `kind`, `status`, `records_read`, `records_emitted`, `records_skipped`, `records_malformed`, `retry_count` 等 12 项 |
 | `IdentityBridgeRunPage` | `object` | `items`, `page` | `items`, `page` |
 | `IdentityBridgeRunSeekPage` | `object` | `items`, `next_cursor`, `has_more` | `items`, `next_cursor`, `has_more` |
@@ -691,7 +708,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `IngestDiagnostic` | `object` | `schema_version`, `diagnostic_id`, `timestamp`, `sensor_id`, `collector`, `stage`, `type`, `severity`, `summary` | `schema_version`, `diagnostic_id`, `timestamp`, `sensor_id`, `collector`, `stage`, `type`, `severity` 等 13 项 |
 | `IngestStatus` | `object` | `sensor_id`, `collector`, `storage_mode`, `healthy`, `severity`, `summary`, `last_counters`, `last_event_type_dist` | `sensor_id`, `collector`, `storage_mode`, `latest_run_id`, `latest_run_at`, `healthy`, `severity`, `summary` 等 10 项 |
 | `InventoryAssociation` | `object` | `kind`, `value`, `source`, `first_seen`, `last_seen`, `observation_count`, `session_count`, `confidence` | `kind`, `value`, `source`, `first_seen`, `last_seen`, `observation_count`, `session_count`, `confidence` 等 9 项 |
-| `InventoryDetail` | `object` | `profile`, `associations`, `state` | `profile`, `associations`, `association_counts`, `state` |
+| `InventoryDetail` | `object` | `profile`, `associations`, `state` | `profile`, `associations`, `association_counts`, `online_status`, `state` |
 | `InventoryProjectionState` | `object` | `complete`, `updating`, `as_of` | `available`, `complete`, `updating`, `as_of`, `error`, `status`, `accepted_watermark`, `processed_watermark` 等 11 项 |
 | `IpActivityProfile` | `object` | `ip`, `window`, `event_count`, `event_type_counts`, `protocol_counts`, `top_domains`, `top_http_hosts`, `top_tls_sni`, `top_user_agents`, `top_tls_fingerprints`, `top_dst_ports`, `top_dst_ips`, `recent_accesses` | `ip`, `window`, `event_count`, `first_seen`, `last_seen`, `event_type_counts`, `protocol_counts`, `top_domains` 等 15 项 |
 | `IpDeviceInventory` | `object` | `ip`, `window`, `suspected_device_count`, `confidence`, `status`, `summary`, `devices`, `signals`, `conflicts` | `ip`, `window`, `suspected_device_count`, `confidence`, `status`, `summary`, `devices`, `signals` 等 11 项 |
@@ -723,6 +740,25 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `NotificationTestResult` | `object` | `channel_id`, `status` | `channel_id`, `template_id`, `status`, `http_status`, `remote_id`, `error` |
 | `NumberedPagePosition` | `object` | `page`, `limit`, `cursor`, `as_of` | `page`, `limit`, `cursor`, `as_of`, `snapshot` |
 | `ObservedDevice` | `object` | `device_id`, `ip`, `label`, `brand`, `vendor`, `os_family`, `device_type`, `model`, `confidence`, `signal_count`, `strong_signal_count`, `medium_signal_count`, `weak_signal_count`, `signals`, `fingerprints`, `summary` | `device_id`, `ip`, `label`, `brand`, `vendor`, `os_family`, `os_version`, `device_type` 等 23 项 |
+| `OnlineAccountCounts` | `object` | `total_accounts`, `total_devices`, `confirmed`, `suspected`, `multi_device`, `normal`, `exempt` | `total_accounts`, `total_devices`, `confirmed`, `suspected`, `multi_device`, `normal`, `exempt` |
+| `OnlineAccountDevice` | `object` | `device_key`, `ips`, `is_router` | `device_key`, `endpoint_id`, `mac`, `ipv4`, `ipv6`, `ips`, `vlan`, `nas_ip` 等 23 项 |
+| `OnlineAccountFacets` | `object` | `brands`, `device_types` | `brands`, `device_types` |
+| `OnlineAccountItem` | `object` | `account_id`, `device_count`, `session_count`, `risk_status`, `has_router`, `ips`, `devices` | `account_id`, `campus_id`, `device_count`, `session_count`, `risk_status`, `risk_reason`, `has_router`, `ips` 等 15 项 |
+| `OnlineAccountListResponse` | `object` | `as_of`, `identity_connected`, `counts`, `facets`, `items`, `page` | `as_of`, `identity_connected`, `counts`, `facets`, `items`, `page` |
+| `OnlineAccountPage` | `object` | `page`, `limit`, `total`, `has_more` | `page`, `limit`, `total`, `has_more` |
+| `OnlineAccountTypeCount` | `object` | `device_type`, `count` | `device_type`, `count` |
+| `OnlineIPCounts` | `object` | `total_ips`, `ipv4_ips`, `ipv6_ips`, `total_accounts`, `total_devices`, `confirmed`, `suspected`, `normal`, `exempt` | `total_ips`, `ipv4_ips`, `ipv6_ips`, `total_accounts`, `total_devices`, `confirmed`, `suspected`, `normal` 等 9 项 |
+| `OnlineIPItem` | `object` | `ip`, `ip_family`, `account_id`, `is_router`, `risk_status` | `ip`, `ip_family`, `account_id`, `campus_id`, `endpoint_id`, `mac`, `vlan`, `nas_ip` 等 26 项 |
+| `OnlineIPListResponse` | `object` | `as_of`, `identity_connected`, `counts`, `facets`, `items`, `page` | `as_of`, `identity_connected`, `counts`, `facets`, `items`, `page` |
+| `OpenAccountRouterStatusResponse` | `object` | `query`, `as_of`, `router_verdict`, `shared_proxy_verdict`, `verdict_scope`, `summary`, `online`, `online_device_count`, `online_devices`, `history` | `query`, `as_of`, `router_verdict`, `shared_proxy_verdict`, `verdict_scope`, `summary`, `online`, `campus_id` 等 11 项 |
+| `OpenBatchRouterStatusRequest` | `object` | - | `ips`, `account_ids`, `days` |
+| `OpenBatchRouterStatusResponse` | `object` | `as_of`, `days`, `ips`, `accounts` | `as_of`, `days`, `ips`, `accounts` |
+| `OpenCurrentIPStatus` | `object` | `online`, `ip`, `router_verdict`, `shared_proxy_verdict`, `is_router`, `confidence`, `evidence_summary` | `online`, `ip`, `ip_family`, `account_id`, `campus_id`, `endpoint_id`, `mac`, `vlan` 等 20 项 |
+| `OpenHistoricalRecord` | `object` | `source`, `record_id`, `router_verdict`, `shared_proxy_verdict`, `confidence`, `evidence_summary` | `source`, `record_id`, `ip`, `account_id`, `mac`, `vlan`, `router_verdict`, `shared_proxy_verdict` 等 15 项 |
+| `OpenHistorySummary` | `object` | `window_days`, `router_verdict`, `shared_proxy_verdict`, `record_count`, `records` | `window_days`, `router_verdict`, `shared_proxy_verdict`, `record_count`, `records` |
+| `OpenIPRouterStatusResponse` | `object` | `query`, `as_of`, `router_verdict`, `shared_proxy_verdict`, `verdict_scope`, `summary`, `current`, `history` | `query`, `as_of`, `router_verdict`, `shared_proxy_verdict`, `verdict_scope`, `summary`, `current`, `history` |
+| `OpenRouterListItem` | `object` | `online`, `ip`, `router_verdict`, `shared_proxy_verdict`, `confidence`, `evidence_summary` | `online`, `ip`, `ip_family`, `account_id`, `campus_id`, `endpoint_id`, `mac`, `vlan` 等 16 项 |
+| `OpenRouterListResponse` | `object` | `as_of`, `counts`, `items`, `page` | `as_of`, `counts`, `items`, `page` |
 | `OperationTask` | `object` | `task_id`, `kind`, `status`, `created_at` | `task_id`, `kind`, `status`, `created_at`, `completed_at`, `result`, `error`, `response_status` |
 | `Organization` | `object` | `campuses`, `buildings`, `network_zones`, `access_points` | `campuses`, `buildings`, `network_zones`, `access_points` |
 | `Overview` | `object` | `level_counts`, `pending_reviews`, `latest_shadow_run`, `throughput`, `top_evidence` | `statistics_as_of`, `data_freshness`, `level_counts`, `pending_reviews`, `open_case_count`, `overdue_case_count`, `latest_shadow_run`, `throughput` 等 9 项 |

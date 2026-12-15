@@ -971,3 +971,41 @@ export function useDeleteBehaviorAnomalyRule() {
     },
   })
 }
+
+export function useApiTokens(enabled = true) {
+  return useQuery({
+    queryKey: ['api-tokens'],
+    queryFn: ({ signal }) => api.apiTokens(signal),
+    enabled,
+  })
+}
+
+export function useCreateApiToken() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (payload: import('./types').APITokenCreateRequest) => api.createApiToken(payload),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['api-tokens'] })
+    },
+  })
+}
+
+export function useRevokeApiToken() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (tokenId: string) => api.revokeApiToken(tokenId),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['api-tokens'] })
+    },
+  })
+}
+
+export function useDeleteApiToken() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (tokenId: string) => api.deleteApiToken(tokenId),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['api-tokens'] })
+    },
+  })
+}

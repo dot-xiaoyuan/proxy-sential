@@ -232,6 +232,10 @@ func (s *Server) dispatchSystemAndOpsAPI(w http.ResponseWriter, r *http.Request,
 		s.handleOperationTasks(w, r, path)
 	case strings.HasPrefix(path, "/users"):
 		s.handleUsers(w, r)
+	case path == "/api-tokens" || strings.HasPrefix(path, "/api-tokens/"):
+		s.handleAPITokens(w, r, path)
+	case strings.HasPrefix(path, "/open/"):
+		s.handleOpenAPI(w, r, path)
 	case strings.HasPrefix(path, "/organization"):
 		s.handleOrganization(w, r)
 	case r.Method == http.MethodGet && path == "/integrations/identity/status":

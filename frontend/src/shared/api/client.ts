@@ -53,6 +53,13 @@ import type {
   IpTrafficObservationQuery,
   AIRelayUsagePage,
   AIRelayUsageQuery,
+  APITokenCreateRequest,
+  APITokenCreateResponse,
+  APITokenListResponse,
+  APITokenRecord,
+  OpenAccountRouterStatusResponse,
+  OpenIPRouterStatusResponse,
+  OpenRouterListResponse,
   EventQuery,
   EvidenceQuery,
   EventTypeCount,
@@ -747,6 +754,43 @@ export const api = {
       method: 'POST',
       body: '{}',
     }),
+  apiTokens: (signal?: AbortSignal) => request<APITokenListResponse>('/api-tokens', { signal }),
+  createApiToken: (payload: APITokenCreateRequest) =>
+    request<APITokenCreateResponse>('/api-tokens', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  revokeApiToken: (tokenId: string) =>
+    request<APITokenRecord>(`/api-tokens/${encodeURIComponent(tokenId)}/revoke`, {
+      method: 'POST',
+      body: '{}',
+    }),
+  deleteApiToken: (tokenId: string) =>
+    request<{ deleted: boolean; token_id: string }>(`/api-tokens/${encodeURIComponent(tokenId)}`, {
+      method: 'DELETE',
+    }),
+  openRouterStatusByIP: (ip: string, days = 7, signal?: AbortSignal) =>
+    request<OpenIPRouterStatusResponse>(
+      `/open/router-status/by-ip${search({ ip, days })}`,
+      { signal },
+    ),
+  openRouterStatusByAccount: (accountId: string, days = 7, signal?: AbortSignal) =>
+    request<OpenAccountRouterStatusResponse>(
+      `/open/router-status/by-account${search({ account_id: accountId, days })}`,
+      { signal },
+    ),
+  openRouters: (
+    query: {
+      verdict?: 'all' | 'confirmed' | 'suspected'
+      category?: 'all' | 'router' | 'shared_proxy'
+      online_only?: boolean
+      days?: number
+      q?: string
+      page?: number
+      limit?: number
+    } = {},
+    signal?: AbortSignal,
+  ) => request<OpenRouterListResponse>(`/open/routers${search(query)}`, { signal }),
   behaviorAnomaliesOverview: (signal?: AbortSignal) =>
     request<BehaviorAnomalyOverview>('/behavior-anomalies/overview', { signal }),
   behaviorAnomaliesList: (query: BehaviorAnomalyListQuery = {}, signal?: AbortSignal) =>

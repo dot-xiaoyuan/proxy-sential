@@ -32,6 +32,7 @@ import {
   SecuritySettingsRoute,
   NotificationsRoute,
   BlacklistRoute,
+  OpenApiRoute,
   LicenseRoute,
 } from './routePages'
 
@@ -126,6 +127,7 @@ export const router = createBrowserRouter(
         ),
       },
       { path: 'settings/notifications', element: <NotificationsRoute /> },
+      { path: 'settings/open-api', element: <OpenApiRoute /> },
       { path: 'settings/license', element: <LicenseRoute /> },
       {
         path: 'settings/behavior-reports',

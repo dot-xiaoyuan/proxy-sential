@@ -6045,6 +6045,160 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出已签发的外部 API Token（脱敏） */
+        get: operations["listApiTokens"];
+        put?: never;
+        /** 创建只读 API Token（明文仅返回一次） */
+        post: operations["createApiToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api-tokens/{token_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 立即吊销指定 API Token */
+        post: operations["revokeApiToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api-tokens/{token_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除指定 API Token 记录 */
+        delete: operations["deleteApiToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/open/router-status/by-ip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 外部只读查询：按 IP 查询是否使用路由器或共享代理 */
+        get: operations["openRouterStatusByIP"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/open/router-status/by-account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 外部只读查询：按认证账号查询是否使用路由器或共享代理 */
+        get: operations["openRouterStatusByAccount"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/open/router-status/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 外部只读查询：批量查询多个 IP 或认证账号 */
+        post: operations["openRouterStatusBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/open/routers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 外部只读查询：分页拉取路由器与共享代理名单 */
+        get: operations["openListRouters"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/open/docs/guide.md": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 下载开放查询 API 与 MCP 接入指南（Markdown） */
+        get: operations["openDocsGuideMarkdown"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/open/docs/openapi.yaml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 下载开放查询 API 精简 OpenAPI 契约（YAML） */
+        get: operations["openDocsOpenAPIYAML"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -10365,6 +10519,175 @@ export interface components {
             builtin_whitelist: number;
             custom_rules: components["schemas"]["BehaviorAnomalyCustomRule"][];
             recent_runs: components["schemas"]["BehaviorAnomalyRun"][];
+        };
+        APITokenRecord: {
+            token_id: string;
+            name: string;
+            description?: string;
+            token_prefix: string;
+            scopes: string[];
+            /** @enum {string} */
+            status: "active" | "expired" | "revoked";
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at?: string;
+            /** Format: date-time */
+            revoked_at?: string;
+            revoked_by?: string;
+            /** Format: date-time */
+            last_used_at?: string;
+            last_used_ip?: string;
+        };
+        APITokenListResponse: {
+            items: components["schemas"]["APITokenRecord"][];
+        };
+        APITokenCreateRequest: {
+            name: string;
+            description?: string;
+            scopes: ("open-api:read" | "mcp:read")[];
+            expires_in_days?: number;
+        };
+        APITokenCreateResponse: {
+            token: components["schemas"]["APITokenRecord"];
+            plain_token: string;
+        };
+        OpenCurrentIPStatus: {
+            online: boolean;
+            ip: string;
+            ip_family?: string;
+            account_id?: string;
+            campus_id?: string;
+            endpoint_id?: string;
+            mac?: string;
+            vlan?: string;
+            nas_ip?: string;
+            /** @enum {string} */
+            router_verdict: "confirmed" | "suspected" | "none";
+            /** @enum {string} */
+            shared_proxy_verdict: "confirmed" | "suspected" | "none";
+            is_router: boolean;
+            device_type?: string;
+            brand?: string;
+            model?: string;
+            confidence: number;
+            risk_status?: string;
+            evidence_summary: string[];
+            started_at?: string;
+            last_seen?: string;
+        };
+        OpenHistoricalRecord: {
+            source: string;
+            record_id: string;
+            ip?: string;
+            account_id?: string;
+            mac?: string;
+            vlan?: string;
+            /** @enum {string} */
+            router_verdict: "confirmed" | "suspected" | "none";
+            /** @enum {string} */
+            shared_proxy_verdict: "confirmed" | "suspected" | "none";
+            brand?: string;
+            model?: string;
+            confidence: number;
+            evidence_summary: string[];
+            first_seen?: string;
+            last_seen?: string;
+            matches_current_account?: boolean;
+        };
+        OpenHistorySummary: {
+            window_days: number;
+            /** @enum {string} */
+            router_verdict: "confirmed" | "suspected" | "none";
+            /** @enum {string} */
+            shared_proxy_verdict: "confirmed" | "suspected" | "none";
+            record_count: number;
+            records: components["schemas"]["OpenHistoricalRecord"][];
+        };
+        OpenIPRouterStatusResponse: {
+            query: {
+                ip: string;
+                days: number;
+            };
+            as_of: string;
+            /** @enum {string} */
+            router_verdict: "confirmed" | "suspected" | "none";
+            /** @enum {string} */
+            shared_proxy_verdict: "confirmed" | "suspected" | "none";
+            /** @enum {string} */
+            verdict_scope: "current" | "history" | "none";
+            summary: string;
+            current: components["schemas"]["OpenCurrentIPStatus"];
+            history: components["schemas"]["OpenHistorySummary"];
+        };
+        OpenAccountRouterStatusResponse: {
+            query: {
+                account_id: string;
+                days: number;
+            };
+            as_of: string;
+            /** @enum {string} */
+            router_verdict: "confirmed" | "suspected" | "none";
+            /** @enum {string} */
+            shared_proxy_verdict: "confirmed" | "suspected" | "none";
+            /** @enum {string} */
+            verdict_scope: "current" | "history" | "none";
+            summary: string;
+            online: boolean;
+            campus_id?: string;
+            online_device_count: number;
+            online_devices: components["schemas"]["OpenCurrentIPStatus"][];
+            history: components["schemas"]["OpenHistorySummary"];
+        };
+        OpenBatchRouterStatusRequest: {
+            ips?: string[];
+            account_ids?: string[];
+            days?: number;
+        };
+        OpenBatchRouterStatusResponse: {
+            as_of: string;
+            days: number;
+            ips: components["schemas"]["OpenIPRouterStatusResponse"][];
+            accounts: components["schemas"]["OpenAccountRouterStatusResponse"][];
+        };
+        OpenRouterListItem: {
+            online: boolean;
+            ip: string;
+            ip_family?: string;
+            account_id?: string;
+            campus_id?: string;
+            endpoint_id?: string;
+            mac?: string;
+            vlan?: string;
+            nas_ip?: string;
+            /** @enum {string} */
+            router_verdict: "confirmed" | "suspected" | "none";
+            /** @enum {string} */
+            shared_proxy_verdict: "confirmed" | "suspected" | "none";
+            brand?: string;
+            model?: string;
+            confidence: number;
+            evidence_summary: string[];
+            last_seen?: string;
+        };
+        OpenRouterListResponse: {
+            as_of: string;
+            counts: {
+                total: number;
+                online: number;
+                router_confirmed: number;
+                router_suspected: number;
+                shared_confirmed: number;
+                shared_suspected: number;
+            };
+            items: components["schemas"]["OpenRouterListItem"][];
+            page: {
+                page: number;
+                limit: number;
+                total: number;
+                has_more: boolean;
+            };
         };
     };
     responses: {
@@ -18679,6 +19002,268 @@ export interface operations {
             };
             /** @description Notification is not in a state that allows this operation */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listApiTokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Token 列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APITokenListResponse"];
+                };
+            };
+        };
+    };
+    createApiToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["APITokenCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 创建成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APITokenCreateResponse"];
+                };
+            };
+            /** @description 参数无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    revokeApiToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已吊销 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APITokenRecord"];
+                };
+            };
+            /** @description Token 不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    deleteApiToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Token 不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    openRouterStatusByIP: {
+        parameters: {
+            query: {
+                ip: string;
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 查询成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenIPRouterStatusResponse"];
+                };
+            };
+            /** @description 参数无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    openRouterStatusByAccount: {
+        parameters: {
+            query: {
+                account_id: string;
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 查询成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenAccountRouterStatusResponse"];
+                };
+            };
+            /** @description 参数无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    openRouterStatusBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenBatchRouterStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description 批量查询成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenBatchRouterStatusResponse"];
+                };
+            };
+            /** @description 参数无效 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    openListRouters: {
+        parameters: {
+            query?: {
+                verdict?: "all" | "confirmed" | "suspected";
+                category?: "all" | "router" | "shared_proxy";
+                online_only?: boolean;
+                days?: number;
+                q?: string;
+                page?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 查询成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenRouterListResponse"];
+                };
+            };
+        };
+    };
+    openDocsGuideMarkdown: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Markdown 接入指南 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    openDocsOpenAPIYAML: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OpenAPI YAML 契约 */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
