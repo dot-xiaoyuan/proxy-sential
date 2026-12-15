@@ -2992,9 +2992,10 @@ func (s *Server) handleAuditLogs(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "read_audit_logs_failed", err.Error())
 			return
 		}
+		userLabels := s.auditUserDisplayMap(r.Context())
 		items := make([]AuditLog, 0, len(logs))
 		for _, log := range logs {
-			items = append(items, AuditLog{AuditID: log.AuditID, Actor: log.Actor, Action: log.Action, Target: log.Target, Outcome: log.Outcome, CreatedAt: log.CreatedAt})
+			items = append(items, resolveAuditLogUserLabels(AuditLog{AuditID: log.AuditID, Actor: log.Actor, Action: log.Action, Target: log.Target, Outcome: log.Outcome, CreatedAt: log.CreatedAt}, userLabels))
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"logs": items, "page": page})
 		return
@@ -3004,16 +3005,17 @@ func (s *Server) handleAuditLogs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "read_audit_logs_failed", err.Error())
 		return
 	}
+	userLabels := s.auditUserDisplayMap(r.Context())
 	items := make([]AuditLog, 0, len(logs))
 	for _, log := range logs {
-		item := AuditLog{
+		item := resolveAuditLogUserLabels(AuditLog{
 			AuditID:   log.AuditID,
 			Actor:     log.Actor,
 			Action:    log.Action,
 			Target:    log.Target,
 			Outcome:   log.Outcome,
 			CreatedAt: log.CreatedAt,
-		}
+		}, userLabels)
 		query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 		if query == "" || strings.Contains(strings.ToLower(item.Actor+" "+item.Action+" "+item.Target+" "+item.Outcome), query) {
 			items = append(items, item)

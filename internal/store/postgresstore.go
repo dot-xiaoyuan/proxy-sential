@@ -1314,7 +1314,7 @@ func (s *PostgresStore) ListAuditLogs(ctx context.Context, limit int) ([]AuditLo
 	rows, err := s.db.QueryContext(ctx, `
 SELECT audit_id, actor, action, target, outcome, created_at
 FROM audit_logs
-WHERE action NOT IN ('collector.run', 'identity.snapshot.commit', 'integration.identity.groups')
+WHERE action NOT IN ('collector.run', 'identity.snapshot.commit', 'integration.identity.groups', 'integration.identity_bridge.catalog')
 ORDER BY created_at DESC, audit_id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
@@ -1340,10 +1340,10 @@ func (s *PostgresStore) ListAuditLogsPage(ctx context.Context, query Query) ([]A
 	}
 	pattern := "%" + strings.ToLower(strings.TrimSpace(query.Q)) + "%"
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_logs WHERE action NOT IN ('collector.run', 'identity.snapshot.commit', 'integration.identity.groups') AND ($1='' OR lower(actor||' '||action||' '||target||' '||outcome) LIKE $2)`, strings.TrimSpace(query.Q), pattern).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_logs WHERE action NOT IN ('collector.run', 'identity.snapshot.commit', 'integration.identity.groups', 'integration.identity_bridge.catalog') AND ($1='' OR lower(actor||' '||action||' '||target||' '||outcome) LIKE $2)`, strings.TrimSpace(query.Q), pattern).Scan(&total); err != nil {
 		return nil, Page{}, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT audit_id,actor,action,target,outcome,created_at FROM audit_logs WHERE action NOT IN ('collector.run', 'identity.snapshot.commit', 'integration.identity.groups') AND ($1='' OR lower(actor||' '||action||' '||target||' '||outcome) LIKE $2) ORDER BY created_at DESC,audit_id DESC LIMIT $3 OFFSET $4`, strings.TrimSpace(query.Q), pattern, limit, max(query.Cursor, 0))
+	rows, err := s.db.QueryContext(ctx, `SELECT audit_id,actor,action,target,outcome,created_at FROM audit_logs WHERE action NOT IN ('collector.run', 'identity.snapshot.commit', 'integration.identity.groups', 'integration.identity_bridge.catalog') AND ($1='' OR lower(actor||' '||action||' '||target||' '||outcome) LIKE $2) ORDER BY created_at DESC,audit_id DESC LIMIT $3 OFFSET $4`, strings.TrimSpace(query.Q), pattern, limit, max(query.Cursor, 0))
 	if err != nil {
 		return nil, Page{}, err
 	}

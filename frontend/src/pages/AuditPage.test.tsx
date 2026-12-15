@@ -98,4 +98,36 @@ describe('AuditPage', () => {
     })
     expect(await screen.findByText('policy-admin')).toBeInTheDocument()
   })
+
+  it('将 API Token 签发和同步哈希结果渲染为易读中文描述', async () => {
+    vi.mocked(request).mockResolvedValueOnce({
+      logs: [
+        {
+          audit_id: 'aud-tok-1',
+          created_at: '2026-12-15T06:23:08Z',
+          actor: '系统管理员 (admin)',
+          action: 'api_token.create',
+          target: 'tok_7e5d3c5c7c5d6a91',
+          outcome: 'name=n8n;scopes=open-api:read',
+        },
+        {
+          audit_id: 'aud-cat-1',
+          created_at: '2026-12-15T02:58:15Z',
+          actor: 'identity-bridge',
+          action: 'integration.identity_bridge.catalog',
+          target: 'ncu-legacy-4k',
+          outcome: 'completed:80cac8bf05f958f4f46307d80ac8b531',
+        },
+      ],
+      next_cursor: '',
+    })
+
+    renderAuditPage()
+    expect(await screen.findByText('系统管理员 (admin)')).toBeInTheDocument()
+    expect(screen.getByText('凭证「n8n」（开放查询 API）')).toBeInTheDocument()
+    expect(screen.getByText('已签发')).toBeInTheDocument()
+    expect(screen.getByText('身份同步服务')).toBeInTheDocument()
+    expect(screen.getByText('同步 4K 身份目录')).toBeInTheDocument()
+    expect(screen.getByText('已完成')).toBeInTheDocument()
+  })
 })

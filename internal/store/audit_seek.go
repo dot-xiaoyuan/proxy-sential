@@ -61,7 +61,7 @@ func (s *PostgresStore) ListAuditLogsSeek(ctx context.Context, limit int, rawCur
 	page.Snapshot = cursor.Snapshot
 	pattern := "%" + query + "%"
 	sqlQuery := `SELECT audit_id,actor,action,target,outcome,created_at FROM audit_logs
- WHERE action NOT IN ('collector.run', 'identity.snapshot.commit', 'integration.identity.groups')
+ WHERE action NOT IN ('collector.run', 'identity.snapshot.commit', 'integration.identity.groups', 'integration.identity_bridge.catalog')
    AND created_at<=$1 AND ($2='' OR lower(actor||' '||action||' '||target||' '||outcome) LIKE $3)`
 	args := []any{cursor.Snapshot, query, pattern}
 	if cursor.ID != "" {

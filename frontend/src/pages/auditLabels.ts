@@ -43,6 +43,7 @@ const EXACT_ACTIONS: Record<string, AuditActionDisplay> = {
   'enforcement.native_cancel': { label: '取消原生处置', color: 'orange' },
 
   'integration.identity_bridge.configure': { label: '配置身份桥接', color: 'cyan' },
+  'integration.identity_bridge.catalog': { label: '同步 4K 身份目录', color: 'cyan' },
   'identity_bridge.quarantine.clear': { label: '清理桥接隔离队列', color: 'cyan' },
   'identity.batch_replayed': { label: '重放身份同步批次', color: 'cyan' },
 
@@ -95,17 +96,69 @@ export function formatAuditActor(raw?: string): string {
   const actor = (raw ?? '').trim()
   if (!actor) return '—'
   if (actor === 'system') return '系统自动'
+  if (actor === 'identity-bridge') return '身份同步服务'
   if (actor === 'anonymous') return '未登录访客'
   return actor
 }
 
+const API_TOKEN_SCOPE_LABELS: Record<string, string> = {
+  'open-api:read': '开放查询 API',
+  'mcp:read': 'MCP 服务',
+}
+
+function parseKeyValueMeta(raw?: string): Record<string, string> {
+  const result: Record<string, string> = {}
+  for (const part of (raw ?? '').split(';')) {
+    const idx = part.indexOf('=')
+    if (idx <= 0) continue
+    const key = part.slice(0, idx).trim()
+    const val = part.slice(idx + 1).trim()
+    if (key) result[key] = val
+  }
+  return result
+}
+
+/** 将操作对象结合动作与结果上下文格式化为更易读的中文描述 */
+export function formatAuditTarget(action?: string, target?: string, outcome?: string): string {
+  const cleanTarget = (target ?? '').trim()
+  const cleanAction = (action ?? '').trim()
+  if (cleanAction.startsWith('api_token.')) {
+    const meta = parseKeyValueMeta(outcome)
+    const name = meta.name
+    const scopes = (meta.scopes ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => API_TOKEN_SCOPE_LABELS[s] ?? s)
+    if (name && scopes.length > 0) {
+      return `凭证「${name}」（${scopes.join('、')}）`
+    }
+    if (name) {
+      return `凭证「${name}」`
+    }
+    return cleanTarget ? `凭证 ${cleanTarget}` : '—'
+  }
+  if (!cleanTarget) return '—'
+  return cleanTarget
+}
+
 /** 将操作结果码转换为可读中文状态与配色 */
-export function formatAuditOutcome(raw?: string): AuditOutcomeDisplay {
+export function formatAuditOutcome(raw?: string, action?: string): AuditOutcomeDisplay {
   const outcome = (raw ?? '').trim()
+  const cleanAction = (action ?? '').trim()
+  if (cleanAction === 'api_token.create' && outcome.startsWith('name=')) {
+    return { label: '已签发', color: 'green' }
+  }
+  if (cleanAction === 'api_token.revoke' && outcome.startsWith('name=')) {
+    return { label: '已吊销', color: 'orange' }
+  }
   if (!outcome) return { label: '—', color: 'default' }
   const lower = outcome.toLowerCase()
   if (lower === 'succeeded' || lower === 'success' || lower === 'completed' || lower === 'ok') {
     return { label: '成功', color: 'green' }
+  }
+  if (lower.startsWith('completed:')) {
+    return { label: '已完成', color: 'green' }
   }
   if (lower === 'saved' || lower === 'updated') {
     return { label: '已保存', color: 'green' }

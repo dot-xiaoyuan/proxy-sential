@@ -20,7 +20,12 @@ import {
   formatDateTime,
   useRecordCursorPagination,
 } from '../shared/ui'
-import { formatAuditAction, formatAuditActor, formatAuditOutcome } from './auditLabels'
+import {
+  formatAuditAction,
+  formatAuditActor,
+  formatAuditOutcome,
+  formatAuditTarget,
+} from './auditLabels'
 
 export function AuditPage() {
   const location = useLocation()
@@ -78,25 +83,28 @@ export function AuditPage() {
     {
       title: '操作对象',
       dataIndex: 'target',
-      render: (value: string, row) => (
-        <Link
-          className="mono list-cell-nowrap"
-          title={value}
-          to={detailPath(
-            `/audit/${encodeURIComponent(row.audit_id)}`,
-            location.pathname + location.search,
-          )}
-        >
-          {value || '—'}
-        </Link>
-      ),
+      render: (value: string, row) => {
+        const display = formatAuditTarget(row.action, value, row.outcome)
+        return (
+          <Link
+            className="list-cell-nowrap"
+            title={value || display}
+            to={detailPath(
+              `/audit/${encodeURIComponent(row.audit_id)}`,
+              location.pathname + location.search,
+            )}
+          >
+            {display}
+          </Link>
+        )
+      },
     },
     {
       title: '结果',
       dataIndex: 'outcome',
-      width: 180,
-      render: (value: string) => {
-        const meta = formatAuditOutcome(value)
+      width: 140,
+      render: (value: string, row) => {
+        const meta = formatAuditOutcome(value, row.action)
         return (
           <Tag className="compact-tag" color={meta.color} title={value}>
             {meta.label}
