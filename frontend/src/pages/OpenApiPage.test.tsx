@@ -16,11 +16,16 @@ const sampleToken: APITokenRecord = {
   status: 'active',
   created_by: 'admin',
   created_at: '2026-12-15T02:00:00Z',
+  total_requests: 8,
+  error_requests: 0,
 }
 
 const sampleIPResponse: OpenIPRouterStatusResponse = {
-  query: { ip: '10.133.3.149', days: 7 },
+  query: { ip: '10.133.3.149', days: 7, include_history: true },
   as_of: '2026-12-15T04:15:00Z',
+  using_router: true,
+  suspected_router: true,
+  using_shared_proxy: false,
   router_verdict: 'confirmed',
   shared_proxy_verdict: 'none',
   verdict_scope: 'current',
@@ -65,6 +70,22 @@ vi.mock('../shared/api/client', () => ({
       permissions: ['users:manage', 'risks:read', 'identity:read'],
     })),
     apiTokens: vi.fn(async () => ({ items: mocks.tokens })),
+    apiTokenCallLogs: vi.fn(async () => ({
+      items: [
+        {
+          id: 1,
+          token_id: 'tok_test_1',
+          token_name: '校内网管只读查询',
+          method: 'GET',
+          endpoint: '/open/router-status/by-ip',
+          target: 'ip=10.133.3.149',
+          status_code: 200,
+          duration_ms: 12,
+          client_ip: '222.204.3.179',
+          created_at: '2026-12-15T06:26:37Z',
+        },
+      ],
+    })),
     createApiToken: vi.fn(async (payload: unknown) => mocks.createApiToken(payload)),
     revokeApiToken: vi.fn(async (id: string) => mocks.revokeApiToken(id)),
     deleteApiToken: vi.fn(async (id: string) => mocks.deleteApiToken(id)),
@@ -124,5 +145,10 @@ describe('OpenApiPage', () => {
     const mcpEndpoints = await screen.findAllByText(/\/api\/v1\/mcp/)
     expect(mcpEndpoints.length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('check_ip_router_status')).toBeInTheDocument()
+
+    // 切换到「调用流水」确认展示外部来源 IP 与调用记录
+    await user.click(screen.getByText('调用流水'))
+    expect(await screen.findByText('222.204.3.179')).toBeInTheDocument()
+    expect(screen.getByText('ip=10.133.3.149')).toBeInTheDocument()
   })
 })

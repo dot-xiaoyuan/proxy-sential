@@ -163,6 +163,20 @@ func apiDiagnosticRoute(request *http.Request) string {
 		return "audit"
 	case path == "/integrations/identity" || strings.HasPrefix(path, "/integrations/identity/"):
 		return "identity_integration"
+	case path == "/open/router-status/by-ip":
+		return "open_api.by_ip"
+	case path == "/open/router-status/by-account":
+		return "open_api.by_account"
+	case path == "/open/router-status/batch":
+		return "open_api.batch"
+	case path == "/open/routers":
+		return "open_api.routers"
+	case strings.HasPrefix(path, "/open/docs/"):
+		return "open_api.docs"
+	case strings.HasPrefix(path, "/open/"):
+		return "open_api.other"
+	case path == "/mcp":
+		return "mcp"
 	default:
 		return "api.other"
 	}

@@ -6063,6 +6063,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api-tokens/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询近期通过 API Token 发起的开放接口与 MCP 调用流水 */
+        get: operations["listApiTokenCallLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api-tokens/{token_id}/revoke": {
         parameters: {
             query?: never;
@@ -10539,6 +10556,25 @@ export interface components {
             /** Format: date-time */
             last_used_at?: string;
             last_used_ip?: string;
+            total_requests: number;
+            error_requests: number;
+        };
+        APITokenCallLog: {
+            id: number;
+            token_id: string;
+            token_name: string;
+            method: string;
+            endpoint: string;
+            tool_name?: string;
+            target?: string;
+            status_code: number;
+            duration_ms: number;
+            client_ip?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        APITokenCallLogListResponse: {
+            items: components["schemas"]["APITokenCallLog"][];
         };
         APITokenListResponse: {
             items: components["schemas"]["APITokenRecord"][];
@@ -10609,8 +10645,12 @@ export interface components {
             query: {
                 ip: string;
                 days: number;
+                include_history: boolean;
             };
             as_of: string;
+            using_router: boolean;
+            suspected_router: boolean;
+            using_shared_proxy: boolean;
             /** @enum {string} */
             router_verdict: "confirmed" | "suspected" | "none";
             /** @enum {string} */
@@ -10625,8 +10665,12 @@ export interface components {
             query: {
                 account_id: string;
                 days: number;
+                include_history: boolean;
             };
             as_of: string;
+            using_router: boolean;
+            suspected_router: boolean;
+            using_shared_proxy: boolean;
             /** @enum {string} */
             router_verdict: "confirmed" | "suspected" | "none";
             /** @enum {string} */
@@ -10644,6 +10688,7 @@ export interface components {
             ips?: string[];
             account_ids?: string[];
             days?: number;
+            include_history?: boolean;
         };
         OpenBatchRouterStatusResponse: {
             as_of: string;
@@ -19060,6 +19105,29 @@ export interface operations {
             };
         };
     };
+    listApiTokenCallLogs: {
+        parameters: {
+            query?: {
+                token_id?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 调用流水列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APITokenCallLogListResponse"];
+                };
+            };
+        };
+    };
     revokeApiToken: {
         parameters: {
             query?: never;
@@ -19121,6 +19189,7 @@ export interface operations {
             query: {
                 ip: string;
                 days?: number;
+                include_history?: boolean;
             };
             header?: never;
             path?: never;
@@ -19151,6 +19220,7 @@ export interface operations {
             query: {
                 account_id: string;
                 days?: number;
+                include_history?: boolean;
             };
             header?: never;
             path?: never;

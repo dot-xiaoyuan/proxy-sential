@@ -980,6 +980,15 @@ export function useApiTokens(enabled = true) {
   })
 }
 
+export function useApiTokenCallLogs(tokenId?: string, enabled = true) {
+  return useQuery({
+    queryKey: ['api-token-call-logs', tokenId ?? 'all'],
+    queryFn: ({ signal }) =>
+      api.apiTokenCallLogs({ token_id: tokenId || undefined, limit: 100 }, signal),
+    enabled,
+  })
+}
+
 export function useCreateApiToken() {
   const client = useQueryClient()
   return useMutation({

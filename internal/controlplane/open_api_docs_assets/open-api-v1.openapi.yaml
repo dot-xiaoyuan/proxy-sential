@@ -33,6 +33,13 @@ paths:
             minimum: 1
             maximum: 30
             default: 7
+        - name: include_history
+          in: query
+          required: false
+          description: 是否查询近 N 天历史（默认 true；传 false 走纯内存快查）
+          schema:
+            type: boolean
+            default: true
       responses:
         '200':
           description: 查询成功
@@ -71,6 +78,13 @@ paths:
             minimum: 1
             maximum: 30
             default: 7
+        - name: include_history
+          in: query
+          required: false
+          description: 是否查询近 N 天历史（默认 true；传 false 走纯内存快查）
+          schema:
+            type: boolean
+            default: true
       responses:
         '200':
           description: 查询成功
@@ -241,14 +255,18 @@ components:
           items: { $ref: '#/components/schemas/OpenHistoricalRecord' }
     OpenIPRouterStatusResponse:
       type: object
-      required: [query, as_of, router_verdict, shared_proxy_verdict, verdict_scope, summary, current, history]
+      required: [query, as_of, using_router, suspected_router, using_shared_proxy, router_verdict, shared_proxy_verdict, verdict_scope, summary, current, history]
       properties:
         query:
           type: object
           properties:
             ip: { type: string }
             days: { type: integer }
+            include_history: { type: boolean }
         as_of: { type: string }
+        using_router: { type: boolean }
+        suspected_router: { type: boolean }
+        using_shared_proxy: { type: boolean }
         router_verdict: { $ref: '#/components/schemas/Verdict' }
         shared_proxy_verdict: { $ref: '#/components/schemas/Verdict' }
         verdict_scope:
@@ -259,14 +277,18 @@ components:
         history: { $ref: '#/components/schemas/OpenHistorySummary' }
     OpenAccountRouterStatusResponse:
       type: object
-      required: [query, as_of, router_verdict, shared_proxy_verdict, verdict_scope, summary, online, online_device_count, online_devices, history]
+      required: [query, as_of, using_router, suspected_router, using_shared_proxy, router_verdict, shared_proxy_verdict, verdict_scope, summary, online, online_device_count, online_devices, history]
       properties:
         query:
           type: object
           properties:
             account_id: { type: string }
             days: { type: integer }
+            include_history: { type: boolean }
         as_of: { type: string }
+        using_router: { type: boolean }
+        suspected_router: { type: boolean }
+        using_shared_proxy: { type: boolean }
         router_verdict: { $ref: '#/components/schemas/Verdict' }
         shared_proxy_verdict: { $ref: '#/components/schemas/Verdict' }
         verdict_scope:
@@ -293,6 +315,9 @@ components:
           type: integer
           minimum: 1
           maximum: 30
+        include_history:
+          type: boolean
+          default: true
     OpenBatchRouterStatusResponse:
       type: object
       required: [as_of, days, ips, accounts]

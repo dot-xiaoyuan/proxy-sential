@@ -141,8 +141,8 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 <!-- BEGIN GENERATED: OPENAPI_REFERENCE -->
 - **OpenAPI 契约版本**：`1.0.0`（OpenAPI `3.1.0`）
 - **服务基础路径**：`/api/v1`
-- **对外接口总数**：`309` 个 HTTP 操作
-- **公共 Schema / 响应组件数**：`293` 个模型定义，`5` 个公共错误响应
+- **对外接口总数**：`310` 个 HTTP 操作
+- **公共 Schema / 响应组件数**：`295` 个模型定义，`5` 个公共错误响应
 
 ### 业务域接口规模汇总
 
@@ -160,7 +160,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | 系统运维、审计、导出与权限 | 31 | 系统运行状态、导出任务、异步任务、审计日志与用户/组织/通知配置 |
 | 风险评分与 IP 取证 | 19 | 风险快照、流式当前态及取证明细查询 |
 | 运营总览与活动态势 | 3 | 运营总览工作台、在线指标与统计口径汇总 |
-| 其他接口 | 15 | 控制面扩展接口 |
+| 其他接口 | 16 | 控制面扩展接口 |
 | 标准事件与采集诊断 | 13 | ClickHouse 标准事件明细、计数与索引/正文分离检索 |
 
 ### 全量接口契约清单（与 `schemas/control-plane-v1.openapi.yaml` 同步）
@@ -506,7 +506,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `GET` | `/activity/overview` | `getActivityOverview` | sensor_id(query), window(query), campus_id(query), as_of(query) | 无 | 200:`ActivityOverview`; 400:BadRequest; 500:InternalError | - |
 | `GET` | `/activity/reports` | `getActivityReport` | dimension(query,必填), window(query), sensor_id(query), campus_id(query), as_of(query), limit(query) | 无 | 200:`ActivityReport`; 400:BadRequest | - |
 
-#### 其他接口（15）
+#### 其他接口（16）
 
 | 方法 | 路径（基于 `/api/v1`） | `operationId` | 参数 | 请求体 | 响应状态与模型 | 接口说明 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -517,10 +517,11 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `POST` | `/application-activity/unknown-domains` | `-` | window(query), from(query), to(query), sensor_id(query), campus_id(query), ip(query), application_id(query) | 无 | 202:`ExportJob` | 提交未知域名异步导出任务，完成后通过 exports 下载 JSONL |
 | `GET` | `/api-tokens` | `listApiTokens` | 无 | 无 | 200:`APITokenListResponse` | 列出已签发的外部 API Token（脱敏） |
 | `POST` | `/api-tokens` | `createApiToken` | 无 | application/json (`APITokenCreateRequest`) | 201:`APITokenCreateResponse`; 400 | 创建只读 API Token（明文仅返回一次） |
+| `GET` | `/api-tokens/logs` | `listApiTokenCallLogs` | token_id(query), limit(query) | 无 | 200:`APITokenCallLogListResponse` | 查询近期通过 API Token 发起的开放接口与 MCP 调用流水 |
 | `POST` | `/api-tokens/{token_id}/revoke` | `revokeApiToken` | token_id(path,必填) | 无 | 200:`APITokenRecord`; 404 | 立即吊销指定 API Token |
 | `DELETE` | `/api-tokens/{token_id}` | `deleteApiToken` | token_id(path,必填) | 无 | 200; 404 | 删除指定 API Token 记录 |
-| `GET` | `/open/router-status/by-ip` | `openRouterStatusByIP` | ip(query,必填), days(query) | 无 | 200:`OpenIPRouterStatusResponse`; 400 | 外部只读查询：按 IP 查询是否使用路由器或共享代理 |
-| `GET` | `/open/router-status/by-account` | `openRouterStatusByAccount` | account_id(query,必填), days(query) | 无 | 200:`OpenAccountRouterStatusResponse`; 400 | 外部只读查询：按认证账号查询是否使用路由器或共享代理 |
+| `GET` | `/open/router-status/by-ip` | `openRouterStatusByIP` | ip(query,必填), days(query), include_history(query) | 无 | 200:`OpenIPRouterStatusResponse`; 400 | 外部只读查询：按 IP 查询是否使用路由器或共享代理 |
+| `GET` | `/open/router-status/by-account` | `openRouterStatusByAccount` | account_id(query,必填), days(query), include_history(query) | 无 | 200:`OpenAccountRouterStatusResponse`; 400 | 外部只读查询：按认证账号查询是否使用路由器或共享代理 |
 | `POST` | `/open/router-status/batch` | `openRouterStatusBatch` | 无 | application/json (`OpenBatchRouterStatusRequest`) | 200:`OpenBatchRouterStatusResponse`; 400 | 外部只读查询：批量查询多个 IP 或认证账号 |
 | `GET` | `/open/routers` | `openListRouters` | verdict(query), category(query), online_only(query), days(query), q(query), page(query), limit(query) | 无 | 200:`OpenRouterListResponse` | 外部只读查询：分页拉取路由器与共享代理名单 |
 | `GET` | `/open/docs/guide.md` | `openDocsGuideMarkdown` | 无 | 无 | 200 | 下载开放查询 API 与 MCP 接入指南（Markdown） |
@@ -544,7 +545,7 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `GET` | `/events/stream-index/position` | `-` | scope_id(query,必填), from(query,必填), to(query,必填), protocol(query), page(query), limit(query) | 无 | 200:`NumberedPagePosition`; 400; 503 | Uses the same authorization, scope, filters and ordering as /events/stream-index. Reads existing indexed keys only; does not load preceding record payloads. An out-of-range page returns 400; it never silently falls back to the first page. |
 | `GET` | `/events/stream-index/metadata` | `-` | scope_id(query,必填), from(query,必填), to(query,必填), protocol(query) | 无 | 200:`IndexedPageMetadata`; 400; 503 | Uses the same authorization, scope, filters and ordering as /events/stream-index. Reads existing indexed keys only; does not load preceding record payloads. Count errors are not represented as an empty result. |
 
-### OpenAPI 核心数据模型索引（共 293 个）
+### OpenAPI 核心数据模型索引（共 295 个）
 
 | 模型名称（`#/components/schemas/`） | 类型 | 必填字段 | 主要属性摘要 |
 | --- | --- | --- | --- |
@@ -556,10 +557,12 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `AIRelayPageInfo` | `object` | `limit`, `next_cursor`, `total` | `limit`, `next_cursor`, `total` |
 | `AIRelayUsage` | `object` | `ip`, `first_seen`, `last_seen`, `event_count`, `domains`, `domain_names`, `events` | `ip`, `account_id`, `first_seen`, `last_seen`, `event_count`, `domains`, `domain_names`, `events` |
 | `AIRelayUsagePage` | `object` | `items`, `page`, `indicator_version` | `items`, `page`, `indicator_version` |
+| `APITokenCallLog` | `object` | `id`, `token_id`, `token_name`, `method`, `endpoint`, `status_code`, `duration_ms`, `created_at` | `id`, `token_id`, `token_name`, `method`, `endpoint`, `tool_name`, `target`, `status_code` 等 11 项 |
+| `APITokenCallLogListResponse` | `object` | `items` | `items` |
 | `APITokenCreateRequest` | `object` | `name`, `scopes` | `name`, `description`, `scopes`, `expires_in_days` |
 | `APITokenCreateResponse` | `object` | `token`, `plain_token` | `token`, `plain_token` |
 | `APITokenListResponse` | `object` | `items` | `items` |
-| `APITokenRecord` | `object` | `token_id`, `name`, `token_prefix`, `scopes`, `status`, `created_by`, `created_at` | `token_id`, `name`, `description`, `token_prefix`, `scopes`, `status`, `created_by`, `created_at` 等 13 项 |
+| `APITokenRecord` | `object` | `token_id`, `name`, `token_prefix`, `scopes`, `status`, `created_by`, `created_at`, `total_requests`, `error_requests` | `token_id`, `name`, `description`, `token_prefix`, `scopes`, `status`, `created_by`, `created_at` 等 15 项 |
 | `AccountIdentityProfile` | `object` | `account_id`, `summary`, `endpoints`, `sessions`, `ip_history`, `access_history` | `account_id`, `summary`, `endpoints`, `sessions`, `ip_history`, `access_history`, `first_seen`, `last_seen` |
 | `AccountPolicy` | `object` | `name`, `trigger` | `policy_id`, `name`, `enabled`, `mode`, `trigger`, `action_model`, `priority`, `revision` 等 19 项 |
 | `AccountPolicyScope` | `object` | - | `accounts`, `sources`, `groups`, `products`, `campuses`, `vlans`, `cidrs`, `weekdays` 等 10 项 |
@@ -750,13 +753,13 @@ def verify_callback(secret: str, timestamp: str, raw_body: bytes, signature: str
 | `OnlineIPCounts` | `object` | `total_ips`, `ipv4_ips`, `ipv6_ips`, `total_accounts`, `total_devices`, `confirmed`, `suspected`, `normal`, `exempt` | `total_ips`, `ipv4_ips`, `ipv6_ips`, `total_accounts`, `total_devices`, `confirmed`, `suspected`, `normal` 等 9 项 |
 | `OnlineIPItem` | `object` | `ip`, `ip_family`, `account_id`, `is_router`, `risk_status` | `ip`, `ip_family`, `account_id`, `campus_id`, `endpoint_id`, `mac`, `vlan`, `nas_ip` 等 26 项 |
 | `OnlineIPListResponse` | `object` | `as_of`, `identity_connected`, `counts`, `facets`, `items`, `page` | `as_of`, `identity_connected`, `counts`, `facets`, `items`, `page` |
-| `OpenAccountRouterStatusResponse` | `object` | `query`, `as_of`, `router_verdict`, `shared_proxy_verdict`, `verdict_scope`, `summary`, `online`, `online_device_count`, `online_devices`, `history` | `query`, `as_of`, `router_verdict`, `shared_proxy_verdict`, `verdict_scope`, `summary`, `online`, `campus_id` 等 11 项 |
-| `OpenBatchRouterStatusRequest` | `object` | - | `ips`, `account_ids`, `days` |
+| `OpenAccountRouterStatusResponse` | `object` | `query`, `as_of`, `using_router`, `suspected_router`, `using_shared_proxy`, `router_verdict`, `shared_proxy_verdict`, `verdict_scope`, `summary`, `online`, `online_device_count`, `online_devices`, `history` | `query`, `as_of`, `using_router`, `suspected_router`, `using_shared_proxy`, `router_verdict`, `shared_proxy_verdict`, `verdict_scope` 等 14 项 |
+| `OpenBatchRouterStatusRequest` | `object` | - | `ips`, `account_ids`, `days`, `include_history` |
 | `OpenBatchRouterStatusResponse` | `object` | `as_of`, `days`, `ips`, `accounts` | `as_of`, `days`, `ips`, `accounts` |
 | `OpenCurrentIPStatus` | `object` | `online`, `ip`, `router_verdict`, `shared_proxy_verdict`, `is_router`, `confidence`, `evidence_summary` | `online`, `ip`, `ip_family`, `account_id`, `campus_id`, `endpoint_id`, `mac`, `vlan` 等 20 项 |
 | `OpenHistoricalRecord` | `object` | `source`, `record_id`, `router_verdict`, `shared_proxy_verdict`, `confidence`, `evidence_summary` | `source`, `record_id`, `ip`, `account_id`, `mac`, `vlan`, `router_verdict`, `shared_proxy_verdict` 等 15 项 |
 | `OpenHistorySummary` | `object` | `window_days`, `router_verdict`, `shared_proxy_verdict`, `record_count`, `records` | `window_days`, `router_verdict`, `shared_proxy_verdict`, `record_count`, `records` |
-| `OpenIPRouterStatusResponse` | `object` | `query`, `as_of`, `router_verdict`, `shared_proxy_verdict`, `verdict_scope`, `summary`, `current`, `history` | `query`, `as_of`, `router_verdict`, `shared_proxy_verdict`, `verdict_scope`, `summary`, `current`, `history` |
+| `OpenIPRouterStatusResponse` | `object` | `query`, `as_of`, `using_router`, `suspected_router`, `using_shared_proxy`, `router_verdict`, `shared_proxy_verdict`, `verdict_scope`, `summary`, `current`, `history` | `query`, `as_of`, `using_router`, `suspected_router`, `using_shared_proxy`, `router_verdict`, `shared_proxy_verdict`, `verdict_scope` 等 11 项 |
 | `OpenRouterListItem` | `object` | `online`, `ip`, `router_verdict`, `shared_proxy_verdict`, `confidence`, `evidence_summary` | `online`, `ip`, `ip_family`, `account_id`, `campus_id`, `endpoint_id`, `mac`, `vlan` 等 16 项 |
 | `OpenRouterListResponse` | `object` | `as_of`, `counts`, `items`, `page` | `as_of`, `counts`, `items`, `page` |
 | `OperationTask` | `object` | `task_id`, `kind`, `status`, `created_at` | `task_id`, `kind`, `status`, `created_at`, `completed_at`, `result`, `error`, `response_status` |

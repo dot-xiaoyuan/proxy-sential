@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"proxy-sentinel/internal/evidence"
@@ -26,7 +27,54 @@ const (
 	openDefaultWindowDays = 7
 	openMaxWindowDays     = 30
 	openMaxBatchItems     = 100
+	openHistoryCacheTTL   = 15 * time.Second
+	openHistoryCacheMax   = 2000
 )
+
+type openHistoryCacheEntry struct {
+	records  []OpenHistoricalRecord
+	cachedAt time.Time
+}
+
+type openHistoryCache struct {
+	mu      sync.RWMutex
+	entries map[string]openHistoryCacheEntry
+}
+
+func (c *openHistoryCache) get(key string, now time.Time) ([]OpenHistoricalRecord, bool) {
+	c.mu.RLock()
+	entry, ok := c.entries[key]
+	c.mu.RUnlock()
+	if !ok || now.Sub(entry.cachedAt) >= openHistoryCacheTTL {
+		return nil, false
+	}
+	out := make([]OpenHistoricalRecord, len(entry.records))
+	copy(out, entry.records)
+	return out, true
+}
+
+func (c *openHistoryCache) set(key string, records []OpenHistoricalRecord, now time.Time) {
+	copied := make([]OpenHistoricalRecord, len(records))
+	copy(copied, records)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = map[string]openHistoryCacheEntry{}
+	}
+	if len(c.entries) >= openHistoryCacheMax {
+		for k, v := range c.entries {
+			if now.Sub(v.cachedAt) >= openHistoryCacheTTL {
+				delete(c.entries, k)
+			}
+		}
+		if len(c.entries) >= openHistoryCacheMax {
+			c.entries = map[string]openHistoryCacheEntry{}
+		}
+	}
+	c.entries[key] = openHistoryCacheEntry{records: copied, cachedAt: now}
+}
+
+var globalOpenHistoryCache openHistoryCache
 
 // OpenCurrentIPStatus 表示目标 IP 当前认证在线状态与实时判定。
 type OpenCurrentIPStatus struct {
@@ -82,14 +130,18 @@ type OpenHistorySummary struct {
 
 // OpenIPQueryMeta 描述按 IP 查询的归一化请求参数。
 type OpenIPQueryMeta struct {
-	IP   string `json:"ip"`
-	Days int    `json:"days"`
+	IP             string `json:"ip"`
+	Days           int    `json:"days"`
+	IncludeHistory bool   `json:"include_history"`
 }
 
 // OpenIPRouterStatusResponse 是 GET /api/v1/open/router-status/by-ip 的响应结构。
 type OpenIPRouterStatusResponse struct {
 	Query              OpenIPQueryMeta     `json:"query"`
 	AsOf               string              `json:"as_of"`
+	UsingRouter        bool                `json:"using_router"`
+	SuspectedRouter    bool                `json:"suspected_router"`
+	UsingSharedProxy   bool                `json:"using_shared_proxy"`
 	RouterVerdict      string              `json:"router_verdict"`
 	SharedProxyVerdict string              `json:"shared_proxy_verdict"`
 	VerdictScope       string              `json:"verdict_scope"` // current | history | none
@@ -100,14 +152,18 @@ type OpenIPRouterStatusResponse struct {
 
 // OpenAccountQueryMeta 描述按账号查询的归一化请求参数。
 type OpenAccountQueryMeta struct {
-	AccountID string `json:"account_id"`
-	Days      int    `json:"days"`
+	AccountID      string `json:"account_id"`
+	Days           int    `json:"days"`
+	IncludeHistory bool   `json:"include_history"`
 }
 
 // OpenAccountRouterStatusResponse 是 GET /api/v1/open/router-status/by-account 的响应结构。
 type OpenAccountRouterStatusResponse struct {
 	Query              OpenAccountQueryMeta  `json:"query"`
 	AsOf               string                `json:"as_of"`
+	UsingRouter        bool                  `json:"using_router"`
+	SuspectedRouter    bool                  `json:"suspected_router"`
+	UsingSharedProxy   bool                  `json:"using_shared_proxy"`
 	RouterVerdict      string                `json:"router_verdict"`
 	SharedProxyVerdict string                `json:"shared_proxy_verdict"`
 	VerdictScope       string                `json:"verdict_scope"` // current | history | none
@@ -121,9 +177,10 @@ type OpenAccountRouterStatusResponse struct {
 
 // OpenBatchRouterStatusRequest 是 POST /api/v1/open/router-status/batch 的请求结构。
 type OpenBatchRouterStatusRequest struct {
-	IPs        []string `json:"ips,omitempty"`
-	AccountIDs []string `json:"account_ids,omitempty"`
-	Days       int      `json:"days,omitempty"`
+	IPs            []string `json:"ips,omitempty"`
+	AccountIDs     []string `json:"account_ids,omitempty"`
+	Days           int      `json:"days,omitempty"`
+	IncludeHistory *bool    `json:"include_history,omitempty"`
 }
 
 // OpenBatchRouterStatusResponse 是批量查询的响应结构。
@@ -589,11 +646,15 @@ func buildAccountSummaryText(resp OpenAccountRouterStatusResponse) string {
 
 // queryOpenIPRouterStatus 执行单 IP 实时 + 历史聚合查询（供 Open API 与 MCP 共用）。
 func (s *Server) queryOpenIPRouterStatus(ctx context.Context, ip string, ipFamily string, days int) OpenIPRouterStatusResponse {
+	return s.queryOpenIPRouterStatusWithOptions(ctx, ip, ipFamily, days, true)
+}
+
+func (s *Server) queryOpenIPRouterStatusWithOptions(ctx context.Context, ip string, ipFamily string, days int, includeHistory bool) OpenIPRouterStatusResponse {
 	now := time.Now().UTC()
 	since := now.Add(-time.Duration(days) * 24 * time.Hour)
 
 	resp := OpenIPRouterStatusResponse{
-		Query:              OpenIPQueryMeta{IP: ip, Days: days},
+		Query:              OpenIPQueryMeta{IP: ip, Days: days, IncludeHistory: includeHistory},
 		AsOf:               now.Format(time.RFC3339Nano),
 		RouterVerdict:      openVerdictNone,
 		SharedProxyVerdict: openVerdictNone,
@@ -633,71 +694,81 @@ func (s *Server) queryOpenIPRouterStatus(ctx context.Context, ip string, ipFamil
 		}
 	}
 
-	// 2. 近期历史：查询路由评估表 + 共享行为观测表（不混淆动态 IP 复用归属）。
+	// 2. 近期历史：仅在 includeHistory=true 时查路由评估与共享行为观测（并启用 15s 短缓存免疫 PG 抖动）。
 	historyRecords := []OpenHistoricalRecord{}
-	seenKeys := map[string]bool{}
-	if routerReader, ok := s.reader.(store.RouterObservationReader); ok && routerReader != nil {
-		infraFalse := false
-		if page, err := routerReader.ListRouterObservations(ctx, store.RouterQuery{
-			IP:                ip,
-			LastSeenFrom:      since.Format(time.RFC3339),
-			IncludeCandidates: true,
-			Infrastructure:    &infraFalse,
-			Limit:             20,
-		}); err == nil {
-			for _, item := range page.Items {
-				rec := assessmentToHistoricalRecord(item, resp.Current.AccountID, resp.Current.Online)
+	if includeHistory {
+		cacheKey := fmt.Sprintf("ip:%s:%d:%s:%t", ip, days, resp.Current.AccountID, resp.Current.Online)
+		if cached, hit := globalOpenHistoryCache.get(cacheKey, now); hit {
+			historyRecords = cached
+		} else {
+			seenKeys := map[string]bool{}
+			if routerReader, ok := s.reader.(store.RouterObservationReader); ok && routerReader != nil {
+				infraFalse := false
+				if page, err := routerReader.ListRouterObservations(ctx, store.RouterQuery{
+					IP:                ip,
+					LastSeenFrom:      since.Format(time.RFC3339),
+					IncludeCandidates: true,
+					Infrastructure:    &infraFalse,
+					Limit:             20,
+				}); err == nil {
+					for _, item := range page.Items {
+						rec := assessmentToHistoricalRecord(item, resp.Current.AccountID, resp.Current.Online)
+						key := rec.Source + ":" + rec.RecordID
+						if !seenKeys[key] {
+							seenKeys[key] = true
+							historyRecords = append(historyRecords, rec)
+						}
+					}
+				}
+			}
+			for _, rec := range s.fetchHistoricalSharedObservations(ctx, ip, "", since, resp.Current.AccountID, resp.Current.Online) {
 				key := rec.Source + ":" + rec.RecordID
 				if !seenKeys[key] {
 					seenKeys[key] = true
 					historyRecords = append(historyRecords, rec)
 				}
 			}
-		}
-	}
-	for _, rec := range s.fetchHistoricalSharedObservations(ctx, ip, "", since, resp.Current.AccountID, resp.Current.Online) {
-		key := rec.Source + ":" + rec.RecordID
-		if !seenKeys[key] {
-			seenKeys[key] = true
-			historyRecords = append(historyRecords, rec)
-		}
-	}
-	// 无 DB 回退：若无历史记录且提供 IPSharedRiskFallbackReader，补充共享回退摘要。
-	if len(historyRecords) == 0 && !resp.Current.Online {
-		if fb, ok := s.reader.(store.IPSharedRiskFallbackReader); ok && fb != nil {
-			if snap, found, err := fb.GetIPSharedRiskFallback(ctx, ip); err == nil && found {
-				updatedAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(snap.UpdatedAt))
-				if parseErr != nil {
-					updatedAt, parseErr = time.Parse(time.RFC3339, strings.TrimSpace(snap.UpdatedAt))
-				}
-				if parseErr != nil || !updatedAt.Before(since) {
-					v := openVerdictSuspected
-					if strings.EqualFold(snap.Level, "high") || strings.EqualFold(snap.Level, "confirmed") || snap.Score >= 80 {
-						v = openVerdictConfirmed
+			// 无 DB 回退：若无历史记录且提供 IPSharedRiskFallbackReader，补充共享回退摘要。
+			if len(historyRecords) == 0 && !resp.Current.Online {
+				if fb, ok := s.reader.(store.IPSharedRiskFallbackReader); ok && fb != nil {
+					if snap, found, err := fb.GetIPSharedRiskFallback(ctx, ip); err == nil && found {
+						updatedAt, parseErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(snap.UpdatedAt))
+						if parseErr != nil {
+							updatedAt, parseErr = time.Parse(time.RFC3339, strings.TrimSpace(snap.UpdatedAt))
+						}
+						if parseErr != nil || !updatedAt.Before(since) {
+							v := openVerdictSuspected
+							if strings.EqualFold(snap.Level, "high") || strings.EqualFold(snap.Level, "confirmed") || snap.Score >= 80 {
+								v = openVerdictConfirmed
+							}
+							summaryLines := []string{}
+							if strings.TrimSpace(snap.Summary) != "" {
+								summaryLines = append(summaryLines, strings.TrimSpace(snap.Summary))
+							}
+							historyRecords = append(historyRecords, OpenHistoricalRecord{
+								Source:             "shared_observation",
+								RecordID:           "risk:" + ip,
+								IP:                 ip,
+								AccountID:          snap.AccountID,
+								RouterVerdict:      openVerdictNone,
+								SharedProxyVerdict: v,
+								Confidence:         snap.Score,
+								EvidenceSummary:    summaryLines,
+								LastSeen:           snap.UpdatedAt,
+							})
+						}
 					}
-					summaryLines := []string{}
-					if strings.TrimSpace(snap.Summary) != "" {
-						summaryLines = append(summaryLines, strings.TrimSpace(snap.Summary))
-					}
-					historyRecords = append(historyRecords, OpenHistoricalRecord{
-						Source:             "shared_observation",
-						RecordID:           "risk:" + ip,
-						IP:                 ip,
-						AccountID:          snap.AccountID,
-						RouterVerdict:      openVerdictNone,
-						SharedProxyVerdict: v,
-						Confidence:         snap.Score,
-						EvidenceSummary:    summaryLines,
-						LastSeen:           snap.UpdatedAt,
-					})
 				}
+			}
+			sort.Slice(historyRecords, func(i, j int) bool {
+				return historyRecords[i].LastSeen > historyRecords[j].LastSeen
+			})
+			if s.openQueryDB() != nil {
+				globalOpenHistoryCache.set(cacheKey, historyRecords, now)
 			}
 		}
 	}
 
-	sort.Slice(historyRecords, func(i, j int) bool {
-		return historyRecords[i].LastSeen > historyRecords[j].LastSeen
-	})
 	for _, rec := range historyRecords {
 		resp.History.RouterVerdict = maxVerdict(resp.History.RouterVerdict, rec.RouterVerdict)
 		resp.History.SharedProxyVerdict = maxVerdict(resp.History.SharedProxyVerdict, rec.SharedProxyVerdict)
@@ -720,17 +791,24 @@ func (s *Server) queryOpenIPRouterStatus(ctx context.Context, ip string, ipFamil
 			resp.VerdictScope = "history"
 		}
 	}
+	resp.UsingRouter = resp.RouterVerdict == openVerdictConfirmed
+	resp.SuspectedRouter = resp.RouterVerdict == openVerdictConfirmed || resp.RouterVerdict == openVerdictSuspected
+	resp.UsingSharedProxy = resp.SharedProxyVerdict == openVerdictConfirmed
 	resp.Summary = buildIPSummaryText(resp)
 	return resp
 }
 
 // queryOpenAccountRouterStatus 执行单账号实时 + 历史聚合查询（供 Open API 与 MCP 共用）。
 func (s *Server) queryOpenAccountRouterStatus(ctx context.Context, accountID string, days int) OpenAccountRouterStatusResponse {
+	return s.queryOpenAccountRouterStatusWithOptions(ctx, accountID, days, true)
+}
+
+func (s *Server) queryOpenAccountRouterStatusWithOptions(ctx context.Context, accountID string, days int, includeHistory bool) OpenAccountRouterStatusResponse {
 	now := time.Now().UTC()
 	since := now.Add(-time.Duration(days) * 24 * time.Hour)
 
 	resp := OpenAccountRouterStatusResponse{
-		Query:              OpenAccountQueryMeta{AccountID: accountID, Days: days},
+		Query:              OpenAccountQueryMeta{AccountID: accountID, Days: days, IncludeHistory: includeHistory},
 		AsOf:               now.Format(time.RFC3339Nano),
 		RouterVerdict:      openVerdictNone,
 		SharedProxyVerdict: openVerdictNone,
@@ -774,49 +852,59 @@ func (s *Server) queryOpenAccountRouterStatus(ctx context.Context, accountID str
 	resp.OnlineDeviceCount = len(resp.OnlineDevices)
 	resp.Online = resp.OnlineDeviceCount > 0
 
-	// 2. 近期历史：按账号检索路由评估与共享行为观测。
+	// 2. 近期历史：仅在 includeHistory=true 时查历史路由评估与共享观测（并启用 15s 短缓存）。
 	historyRecords := []OpenHistoricalRecord{}
-	seenKeys := map[string]bool{}
-	if routerReader, ok := s.reader.(store.RouterObservationReader); ok && routerReader != nil {
-		infraFalse := false
-		if page, err := routerReader.ListRouterObservations(ctx, store.RouterQuery{
-			Keyword:           accountID,
-			LastSeenFrom:      since.Format(time.RFC3339),
-			IncludeCandidates: true,
-			Infrastructure:    &infraFalse,
-			Limit:             30,
-		}); err == nil {
-			for _, item := range page.Items {
-				matched := false
-				for _, binding := range item.AuthBindings {
-					if strings.EqualFold(strings.TrimSpace(binding.AccountID), accountID) {
-						matched = true
-						break
+	if includeHistory {
+		cacheKey := fmt.Sprintf("acct:%s:%d:%t", strings.ToLower(accountID), days, resp.Online)
+		if cached, hit := globalOpenHistoryCache.get(cacheKey, now); hit {
+			historyRecords = cached
+		} else {
+			seenKeys := map[string]bool{}
+			if routerReader, ok := s.reader.(store.RouterObservationReader); ok && routerReader != nil {
+				infraFalse := false
+				if page, err := routerReader.ListRouterObservations(ctx, store.RouterQuery{
+					Keyword:           accountID,
+					LastSeenFrom:      since.Format(time.RFC3339),
+					IncludeCandidates: true,
+					Infrastructure:    &infraFalse,
+					Limit:             30,
+				}); err == nil {
+					for _, item := range page.Items {
+						matched := false
+						for _, binding := range item.AuthBindings {
+							if strings.EqualFold(strings.TrimSpace(binding.AccountID), accountID) {
+								matched = true
+								break
+							}
+						}
+						if !matched {
+							continue
+						}
+						rec := assessmentToHistoricalRecord(item, accountID, resp.Online)
+						rec.AccountID = accountID
+						key := rec.Source + ":" + rec.RecordID
+						if !seenKeys[key] {
+							seenKeys[key] = true
+							historyRecords = append(historyRecords, rec)
+						}
 					}
 				}
-				if !matched {
-					continue
-				}
-				rec := assessmentToHistoricalRecord(item, accountID, resp.Online)
-				rec.AccountID = accountID
+			}
+			for _, rec := range s.fetchHistoricalSharedObservations(ctx, "", accountID, since, accountID, resp.Online) {
 				key := rec.Source + ":" + rec.RecordID
 				if !seenKeys[key] {
 					seenKeys[key] = true
 					historyRecords = append(historyRecords, rec)
 				}
 			}
+			sort.Slice(historyRecords, func(i, j int) bool {
+				return historyRecords[i].LastSeen > historyRecords[j].LastSeen
+			})
+			if s.openQueryDB() != nil {
+				globalOpenHistoryCache.set(cacheKey, historyRecords, now)
+			}
 		}
 	}
-	for _, rec := range s.fetchHistoricalSharedObservations(ctx, "", accountID, since, accountID, resp.Online) {
-		key := rec.Source + ":" + rec.RecordID
-		if !seenKeys[key] {
-			seenKeys[key] = true
-			historyRecords = append(historyRecords, rec)
-		}
-	}
-	sort.Slice(historyRecords, func(i, j int) bool {
-		return historyRecords[i].LastSeen > historyRecords[j].LastSeen
-	})
 	for _, rec := range historyRecords {
 		resp.History.RouterVerdict = maxVerdict(resp.History.RouterVerdict, rec.RouterVerdict)
 		resp.History.SharedProxyVerdict = maxVerdict(resp.History.SharedProxyVerdict, rec.SharedProxyVerdict)
@@ -834,6 +922,9 @@ func (s *Server) queryOpenAccountRouterStatus(ctx context.Context, accountID str
 		resp.SharedProxyVerdict = resp.History.SharedProxyVerdict
 		resp.VerdictScope = "history"
 	}
+	resp.UsingRouter = resp.RouterVerdict == openVerdictConfirmed
+	resp.SuspectedRouter = resp.RouterVerdict == openVerdictConfirmed || resp.RouterVerdict == openVerdictSuspected
+	resp.UsingSharedProxy = resp.SharedProxyVerdict == openVerdictConfirmed
 	resp.Summary = buildAccountSummaryText(resp)
 	return resp
 }
@@ -1063,9 +1154,19 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request, path stri
 			writeError(w, http.StatusBadRequest, "invalid_days", err.Error())
 			return
 		}
+		includeHistory := true
+		if rawHist := strings.TrimSpace(r.URL.Query().Get("include_history")); rawHist != "" {
+			parsed, parseErr := strconv.ParseBool(rawHist)
+			if parseErr != nil {
+				writeError(w, http.StatusBadRequest, "invalid_include_history", "include_history 必须是 true 或 false")
+				return
+			}
+			includeHistory = parsed
+		}
+		setAPITokenCallTrace(r.Context(), "", "ip="+ip)
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
-		writeJSON(w, http.StatusOK, s.queryOpenIPRouterStatus(ctx, ip, family, days))
+		writeJSON(w, http.StatusOK, s.queryOpenIPRouterStatusWithOptions(ctx, ip, family, days, includeHistory))
 
 	case r.Method == http.MethodGet && path == "/open/router-status/by-account":
 		accountID := strings.TrimSpace(r.URL.Query().Get("account_id"))
@@ -1078,9 +1179,19 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request, path stri
 			writeError(w, http.StatusBadRequest, "invalid_days", err.Error())
 			return
 		}
+		includeHistory := true
+		if rawHist := strings.TrimSpace(r.URL.Query().Get("include_history")); rawHist != "" {
+			parsed, parseErr := strconv.ParseBool(rawHist)
+			if parseErr != nil {
+				writeError(w, http.StatusBadRequest, "invalid_include_history", "include_history 必须是 true 或 false")
+				return
+			}
+			includeHistory = parsed
+		}
+		setAPITokenCallTrace(r.Context(), "", "account="+accountID)
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
-		writeJSON(w, http.StatusOK, s.queryOpenAccountRouterStatus(ctx, accountID, days))
+		writeJSON(w, http.StatusOK, s.queryOpenAccountRouterStatusWithOptions(ctx, accountID, days, includeHistory))
 
 	case r.Method == http.MethodPost && path == "/open/router-status/batch":
 		var req OpenBatchRouterStatusRequest
@@ -1105,6 +1216,11 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request, path stri
 			writeError(w, http.StatusBadRequest, "invalid_days", fmt.Sprintf("days 必须是 1 到 %d 之间的整数", openMaxWindowDays))
 			return
 		}
+		includeHistory := true
+		if req.IncludeHistory != nil {
+			includeHistory = *req.IncludeHistory
+		}
+		setAPITokenCallTrace(r.Context(), "", fmt.Sprintf("batch:%dip,%dacct", len(req.IPs), len(req.AccountIDs)))
 		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 		defer cancel()
 
@@ -1120,7 +1236,7 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request, path stri
 				continue
 			}
 			seenIP[ip] = true
-			ipResults = append(ipResults, s.queryOpenIPRouterStatus(ctx, ip, family, days))
+			ipResults = append(ipResults, s.queryOpenIPRouterStatusWithOptions(ctx, ip, family, days, includeHistory))
 		}
 		acctResults := make([]OpenAccountRouterStatusResponse, 0, len(req.AccountIDs))
 		seenAcct := map[string]bool{}
@@ -1134,7 +1250,7 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request, path stri
 				continue
 			}
 			seenAcct[acct] = true
-			acctResults = append(acctResults, s.queryOpenAccountRouterStatus(ctx, acct, days))
+			acctResults = append(acctResults, s.queryOpenAccountRouterStatusWithOptions(ctx, acct, days, includeHistory))
 		}
 		writeJSON(w, http.StatusOK, OpenBatchRouterStatusResponse{
 			AsOf:     time.Now().UTC().Format(time.RFC3339Nano),
@@ -1183,9 +1299,13 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request, path stri
 			writeError(w, http.StatusBadRequest, "invalid_limit", "limit 必须在 1 到 100 之间")
 			return
 		}
+		qStr := strings.TrimSpace(values.Get("q"))
+		if qStr != "" {
+			setAPITokenCallTrace(r.Context(), "", "q="+qStr)
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		writeJSON(w, http.StatusOK, s.queryOpenRouterList(ctx, verdict, category, onlineOnly, days, strings.TrimSpace(values.Get("q")), page, limit))
+		writeJSON(w, http.StatusOK, s.queryOpenRouterList(ctx, verdict, category, onlineOnly, days, qStr, page, limit))
 
 	case r.Method == http.MethodGet && (path == "/open/docs/guide.md" || path == "/open/docs/openapi.yaml"):
 		s.handleOpenAPIDocs(w, r, path)

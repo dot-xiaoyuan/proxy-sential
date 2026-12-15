@@ -53,6 +53,7 @@ import type {
   IpTrafficObservationQuery,
   AIRelayUsagePage,
   AIRelayUsageQuery,
+  APITokenCallLogListResponse,
   APITokenCreateRequest,
   APITokenCreateResponse,
   APITokenListResponse,
@@ -755,6 +756,10 @@ export const api = {
       body: '{}',
     }),
   apiTokens: (signal?: AbortSignal) => request<APITokenListResponse>('/api-tokens', { signal }),
+  apiTokenCallLogs: (
+    query: { token_id?: string; limit?: number } = {},
+    signal?: AbortSignal,
+  ) => request<APITokenCallLogListResponse>(`/api-tokens/logs${search(query)}`, { signal }),
   createApiToken: (payload: APITokenCreateRequest) =>
     request<APITokenCreateResponse>('/api-tokens', {
       method: 'POST',

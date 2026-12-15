@@ -493,3 +493,69 @@ func TestOpenAPIDocsDownloadAndAssetSync(t *testing.T) {
 		t.Fatalf("openapi yaml download unexpected: code=%d", recYaml.Code)
 	}
 }
+
+func TestOpenAPIFastModeBooleansRateLimitAndCallLogs(t *testing.T) {
+	s, openToken, mcpToken := newTestOpenAPIServer(t)
+	s.apiTokens.rateLimitRPM = 3
+
+	// 1. include_history=false 跳过历史查询，并返回 n8n 友好布尔字段
+	reqFast := httptest.NewRequest(http.MethodGet, "/api/v1/open/router-status/by-ip?ip=10.133.4.55&include_history=false", nil)
+	reqFast.Header.Set("Authorization", "Bearer "+openToken)
+	recFast := httptest.NewRecorder()
+	s.serveAPI(recFast, reqFast)
+	if recFast.Code != http.StatusOK {
+		t.Fatalf("fast mode status=%d body=%s", recFast.Code, recFast.Body.String())
+	}
+	var fastResp OpenIPRouterStatusResponse
+	if err := json.Unmarshal(recFast.Body.Bytes(), &fastResp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if fastResp.Query.IncludeHistory || fastResp.History.RecordCount != 0 || fastResp.UsingRouter {
+		t.Fatalf("expected fast mode with 0 history and using_router=false, got %+v", fastResp)
+	}
+
+	// 2. 确认路由器返回 using_router=true, suspected_router=true
+	reqRouter := httptest.NewRequest(http.MethodGet, "/api/v1/open/router-status/by-ip?ip=10.133.3.149&include_history=false", nil)
+	reqRouter.Header.Set("Authorization", "Bearer "+openToken)
+	recRouter := httptest.NewRecorder()
+	s.serveAPI(recRouter, reqRouter)
+	var routerResp OpenIPRouterStatusResponse
+	_ = json.Unmarshal(recRouter.Body.Bytes(), &routerResp)
+	if !routerResp.UsingRouter || !routerResp.SuspectedRouter || routerResp.UsingSharedProxy {
+		t.Fatalf("expected using_router=true, got %+v", routerResp)
+	}
+
+	// 3. 第 3 次请求通过，第 4 次触发 429 限流并带 Retry-After
+	req3 := httptest.NewRequest(http.MethodGet, "/api/v1/open/router-status/by-ip?ip=10.133.5.88&include_history=false", nil)
+	req3.Header.Set("Authorization", "Bearer "+openToken)
+	rec3 := httptest.NewRecorder()
+	s.serveAPI(rec3, req3)
+	if rec3.Code != http.StatusOK {
+		t.Fatalf("3rd request expected 200, got %d", rec3.Code)
+	}
+
+	req4 := httptest.NewRequest(http.MethodGet, "/api/v1/open/router-status/by-ip?ip=10.133.5.88&include_history=false", nil)
+	req4.Header.Set("Authorization", "Bearer "+openToken)
+	rec4 := httptest.NewRecorder()
+	s.serveAPI(rec4, req4)
+	if rec4.Code != http.StatusTooManyRequests || rec4.Header().Get("Retry-After") == "" {
+		t.Fatalf("4th request expected 429 with Retry-After, got code=%d retry=%q", rec4.Code, rec4.Header().Get("Retry-After"))
+	}
+
+	// 4. MCP 调用也会记录 tool_name 到调用流水
+	mcpReq := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"check_ip_router_status","arguments":{"ip":"10.133.3.149"}}}`))
+	mcpReq.Header.Set("Authorization", "Bearer "+mcpToken)
+	mcpRec := httptest.NewRecorder()
+	s.serveAPI(mcpRec, mcpReq)
+	if mcpRec.Code != http.StatusOK {
+		t.Fatalf("mcp call status=%d", mcpRec.Code)
+	}
+
+	logs, err := s.apiTokens.ListCallLogs(context.Background(), "", 20)
+	if err != nil || len(logs) < 5 {
+		t.Fatalf("expected >=5 call logs, got len=%d err=%v", len(logs), err)
+	}
+	if logs[0].ToolName != "check_ip_router_status" || logs[1].StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("unexpected call log entries: %+v", logs[:2])
+	}
+}

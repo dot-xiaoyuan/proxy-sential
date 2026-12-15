@@ -273,6 +273,7 @@ func (s *Server) handleViolationMCP(w http.ResponseWriter, r *http.Request) {
 			writeMCPError(w, req.ID, -32602, "invalid tools/call params")
 			return
 		}
+		setAPITokenCallTrace(r.Context(), params.Name, "")
 		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 		defer cancel()
 

@@ -34,6 +34,9 @@ X-API-Key: ps_live_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 | 字段 | 取值 | 含义 |
 | --- | --- | --- |
+| `using_router` | `true` / `false` | **n8n/脚本快捷布尔值**：仅在 `router_verdict == "confirmed"` 时为 `true` |
+| `suspected_router` | `true` / `false` | **含疑似线索快捷布尔值**：`router_verdict` 为 `confirmed` 或 `suspected` 时为 `true` |
+| `using_shared_proxy` | `true` / `false` | **共享代理快捷布尔值**：`shared_proxy_verdict == "confirmed"` 时为 `true` |
 | `router_verdict` | `confirmed` / `suspected` / `none` | **路由器判定结论**：`confirmed` 表示已确认使用路由器，`suspected` 表示存在疑似线索，`none` 表示未发现 |
 | `shared_proxy_verdict` | `confirmed` / `suspected` / `none` | **共享代理判定结论**：表示多终端 NAT / 热点共享等行为，与硬件路由器分开标识，不混为一谈 |
 | `verdict_scope` | `current` / `history` / `none` | 顶层结论的来源：`current` 来自当前实时在线会话；`history` 表示当前不在线、回退自近 N 天历史记录 |
@@ -52,6 +55,7 @@ X-API-Key: ps_live_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 - **查询参数**：
   - `ip`（必填）：IPv4 或 IPv6 地址，如 `10.133.3.149`
   - `days`（可选）：历史回溯天数，范围 `1–30`，默认 `7`
+  - `include_history`（可选）：是否回溯历史观测记录，默认 `true`；高频实时检查可传 `false`（纯内存毫秒级返回，不查历史库）
 
 **请求示例**：
 ```bash
@@ -101,6 +105,7 @@ curl -sS \
 - **查询参数**：
   - `account_id`（必填）：校园网认证账号
   - `days`（可选）：历史回溯天数，范围 `1–30`，默认 `7`
+  - `include_history`（可选）：默认 `true`；高频实时检查可传 `false`（毫秒级零库查）
 
 **请求示例**：
 ```bash
@@ -206,3 +211,4 @@ print(data["router_verdict"], data["summary"])
 | `401` | `authentication_required` | 未携带 Token，或 Token 无效、已过期、已被吊销 |
 | `403` | `permission_denied` | Token 缺少对应作用域（`open-api:read` 或 `mcp:read`），或尝试访问非开放接口 |
 | `405` | `method_not_allowed` | HTTP 方法不支持（MCP 请使用 `POST`） |
+| `429` | `rate_limited` | 单 Token 请求超过限流阈值（默认 120 次/分钟），请按 `Retry-After` 响应头退避重试 |

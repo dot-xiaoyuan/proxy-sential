@@ -582,6 +582,26 @@ export const handlers = [
           created_at: '2026-12-15T02:00:00Z',
           last_used_at: '2026-12-15T04:10:00Z',
           last_used_ip: '222.204.3.10',
+          total_requests: 12,
+          error_requests: 0,
+        },
+      ],
+    }),
+  ),
+  http.get('/api/v1/api-tokens/logs', () =>
+    HttpResponse.json({
+      items: [
+        {
+          id: 101,
+          token_id: 'tok_demo_001',
+          token_name: '校内网管平台只读查询',
+          method: 'GET',
+          endpoint: '/open/router-status/by-ip',
+          target: 'ip=10.133.3.149',
+          status_code: 200,
+          duration_ms: 14,
+          client_ip: '222.204.3.179',
+          created_at: '2026-12-15T06:26:37Z',
         },
       ],
     }),
@@ -631,8 +651,11 @@ export const handlers = [
     const ip = url.searchParams.get('ip') || '10.133.3.149'
     const days = Number(url.searchParams.get('days') || '7')
     return HttpResponse.json({
-      query: { ip, days },
+      query: { ip, days, include_history: true },
       as_of: '2026-12-15T04:15:00Z',
+      using_router: true,
+      suspected_router: true,
+      using_shared_proxy: false,
       router_verdict: 'confirmed',
       shared_proxy_verdict: 'none',
       verdict_scope: 'current',
@@ -687,8 +710,11 @@ export const handlers = [
     const accountId = url.searchParams.get('account_id') || '416100260049'
     const days = Number(url.searchParams.get('days') || '7')
     return HttpResponse.json({
-      query: { account_id: accountId, days },
+      query: { account_id: accountId, days, include_history: true },
       as_of: '2026-12-15T04:15:00Z',
+      using_router: true,
+      suspected_router: true,
+      using_shared_proxy: false,
       router_verdict: 'confirmed',
       shared_proxy_verdict: 'none',
       verdict_scope: 'current',

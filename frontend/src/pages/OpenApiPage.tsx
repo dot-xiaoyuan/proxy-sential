@@ -4,8 +4,10 @@ import {
   CopyOutlined,
   DeleteOutlined,
   DownloadOutlined,
+  HistoryOutlined,
   KeyOutlined,
   PlusOutlined,
+  ReloadOutlined,
   RobotOutlined,
   SearchOutlined,
   StopOutlined,
@@ -30,6 +32,7 @@ import type { ColumnsType } from 'antd/es/table'
 
 import { api } from '../shared/api/client'
 import {
+  useApiTokenCallLogs,
   useApiTokens,
   useCreateApiToken,
   useDeleteApiToken,
@@ -37,6 +40,7 @@ import {
   useSession,
 } from '../shared/api/queries'
 import type {
+  APITokenCallLog,
   APITokenRecord,
   OpenAccountRouterStatusResponse,
   OpenIPRouterStatusResponse,
@@ -197,6 +201,8 @@ export function OpenApiPage() {
   const [accountResult, setAccountResult] = useState<OpenAccountRouterStatusResponse | null>(null)
 
   const [mcpClientKind, setMcpClientKind] = useState<McpClientKind>('http')
+  const [logTokenFilter, setLogTokenFilter] = useState<string>('')
+  const callLogsQuery = useApiTokenCallLogs(logTokenFilter, canManageTokens)
 
   const origin = useMemo(() => getServerOrigin(), [])
   const mcpEndpoint = `${origin}/api/v1/mcp`
@@ -404,6 +410,21 @@ export function OpenApiPage() {
         ) : (
           <Typography.Text type="secondary">—</Typography.Text>
         ),
+    },
+    {
+      title: '累计调用 / 异常',
+      key: 'usage_stats',
+      width: 150,
+      render: (_, record) => (
+        <Space size={6}>
+          <span>{record.total_requests}</span>
+          {record.error_requests > 0 ? (
+            <Tag color="gold">{record.error_requests} 异常</Tag>
+          ) : (
+            <Typography.Text type="secondary">0 异常</Typography.Text>
+          )}
+        </Space>
+      ),
     },
     {
       title: '到期时间',
@@ -726,6 +747,114 @@ export function OpenApiPage() {
                     },
                   ]}
                 />
+              </div>
+            ),
+          },
+          {
+            key: 'logs',
+            label: (
+              <Space size={6}>
+                <HistoryOutlined />
+                <span>调用流水</span>
+              </Space>
+            ),
+            children: (
+              <div className="open-api-stack">
+                {!canManageTokens ? (
+                  <Notice
+                    type="warning"
+                    showIcon
+                    title="仅系统管理员可查看外部 API Token 调用流水。"
+                  />
+                ) : (
+                  <>
+                    <div className="open-api-toolbar">
+                      <Space wrap size={8}>
+                        <Select<string>
+                          className="open-api-query-input"
+                          value={logTokenFilter}
+                          onChange={setLogTokenFilter}
+                          options={[
+                            { label: '全部 API Token', value: '' },
+                            ...(tokensQuery.data?.items ?? []).map((t) => ({
+                              label: `${t.name}（${t.token_prefix}）`,
+                              value: t.token_id,
+                            })),
+                          ]}
+                        />
+                        <Button
+                          icon={<ReloadOutlined />}
+                          loading={callLogsQuery.isFetching}
+                          onClick={() => void callLogsQuery.refetch()}
+                        >
+                          刷新流水
+                        </Button>
+                      </Space>
+                    </div>
+                    <Table<APITokenCallLog>
+                      size="small"
+                      rowKey="id"
+                      loading={callLogsQuery.isLoading}
+                      dataSource={callLogsQuery.data?.items ?? []}
+                      pagination={{ pageSize: 20, showSizeChanger: false }}
+                      locale={{ emptyText: '暂无外部 API / MCP 调用记录。' }}
+                      columns={[
+                        {
+                          title: '时间',
+                          dataIndex: 'created_at',
+                          width: 170,
+                          render: (v: string) => formatDateTime(v),
+                        },
+                        {
+                          title: 'Token',
+                          dataIndex: 'token_name',
+                          width: 150,
+                          render: (v: string, rec) => v || rec.token_id,
+                        },
+                        {
+                          title: '来源 IP',
+                          dataIndex: 'client_ip',
+                          width: 140,
+                          render: (v?: string) => v || '—',
+                        },
+                        {
+                          title: '接口 / MCP 工具',
+                          key: 'endpoint',
+                          render: (_, rec) => (
+                            <Space wrap size={6}>
+                              <Tag color={rec.method === 'POST' ? 'green' : 'blue'}>
+                                {rec.method}
+                              </Tag>
+                              <code className="open-api-endpoint-code">{rec.endpoint}</code>
+                              {rec.tool_name ? <Tag color="purple">{rec.tool_name}</Tag> : null}
+                            </Space>
+                          ),
+                        },
+                        {
+                          title: '查询目标',
+                          dataIndex: 'target',
+                          render: (v?: string) => v || '—',
+                        },
+                        {
+                          title: '状态码',
+                          dataIndex: 'status_code',
+                          width: 90,
+                          render: (code: number) => (
+                            <Tag color={code < 400 ? 'green' : code === 429 ? 'gold' : 'red'}>
+                              {code}
+                            </Tag>
+                          ),
+                        },
+                        {
+                          title: '耗时',
+                          dataIndex: 'duration_ms',
+                          width: 90,
+                          render: (ms: number) => `${ms} ms`,
+                        },
+                      ]}
+                    />
+                  </>
+                )}
               </div>
             ),
           },

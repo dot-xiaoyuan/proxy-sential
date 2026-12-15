@@ -572,6 +572,8 @@ export type AIRelayUsageQuery = {
 
 export type APITokenRecord = components['schemas']['APITokenRecord']
 export type APITokenListResponse = components['schemas']['APITokenListResponse']
+export type APITokenCallLog = components['schemas']['APITokenCallLog']
+export type APITokenCallLogListResponse = components['schemas']['APITokenCallLogListResponse']
 export type APITokenCreateRequest = components['schemas']['APITokenCreateRequest']
 export type APITokenCreateResponse = components['schemas']['APITokenCreateResponse']
 export type OpenCurrentIPStatus = components['schemas']['OpenCurrentIPStatus']

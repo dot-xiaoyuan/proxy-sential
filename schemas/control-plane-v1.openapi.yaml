@@ -6322,6 +6322,29 @@ paths:
                 $ref: '#/components/schemas/APITokenCreateResponse'
         '400':
           description: 参数无效
+  /api-tokens/logs:
+    get:
+      operationId: listApiTokenCallLogs
+      summary: 查询近期通过 API Token 发起的开放接口与 MCP 调用流水
+      parameters:
+        - name: token_id
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        '200':
+          description: 调用流水列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APITokenCallLogListResponse'
   /api-tokens/{token_id}/revoke:
     post:
       operationId: revokeApiToken
@@ -6373,6 +6396,11 @@ paths:
             minimum: 1
             maximum: 30
             default: 7
+        - name: include_history
+          in: query
+          schema:
+            type: boolean
+            default: true
       responses:
         '200':
           description: 查询成功
@@ -6399,6 +6427,11 @@ paths:
             minimum: 1
             maximum: 30
             default: 7
+        - name: include_history
+          in: query
+          schema:
+            type: boolean
+            default: true
       responses:
         '200':
           description: 查询成功
@@ -11922,7 +11955,7 @@ components:
 
     APITokenRecord:
       type: object
-      required: [token_id, name, token_prefix, scopes, status, created_by, created_at]
+      required: [token_id, name, token_prefix, scopes, status, created_by, created_at, total_requests, error_requests]
       properties:
         token_id: { type: string }
         name: { type: string }
@@ -11939,6 +11972,32 @@ components:
         revoked_by: { type: string }
         last_used_at: { type: string, format: date-time }
         last_used_ip: { type: string }
+        total_requests: { type: integer }
+        error_requests: { type: integer }
+
+    APITokenCallLog:
+      type: object
+      required: [id, token_id, token_name, method, endpoint, status_code, duration_ms, created_at]
+      properties:
+        id: { type: integer }
+        token_id: { type: string }
+        token_name: { type: string }
+        method: { type: string }
+        endpoint: { type: string }
+        tool_name: { type: string }
+        target: { type: string }
+        status_code: { type: integer }
+        duration_ms: { type: integer }
+        client_ip: { type: string }
+        created_at: { type: string, format: date-time }
+
+    APITokenCallLogListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/APITokenCallLog" }
 
     APITokenListResponse:
       type: object
@@ -12029,15 +12088,19 @@ components:
 
     OpenIPRouterStatusResponse:
       type: object
-      required: [query, as_of, router_verdict, shared_proxy_verdict, verdict_scope, summary, current, history]
+      required: [query, as_of, using_router, suspected_router, using_shared_proxy, router_verdict, shared_proxy_verdict, verdict_scope, summary, current, history]
       properties:
         query:
           type: object
-          required: [ip, days]
+          required: [ip, days, include_history]
           properties:
             ip: { type: string }
             days: { type: integer }
+            include_history: { type: boolean }
         as_of: { type: string }
+        using_router: { type: boolean }
+        suspected_router: { type: boolean }
+        using_shared_proxy: { type: boolean }
         router_verdict: { type: string, enum: [confirmed, suspected, none] }
         shared_proxy_verdict: { type: string, enum: [confirmed, suspected, none] }
         verdict_scope: { type: string, enum: [current, history, none] }
@@ -12047,15 +12110,19 @@ components:
 
     OpenAccountRouterStatusResponse:
       type: object
-      required: [query, as_of, router_verdict, shared_proxy_verdict, verdict_scope, summary, online, online_device_count, online_devices, history]
+      required: [query, as_of, using_router, suspected_router, using_shared_proxy, router_verdict, shared_proxy_verdict, verdict_scope, summary, online, online_device_count, online_devices, history]
       properties:
         query:
           type: object
-          required: [account_id, days]
+          required: [account_id, days, include_history]
           properties:
             account_id: { type: string }
             days: { type: integer }
+            include_history: { type: boolean }
         as_of: { type: string }
+        using_router: { type: boolean }
+        suspected_router: { type: boolean }
+        using_shared_proxy: { type: boolean }
         router_verdict: { type: string, enum: [confirmed, suspected, none] }
         shared_proxy_verdict: { type: string, enum: [confirmed, suspected, none] }
         verdict_scope: { type: string, enum: [current, history, none] }
@@ -12078,6 +12145,7 @@ components:
           type: array
           items: { type: string }
         days: { type: integer }
+        include_history: { type: boolean }
 
     OpenBatchRouterStatusResponse:
       type: object

@@ -863,6 +863,25 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "authentication_required", "login is required")
 		return
 	}
+	if session.isAPIToken && s.apiTokens != nil {
+		tokenID := strings.TrimPrefix(session.User.ID, "api-token:")
+		trace := &apiTokenCallTrace{}
+		r = r.WithContext(withAPITokenCallTrace(r.Context(), trace))
+		defer func() {
+			s.apiTokens.RecordCall(APITokenCallLog{
+				TokenID:    tokenID,
+				TokenName:  session.User.Name,
+				Method:     r.Method,
+				Endpoint:   path,
+				ToolName:   trace.ToolName,
+				Target:     trace.Target,
+				StatusCode: observed.statusCode(),
+				DurationMS: int(time.Since(started).Milliseconds()),
+				ClientIP:   clientIPFromRequest(r),
+				CreatedAt:  time.Now().UTC(),
+			})
+		}()
+	}
 	if permission := requiredPermission(r.Method, path); permission != "" && !sessionAllowsRoutePermission(session, r.Method, path, permission) {
 		writeError(w, http.StatusForbidden, "permission_denied", "required permission: "+permission)
 		return
@@ -870,6 +889,14 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	if session.isAPIToken && path != "/mcp" && !strings.HasPrefix(path, "/open/") {
 		writeError(w, http.StatusForbidden, "permission_denied", "API token is restricted to open-api and mcp endpoints")
 		return
+	}
+	if session.isAPIToken && s.apiTokens != nil {
+		tokenID := strings.TrimPrefix(session.User.ID, "api-token:")
+		if allowed, retryAfter := s.apiTokens.AllowRate(tokenID); !allowed {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			writeError(w, http.StatusTooManyRequests, "rate_limited", "请求频率超出限制，请稍后重试")
+			return
+		}
 	}
 	localObservationPost := r.Method == http.MethodPost && strings.HasPrefix(path, "/violation-cases/") && strings.HasSuffix(path, "/release-preview")
 	openReadOnlyPost := r.Method == http.MethodPost && path == "/open/router-status/batch"
