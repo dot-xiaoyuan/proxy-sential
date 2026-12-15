@@ -1,14 +1,16 @@
 import { useMemo, useState } from 'react'
 import {
-  ApiOutlined,
+  BookOutlined,
   CopyOutlined,
   DeleteOutlined,
+  DownOutlined,
   DownloadOutlined,
   HistoryOutlined,
   KeyOutlined,
+  PlayCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
-  RobotOutlined,
+  RightOutlined,
   SearchOutlined,
   StopOutlined,
 } from '@ant-design/icons'
@@ -23,12 +25,14 @@ import {
   Segmented,
   Select,
   Space,
+  Switch,
   Table,
   Tabs,
   Tag,
   Typography,
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
+import { useSearchParams } from 'react-router-dom'
 
 import { api } from '../shared/api/client'
 import {
@@ -44,13 +48,23 @@ import type {
   APITokenRecord,
   OpenAccountRouterStatusResponse,
   OpenIPRouterStatusResponse,
+  OpenRouterListResponse,
 } from '../shared/api/types'
 import { can } from '../shared/auth/permissions'
 import { AppListHeader, copyTextToClipboard, formatDateTime } from '../shared/ui'
 import { Notice } from '../shared/ui/Notice'
+import {
+  ALL_OPEN_API_DOC_ITEMS,
+  OPEN_API_DOC_GROUPS,
+  type DocMethodKind,
+  type OpenApiDocItem,
+  type OpenApiFieldRow,
+  type OpenApiParamRow,
+} from './openApiCatalog'
 import '../styles/pages/open-api.css'
 
-type QueryMode = 'ip' | 'account'
+type MainTabKey = 'docs' | 'tokens' | 'logs'
+type CodeExampleLang = 'curl' | 'http' | 'python'
 type McpClientKind = 'http' | 'cursor' | 'dify'
 
 const SCOPE_OPTIONS = [
@@ -75,94 +89,6 @@ const VERDICT_META: Record<'confirmed' | 'suspected' | 'none', { label: string; 
   none: { label: '未发现', color: 'default' },
 }
 
-const OPEN_API_ENDPOINTS = [
-  {
-    key: 'by-ip',
-    method: 'GET',
-    path: '/api/v1/open/router-status/by-ip',
-    purpose: '按单个 IP 查询当前与近 N 天是否使用路由器或共享代理',
-    params: 'ip（必填）, days（1–30，默认 7）',
-  },
-  {
-    key: 'by-account',
-    method: 'GET',
-    path: '/api/v1/open/router-status/by-account',
-    purpose: '按认证账号聚合查询名下全部在线与近期设备判定',
-    params: 'account_id（必填）, days（1–30，默认 7）',
-  },
-  {
-    key: 'batch',
-    method: 'POST',
-    path: '/api/v1/open/router-status/batch',
-    purpose: '批量核查多个 IP 或认证账号（单次合计最多 100 个）',
-    params: 'JSON: { ips, account_ids, days }',
-  },
-  {
-    key: 'routers',
-    method: 'GET',
-    path: '/api/v1/open/routers',
-    purpose: '分页拉取已确认/疑似路由器或共享代理名单',
-    params: 'verdict, category, online_only, days, q, page, limit',
-  },
-]
-
-const MCP_TOOLS_CATALOG = [
-  {
-    key: 'check_ip_router_status',
-    name: 'check_ip_router_status',
-    summary: '查询指定 IP 当前及近 N 天是否使用路由器或共享代理',
-    params: 'ip（必填）, days',
-  },
-  {
-    key: 'check_account_router_status',
-    name: 'check_account_router_status',
-    summary: '查询指定认证账号名下全部在线与近期终端的路由器/共享判定',
-    params: 'account_id（必填）, days',
-  },
-  {
-    key: 'batch_check_router_status',
-    name: 'batch_check_router_status',
-    summary: '批量核查最多 100 个 IP 或认证账号',
-    params: 'ips[], account_ids[], days',
-  },
-  {
-    key: 'list_router_devices',
-    name: 'list_router_devices',
-    summary: '按条件筛选并分页拉取已确认/疑似路由器与共享名单',
-    params: 'verdict, category, online_only, q, limit',
-  },
-  {
-    key: 'get_device_profile',
-    name: 'get_device_profile',
-    summary: '查询终端识别档案、历史账号与 IP、接入位置及协议指纹',
-    params: 'endpoint_id / ip / mac',
-  },
-  {
-    key: 'get_ip_shared_evidence',
-    name: 'get_ip_shared_evidence',
-    summary: '查询指定 IP 的共享风险摘要与底层证据时间线',
-    params: 'ip（必填）, limit',
-  },
-  {
-    key: 'get_overview_summary',
-    name: 'get_overview_summary',
-    summary: '查询当前认证在线 IP 总数、风险分布、异常行为与案件态势',
-    params: '无',
-  },
-  {
-    key: 'list_behavior_anomalies',
-    name: 'list_behavior_anomalies',
-    summary: '检索近期异常上网行为告警（被控外连、挖矿/木马、违规占网等）',
-    params: 'q, category, severity, status, limit',
-  },
-  {
-    key: 'violation_tools',
-    name: 'list_violation_cases / get_violation_case / get_violation_timeline / list_violation_observations',
-    summary: '查询违规观察案件、观察时间线与拟提醒记录（向下兼容）',
-    params: 'account_id / case_id',
-  },
-]
-
 function getServerOrigin(): string {
   if (typeof window !== 'undefined' && window.location?.origin) {
     return window.location.origin
@@ -170,14 +96,102 @@ function getServerOrigin(): string {
   return 'http://127.0.0.1:8088'
 }
 
+function methodBadgeClass(method: DocMethodKind): string {
+  switch (method) {
+    case 'GET':
+      return 'open-api-method-badge open-api-method-get'
+    case 'POST':
+      return 'open-api-method-badge open-api-method-post'
+    case 'TOOL':
+      return 'open-api-method-badge open-api-method-tool'
+    default:
+      return 'open-api-method-badge open-api-method-guide'
+  }
+}
+
+const PARAM_COLUMNS: ColumnsType<OpenApiParamRow> = [
+  {
+    title: '参数',
+    dataIndex: 'name',
+    key: 'name',
+    width: 170,
+    render: (v: string) => <code className="open-api-endpoint-code">{v}</code>,
+  },
+  { title: '类型', dataIndex: 'type', key: 'type', width: 96 },
+  {
+    title: '必填',
+    dataIndex: 'required',
+    key: 'required',
+    width: 68,
+    render: (req: boolean) => (req ? <Tag color="blue">是</Tag> : '否'),
+  },
+  { title: '说明', dataIndex: 'description', key: 'description' },
+  {
+    title: '示例',
+    dataIndex: 'example',
+    key: 'example',
+    width: 210,
+    render: (v: string) => <code className="open-api-endpoint-code">{v}</code>,
+  },
+]
+
+const FIELD_COLUMNS: ColumnsType<OpenApiFieldRow> = [
+  {
+    title: '字段',
+    dataIndex: 'name',
+    key: 'name',
+    width: 190,
+    render: (v: string) => <code className="open-api-endpoint-code">{v}</code>,
+  },
+  { title: '类型', dataIndex: 'type', key: 'type', width: 96 },
+  { title: '说明', dataIndex: 'description', key: 'description' },
+  {
+    title: '示例',
+    dataIndex: 'example',
+    key: 'example',
+    width: 210,
+    render: (v?: string) => (v ? <code className="open-api-endpoint-code">{v}</code> : '—'),
+  },
+]
+
 export function OpenApiPage() {
   const session = useSession()
   const canManageTokens = can(session.data, 'users:manage')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const { message: messageApi } = App.useApp()
+
+  const initialTab = (searchParams.get('tab') as MainTabKey | null) || 'docs'
+  const [activeTab, setActiveTab] = useState<MainTabKey>(
+    initialTab === 'tokens' || initialTab === 'logs' ? initialTab : 'docs',
+  )
+
+  const initialDocId = searchParams.get('doc') || 'api-by-ip'
+  const [selectedDocId, setSelectedDocId] = useState<string>(
+    ALL_OPEN_API_DOC_ITEMS.some((d) => d.id === initialDocId) ? initialDocId : 'api-by-ip',
+  )
+  const [treeSearch, setTreeSearch] = useState('')
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
+  const [codeLang, setCodeLang] = useState<CodeExampleLang>('curl')
+  const [mcpClientKind, setMcpClientKind] = useState<McpClientKind>('http')
+
+  // 在线调试状态
+  const [debugOpen, setDebugOpen] = useState(false)
+  const [debugInput, setDebugInput] = useState('')
+  const [debugDays, setDebugDays] = useState<number>(7)
+  const [debugIncludeHistory, setDebugIncludeHistory] = useState<boolean>(true)
+  const [debugLoading, setDebugLoading] = useState(false)
+  const [debugError, setDebugError] = useState<string | null>(null)
+  const [ipResult, setIpResult] = useState<OpenIPRouterStatusResponse | null>(null)
+  const [accountResult, setAccountResult] = useState<OpenAccountRouterStatusResponse | null>(null)
+  const [routersResult, setRoutersResult] = useState<OpenRouterListResponse | null>(null)
+
+  // Token 管理与调用流水状态
   const tokensQuery = useApiTokens(canManageTokens)
   const createToken = useCreateApiToken()
   const revokeToken = useRevokeApiToken()
   const deleteToken = useDeleteApiToken()
-  const { message: messageApi } = App.useApp()
+  const [logTokenFilter, setLogTokenFilter] = useState<string>('')
+  const callLogsQuery = useApiTokenCallLogs(logTokenFilter, canManageTokens)
 
   const [createOpen, setCreateOpen] = useState(false)
   const [tokenName, setTokenName] = useState('')
@@ -192,30 +206,44 @@ export function OpenApiPage() {
     plain: string
   } | null>(null)
 
-  const [queryMode, setQueryMode] = useState<QueryMode>('ip')
-  const [queryValue, setQueryValue] = useState('')
-  const [queryDays, setQueryDays] = useState<number>(7)
-  const [queryLoading, setQueryLoading] = useState(false)
-  const [queryError, setQueryError] = useState<string | null>(null)
-  const [ipResult, setIpResult] = useState<OpenIPRouterStatusResponse | null>(null)
-  const [accountResult, setAccountResult] = useState<OpenAccountRouterStatusResponse | null>(null)
-
-  const [mcpClientKind, setMcpClientKind] = useState<McpClientKind>('http')
-  const [logTokenFilter, setLogTokenFilter] = useState<string>('')
-  const callLogsQuery = useApiTokenCallLogs(logTokenFilter, canManageTokens)
-
   const origin = useMemo(() => getServerOrigin(), [])
   const mcpEndpoint = `${origin}/api/v1/mcp`
 
-  const curlSample = useMemo(() => {
-    const trimmed = queryValue.trim()
-    if (queryMode === 'ip') {
-      const target = trimmed || '10.133.3.149'
-      return `curl -sS \\\n  -H "Authorization: Bearer <API_TOKEN>" \\\n  "${origin}/api/v1/open/router-status/by-ip?ip=${encodeURIComponent(target)}&days=${queryDays}"`
-    }
-    const target = trimmed || '416100260049'
-    return `curl -sS \\\n  -H "Authorization: Bearer <API_TOKEN>" \\\n  "${origin}/api/v1/open/router-status/by-account?account_id=${encodeURIComponent(target)}&days=${queryDays}"`
-  }, [origin, queryDays, queryMode, queryValue])
+  const filteredGroups = useMemo(() => {
+    const q = treeSearch.trim().toLowerCase()
+    if (!q) return OPEN_API_DOC_GROUPS
+    return OPEN_API_DOC_GROUPS.map((group) => ({
+      ...group,
+      items: group.items.filter((item) =>
+        `${item.title} ${item.path} ${item.description} ${item.method}`.toLowerCase().includes(q),
+      ),
+    })).filter((group) => group.items.length > 0)
+  }, [treeSearch])
+
+  const activeDoc: OpenApiDocItem = useMemo(
+    () => ALL_OPEN_API_DOC_ITEMS.find((item) => item.id === selectedDocId) ?? ALL_OPEN_API_DOC_ITEMS[0],
+    [selectedDocId],
+  )
+
+  const availableLangs = useMemo(() => {
+    const opts: Array<{ label: string; value: CodeExampleLang }> = []
+    if (activeDoc.buildCurl) opts.push({ label: 'curl', value: 'curl' })
+    if (activeDoc.buildHttp) opts.push({ label: 'HTTP 报文', value: 'http' })
+    if (activeDoc.buildPython) opts.push({ label: 'Python', value: 'python' })
+    return opts
+  }, [activeDoc])
+
+  const effectiveLang: CodeExampleLang = useMemo(() => {
+    if (availableLangs.some((o) => o.value === codeLang)) return codeLang
+    return availableLangs[0]?.value ?? 'curl'
+  }, [availableLangs, codeLang])
+
+  const requestExampleCode = useMemo(() => {
+    if (effectiveLang === 'http' && activeDoc.buildHttp) return activeDoc.buildHttp(origin)
+    if (effectiveLang === 'python' && activeDoc.buildPython) return activeDoc.buildPython(origin)
+    if (activeDoc.buildCurl) return activeDoc.buildCurl(origin)
+    return ''
+  }, [activeDoc, effectiveLang, origin])
 
   const mcpConfigSnippet = useMemo(() => {
     if (mcpClientKind === 'cursor') {
@@ -224,9 +252,7 @@ export function OpenApiPage() {
           mcpServers: {
             'proxy-sentinel': {
               url: mcpEndpoint,
-              headers: {
-                Authorization: 'Bearer ps_live_替换为你的Token',
-              },
+              headers: { Authorization: 'Bearer ps_live_替换为你的Token' },
             },
           },
         },
@@ -239,9 +265,7 @@ export function OpenApiPage() {
         {
           server_url: mcpEndpoint,
           transport: 'streamable_http',
-          headers: {
-            Authorization: 'Bearer ps_live_替换为你的Token',
-          },
+          headers: { Authorization: 'Bearer ps_live_替换为你的Token' },
         },
         null,
         2,
@@ -253,9 +277,7 @@ export function OpenApiPage() {
           'proxy-sentinel': {
             type: 'http',
             url: mcpEndpoint,
-            headers: {
-              Authorization: 'Bearer ps_live_替换为你的Token',
-            },
+            headers: { Authorization: 'Bearer ps_live_替换为你的Token' },
           },
         },
       },
@@ -264,12 +286,81 @@ export function OpenApiPage() {
     )
   }, [mcpClientKind, mcpEndpoint])
 
+  function handleSelectDoc(docId: string) {
+    setSelectedDocId(docId)
+    setDebugOpen(false)
+    setDebugError(null)
+    setIpResult(null)
+    setAccountResult(null)
+    setRoutersResult(null)
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.set('doc', docId)
+      return next
+    })
+  }
+
+  function handleTabChange(nextKey: string) {
+    const key = nextKey as MainTabKey
+    setActiveTab(key)
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.set('tab', key)
+      return next
+    })
+  }
+
+  function toggleGroup(groupId: string) {
+    setCollapsedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }))
+  }
+
   async function handleCopy(text: string, label: string) {
     const ok = await copyTextToClipboard(text)
     if (ok) {
       messageApi.success(`${label}已复制`)
     } else {
       messageApi.warning('复制失败，请手动选中复制')
+    }
+  }
+
+  function handleDownloadDoc(kind: 'guide' | 'openapi') {
+    const path =
+      kind === 'guide' ? '/api/v1/open/docs/guide.md' : '/api/v1/open/docs/openapi.yaml'
+    window.open(path, '_blank', 'noopener,noreferrer')
+  }
+
+  async function handleRunDebug() {
+    if (!activeDoc.debugKind) return
+    const target = debugInput.trim()
+    if (activeDoc.debugKind !== 'routers' && !target) {
+      messageApi.warning(activeDoc.debugKind === 'by-ip' ? '请输入 IP 地址' : '请输入认证账号')
+      return
+    }
+    setDebugLoading(true)
+    setDebugError(null)
+    setIpResult(null)
+    setAccountResult(null)
+    setRoutersResult(null)
+    try {
+      if (activeDoc.debugKind === 'by-ip') {
+        const res = await api.openRouterStatusByIP(target, debugDays, debugIncludeHistory)
+        setIpResult(res)
+      } else if (activeDoc.debugKind === 'by-account') {
+        const res = await api.openRouterStatusByAccount(target, debugDays, debugIncludeHistory)
+        setAccountResult(res)
+      } else {
+        const res = await api.openRouters({
+          category: 'router',
+          online_only: true,
+          q: target || undefined,
+          limit: 10,
+        })
+        setRoutersResult(res)
+      }
+    } catch (err) {
+      setDebugError(err instanceof Error ? err.message : '调试调用失败')
+    } finally {
+      setDebugLoading(false)
     }
   }
 
@@ -317,37 +408,6 @@ export function OpenApiPage() {
     } catch (err) {
       messageApi.error(err instanceof Error ? err.message : '删除失败')
     }
-  }
-
-  async function handleRunLiveQuery() {
-    const target = queryValue.trim()
-    if (!target) {
-      messageApi.warning(queryMode === 'ip' ? '请输入待查询 IP 地址' : '请输入待查询认证账号')
-      return
-    }
-    setQueryLoading(true)
-    setQueryError(null)
-    setIpResult(null)
-    setAccountResult(null)
-    try {
-      if (queryMode === 'ip') {
-        const data = await api.openRouterStatusByIP(target, queryDays)
-        setIpResult(data)
-      } else {
-        const data = await api.openRouterStatusByAccount(target, queryDays)
-        setAccountResult(data)
-      }
-    } catch (err) {
-      setQueryError(err instanceof Error ? err.message : '试查失败')
-    } finally {
-      setQueryLoading(false)
-    }
-  }
-
-  function handleDownloadDoc(kind: 'guide' | 'openapi') {
-    const path =
-      kind === 'guide' ? '/api/v1/open/docs/guide.md' : '/api/v1/open/docs/openapi.yaml'
-    window.open(path, '_blank', 'noopener,noreferrer')
   }
 
   const tokenColumns: ColumnsType<APITokenRecord> = [
@@ -435,7 +495,7 @@ export function OpenApiPage() {
     {
       title: '操作',
       key: 'actions',
-      width: 140,
+      width: 110,
       render: (_, record) => (
         <Space size={4}>
           {record.status === 'active' ? (
@@ -466,7 +526,11 @@ export function OpenApiPage() {
     },
   ]
 
-  const activeResult = ipResult ?? accountResult
+  const fullEndpointText = activeDoc.path.startsWith('/api/')
+    ? `${origin}${activeDoc.path}`
+    : activeDoc.path
+
+  const activeSingleResult = ipResult ?? accountResult
 
   return (
     <div className="open-api-page">
@@ -475,10 +539,10 @@ export function OpenApiPage() {
         actions={
           <Space wrap>
             <Button icon={<DownloadOutlined />} onClick={() => handleDownloadDoc('guide')}>
-              下载接入文档 (.md)
+              导出接入指南 (.md)
             </Button>
             <Button icon={<DownloadOutlined />} onClick={() => handleDownloadDoc('openapi')}>
-              下载 OpenAPI (.yaml)
+              导出 OpenAPI (.yaml)
             </Button>
             {canManageTokens ? (
               <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
@@ -490,28 +554,396 @@ export function OpenApiPage() {
       />
 
       <Tabs
-        defaultActiveKey="tokens"
+        activeKey={activeTab}
+        onChange={handleTabChange}
         items={[
+          {
+            key: 'docs',
+            label: (
+              <Space size={6}>
+                <BookOutlined />
+                <span>接口文档</span>
+              </Space>
+            ),
+            children: (
+              <div className="open-api-workbench">
+                <aside className="open-api-sidebar" aria-label="接口目录">
+                  <div className="open-api-sidebar-title">接口目录</div>
+                  <Input
+                    value={treeSearch}
+                    onChange={(e) => setTreeSearch(e.target.value)}
+                    placeholder="搜索接口、路径或工具名"
+                    prefix={<SearchOutlined />}
+                    allowClear
+                  />
+                  <div className="open-api-tree">
+                    {filteredGroups.length === 0 ? (
+                      <div className="open-api-empty-tree">没有匹配的接口文档</div>
+                    ) : (
+                      filteredGroups.map((group) => {
+                        const isCollapsed = Boolean(collapsedGroups[group.id]) && !treeSearch.trim()
+                        return (
+                          <div key={group.id} className="open-api-tree-group">
+                            <button
+                              type="button"
+                              className="open-api-group-toggle"
+                              onClick={() => toggleGroup(group.id)}
+                            >
+                              <span className="open-api-group-toggle-left">
+                                {isCollapsed ? <RightOutlined /> : <DownOutlined />}
+                                <span>{group.title}</span>
+                              </span>
+                              <span className="open-api-group-count">{group.items.length}</span>
+                            </button>
+                            {!isCollapsed ? (
+                              <div className="open-api-group-items">
+                                {group.items.map((item) => {
+                                  const isActive = item.id === activeDoc.id
+                                  return (
+                                    <button
+                                      key={item.id}
+                                      type="button"
+                                      className={`open-api-nav-item ${isActive ? 'open-api-nav-item-active' : ''}`}
+                                      onClick={() => handleSelectDoc(item.id)}
+                                    >
+                                      <span className={methodBadgeClass(item.method)}>
+                                        {item.method === 'GUIDE' ? '说明' : item.method}
+                                      </span>
+                                      <span className="open-api-nav-label">{item.title}</span>
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            ) : null}
+                          </div>
+                        )
+                      })
+                    )}
+                  </div>
+                </aside>
+
+                <article className="open-api-doc-pane">
+                  <div className="open-api-doc-header">
+                    <span className="open-api-doc-breadcrumb">{activeDoc.breadcrumb}</span>
+                    <h2 className="open-api-doc-title">{activeDoc.title}</h2>
+                  </div>
+
+                  <div className="open-api-url-bar">
+                    <div className="open-api-url-main">
+                      <span className={methodBadgeClass(activeDoc.method)}>
+                        {activeDoc.method === 'GUIDE' ? '说明' : activeDoc.method}
+                      </span>
+                      <code className="open-api-url-path">{activeDoc.path}</code>
+                    </div>
+                    <Space size={8}>
+                      {activeDoc.debugKind ? (
+                        <Button
+                          size="small"
+                          type={debugOpen ? 'primary' : 'default'}
+                          icon={<PlayCircleOutlined />}
+                          onClick={() => setDebugOpen((v) => !v)}
+                        >
+                          在线调试
+                        </Button>
+                      ) : null}
+                      <Button
+                        size="small"
+                        icon={<CopyOutlined />}
+                        onClick={() => void handleCopy(fullEndpointText, '接口地址')}
+                      >
+                        复制完整路径
+                      </Button>
+                    </Space>
+                  </div>
+
+                  {debugOpen && activeDoc.debugKind ? (
+                    <div className="open-api-debug-panel">
+                      <div className="open-api-query-bar">
+                        <Input
+                          className="open-api-query-input"
+                          value={debugInput}
+                          onChange={(e) => setDebugInput(e.target.value)}
+                          onPressEnter={() => void handleRunDebug()}
+                          placeholder={
+                            activeDoc.debugKind === 'by-ip'
+                              ? '输入 IP，例如 10.133.3.149'
+                              : activeDoc.debugKind === 'by-account'
+                                ? '输入认证账号，例如 416100260049'
+                                : '可选：输入 IP / 账号 / 品牌关键词'
+                          }
+                          allowClear
+                        />
+                        {activeDoc.debugKind !== 'routers' ? (
+                          <>
+                            <Select<number>
+                              className="open-api-days-select"
+                              value={debugDays}
+                              onChange={setDebugDays}
+                              options={[
+                                { label: '近 7 天', value: 7 },
+                                { label: '近 14 天', value: 14 },
+                                { label: '近 30 天', value: 30 },
+                              ]}
+                            />
+                            <Space size={6}>
+                              <Switch
+                                size="small"
+                                checked={debugIncludeHistory}
+                                onChange={setDebugIncludeHistory}
+                              />
+                              <Typography.Text type="secondary">含历史回溯</Typography.Text>
+                            </Space>
+                          </>
+                        ) : null}
+                        <Button
+                          type="primary"
+                          icon={<PlayCircleOutlined />}
+                          loading={debugLoading}
+                          onClick={() => void handleRunDebug()}
+                        >
+                          发起调试
+                        </Button>
+                      </div>
+
+                      {debugError ? <Notice type="error" showIcon title={debugError} /> : null}
+
+                      {activeSingleResult ? (
+                        <div className="open-api-result-card">
+                          <div className="open-api-result-header">
+                            <span className="open-api-result-summary">
+                              {activeSingleResult.summary}
+                            </span>
+                            <Space wrap size={6}>
+                              <Tag color={VERDICT_META[activeSingleResult.router_verdict].color}>
+                                路由器：{VERDICT_META[activeSingleResult.router_verdict].label}
+                              </Tag>
+                              <Tag
+                                color={VERDICT_META[activeSingleResult.shared_proxy_verdict].color}
+                              >
+                                共享代理：
+                                {VERDICT_META[activeSingleResult.shared_proxy_verdict].label}
+                              </Tag>
+                            </Space>
+                          </div>
+                          {ipResult ? (
+                            <Descriptions size="small" column={3} bordered>
+                              <Descriptions.Item label="在线状态">
+                                {ipResult.current.online ? '当前在线' : '当前不在线'}
+                              </Descriptions.Item>
+                              <Descriptions.Item label="绑定账号">
+                                {ipResult.current.account_id || '—'}
+                              </Descriptions.Item>
+                              <Descriptions.Item label="品牌型号">
+                                {[ipResult.current.brand, ipResult.current.model]
+                                  .filter(Boolean)
+                                  .join(' ') || '—'}
+                              </Descriptions.Item>
+                            </Descriptions>
+                          ) : null}
+                          <details className="open-api-json-details" open>
+                            <summary className="open-api-json-summary">返回 JSON</summary>
+                            <pre className="open-api-json-pre">
+                              {JSON.stringify(activeSingleResult, null, 2)}
+                            </pre>
+                          </details>
+                        </div>
+                      ) : null}
+
+                      {routersResult ? (
+                        <div className="open-api-result-card">
+                          <div className="open-api-result-header">
+                            <span className="open-api-result-summary">
+                              当前在线路由器共 {routersResult.page.total} 条（已确认{' '}
+                              {routersResult.counts.router_confirmed}，疑似{' '}
+                              {routersResult.counts.router_suspected}）
+                            </span>
+                          </div>
+                          <details className="open-api-json-details" open>
+                            <summary className="open-api-json-summary">返回 JSON</summary>
+                            <pre className="open-api-json-pre">
+                              {JSON.stringify(routersResult, null, 2)}
+                            </pre>
+                          </details>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  <section className="open-api-section">
+                    <h3 className="open-api-section-title">接口说明</h3>
+                    <p className="open-api-prose">{activeDoc.description}</p>
+                    <div className="open-api-scope-bar">
+                      <span>权限要求：</span>
+                      <strong>{activeDoc.scope}</strong>
+                    </div>
+                    {activeDoc.notes?.length ? (
+                      <ul className="open-api-notes-list">
+                        {activeDoc.notes.map((line) => (
+                          <li key={line}>{line}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </section>
+
+                  {activeDoc.mcpClientConfigs ? (
+                    <section className="open-api-section">
+                      <div className="open-api-section-head">
+                        <h3 className="open-api-section-title">客户端一键配置</h3>
+                        <Space wrap size={8}>
+                          <Segmented<McpClientKind>
+                            size="small"
+                            value={mcpClientKind}
+                            onChange={setMcpClientKind}
+                            options={[
+                              { label: '通用 / Claude / Codex', value: 'http' },
+                              { label: 'Cursor', value: 'cursor' },
+                              { label: 'Dify', value: 'dify' },
+                            ]}
+                          />
+                          <Button
+                            size="small"
+                            icon={<CopyOutlined />}
+                            onClick={() => void handleCopy(mcpConfigSnippet, 'MCP 客户端配置')}
+                          >
+                            复制配置 JSON
+                          </Button>
+                        </Space>
+                      </div>
+                      <pre className="open-api-code-block">{mcpConfigSnippet}</pre>
+                    </section>
+                  ) : null}
+
+                  {activeDoc.headers?.length ||
+                  activeDoc.queryParams?.length ||
+                  activeDoc.bodyParams?.length ? (
+                    <section className="open-api-section">
+                      <h3 className="open-api-section-title">请求参数</h3>
+                      {activeDoc.headers?.length ? (
+                        <>
+                          <h4 className="open-api-subsection-title">请求头</h4>
+                          <Table<OpenApiParamRow>
+                            size="small"
+                            rowKey="key"
+                            pagination={false}
+                            dataSource={activeDoc.headers}
+                            columns={PARAM_COLUMNS}
+                          />
+                        </>
+                      ) : null}
+                      {activeDoc.queryParams?.length ? (
+                        <>
+                          <h4 className="open-api-subsection-title">查询参数（Query）</h4>
+                          <Table<OpenApiParamRow>
+                            size="small"
+                            rowKey="key"
+                            pagination={false}
+                            dataSource={activeDoc.queryParams}
+                            columns={PARAM_COLUMNS}
+                          />
+                        </>
+                      ) : null}
+                      {activeDoc.bodyParams?.length ? (
+                        <>
+                          <h4 className="open-api-subsection-title">
+                            {activeDoc.method === 'TOOL'
+                              ? '工具参数（arguments）'
+                              : '请求体参数（JSON Body）'}
+                          </h4>
+                          <Table<OpenApiParamRow>
+                            size="small"
+                            rowKey="key"
+                            pagination={false}
+                            dataSource={activeDoc.bodyParams}
+                            columns={PARAM_COLUMNS}
+                          />
+                          {activeDoc.bodyNote ? (
+                            <p className="open-api-prose">{activeDoc.bodyNote}</p>
+                          ) : null}
+                        </>
+                      ) : null}
+                    </section>
+                  ) : null}
+
+                  {requestExampleCode ? (
+                    <section className="open-api-section">
+                      <div className="open-api-section-head">
+                        <h3 className="open-api-section-title">请求示例</h3>
+                        <Space size={8}>
+                          {availableLangs.length > 1 ? (
+                            <Segmented<CodeExampleLang>
+                              size="small"
+                              value={effectiveLang}
+                              onChange={setCodeLang}
+                              options={availableLangs}
+                            />
+                          ) : null}
+                          <Button
+                            size="small"
+                            icon={<CopyOutlined />}
+                            onClick={() => void handleCopy(requestExampleCode, '请求示例')}
+                          >
+                            复制示例
+                          </Button>
+                        </Space>
+                      </div>
+                      <pre className="open-api-code-block">{requestExampleCode}</pre>
+                    </section>
+                  ) : null}
+
+                  {activeDoc.responseFields?.length ? (
+                    <section className="open-api-section">
+                      <h3 className="open-api-section-title">响应字段说明</h3>
+                      <Table<OpenApiFieldRow>
+                        size="small"
+                        rowKey="key"
+                        pagination={false}
+                        dataSource={activeDoc.responseFields}
+                        columns={FIELD_COLUMNS}
+                      />
+                    </section>
+                  ) : null}
+
+                  {activeDoc.responseExample ? (
+                    <section className="open-api-section">
+                      <div className="open-api-section-head">
+                        <h3 className="open-api-section-title">响应示例</h3>
+                        <Button
+                          size="small"
+                          icon={<CopyOutlined />}
+                          onClick={() =>
+                            void handleCopy(activeDoc.responseExample || '', '响应示例')
+                          }
+                        >
+                          复制 JSON
+                        </Button>
+                      </div>
+                      <pre className="open-api-code-block">{activeDoc.responseExample}</pre>
+                    </section>
+                  ) : null}
+                </article>
+              </div>
+            ),
+          },
           {
             key: 'tokens',
             label: (
               <Space size={6}>
                 <KeyOutlined />
-                <span>API Token 管理</span>
+                <span>凭证管理</span>
               </Space>
             ),
             children: (
-              <div className="open-api-stack">
+              <div className="open-api-card">
                 <Notice
                   type="info"
                   showIcon
-                  title="API Token 严格隔离在只读开放接口与 MCP 范围内，不支持 Cookie 会话越权或任何写操作；支持 Authorization: Bearer 与 X-API-Key 两种请求头。"
+                  title="API Token 严格隔离在只读开放接口与 MCP 范围内，支持 Authorization: Bearer 与 X-API-Key 两种请求头，默认限流 120 次/分钟。"
                 />
                 {!canManageTokens ? (
                   <Notice
                     type="warning"
                     showIcon
-                    title="仅系统管理员可签发或吊销 API Token，当前角色可查看开放接口文档与 MCP 接入配置。"
+                    title="仅系统管理员可签发或吊销 API Token，当前角色可浏览完整接口文档。"
                   />
                 ) : (
                   <Table<APITokenRecord>
@@ -527,230 +959,6 @@ export function OpenApiPage() {
             ),
           },
           {
-            key: 'open-api',
-            label: (
-              <Space size={6}>
-                <ApiOutlined />
-                <span>开放查询 API 与在线试查</span>
-              </Space>
-            ),
-            children: (
-              <div className="open-api-stack">
-                <div className="open-api-query-bar">
-                  <Segmented<QueryMode>
-                    value={queryMode}
-                    onChange={(val) => {
-                      setQueryMode(val)
-                      setIpResult(null)
-                      setAccountResult(null)
-                      setQueryError(null)
-                    }}
-                    options={[
-                      { label: '按 IP 查询', value: 'ip' },
-                      { label: '按认证账号查询', value: 'account' },
-                    ]}
-                  />
-                  <Input
-                    className="open-api-query-input"
-                    value={queryValue}
-                    onChange={(e) => setQueryValue(e.target.value)}
-                    onPressEnter={() => void handleRunLiveQuery()}
-                    placeholder={queryMode === 'ip' ? '输入 IP，例如 10.133.3.149' : '输入认证账号'}
-                    allowClear
-                  />
-                  <Select<number>
-                    className="open-api-days-select"
-                    value={queryDays}
-                    onChange={setQueryDays}
-                    options={[
-                      { label: '近 7 天', value: 7 },
-                      { label: '近 14 天', value: 14 },
-                      { label: '近 30 天', value: 30 },
-                    ]}
-                  />
-                  <Button
-                    type="primary"
-                    icon={<SearchOutlined />}
-                    loading={queryLoading}
-                    onClick={() => void handleRunLiveQuery()}
-                  >
-                    立即试查
-                  </Button>
-                  <Button
-                    icon={<CopyOutlined />}
-                    onClick={() => void handleCopy(curlSample, 'curl 示例')}
-                  >
-                    复制 curl
-                  </Button>
-                </div>
-
-                {queryError ? <Notice type="error" showIcon title={queryError} /> : null}
-
-                {activeResult ? (
-                  <div className="open-api-result-card">
-                    <div className="open-api-result-header">
-                      <span className="open-api-result-summary">{activeResult.summary}</span>
-                      <Space wrap size={6}>
-                        <Tag color={VERDICT_META[activeResult.router_verdict].color}>
-                          路由器：{VERDICT_META[activeResult.router_verdict].label}
-                        </Tag>
-                        <Tag color={VERDICT_META[activeResult.shared_proxy_verdict].color}>
-                          共享代理：{VERDICT_META[activeResult.shared_proxy_verdict].label}
-                        </Tag>
-                        <Tag>
-                          判定来源：
-                          {activeResult.verdict_scope === 'current'
-                            ? '当前实时在线'
-                            : activeResult.verdict_scope === 'history'
-                              ? '近期历史'
-                              : '无命中'}
-                        </Tag>
-                      </Space>
-                    </div>
-
-                    {ipResult ? (
-                      <Descriptions size="small" column={3} bordered>
-                        <Descriptions.Item label="在线状态">
-                          {ipResult.current.online ? '当前在线' : '当前不在线'}
-                        </Descriptions.Item>
-                        <Descriptions.Item label="当前绑定账号">
-                          {ipResult.current.account_id || '—'}
-                        </Descriptions.Item>
-                        <Descriptions.Item label="MAC / 品牌型号">
-                          {[ipResult.current.mac, ipResult.current.brand, ipResult.current.model]
-                            .filter(Boolean)
-                            .join(' / ') || '—'}
-                        </Descriptions.Item>
-                        <Descriptions.Item label="设备识别度">
-                          {ipResult.current.confidence > 0 ? `${ipResult.current.confidence}%` : '—'}
-                        </Descriptions.Item>
-                        <Descriptions.Item label="历史命中条数">
-                          {ipResult.history.record_count} 条（近 {ipResult.history.window_days} 天）
-                        </Descriptions.Item>
-                        <Descriptions.Item label="证据摘要">
-                          {ipResult.current.evidence_summary.join('；') || '—'}
-                        </Descriptions.Item>
-                      </Descriptions>
-                    ) : accountResult ? (
-                      <Descriptions size="small" column={3} bordered>
-                        <Descriptions.Item label="在线状态">
-                          {accountResult.online
-                            ? `当前在线（${accountResult.online_device_count} 台设备）`
-                            : '当前不在线'}
-                        </Descriptions.Item>
-                        <Descriptions.Item label="在线 IP">
-                          {accountResult.online_devices.map((d) => d.ip).join('、') || '—'}
-                        </Descriptions.Item>
-                        <Descriptions.Item label="历史命中条数">
-                          {accountResult.history.record_count} 条（近{' '}
-                          {accountResult.history.window_days} 天）
-                        </Descriptions.Item>
-                      </Descriptions>
-                    ) : null}
-
-                    <details className="open-api-json-details">
-                      <summary className="open-api-json-summary">展开原始 JSON 响应</summary>
-                      <pre className="open-api-json-pre">
-                        {JSON.stringify(activeResult, null, 2)}
-                      </pre>
-                    </details>
-                  </div>
-                ) : null}
-
-                <pre className="open-api-code-block">{curlSample}</pre>
-
-                <Table
-                  size="small"
-                  rowKey="key"
-                  pagination={false}
-                  dataSource={OPEN_API_ENDPOINTS}
-                  columns={[
-                    {
-                      title: '方法',
-                      dataIndex: 'method',
-                      width: 84,
-                      render: (m: string) => <Tag color={m === 'POST' ? 'green' : 'blue'}>{m}</Tag>,
-                    },
-                    {
-                      title: '路径',
-                      dataIndex: 'path',
-                      render: (p: string) => <code className="open-api-endpoint-code">{p}</code>,
-                    },
-                    { title: '用途', dataIndex: 'purpose' },
-                    { title: '核心参数', dataIndex: 'params' },
-                  ]}
-                />
-              </div>
-            ),
-          },
-          {
-            key: 'mcp',
-            label: (
-              <Space size={6}>
-                <RobotOutlined />
-                <span>MCP 服务接入</span>
-              </Space>
-            ),
-            children: (
-              <div className="open-api-stack">
-                <div className="open-api-toolbar">
-                  <div className="open-api-endpoint-row">
-                    <Typography.Text strong>Streamable HTTP 地址：</Typography.Text>
-                    <code className="open-api-endpoint-code">{mcpEndpoint}</code>
-                    <Button
-                      size="small"
-                      icon={<CopyOutlined />}
-                      onClick={() => void handleCopy(mcpEndpoint, 'MCP 服务地址')}
-                    >
-                      复制地址
-                    </Button>
-                  </div>
-                  <Space size={8}>
-                    <Segmented<McpClientKind>
-                      value={mcpClientKind}
-                      onChange={setMcpClientKind}
-                      options={[
-                        { label: '通用 MCP / Claude / Codex', value: 'http' },
-                        { label: 'Cursor', value: 'cursor' },
-                        { label: 'Dify', value: 'dify' },
-                      ]}
-                    />
-                    <Button
-                      icon={<CopyOutlined />}
-                      onClick={() => void handleCopy(mcpConfigSnippet, 'MCP 客户端配置')}
-                    >
-                      复制配置 JSON
-                    </Button>
-                  </Space>
-                </div>
-
-                <pre className="open-api-code-block">{mcpConfigSnippet}</pre>
-
-                <Table
-                  size="small"
-                  rowKey="key"
-                  pagination={false}
-                  dataSource={MCP_TOOLS_CATALOG}
-                  columns={[
-                    {
-                      title: '只读工具名',
-                      dataIndex: 'name',
-                      render: (n: string) => <code className="open-api-endpoint-code">{n}</code>,
-                    },
-                    { title: '能力说明', dataIndex: 'summary' },
-                    { title: '核心参数', dataIndex: 'params', width: 240 },
-                    {
-                      title: '安全级别',
-                      key: 'safety',
-                      width: 110,
-                      render: () => <Tag color="green">严格只读</Tag>,
-                    },
-                  ]}
-                />
-              </div>
-            ),
-          },
-          {
             key: 'logs',
             label: (
               <Space size={6}>
@@ -759,7 +967,7 @@ export function OpenApiPage() {
               </Space>
             ),
             children: (
-              <div className="open-api-stack">
+              <div className="open-api-card">
                 {!canManageTokens ? (
                   <Notice
                     type="warning"
@@ -806,7 +1014,7 @@ export function OpenApiPage() {
                           render: (v: string) => formatDateTime(v),
                         },
                         {
-                          title: 'Token',
+                          title: '凭证名称',
                           dataIndex: 'token_name',
                           width: 150,
                           render: (v: string, rec) => v || rec.token_id,
@@ -876,7 +1084,7 @@ export function OpenApiPage() {
             <Input
               value={tokenName}
               onChange={(e) => setTokenName(e.target.value)}
-              placeholder="例如：信息中心网管平台 / 老师排障助手"
+              placeholder="例如：信息中心 n8n / 校内网管平台"
               maxLength={80}
             />
           </div>

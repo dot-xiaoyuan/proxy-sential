@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from 'antd'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { OpenApiPage } from './OpenApiPage'
@@ -89,11 +90,12 @@ vi.mock('../shared/api/client', () => ({
     createApiToken: vi.fn(async (payload: unknown) => mocks.createApiToken(payload)),
     revokeApiToken: vi.fn(async (id: string) => mocks.revokeApiToken(id)),
     deleteApiToken: vi.fn(async (id: string) => mocks.deleteApiToken(id)),
-    openRouterStatusByIP: vi.fn(async (ip: string, days: number) =>
-      mocks.openRouterStatusByIP(ip, days),
+    openRouterStatusByIP: vi.fn(async (ip: string, days: number, includeHistory: boolean) =>
+      mocks.openRouterStatusByIP(ip, days, includeHistory),
     ),
-    openRouterStatusByAccount: vi.fn(async (account: string, days: number) =>
-      mocks.openRouterStatusByAccount(account, days),
+    openRouterStatusByAccount: vi.fn(
+      async (account: string, days: number, includeHistory: boolean) =>
+        mocks.openRouterStatusByAccount(account, days, includeHistory),
     ),
   },
 }))
@@ -109,44 +111,50 @@ function renderOpenApiPage() {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   return render(
-    <QueryClientProvider client={client}>
-      <App>
-        <OpenApiPage />
-      </App>
-    </QueryClientProvider>,
+    <MemoryRouter initialEntries={['/settings/open-api']}>
+      <QueryClientProvider client={client}>
+        <App>
+          <OpenApiPage />
+        </App>
+      </QueryClientProvider>
+    </MemoryRouter>,
   )
 }
 
 describe('OpenApiPage', () => {
-  it('展示 API Token 列表并支持在线试查 IP 路由器状态与查看 MCP 配置', async () => {
+  it('展示左树右文档工作台，并支持在线调试、凭证管理与调用流水切换', async () => {
     mocks.tokens = [sampleToken]
     mocks.openRouterStatusByIP.mockResolvedValue(sampleIPResponse)
     const user = userEvent.setup()
 
     renderOpenApiPage()
 
-    expect(await screen.findByText('校内网管只读查询')).toBeInTheDocument()
-    expect(screen.getByText('ps_live_11223344...')).toBeInTheDocument()
+    // 默认在「接口文档」双栏视图，左侧展示目录，右侧展示默认接口详情
+    expect(await screen.findByText('接口目录')).toBeInTheDocument()
+    expect(screen.getByText('/api/v1/open/router-status/by-ip')).toBeInTheDocument()
 
-    // 切换到「开放查询 API 与在线试查」并试查真实 IP
-    await user.click(screen.getByText('开放查询 API 与在线试查'))
+    // 展开在线调试并实查 IP
+    await user.click(screen.getByRole('button', { name: /在线调试/ }))
     const input = await screen.findByPlaceholderText('输入 IP，例如 10.133.3.149')
     await user.type(input, '10.133.3.149')
-    await user.click(screen.getByRole('button', { name: /立即试查/ }))
+    await user.click(screen.getByRole('button', { name: /发起调试/ }))
 
     await waitFor(() => {
-      expect(mocks.openRouterStatusByIP).toHaveBeenCalledWith('10.133.3.149', 7)
+      expect(mocks.openRouterStatusByIP).toHaveBeenCalledWith('10.133.3.149', 7, true)
     })
     const matches = await screen.findAllByText(/已确认使用 TP-Link TL-XDR3010 路由器/)
     expect(matches.length).toBeGreaterThanOrEqual(1)
 
-    // 切换到「MCP 服务接入」确认展示 Streamable HTTP 地址与工具列表
-    await user.click(screen.getByText('MCP 服务接入'))
-    const mcpEndpoints = await screen.findAllByText(/\/api\/v1\/mcp/)
-    expect(mcpEndpoints.length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByText('check_ip_router_status')).toBeInTheDocument()
+    // 左侧切换到 MCP 接入配置
+    await user.click(screen.getByRole('button', { name: /MCP 接入配置与协议说明/ }))
+    expect(await screen.findByText('客户端一键配置')).toBeInTheDocument()
 
-    // 切换到「调用流水」确认展示外部来源 IP 与调用记录
+    // 切换到「凭证管理」
+    await user.click(screen.getByText('凭证管理'))
+    expect(await screen.findByText('校内网管只读查询')).toBeInTheDocument()
+    expect(screen.getByText('ps_live_11223344...')).toBeInTheDocument()
+
+    // 切换到「调用流水」
     await user.click(screen.getByText('调用流水'))
     expect(await screen.findByText('222.204.3.179')).toBeInTheDocument()
     expect(screen.getByText('ip=10.133.3.149')).toBeInTheDocument()

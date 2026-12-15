@@ -774,14 +774,24 @@ export const api = {
     request<{ deleted: boolean; token_id: string }>(`/api-tokens/${encodeURIComponent(tokenId)}`, {
       method: 'DELETE',
     }),
-  openRouterStatusByIP: (ip: string, days = 7, signal?: AbortSignal) =>
+  openRouterStatusByIP: (
+    ip: string,
+    days = 7,
+    includeHistory = true,
+    signal?: AbortSignal,
+  ) =>
     request<OpenIPRouterStatusResponse>(
-      `/open/router-status/by-ip${search({ ip, days })}`,
+      `/open/router-status/by-ip${search({ ip, days, include_history: includeHistory })}`,
       { signal },
     ),
-  openRouterStatusByAccount: (accountId: string, days = 7, signal?: AbortSignal) =>
+  openRouterStatusByAccount: (
+    accountId: string,
+    days = 7,
+    includeHistory = true,
+    signal?: AbortSignal,
+  ) =>
     request<OpenAccountRouterStatusResponse>(
-      `/open/router-status/by-account${search({ account_id: accountId, days })}`,
+      `/open/router-status/by-account${search({ account_id: accountId, days, include_history: includeHistory })}`,
       { signal },
     ),
   openRouters: (
