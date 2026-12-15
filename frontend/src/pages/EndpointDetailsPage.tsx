@@ -7,7 +7,11 @@ import { DeviceBrandSummary, deviceTypeLabel } from '../entities/device/DeviceIn
 import { DeviceNamePanel, DeviceNameView } from '../entities/device/DeviceNameView'
 import { BrandInferenceDetails } from '../entities/device/BrandInferenceView'
 import { useState } from 'react'
-import { AssociationOverview, EndpointTracePanel } from '../entities/device/EndpointTracePanel'
+import {
+  AssociationOverview,
+  EndpointTracePanel,
+  formatAccessLocation,
+} from '../entities/device/EndpointTracePanel'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Button, Descriptions, Progress, Skeleton, Space, Tabs, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
@@ -26,7 +30,6 @@ import type {
 import { can } from '../shared/auth/permissions'
 import {
   AppErrorAlert,
-  AppFactBar,
   AppServerPagination,
   AppTable,
   formatDateTime,
@@ -121,6 +124,36 @@ const recognitionReasons: Record<string, string> = {
   conflict: '不同来源的设备证据存在冲突',
   processing: '识别处理中',
   stale: '识别结果已过期',
+}
+
+const recognitionProtocolLabels: Record<string, string> = {
+  dhcp: 'DHCP',
+  ssdp: 'SSDP/UPnP',
+  upnp: 'SSDP/UPnP',
+  http: 'HTTP',
+  https: 'HTTPS',
+  tls: 'TLS',
+  snmp: 'SNMP',
+  lldp: 'LLDP',
+  cdp: 'CDP',
+  mdns: 'mDNS',
+  nbns: 'NBNS',
+  ieee1905: 'IEEE 1905',
+}
+
+function renderOnlineRiskTag(status?: string, reason?: string) {
+  switch (status) {
+    case 'confirmed':
+      return <Tag color="red">{reason || '确认共享'}</Tag>
+    case 'router':
+      return <Tag color="orange">{reason || '挂接路由器'}</Tag>
+    case 'suspected':
+      return <Tag color="gold">{reason || '疑似共享'}</Tag>
+    case 'exempt':
+      return <Tag color="blue">{reason || '白名单豁免'}</Tag>
+    default:
+      return <Tag color="green">正常</Tag>
+  }
 }
 
 export function EndpointDetailsPage() {
@@ -228,6 +261,8 @@ export function EndpointDetailsPage() {
   const associationCounts = detail.data?.state?.complete
     ? detail.data.association_counts
     : undefined
+  const onlineStatus = detail.data?.online_status
+  const currentDetailReturnTo = `/devices/${encodeURIComponent(endpointId)}?${params.toString()}`
 
   if (identity.isLoading) {
     return <Skeleton active />
@@ -257,7 +292,7 @@ export function EndpointDetailsPage() {
           </Typography.Text>
         </div>
         <Space wrap>
-          <Link to={back}>返回终端列表</Link>
+          <Link to={back}>返回认证在线 IP</Link>
           {profile.recognition?.current_account_conflict && (
             <Tag color="orange">最新关联账号冲突</Tag>
           )}
@@ -408,7 +443,9 @@ export function EndpointDetailsPage() {
                   </Descriptions.Item>
                 )}
                 {latestAccess && (
-                  <Descriptions.Item label="最近观测接入">{latestAccess}</Descriptions.Item>
+                  <Descriptions.Item label="最近观测接入">
+                    <span title={latestAccess}>{formatAccessLocation(latestAccess)}</span>
+                  </Descriptions.Item>
                 )}
                 {formatTime(profile.first_seen) && (
                   <Descriptions.Item label="首次发现">
@@ -421,6 +458,86 @@ export function EndpointDetailsPage() {
                   </Descriptions.Item>
                 )}
               </Descriptions>
+            </section>
+            <section className="surface endpoint-overview-card">
+              <div className="endpoint-overview-card-head">
+                <Typography.Title level={4}>共享与在线状态</Typography.Title>
+                <Tag color={onlineStatus?.online ? 'green' : 'default'}>
+                  {onlineStatus?.online ? '当前认证在线' : '当前未在线'}
+                </Tag>
+              </div>
+              {onlineStatus?.online ? (
+                <Descriptions column={1} size="small">
+                  <Descriptions.Item label="共享监控">
+                    {renderOnlineRiskTag(onlineStatus.risk_status, onlineStatus.risk_reason)}
+                  </Descriptions.Item>
+                  {onlineStatus.account_id && (
+                    <Descriptions.Item label="在线账号">
+                      <Link
+                        className="mono"
+                        to={detailPath(
+                          `/accounts/${encodeURIComponent(onlineStatus.account_id)}`,
+                          currentDetailReturnTo,
+                        )}
+                      >
+                        {onlineStatus.account_id}
+                      </Link>
+                    </Descriptions.Item>
+                  )}
+                  {!!onlineStatus.ips?.length && (
+                    <Descriptions.Item label="在线 IP">
+                      <div className="endpoint-online-status-ips">
+                        {onlineStatus.ips.map((ipAddr) => (
+                          <Link
+                            key={ipAddr}
+                            className="mono"
+                            to={detailPath(`/ips/${encodeURIComponent(ipAddr)}`, currentDetailReturnTo)}
+                          >
+                            {ipAddr}
+                          </Link>
+                        ))}
+                      </div>
+                    </Descriptions.Item>
+                  )}
+                  {(onlineStatus.vlan || onlineStatus.nas_ip) && (
+                    <Descriptions.Item label="当前接入">
+                      <span className="mono">
+                        {[
+                          onlineStatus.vlan ? `VLAN ${onlineStatus.vlan}` : '',
+                          onlineStatus.nas_ip,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </Descriptions.Item>
+                  )}
+                  {formatTime(onlineStatus.started_at) && (
+                    <Descriptions.Item label="认证上线">
+                      {formatTime(onlineStatus.started_at)}
+                    </Descriptions.Item>
+                  )}
+                  {formatTime(onlineStatus.last_finding_at) && (
+                    <Descriptions.Item label="最近共享命中">
+                      {formatTime(onlineStatus.last_finding_at)}
+                    </Descriptions.Item>
+                  )}
+                </Descriptions>
+              ) : (
+                <div className="endpoint-online-offline-body">
+                  <Typography.Text type="secondary">
+                    该终端当前未在认证在线列表中，下方保留历史档案与关联记录。
+                  </Typography.Text>
+                  {latestIP && (
+                    <div>
+                      <Link
+                        to={detailPath(`/ips/${encodeURIComponent(latestIP)}`, currentDetailReturnTo)}
+                      >
+                        查看最近 IP 详情（{latestIP}）
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
           </section>
           <AssociationOverview detail={detail.data} />
@@ -439,66 +556,13 @@ export function EndpointDetailsPage() {
             />
           )}
           <BrandInferenceDetails value={profile.brand_inference ?? recognition?.brand_inference} />
-          {!!recognition?.source_matches?.length && (
-            <section className="surface">
-              <Typography.Title level={4}>多来源指纹依据</Typography.Title>
-              <Typography.Paragraph type="secondary">
-                同一协议证据的跨库命中不重复增加置信度；辅助线索不单独确认设备类型。
-              </Typography.Paragraph>
-              <div className="endpoint-scroll-list">
-                {recognition.source_matches.map((m) => (
-                  <details key={`${m.source_id}:${m.rule_id}`} className="fingerprint-evidence">
-                    <summary>
-                      {m.name} · {m.source_id}
-                      {m.strength === 'auxiliary' ? ' · 辅助线索' : ''}
-                    </summary>
-                    <Descriptions
-                      column={1}
-                      items={[
-                        {
-                          key: 'rule',
-                          label: '规则',
-                          children: <span className="fingerprint-ident">{m.rule_id}</span>,
-                        },
-                        {
-                          key: 'version',
-                          label: '版本',
-                          children: <span className="fingerprint-ident">{m.version}</span>,
-                        },
-                        { key: 'fields', label: '依据字段', children: m.fields.join('、') },
-                        {
-                          key: 'observed',
-                          label: '匹配内容节选',
-                          children: Object.entries(m.observed ?? {}).map(([field, value]) => (
-                            <div key={field} className="fingerprint-ident">
-                              {field}：{value}
-                            </div>
-                          )),
-                        },
-                        {
-                          key: 'side',
-                          label: '归属',
-                          children:
-                            m.direction === 'server'
-                              ? '服务端'
-                              : m.direction === 'client'
-                                ? '客户端'
-                                : '终端',
-                        },
-                      ]}
-                    />
-                  </details>
-                ))}
-              </div>
-            </section>
-          )}
           <section className="surface">
             <Typography.Title level={4}>终端识别</Typography.Title>
-            <AppFactBar
-              label="生态线索口径"
-              items={['生态线索表示终端访问过相关厂商服务', '不代表硬件品牌、型号或设备类型已确认']}
-            />
-            <Descriptions column={{ xs: 1, md: 2 }} size="small">
+            <Descriptions
+              column={{ xs: 1, md: 2 }}
+              size="small"
+              className="endpoint-recognition-descriptions"
+            >
               <Descriptions.Item label="识别摘要">
                 {recognition && <DeviceBrandSummary device={recognition} />}
               </Descriptions.Item>
@@ -526,17 +590,31 @@ export function EndpointDetailsPage() {
               <Descriptions.Item label="随机 MAC">
                 {recognition?.randomized_mac ? '是（随机隐私地址）' : '否'}
               </Descriptions.Item>
-              <Descriptions.Item label="识别冲突">
-                {recognition?.recognition_conflict ? '是；请核对冲突证据' : '否'}
+              <Descriptions.Item label="识别状态">
+                {recognition?.recognition_conflict ? (
+                  <Tag color="orange">
+                    存在冲突
+                    {recognition.conflict_dimensions?.length
+                      ? `（${recognition.conflict_dimensions
+                          .map((field) => recognitionStages[field] ?? field)
+                          .join('、')}）`
+                      : ''}
+                  </Tag>
+                ) : (
+                  <Tag color="green">
+                    {recognition?.recognition_diagnostics?.reason
+                      ? (recognitionReasons[recognition.recognition_diagnostics.reason] ?? '正常')
+                      : '正常'}
+                  </Tag>
+                )}
               </Descriptions.Item>
-              <Descriptions.Item label="生态线索">
-                {recognition?.ecosystem_conflict ? '存在冲突' : recognition?.ecosystem_hint || ''}
-                {recognition?.ecosystem_hint &&
-                  `（${confidenceText(recognition?.ecosystem_confidence)}）`}
-              </Descriptions.Item>
-              <Descriptions.Item label="识别证据">
-                {recognition?.recognition_evidence?.join('；') || ''}
-              </Descriptions.Item>
+              {(recognition?.ecosystem_hint || recognition?.ecosystem_conflict) && (
+                <Descriptions.Item label="生态线索">
+                  {recognition.ecosystem_conflict ? '存在冲突' : recognition.ecosystem_hint}
+                  {recognition.ecosystem_hint &&
+                    `（${confidenceText(recognition.ecosystem_confidence)}）`}
+                </Descriptions.Item>
+              )}
               {recognition?.recognition_diagnostics?.stage &&
                 recognition.recognition_diagnostics.stage !== 'none' && (
                   <Descriptions.Item label="识别层级">
@@ -544,121 +622,186 @@ export function EndpointDetailsPage() {
                       recognition.recognition_diagnostics.stage}
                   </Descriptions.Item>
                 )}
-              {recognition?.recognition_diagnostics?.reason && (
-                <Descriptions.Item label="当前识别状态">
-                  {recognitionReasons[recognition.recognition_diagnostics.reason] ??
-                    recognition.recognition_diagnostics.reason}
-                </Descriptions.Item>
-              )}
-              {!!recognition?.conflict_dimensions?.length && (
-                <Descriptions.Item label="冲突字段">
-                  {recognition.conflict_dimensions
-                    .map((field) => recognitionStages[field] ?? field)
-                    .join('、')}
-                </Descriptions.Item>
-              )}
               {!!recognition?.recognition_diagnostics?.protocols?.length && (
                 <Descriptions.Item label="可用协议">
-                  {recognition.recognition_diagnostics.protocols.join('、')}
-                </Descriptions.Item>
-              )}
-              {recognition?.recognition_diagnostics && (
-                <Descriptions.Item label="分层处理">
-                  有效信号 {recognition.recognition_diagnostics.accepted_signals} 条 · 候选规则{' '}
-                  {recognition.recognition_diagnostics.candidate_rules} 条
+                  {recognition.recognition_diagnostics.protocols
+                    .map((proto) => recognitionProtocolLabels[proto.toLowerCase()] ?? proto.toUpperCase())
+                    .join('、')}
                 </Descriptions.Item>
               )}
               {recognition?.product_family &&
                 !recognition.conflict_dimensions?.includes('product_family') && (
                   <Descriptions.Item label="产品族">{recognition.product_family}</Descriptions.Item>
                 )}
-              {!!recognition?.product_candidates?.length && (
-                <Descriptions.Item label="产品候选">
-                  <div className="recognition-evidence-grid">
-                    {recognition.product_candidates.map((candidate, index) => (
-                      <div className="fingerprint-ident" key={index}>
-                        {[
-                          candidate.family,
-                          candidate.brand,
-                          candidate.model,
-                          candidate.vendor,
-                          candidate.device_type,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                        <Typography.Text type="secondary">
-                          {' '}
-                          · {recognitionLayers[candidate.source] ?? candidate.source}
-                        </Typography.Text>
-                      </div>
-                    ))}
-                  </div>
-                </Descriptions.Item>
-              )}
               {!!recognition?.dimension_evidence?.length && (
-                <Descriptions.Item label="分维度识别依据">
-                  <div className="recognition-evidence-grid">
-                    {recognition.dimension_evidence.map((entry, index) => (
-                      <div className="fingerprint-ident" key={index}>
-                        <strong>
-                          {recognitionStages[entry.dimension] ?? entry.dimension}：{entry.value}
-                        </strong>
-                        <div>
-                          {recognitionLayers[entry.layer] ?? entry.layer} ·{' '}
-                          {confidenceText(entry.confidence)}
+                <Descriptions.Item label="分维度识别依据" span={2}>
+                  <div className="recognition-evidence-grid recognition-dimension-cards">
+                    {recognition.dimension_evidence.map((entry, index) => {
+                      const val =
+                        entry.dimension === 'device_type'
+                          ? deviceTypeLabel(entry.value)
+                          : entry.value
+                      return (
+                        <div className="recognition-dimension-card" key={index}>
+                          <strong>
+                            {recognitionStages[entry.dimension] ?? entry.dimension}：{val}
+                          </strong>
+                          <span className="recognition-dimension-meta">
+                            {recognitionLayers[entry.layer] ?? entry.layer} ·{' '}
+                            {confidenceText(entry.confidence)}
+                          </span>
                         </div>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </Descriptions.Item>
               )}
             </Descriptions>
             <details className="shared-trace-tech-details">
               <summary>技术明细（供开发/排障展开）</summary>
-              <p className="shared-access-muted">
-                终端 ID：{profile.endpoint_id}
-                {recognition?.fingerprint_version
-                  ? ` · 特征库版本：${recognition.fingerprint_version}`
-                  : ''}
-                {recognition?.evidence_refs?.length
-                  ? ` · 关联信号事件 ${recognition.evidence_refs.length} 条`
-                  : ''}
-              </p>
+              <div className="endpoint-tech-details-body">
+                <p className="shared-access-muted">
+                  终端 ID：<span className="mono">{profile.endpoint_id}</span>
+                  {recognition?.fingerprint_version
+                    ? ` · 特征库版本：${recognition.fingerprint_version}`
+                    : ''}
+                  {recognition?.recognition_diagnostics
+                    ? ` · 分层处理：有效信号 ${recognition.recognition_diagnostics.accepted_signals} 条 / 候选规则 ${recognition.recognition_diagnostics.candidate_rules} 条`
+                    : ''}
+                  {recognition?.evidence_refs?.length
+                    ? ` · 关联信号事件 ${recognition.evidence_refs.length} 条`
+                    : ''}
+                </p>
+                {!!recognition?.recognition_evidence?.length && (
+                  <div className="endpoint-tech-block">
+                    <Typography.Text strong>原始识别证据</Typography.Text>
+                    <ul className="endpoint-tech-evidence-list">
+                      {recognition.recognition_evidence.map((ev, idx) => (
+                        <li key={idx} className="mono">
+                          {ev}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {!!recognition?.product_candidates?.length && (
+                  <div className="endpoint-tech-block">
+                    <Typography.Text strong>产品候选</Typography.Text>
+                    <div className="recognition-evidence-grid">
+                      {recognition.product_candidates.map((candidate, index) => (
+                        <div className="fingerprint-ident" key={index}>
+                          {[
+                            candidate.family,
+                            candidate.brand,
+                            candidate.model,
+                            candidate.vendor,
+                            candidate.device_type ? deviceTypeLabel(candidate.device_type) : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                          <Typography.Text type="secondary">
+                            {' '}
+                            · {recognitionLayers[candidate.source] ?? candidate.source}
+                          </Typography.Text>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {!!recognition?.source_matches?.length && (
+                  <div className="endpoint-tech-block">
+                    <Typography.Text strong>多来源指纹依据</Typography.Text>
+                    <div className="endpoint-scroll-list">
+                      {recognition.source_matches.map((m) => (
+                        <details
+                          key={`${m.source_id}:${m.rule_id}`}
+                          className="fingerprint-evidence"
+                        >
+                          <summary>
+                            {m.name} · {m.source_id}
+                            {m.strength === 'auxiliary' ? ' · 辅助线索' : ''}
+                          </summary>
+                          <Descriptions
+                            column={1}
+                            size="small"
+                            items={[
+                              {
+                                key: 'rule',
+                                label: '规则',
+                                children: <span className="fingerprint-ident">{m.rule_id}</span>,
+                              },
+                              {
+                                key: 'version',
+                                label: '版本',
+                                children: <span className="fingerprint-ident">{m.version}</span>,
+                              },
+                              { key: 'fields', label: '依据字段', children: m.fields.join('、') },
+                              {
+                                key: 'observed',
+                                label: '匹配内容节选',
+                                children: Object.entries(m.observed ?? {}).map(([field, value]) => (
+                                  <div key={field} className="fingerprint-ident">
+                                    {field}：{value}
+                                  </div>
+                                )),
+                              },
+                              {
+                                key: 'side',
+                                label: '归属',
+                                children:
+                                  m.direction === 'server'
+                                    ? '服务端'
+                                    : m.direction === 'client'
+                                      ? '客户端'
+                                      : '终端',
+                              },
+                            ]}
+                          />
+                        </details>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             </details>
           </section>
-          <section className="surface">
-            <div className="surface-title-row">
-              <Typography.Title className="surface-title" level={4}>
-                生态线索证据
-              </Typography.Title>
-              <Typography.Text className="surface-subtitle" type="secondary">
-                仅展示已记录的生态特征命中，不作为单独定性依据
-              </Typography.Text>
-            </div>
-            <div className="endpoint-tab-table-wrap">
-              <AppTable<EndpointDomainEvidence>
-                className="compact-list-table"
-                columns={ecosystemColumns}
-                dataSource={visibleEcosystem}
-                locale={{ emptyText: '暂无可归属的生态线索' }}
-                pagination={false}
-                rowKey={(row) => `${row.rule_version}:${row.domain}:${row.event_source}`}
-                scroll={{ x: 1100 }}
-              />
-            </div>
-            {ecosystemItems.length > 0 && (
-              <AppServerPagination
-                page={visibleEcosystemPage}
-                pageSize={ecosystemPageSize}
-                total={ecosystemItems.length}
-                onChange={(nextPage, nextSize) => {
-                  setEcosystemPageSize(nextSize)
-                  setEcosystemPage(nextPage)
-                }}
-                totalText={`共 ${ecosystemItems.length} 条`}
-              />
-            )}
-          </section>
+          {(ecosystemItems.length > 0 ||
+            Boolean(recognition?.ecosystem_hint) ||
+            Boolean(recognition?.ecosystem_conflict)) && (
+            <section className="surface">
+              <div className="surface-title-row">
+                <Typography.Title className="surface-title" level={4}>
+                  生态线索证据
+                </Typography.Title>
+                <Typography.Text className="surface-subtitle" type="secondary">
+                  仅展示已记录的生态特征命中，不作为单独定性依据
+                </Typography.Text>
+              </div>
+              <div className="endpoint-tab-table-wrap">
+                <AppTable<EndpointDomainEvidence>
+                  className="compact-list-table"
+                  columns={ecosystemColumns}
+                  dataSource={visibleEcosystem}
+                  locale={{ emptyText: '暂无可归属的生态线索' }}
+                  pagination={false}
+                  rowKey={(row) => `${row.rule_version}:${row.domain}:${row.event_source}`}
+                  scroll={{ x: 1100 }}
+                />
+              </div>
+              {ecosystemItems.length > 0 && (
+                <AppServerPagination
+                  page={visibleEcosystemPage}
+                  pageSize={ecosystemPageSize}
+                  total={ecosystemItems.length}
+                  onChange={(nextPage, nextSize) => {
+                    setEcosystemPageSize(nextSize)
+                    setEcosystemPage(nextPage)
+                  }}
+                  totalText={`共 ${ecosystemItems.length} 条`}
+                />
+              )}
+            </section>
+          )}
         </>
       )}
 

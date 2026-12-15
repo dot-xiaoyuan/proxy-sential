@@ -46,6 +46,7 @@ func applyNetworkDeviceAmbiguityPolicy(result *Result, signals Signals) {
 		}
 	}
 	suppressWeakNetworkOS(result)
+	suppressMasqueradedNetworkDHCP(result)
 }
 
 // hasIndependentNetworkType looks for device-type evidence for the same role
@@ -182,4 +183,93 @@ func hasStrongNetworkOSEvidence(result *Result) bool {
 		}
 	}
 	return false
+}
+
+// suppressMasqueradedNetworkDHCP 压制家用路由器 WAN 口伪装 Windows DHCP（如 MSFT 5.0）导致的假冲突：
+// 当硬件 IEEE OUI 厂商与型号均已指向网络设备（如 TP-Link TL-XDR3010）时，移除 Fingerbank DHCP 产生的
+// 非网络设备类型候选（desktop/laptop/mobile）及仅由 DHCP 触发的 Windows 辅助线索，避免误报「识别冲突」。
+func suppressMasqueradedNetworkDHCP(result *Result) {
+	if result == nil || !networkDeviceRoles[strings.ToLower(strings.TrimSpace(result.DeviceType))] {
+		return
+	}
+	if !vendorMatchesBrand(result.Vendor, result.Brand) || strings.TrimSpace(result.Model) == "" {
+		return
+	}
+
+	removedDHCPType := false
+	hasNonDHCPTypeConflict := false
+	filteredEvidence := make([]DimensionEvidence, 0, len(result.DimensionEvidence))
+	for _, entry := range result.DimensionEvidence {
+		if entry.Dimension == "device_type" {
+			val := strings.ToLower(strings.TrimSpace(entry.Value))
+			if entry.Layer == "fingerbank_dhcp" && val != "" && !networkDeviceRoles[val] {
+				removedDHCPType = true
+				continue
+			}
+			if val != "" && !strings.EqualFold(val, result.DeviceType) && entry.Confidence >= .85 {
+				hasNonDHCPTypeConflict = true
+			}
+		}
+		filteredEvidence = append(filteredEvidence, entry)
+	}
+	result.DimensionEvidence = filteredEvidence
+
+	filteredCandidates := make([]ProductCandidate, 0, len(result.ProductCandidates))
+	for _, cand := range result.ProductCandidates {
+		dt := strings.ToLower(strings.TrimSpace(cand.DeviceType))
+		if cand.Source == "fingerbank_dhcp" && dt != "" && !networkDeviceRoles[dt] {
+			removedDHCPType = true
+			continue
+		}
+		filteredCandidates = append(filteredCandidates, cand)
+	}
+	result.ProductCandidates = filteredCandidates
+
+	// 同步过滤仅由 DHCP 字段触发且指向桌面/Windows 的辅助线索，避免与网络设备主结论自相矛盾。
+	filteredMatches := make([]SourceMatch, 0, len(result.SourceMatches))
+	for _, m := range result.SourceMatches {
+		if isMasqueradedDHCPAuxiliaryMatch(m) {
+			removedDHCPType = true
+			continue
+		}
+		filteredMatches = append(filteredMatches, m)
+	}
+	result.SourceMatches = filteredMatches
+
+	if removedDHCPType && !hasNonDHCPTypeConflict {
+		filteredConflicts := make([]string, 0, len(result.ConflictDimensions))
+		for _, dim := range result.ConflictDimensions {
+			if dim == "device_type" {
+				continue
+			}
+			filteredConflicts = append(filteredConflicts, dim)
+		}
+		result.ConflictDimensions = filteredConflicts
+		if len(result.ConflictDimensions) == 0 {
+			result.Conflict = false
+			if result.Diagnostics.Reason == "conflict" {
+				result.Diagnostics.Reason = ""
+			}
+		}
+		result.Evidence = append(result.Evidence, "硬件厂商与型号已指向网络设备，已忽略伪装的 DHCP 桌面特征")
+	}
+}
+
+func isMasqueradedDHCPAuxiliaryMatch(m SourceMatch) bool {
+	if m.Strength != "auxiliary" {
+		return false
+	}
+	if len(m.Fields) == 0 {
+		return false
+	}
+	for _, f := range m.Fields {
+		lf := strings.ToLower(strings.TrimSpace(f))
+		if !strings.HasPrefix(lf, "dhcp_") {
+			return false
+		}
+	}
+	role := strings.ToLower(strings.TrimSpace(m.Role))
+	name := strings.ToLower(strings.TrimSpace(m.Name))
+	osFam := strings.ToLower(strings.TrimSpace(m.OS))
+	return role == "desktop" || role == "laptop" || strings.Contains(name, "windows") || strings.Contains(osFam, "windows")
 }

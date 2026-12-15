@@ -23,6 +23,44 @@ import type {
 const labels = { account: '账号', ip: 'IP', access: '接入位置' }
 const time = formatDateTime
 
+// 将深澜原始接入串（如 slot=0;subslot=0;port=1;vlanid=3391;）解析为运维可读标签。
+export function formatAccessLocation(raw?: string): string {
+  const trimmed = (raw ?? '').trim()
+  if (!trimmed) return ''
+  if (!trimmed.includes('=')) return trimmed
+  const pairs = trimmed
+    .split(/[;,]/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  let vlan = ''
+  const others: string[] = []
+  for (const part of pairs) {
+    const eq = part.indexOf('=')
+    if (eq <= 0) {
+      others.push(part)
+      continue
+    }
+    const key = part.slice(0, eq).trim().toLowerCase()
+    const val = part.slice(eq + 1).trim()
+    if (!val) continue
+    if (key === 'vlanid' || key === 'vlan') {
+      vlan = `VLAN ${val}`
+    } else {
+      others.push(`${key}=${val}`)
+    }
+  }
+  const combined = [vlan, others.join(' / ')].filter(Boolean).join(' · ')
+  return combined || trimmed
+}
+
+function formatAssociationSource(source?: string): string {
+  const s = (source ?? '').trim()
+  const lower = s.toLowerCase()
+  if (lower === 'dhcp') return 'DHCP'
+  if (lower.includes('srun')) return '深澜认证'
+  return s
+}
+
 export function AssociationOverview({ detail }: { detail?: InventoryDetail }) {
   if (!detail?.state?.complete)
     return (
@@ -37,29 +75,52 @@ export function AssociationOverview({ detail }: { detail?: InventoryDetail }) {
     (a, b) => Date.parse(b.last_seen) - Date.parse(a.last_seen),
   )
   if (!associations.length) return null
-  const items = associations.map((item) => ({
-    key: JSON.stringify([item.kind, item.value, item.source]),
-    color: item.kind === 'account' ? 'blue' : item.kind === 'ip' ? 'green' : 'gray',
-    content: (
-      <div className="endpoint-association-item">
-        <div className="endpoint-association-head">
-          <Tag>{labels[item.kind]}</Tag>
-          <Typography.Text strong className="detail-value-wrap">
-            {item.value}
-          </Typography.Text>
-          <span className="endpoint-trace-label">{item.source}</span>
+  const items = associations.map((item) => {
+    const displayValue =
+      item.kind === 'access' ? formatAccessLocation(item.value) : item.value
+    const valueNode =
+      item.kind === 'ip' ? (
+        <Link className="detail-value-wrap mono" to={`/ips/${encodeURIComponent(item.value)}`}>
+          {displayValue}
+        </Link>
+      ) : item.kind === 'account' ? (
+        <Link
+          className="detail-value-wrap mono"
+          to={`/accounts/${encodeURIComponent(item.value)}`}
+        >
+          {displayValue}
+        </Link>
+      ) : (
+        <Typography.Text strong className="detail-value-wrap" title={item.value}>
+          {displayValue}
+        </Typography.Text>
+      )
+    return {
+      key: JSON.stringify([item.kind, item.value, item.source]),
+      color: item.kind === 'account' ? 'blue' : item.kind === 'ip' ? 'green' : 'gray',
+      content: (
+        <div className="endpoint-association-item">
+          <div className="endpoint-association-head">
+            <Tag>{labels[item.kind]}</Tag>
+            {valueNode}
+            <span className="endpoint-trace-label" title={item.source}>
+              {formatAssociationSource(item.source)}
+            </span>
+          </div>
+          <div className="endpoint-association-range">
+            <span>首次 {time(item.first_seen)}</span>
+            <span>最近 {time(item.last_seen)}</span>
+          </div>
+          {(item.observation_count > 0 || item.session_count > 0) && (
+            <div className="endpoint-association-counts">
+              {item.observation_count > 0 && <span>观测 {item.observation_count} 次</span>}
+              {item.session_count > 0 && <span>{item.session_count} 个会话</span>}
+            </div>
+          )}
         </div>
-        <div className="endpoint-association-range">
-          <span>首次 {time(item.first_seen)}</span>
-          <span>最近 {time(item.last_seen)}</span>
-        </div>
-        <div className="endpoint-association-counts">
-          <span>观测 {item.observation_count} 次</span>
-          {item.session_count > 0 && <span>{item.session_count} 个会话</span>}
-        </div>
-      </div>
-    ),
-  }))
+      ),
+    }
+  })
   return (
     <section className="surface endpoint-association-overview">
       <div className="surface-title-row">

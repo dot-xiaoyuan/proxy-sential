@@ -9431,6 +9431,24 @@ components:
         session_count: { type: integer }
         confidence: { type: number }
         event_id: { type: string }
+    EndpointOnlineStatus:
+      type: object
+      required: [online, risk_status, is_router]
+      properties:
+        online: { type: boolean }
+        account_id: { type: string }
+        ips: { type: array, items: { type: string } }
+        vlan: { type: string }
+        nas_ip: { type: string }
+        risk_status: { type: string, enum: [normal, confirmed, router, suspected, exempt] }
+        risk_reason: { type: string }
+        is_router: { type: boolean }
+        router_status: { type: string }
+        router_brand: { type: string }
+        router_model: { type: string }
+        started_at: { type: string, format: date-time }
+        last_confirmed_at: { type: string, format: date-time }
+        last_finding_at: { type: string, format: date-time }
     InventoryDetail:
       type: object
       required: [profile, associations, state]
@@ -9438,6 +9456,7 @@ components:
         profile: { $ref: "#/components/schemas/EndpointIdentityProfile" }
         associations: { type: array, items: { $ref: "#/components/schemas/InventoryAssociation" } }
         association_counts: { type: object, additionalProperties: { type: integer } }
+        online_status: { $ref: "#/components/schemas/EndpointOnlineStatus" }
         state: { $ref: "#/components/schemas/InventoryProjectionState" }
     EndpointObservation:
       type: object

@@ -45,13 +45,9 @@ export function EndpointTrafficPanel({
   }
 
   return (
-    <>
-      <section className="surface endpoint-traffic-lookup">
-        <Typography.Title level={4}>按 IP 核查流量观测</Typography.Title>
-        <p>
-          握手、TTL 和 IPv6 Hop Limit 属于 IP 观测。握手记录中的 MAC
-          可作为终端候选线索，SNI、Host、UA 也可能来自共享接入终端后的客户端。
-        </p>
+    <section className="surface endpoint-traffic-surface">
+      <div className="endpoint-traffic-header">
+        <Typography.Title level={4}>IP 流量观察</Typography.Title>
         <form className="endpoint-traffic-lookup-form" onSubmit={submit}>
           <Input
             aria-label="流量观测 IP"
@@ -63,26 +59,27 @@ export function EndpointTrafficPanel({
             查询此 IP
           </Button>
         </form>
-        {error && (
-          <p role="alert" className="endpoint-traffic-lookup-error">
-            {error}
-          </p>
-        )}
-        {selectedIP && recentIP !== selectedIP && (
-          <p className="endpoint-traffic-ownership-note">
-            身份摘要中没有该 IP 的地址关联；此处按指定 IP 核查流量，需结合
-            MAC、地址租约和接入证据核实归属。
-          </p>
-        )}
-      </section>
+      </div>
+      {error && (
+        <p role="alert" className="endpoint-traffic-lookup-error">
+          {error}
+        </p>
+      )}
+      {selectedIP && recentIP !== selectedIP && (
+        <p className="endpoint-traffic-ownership-note">
+          身份摘要中没有该 IP 的地址关联；此处按指定 IP 核查流量，需结合
+          MAC、地址租约和接入证据核实归属。
+        </p>
+      )}
       {selectedIP && (
         <IpTrafficObservations
           key={selectedIP}
           ip={selectedIP}
           contextMac={primaryMac}
           identityLastSeen={identityLastSeen}
+          embedded
         />
       )}
-    </>
+    </section>
   )
 }

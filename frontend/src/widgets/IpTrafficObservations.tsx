@@ -43,11 +43,13 @@ export function IpTrafficObservations({
   sensorId,
   identityLastSeen,
   contextMac,
+  embedded = false,
 }: {
   ip: string
   sensorId?: string
   identityLastSeen?: string
   contextMac?: string
+  embedded?: boolean
 }) {
   const location = useLocation()
   const [initial] = useState(recentQuery)
@@ -124,20 +126,43 @@ export function IpTrafficObservations({
     setSelected(null)
     setQuery(latest)
   }
+  // 采集来源与观测类型联动：握手采集只提供握手，数据包采集只提供 TTL / IPv6 Hop Limit。
+  const allowedProtocols: Array<{
+    value: NonNullable<IpTrafficObservationQuery['protocol']> | ''
+    label: string
+  }> =
+    owner === 'handshake-sidecar'
+      ? [
+          { value: '', label: '全部握手' },
+          { value: 'handshake', label: '握手' },
+        ]
+      : [
+          { value: '', label: '全部数据包' },
+          { value: 'ttl', label: 'TTL' },
+          { value: 'hop_limit', label: 'IPv6 Hop Limit' },
+        ]
+
+  function handleOwnerChange(nextOwner: typeof owner) {
+    setOwner(nextOwner)
+    const nextAllowed =
+      nextOwner === 'handshake-sidecar' ? new Set(['', 'handshake']) : new Set(['', 'ttl', 'hop_limit'])
+    const nextProtocol = nextAllowed.has(protocol ?? '') ? protocol : ''
+    setProtocol(nextProtocol)
+  }
+
   return (
-    <section className="surface ip-traffic-observations" aria-label="IP 流量观察">
-      <Typography.Title level={4}>IP 流量观察</Typography.Title>
-      <p className="ip-traffic-description">
-        查看该 IP 已记录的握手、TTL 和 IPv6 跳数摘要。SNI、Host、UA
-        可能来自共享接入终端后的客户端，需结合归属证据判断设备身份。
-      </p>
+    <section
+      className={embedded ? 'ip-traffic-observations ip-traffic-observations-embedded' : 'surface ip-traffic-observations'}
+      aria-label="IP 流量观察"
+    >
+      {!embedded && <Typography.Title level={4}>IP 流量观察</Typography.Title>}
       <form className="ip-traffic-form" onSubmit={submit}>
         <label>
           采集来源
           <select
             aria-label="观测采集来源"
             value={owner}
-            onChange={(event) => setOwner(event.target.value as typeof owner)}
+            onChange={(event) => handleOwnerChange(event.target.value as typeof owner)}
           >
             <option value="handshake-sidecar">握手采集</option>
             <option value="packet-sidecar">数据包采集</option>
@@ -150,10 +175,11 @@ export function IpTrafficObservations({
             value={protocol ?? ''}
             onChange={(event) => setProtocol(event.target.value as typeof protocol)}
           >
-            <option value="">全部类型</option>
-            <option value="handshake">握手</option>
-            <option value="ttl">TTL</option>
-            <option value="hop_limit">IPv6 Hop Limit</option>
+            {allowedProtocols.map((opt) => (
+              <option key={opt.value || 'all'} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
           </select>
         </label>
         <label>

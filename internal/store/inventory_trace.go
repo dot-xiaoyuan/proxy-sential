@@ -54,10 +54,29 @@ type EndpointObservationPage struct {
 	NextCursor string                   `json:"next_cursor,omitempty"`
 	State      InventoryProjectionState `json:"state"`
 }
+// EndpointOnlineStatus 表示单个终端在认证在线快照中的实时在线与共享监控状态。
+type EndpointOnlineStatus struct {
+	Online          bool     `json:"online"`
+	AccountID       string   `json:"account_id,omitempty"`
+	IPs             []string `json:"ips,omitempty"`
+	VLAN            string   `json:"vlan,omitempty"`
+	NASIP           string   `json:"nas_ip,omitempty"`
+	RiskStatus      string   `json:"risk_status"`
+	RiskReason      string   `json:"risk_reason,omitempty"`
+	IsRouter        bool     `json:"is_router"`
+	RouterStatus    string   `json:"router_status,omitempty"`
+	RouterBrand     string   `json:"router_brand,omitempty"`
+	RouterModel     string   `json:"router_model,omitempty"`
+	StartedAt       string   `json:"started_at,omitempty"`
+	LastConfirmedAt string   `json:"last_confirmed_at,omitempty"`
+	LastFindingAt   string   `json:"last_finding_at,omitempty"`
+}
+
 type InventoryDetail struct {
 	Profile           EndpointIdentityProfile  `json:"profile"`
 	Associations      []InventoryAssociation   `json:"associations"`
 	AssociationCounts map[string]int           `json:"association_counts,omitempty"`
+	OnlineStatus      *EndpointOnlineStatus    `json:"online_status,omitempty"`
 	State             InventoryProjectionState `json:"state"`
 }
 type InventoryTraceReader interface {
@@ -196,7 +215,131 @@ func (s *PostgresStore) GetDeviceInventoryDetail(ctx context.Context, id string)
 		}
 		result.AssociationCounts[kind] = count
 	}
-	return result, true, rows.Err()
+	if err = rows.Err(); err != nil {
+		return result, true, err
+	}
+	// 合并已预热的实时认证在线投影状态，补齐「共享与在线状态」卡片并刷新关联概览最新时间。
+	s.mergeLiveOnlineStatusIntoDetail(&result, id, endpoint.PrimaryMAC)
+	return result, true, nil
+}
+
+func (s *PostgresStore) mergeLiveOnlineStatusIntoDetail(detail *InventoryDetail, endpointID, primaryMAC string) {
+	if detail == nil || s == nil {
+		return
+	}
+	s.onlineAccounts.mu.Lock()
+	snap := s.onlineAccounts.snapshot
+	s.onlineAccounts.mu.Unlock()
+	if snap == nil {
+		return
+	}
+	normMAC := normalizeOnlineMAC(primaryMAC)
+	var matched []OnlineIPItem
+	for _, item := range snap.ips {
+		if (endpointID != "" && item.EndpointID == endpointID) || (normMAC != "" && normalizeOnlineMAC(item.MAC) == normMAC) {
+			matched = append(matched, item)
+		}
+	}
+	if len(matched) == 0 {
+		detail.OnlineStatus = &EndpointOnlineStatus{Online: false, RiskStatus: "normal"}
+		return
+	}
+
+	status := &EndpointOnlineStatus{
+		Online:     true,
+		RiskStatus: "normal",
+		IPs:        make([]string, 0, len(matched)),
+	}
+	ipSeen := map[string]struct{}{}
+	for _, item := range matched {
+		if status.AccountID == "" && item.AccountID != "" {
+			status.AccountID = item.AccountID
+		}
+		if item.IP != "" {
+			if _, ok := ipSeen[item.IP]; !ok {
+				ipSeen[item.IP] = struct{}{}
+				status.IPs = append(status.IPs, item.IP)
+			}
+		}
+		if status.VLAN == "" && item.VLAN != "" {
+			status.VLAN = item.VLAN
+		}
+		if status.NASIP == "" && item.NASIP != "" {
+			status.NASIP = item.NASIP
+		}
+		if ipRiskRank(item.RiskStatus) < ipRiskRank(status.RiskStatus) {
+			status.RiskStatus = item.RiskStatus
+			status.RiskReason = item.RiskReason
+		}
+		if item.IsRouter {
+			status.IsRouter = true
+			if status.RouterStatus == "" {
+				status.RouterStatus = item.RouterStatus
+			}
+			if status.RouterBrand == "" {
+				status.RouterBrand = item.RouterBrand
+			}
+			if status.RouterModel == "" {
+				status.RouterModel = item.RouterModel
+			}
+		}
+		if item.StartedAt != "" && (status.StartedAt == "" || item.StartedAt < status.StartedAt) {
+			status.StartedAt = item.StartedAt
+		}
+		if item.LastConfirmedAt > status.LastConfirmedAt {
+			status.LastConfirmedAt = item.LastConfirmedAt
+		}
+		if item.LastFindingAt > status.LastFindingAt {
+			status.LastFindingAt = item.LastFindingAt
+		}
+	}
+	detail.OnlineStatus = status
+
+	// 将当前认证在线记录合并/刷新到 Associations，避免关联概览停留在数天前的历史会话时间。
+	upsertAssoc := func(kind, value, firstSeen, lastSeen string) {
+		if value == "" {
+			return
+		}
+		if firstSeen == "" {
+			firstSeen = lastSeen
+		}
+		if lastSeen == "" {
+			lastSeen = firstSeen
+		}
+		for i := range detail.Associations {
+			a := &detail.Associations[i]
+			if a.Kind == kind && a.Value == value {
+				if lastSeen > a.LastSeen {
+					a.LastSeen = lastSeen
+				}
+				if firstSeen != "" && (a.FirstSeen == "" || firstSeen < a.FirstSeen) {
+					a.FirstSeen = firstSeen
+				}
+				if a.SessionCount == 0 && a.ObservationCount == 0 {
+					a.SessionCount = 1
+				}
+				return
+			}
+		}
+		detail.Associations = append(detail.Associations, InventoryAssociation{
+			Kind:         kind,
+			Value:        value,
+			Source:       "认证在线",
+			FirstSeen:    firstSeen,
+			LastSeen:     lastSeen,
+			SessionCount: 1,
+			Confidence:   1.0,
+		})
+		if detail.AssociationCounts == nil {
+			detail.AssociationCounts = map[string]int{}
+		}
+		detail.AssociationCounts[kind]++
+	}
+	for _, item := range matched {
+		lastAt := firstNonEmpty(item.LastConfirmedAt, item.StartedAt)
+		upsertAssoc("account", item.AccountID, item.StartedAt, lastAt)
+		upsertAssoc("ip", item.IP, item.StartedAt, lastAt)
+	}
 }
 
 type observationCursor struct {

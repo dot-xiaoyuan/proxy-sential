@@ -3552,17 +3552,23 @@
   min-width: 0;
 }
 
-.endpoint-traffic-lookup {
+.endpoint-traffic-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   min-width: 0;
 }
 
-.endpoint-traffic-lookup h4 {
-  margin-top: 0;
+.endpoint-traffic-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
 }
 
-.endpoint-traffic-lookup p {
-  color: var(--ps-text-secondary);
-  overflow-wrap: anywhere;
+.endpoint-traffic-header h4 {
+  margin: 0;
 }
 
 .endpoint-traffic-lookup-form {
@@ -3570,11 +3576,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin: 14px 0;
+  margin: 0;
 }
 
 .endpoint-traffic-lookup-form .ant-input {
-  width: min(100%, 360px);
+  width: min(100%, 260px);
   min-width: 0;
 }
 
@@ -3585,6 +3591,20 @@
 
 .endpoint-traffic-lookup-error {
   color: var(--ps-danger, #b91c1c) !important;
+  margin: 0;
+}
+
+.endpoint-traffic-ownership-note {
+  color: var(--ps-text-secondary);
+  font-size: 13px;
+  margin: 0;
+}
+
+.ip-traffic-observations-embedded {
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  background: transparent;
 }
 
 .ip-traffic-description,
@@ -3597,9 +3617,15 @@
 
 .ip-traffic-form {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: minmax(120px, 1fr) minmax(120px, 1fr) minmax(180px, 1.35fr) minmax(180px, 1.35fr) auto;
+  gap: 10px;
   align-items: end;
+}
+
+@media (max-width: 1199px) {
+  .ip-traffic-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .ip-traffic-form label {
@@ -3775,6 +3801,79 @@
   display: grid;
   gap: 8px;
   min-width: 0;
+}
+
+.endpoint-recognition-descriptions .ant-descriptions-view > table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.endpoint-recognition-descriptions .ant-descriptions-item-label {
+  width: 116px;
+  white-space: nowrap;
+}
+
+.endpoint-recognition-descriptions .ant-descriptions-item-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.recognition-dimension-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+}
+
+.recognition-dimension-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  min-width: 0;
+}
+
+.recognition-dimension-meta {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.endpoint-online-status-ips {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.endpoint-online-offline-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.endpoint-tech-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.endpoint-tech-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.endpoint-tech-evidence-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #475569;
+  overflow-wrap: anywhere;
 }
 
 .discovery-evidence-summary {

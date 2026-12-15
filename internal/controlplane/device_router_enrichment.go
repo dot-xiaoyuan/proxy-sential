@@ -5,14 +5,16 @@ import (
 	"fmt"
 	"strings"
 
+	"proxy-sentinel/internal/fingerprint"
 	"proxy-sentinel/internal/store"
 )
 
-// enrichEndpointProfileWithRouterEvidence 在单个终端详情响应上按终端标识与 MAC 叠加有效路由协议证据。
+// enrichEndpointProfileWithRouterEvidence 在单个终端详情响应上清理路由器伪装 DHCP 假冲突并叠加有效路由协议证据。
 func enrichEndpointProfileWithRouterEvidence(ctx context.Context, reader any, endpointID string, profile *store.EndpointIdentityProfile) {
 	if profile == nil || endpointID == "" {
 		return
 	}
+	sanitizeMasqueradedNetworkDHCPOnInventory(profile.Recognition)
 	routerReader, ok := reader.(store.EndpointRouterEvidenceReader)
 	if !ok {
 		return
@@ -209,4 +211,104 @@ func applyRouterProtocolEvidenceToInventory(rec *store.EndpointDeviceInventory, 
 		filtered = append(filtered, note)
 	}
 	rec.RecognitionEvidence = filtered
+}
+
+// sanitizeMasqueradedNetworkDHCPOnInventory 读侧同步清洗历史物化记录中由家用路由器伪装 Windows DHCP 产生的假冲突，
+// 保证已落盘终端（如 TP-Link TL-XDR3010）升级后立即消除「router vs desktop 冲突」与矛盾的 Windows 辅助线索。
+func sanitizeMasqueradedNetworkDHCPOnInventory(rec *store.EndpointDeviceInventory) {
+	if rec == nil {
+		return
+	}
+	dt := strings.ToLower(strings.TrimSpace(rec.DeviceType))
+	if dt != "router" && dt != "access_point" && dt != "switch" && dt != "firewall" {
+		return
+	}
+	v := strings.ToLower(strings.TrimSpace(rec.Vendor))
+	b := strings.ToLower(strings.TrimSpace(rec.Brand))
+	if v == "" || b == "" || (!strings.Contains(v, b) && !strings.Contains(b, v)) {
+		return
+	}
+	if strings.TrimSpace(rec.Model) == "" {
+		return
+	}
+
+	isNetworkRole := func(role string) bool {
+		switch strings.ToLower(strings.TrimSpace(role)) {
+		case "router", "access_point", "switch", "firewall":
+			return true
+		default:
+			return false
+		}
+	}
+
+	removed := false
+	hasNonDHCPTypeConflict := false
+	if len(rec.DimensionEvidence) > 0 {
+		filtered := make([]fingerprint.DimensionEvidence, 0, len(rec.DimensionEvidence))
+		for _, entry := range rec.DimensionEvidence {
+			if entry.Dimension == "device_type" {
+				val := strings.ToLower(strings.TrimSpace(entry.Value))
+				if entry.Layer == "fingerbank_dhcp" && val != "" && !isNetworkRole(val) {
+					removed = true
+					continue
+				}
+				if val != "" && !strings.EqualFold(val, rec.DeviceType) && entry.Confidence >= .85 {
+					hasNonDHCPTypeConflict = true
+				}
+			}
+			filtered = append(filtered, entry)
+		}
+		rec.DimensionEvidence = filtered
+	}
+	if len(rec.ProductCandidates) > 0 {
+		filtered := make([]fingerprint.ProductCandidate, 0, len(rec.ProductCandidates))
+		for _, cand := range rec.ProductCandidates {
+			cdt := strings.ToLower(strings.TrimSpace(cand.DeviceType))
+			if cand.Source == "fingerbank_dhcp" && cdt != "" && !isNetworkRole(cdt) {
+				removed = true
+				continue
+			}
+			filtered = append(filtered, cand)
+		}
+		rec.ProductCandidates = filtered
+	}
+	if len(rec.SourceMatches) > 0 {
+		filtered := make([]fingerprint.SourceMatch, 0, len(rec.SourceMatches))
+		for _, m := range rec.SourceMatches {
+			if m.Strength == "auxiliary" && len(m.Fields) > 0 {
+				allDHCP := true
+				for _, f := range m.Fields {
+					if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(f)), "dhcp_") {
+						allDHCP = false
+						break
+					}
+				}
+				role := strings.ToLower(strings.TrimSpace(m.Role))
+				name := strings.ToLower(strings.TrimSpace(m.Name))
+				osFam := strings.ToLower(strings.TrimSpace(m.OS))
+				if allDHCP && (role == "desktop" || role == "laptop" || strings.Contains(name, "windows") || strings.Contains(osFam, "windows")) {
+					removed = true
+					continue
+				}
+			}
+			filtered = append(filtered, m)
+		}
+		rec.SourceMatches = filtered
+	}
+	if removed && !hasNonDHCPTypeConflict {
+		filteredDims := make([]string, 0, len(rec.ConflictDimensions))
+		for _, dim := range rec.ConflictDimensions {
+			if dim == "device_type" {
+				continue
+			}
+			filteredDims = append(filteredDims, dim)
+		}
+		rec.ConflictDimensions = filteredDims
+		if len(rec.ConflictDimensions) == 0 {
+			rec.RecognitionConflict = false
+			if rec.RecognitionDiagnostics.Reason == "conflict" {
+				rec.RecognitionDiagnostics.Reason = ""
+			}
+		}
+	}
 }

@@ -161,3 +161,37 @@ func TestTPLinkRouterHostnameDoesNotBecomeWindowsRouter(t *testing.T) {
 		t.Fatalf("missing suppressed OS note: %v", got.Evidence)
 	}
 }
+
+func TestTPLinkRouterSuppressesMasqueradedWindowsDHCPConflict(t *testing.T) {
+	rules := []byte(`[{"pattern":"\\b(TL[- _]?(?:WDR|XDR|WR|WTR|ER|MR)[0-9]{3,5}[A-Z]{0,4})","brand":"TP-Link","model_replacement":"$1","device_type":"router","confidence":0.9}]`)
+	dhcp := []byte(`[{"requested_options":"1,3,6,15,43,44,46,47,60,33,121,138,249","vendor_classes":["MSFT 5.0"],"device_type":"desktop","os_family":"Windows","confidence":0.9,"description":"Windows OS"}]`)
+	lib, err := LoadWithData("test", []byte("Assignment,Organization Name\n9C4782,TP-LINK TECHNOLOGIES CO.,LTD.\n"), rules, dhcp, []byte("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := lib.IdentifySignals(Signals{
+		MAC:                  "9c:47:82:fa:15:fa",
+		Hostnames:            []string{"TL-XDR3010"},
+		DHCPVendorClass:      "MSFT 5.0",
+		DHCPRequestedOptions: "1,3,6,15,43,44,46,47,60,33,121,138,249",
+	})
+	if got.DeviceType != "router" || got.Brand != "TP-Link" || got.Model != "TL-XDR3010" {
+		t.Fatalf("unexpected router identity: %+v", got)
+	}
+	if got.Conflict || len(got.ConflictDimensions) != 0 {
+		t.Fatalf("expected masqueraded DHCP desktop conflict suppressed, got conflict=%v dims=%v", got.Conflict, got.ConflictDimensions)
+	}
+	for _, entry := range got.DimensionEvidence {
+		if entry.Dimension == "device_type" && entry.Layer == "fingerbank_dhcp" {
+			t.Fatalf("masqueraded fingerbank desktop evidence was kept: %+v", entry)
+		}
+	}
+	for _, cand := range got.ProductCandidates {
+		if cand.Source == "fingerbank_dhcp" && cand.DeviceType == "desktop" {
+			t.Fatalf("masqueraded fingerbank desktop candidate was kept: %+v", cand)
+		}
+	}
+	if !evidenceContains(got.Evidence, "已忽略伪装的 DHCP 桌面特征") {
+		t.Fatalf("missing masquerade suppression audit note: %v", got.Evidence)
+	}
+}

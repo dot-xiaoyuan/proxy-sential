@@ -24,6 +24,7 @@ type StreamEventIndexQuery struct {
 	SensorID        string
 	SubjectIP       string
 	Epoch           string
+	Source          string
 	ObservationOnly bool
 	ScopeID         string
 	Protocol        string
@@ -70,8 +71,8 @@ var ErrInvalidStreamEventIndexQuery = errors.New("invalid bounded stream event q
 
 func streamIndexFilter(query StreamEventIndexQuery) string {
 	parts := []string{query.ScopeID, query.Protocol, query.From.UTC().Format(time.RFC3339Nano), query.To.UTC().Format(time.RFC3339Nano)}
-	if query.SubjectIP != "" || query.SensorID != "" || query.Epoch != "" || query.ObservationOnly {
-		parts = append(parts, query.SubjectIP, query.SensorID, query.Epoch, fmt.Sprint(query.ObservationOnly))
+	if query.SubjectIP != "" || query.SensorID != "" || query.Epoch != "" || query.Source != "" || query.ObservationOnly {
+		parts = append(parts, query.SubjectIP, query.SensorID, query.Epoch, query.Source, fmt.Sprint(query.ObservationOnly))
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:])
@@ -84,7 +85,7 @@ func streamEventIndexWhere(query StreamEventIndexQuery) (string, error) {
 			return "", ErrInvalidStreamEventIndexQuery
 		}
 	}
-	if len(query.SensorID) > 256 || len(query.Epoch) > 256 || strings.ContainsAny(query.Epoch, "\x00:") ||
+	if len(query.SensorID) > 256 || len(query.Epoch) > 256 || len(query.Source) > 128 || strings.ContainsAny(query.Epoch, "\x00:") ||
 		(query.ObservationOnly && (query.SubjectIP == "" || query.SensorID == "" || query.Epoch == "" || (query.Protocol != "" && !trafficObservationProtocol(query.Protocol)))) {
 		return "", ErrInvalidStreamEventIndexQuery
 	}
@@ -104,6 +105,9 @@ func streamEventIndexWhere(query StreamEventIndexQuery) (string, error) {
 	}
 	if query.SensorID != "" {
 		where += " AND sensor_id=" + chQuote(query.SensorID)
+	}
+	if query.Source != "" {
+		where += " AND source=" + chQuote(query.Source)
 	}
 	if query.Epoch != "" {
 		where += " AND startsWith(event_key," + chQuote(query.Epoch+":") + ")"

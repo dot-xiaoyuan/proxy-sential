@@ -45,7 +45,7 @@ func TestIPTrafficObservationsUseCurrentSourceAndExactIP(t *testing.T) {
 	if err != nil || page.Status != "ready" || len(page.Items) != 1 || !page.From.Equal(cutoff) || page.Source == nil || page.Source.Epoch != "fresh" {
 		t.Fatalf("current traffic page=%+v err=%v", page, err)
 	}
-	for _, clause := range []string{"subject_ip='10.157.2.191'", "sensor_id='sensor-a'", "startsWith(event_key,'fresh:')", "protocol IN ('handshake','ttl','hop_limit')", "max_rows_to_read=1000000", "LIMIT 21"} {
+	for _, clause := range []string{"subject_ip='10.157.2.191'", "sensor_id='sensor-a'", "source='handshake-sidecar'", "startsWith(event_key,'fresh:')", "protocol IN ('handshake','ttl','hop_limit')", "max_rows_to_read=1000000", "LIMIT 21"} {
 		if !strings.Contains(sql, clause) {
 			t.Fatalf("missing query boundary %q: %s", clause, sql)
 		}

@@ -8761,12 +8761,33 @@ export interface components {
             confidence: number;
             event_id?: string;
         };
+        EndpointOnlineStatus: {
+            online: boolean;
+            account_id?: string;
+            ips?: string[];
+            vlan?: string;
+            nas_ip?: string;
+            /** @enum {string} */
+            risk_status: "normal" | "confirmed" | "router" | "suspected" | "exempt";
+            risk_reason?: string;
+            is_router: boolean;
+            router_status?: string;
+            router_brand?: string;
+            router_model?: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            last_confirmed_at?: string;
+            /** Format: date-time */
+            last_finding_at?: string;
+        };
         InventoryDetail: {
             profile: components["schemas"]["EndpointIdentityProfile"];
             associations: components["schemas"]["InventoryAssociation"][];
             association_counts?: {
                 [key: string]: number;
             };
+            online_status?: components["schemas"]["EndpointOnlineStatus"];
             state: components["schemas"]["InventoryProjectionState"];
         };
         EndpointObservation: {

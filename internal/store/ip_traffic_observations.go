@@ -92,7 +92,7 @@ func (s *DBStore) ListIPTrafficObservations(ctx context.Context, q IPTrafficObse
 		return IPTrafficObservationPage{}, errors.New("traffic event index unavailable")
 	}
 	indexed, err := s.ch.ListStreamEventIndex(ctx, StreamEventIndexQuery{ScopeID: source.ScopeID, Protocol: q.Protocol,
-		SensorID: q.SensorID, SubjectIP: page.IP, Epoch: source.Epoch, ObservationOnly: true,
+		SensorID: q.SensorID, SubjectIP: page.IP, Epoch: source.Epoch, Source: q.SourceOwner, ObservationOnly: true,
 		From: page.From, To: page.To, Limit: q.Limit, Cursor: q.Cursor})
 	if err != nil {
 		return IPTrafficObservationPage{}, err

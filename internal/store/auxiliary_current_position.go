@@ -114,7 +114,7 @@ func (s *DBStore) ipTrafficObservationIndexQuery(ctx context.Context, q IPTraffi
 		return StreamEventIndexQuery{}, false, fmt.Errorf("traffic source metadata incomplete")
 	}
 	ip, _ := netip.ParseAddr(q.IP)
-	query := StreamEventIndexQuery{ScopeID: source.ScopeID, Protocol: q.Protocol, SensorID: q.SensorID, SubjectIP: ip.Unmap().String(), Epoch: source.Epoch, ObservationOnly: true, From: q.From, To: q.To, Limit: q.Limit}
+	query := StreamEventIndexQuery{ScopeID: source.ScopeID, Protocol: q.Protocol, SensorID: q.SensorID, SubjectIP: ip.Unmap().String(), Epoch: source.Epoch, Source: q.SourceOwner, ObservationOnly: true, From: q.From, To: q.To, Limit: q.Limit}
 	if !q.To.After(source.CutoffAt) {
 		return query, false, nil
 	}
