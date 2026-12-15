@@ -811,7 +811,13 @@ export function OpenApiPage() {
               showIcon
               title={`出于安全原因，关闭本窗口后系统将不再展示「${revealedPlainToken.name}」的明文密钥。`}
             />
-            <div className="open-api-token-secret">{revealedPlainToken.plain}</div>
+            <Input.TextArea
+              className="open-api-token-secret"
+              readOnly
+              autoSize
+              value={revealedPlainToken.plain}
+              onClick={(e) => e.currentTarget.select()}
+            />
           </div>
         ) : null}
       </Modal>

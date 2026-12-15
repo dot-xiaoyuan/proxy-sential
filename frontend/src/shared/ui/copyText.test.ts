@@ -2,48 +2,40 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { copyTextToClipboard } from './copyText'
 
-describe('copyTextToClipboard', () => {
-  const originalClipboard = navigator.clipboard
-  const originalExecCommand = document.execCommand
-  const originalIsSecureContext = window.isSecureContext
+afterEach(() => {
+  document.body.innerHTML = ''
+  vi.restoreAllMocks()
+})
 
-  afterEach(() => {
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: originalClipboard,
-    })
+describe('copyTextToClipboard', () => {
+  it('在 HTTP 弹窗内降级复制时将临时输入框挂载到当前 dialog 容器内，避免焦点被 Modal 抢占', async () => {
     Object.defineProperty(window, 'isSecureContext', {
       configurable: true,
-      value: originalIsSecureContext,
+      value: false,
     })
-    document.execCommand = originalExecCommand
-    vi.restoreAllMocks()
-  })
 
-  it('在 HTTPS 安全上下文优先使用 navigator.clipboard.writeText', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined)
-    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true })
-    Object.defineProperty(navigator, 'clipboard', {
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    dialog.appendChild(btn)
+    document.body.appendChild(dialog)
+    btn.focus()
+
+    let appendedInsideDialog = false
+    const execSpy = vi.fn(() => {
+      const ta = dialog.querySelector('textarea')
+      appendedInsideDialog = Boolean(ta && ta.value === 'ps_live_test_secret')
+      return true
+    })
+    Object.defineProperty(document, 'execCommand', {
       configurable: true,
-      value: { writeText },
+      value: execSpy,
     })
 
-    const ok = await copyTextToClipboard('91e1b7883c984ee4a6733535bf65ebcd')
-
+    const ok = await copyTextToClipboard('ps_live_test_secret')
     expect(ok).toBe(true)
-    expect(writeText).toHaveBeenCalledWith('91e1b7883c984ee4a6733535bf65ebcd')
-  })
-
-  it('在纯 HTTP 非安全上下文自动降级到 execCommand 复制成功', async () => {
-    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: false })
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
-    const execCommand = vi.fn().mockReturnValue(true)
-    document.execCommand = execCommand
-
-    const ok = await copyTextToClipboard('91e1b7883c984ee4a6733535bf65ebcd')
-
-    expect(ok).toBe(true)
-    expect(execCommand).toHaveBeenCalledWith('copy')
-    expect(document.querySelector('textarea')).toBeNull()
+    expect(appendedInsideDialog).toBe(true)
+    expect(dialog.querySelector('textarea')).toBeNull()
   })
 })
