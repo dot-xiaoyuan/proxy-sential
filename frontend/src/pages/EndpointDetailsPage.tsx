@@ -546,16 +546,6 @@ export function EndpointDetailsPage() {
 
       {activeTab === 'recognition' && (
         <>
-          {profile.discovery && <DiscoveryEvidence endpointId={endpointId} />}
-          {!profile.device_names_disabled && (
-            <DeviceNamePanel
-              key={endpointId}
-              endpointId={endpointId}
-              name={profile.device_name}
-              canEdit={canUpdateRegistration}
-            />
-          )}
-          <BrandInferenceDetails value={profile.brand_inference ?? recognition?.brand_inference} />
           <section className="surface">
             <Typography.Title level={4}>终端识别</Typography.Title>
             <Descriptions
@@ -625,7 +615,10 @@ export function EndpointDetailsPage() {
               {!!recognition?.recognition_diagnostics?.protocols?.length && (
                 <Descriptions.Item label="可用协议">
                   {recognition.recognition_diagnostics.protocols
-                    .map((proto) => recognitionProtocolLabels[proto.toLowerCase()] ?? proto.toUpperCase())
+                    .map(
+                      (proto) =>
+                        recognitionProtocolLabels[proto.toLowerCase()] ?? proto.toUpperCase(),
+                    )
                     .join('、')}
                 </Descriptions.Item>
               )}
@@ -633,30 +626,33 @@ export function EndpointDetailsPage() {
                 !recognition.conflict_dimensions?.includes('product_family') && (
                   <Descriptions.Item label="产品族">{recognition.product_family}</Descriptions.Item>
                 )}
-              {!!recognition?.dimension_evidence?.length && (
-                <Descriptions.Item label="分维度识别依据" span={2}>
-                  <div className="recognition-evidence-grid recognition-dimension-cards">
-                    {recognition.dimension_evidence.map((entry, index) => {
-                      const val =
-                        entry.dimension === 'device_type'
-                          ? deviceTypeLabel(entry.value)
-                          : entry.value
-                      return (
-                        <div className="recognition-dimension-card" key={index}>
-                          <strong>
-                            {recognitionStages[entry.dimension] ?? entry.dimension}：{val}
-                          </strong>
-                          <span className="recognition-dimension-meta">
-                            {recognitionLayers[entry.layer] ?? entry.layer} ·{' '}
-                            {confidenceText(entry.confidence)}
-                          </span>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </Descriptions.Item>
-              )}
             </Descriptions>
+            {!!recognition?.dimension_evidence?.length && (
+              <div className="recognition-dimensions-section">
+                <Typography.Text type="secondary" className="recognition-dimensions-label">
+                  分维度识别依据
+                </Typography.Text>
+                <div className="recognition-dimension-cards">
+                  {recognition.dimension_evidence.map((entry, index) => {
+                    const val =
+                      entry.dimension === 'device_type'
+                        ? deviceTypeLabel(entry.value)
+                        : entry.value
+                    return (
+                      <div className="recognition-dimension-card" key={index}>
+                        <strong>
+                          {recognitionStages[entry.dimension] ?? entry.dimension}：{val}
+                        </strong>
+                        <span className="recognition-dimension-meta">
+                          {recognitionLayers[entry.layer] ?? entry.layer} ·{' '}
+                          {confidenceText(entry.confidence)}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
             <details className="shared-trace-tech-details">
               <summary>技术明细（供开发/排障展开）</summary>
               <div className="endpoint-tech-details-body">
@@ -765,6 +761,22 @@ export function EndpointDetailsPage() {
               </div>
             </details>
           </section>
+          {(() => {
+            const brandInf = profile.brand_inference ?? recognition?.brand_inference
+            const shouldShowBrandInference =
+              Boolean(brandInf) &&
+              (brandInf?.status !== 'insufficient' || !knownRecognition(recognition?.brand))
+            return shouldShowBrandInference ? <BrandInferenceDetails value={brandInf} /> : null
+          })()}
+          {profile.discovery && <DiscoveryEvidence endpointId={endpointId} />}
+          {!profile.device_names_disabled && (
+            <DeviceNamePanel
+              key={endpointId}
+              endpointId={endpointId}
+              name={profile.device_name}
+              canEdit={canUpdateRegistration}
+            />
+          )}
           {(ecosystemItems.length > 0 ||
             Boolean(recognition?.ecosystem_hint) ||
             Boolean(recognition?.ecosystem_conflict)) && (

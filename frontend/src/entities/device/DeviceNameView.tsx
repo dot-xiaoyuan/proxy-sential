@@ -117,11 +117,12 @@ export function DeviceNamePanel({
           </div>
         )}
       </div>
-      <DeviceNameView name={name} />
+      {name?.value ? (
+        <DeviceNameView name={name} />
+      ) : (
+        <Typography.Text type="secondary">暂无人工备注或主机名</Typography.Text>
+      )}
       {update.isError && <AppErrorAlert title={update.error.message} />}
-      <Typography.Paragraph type="secondary">
-        名称用于辨认终端，不作为唯一身份。以下保留名称来源和原始事件引用。
-      </Typography.Paragraph>
       {evidence.isError && <AppErrorAlert title="名称证据读取失败" />}
       <details
         className="filter-disclosure endpoint-name-evidence"

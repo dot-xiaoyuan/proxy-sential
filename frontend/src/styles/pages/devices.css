@@ -3814,14 +3814,29 @@
 }
 
 .endpoint-recognition-descriptions .ant-descriptions-item-content {
+  flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
+.recognition-dimensions-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.recognition-dimensions-label {
+  font-size: 13px;
+}
+
 .recognition-dimension-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  width: 100%;
 }
 
 .recognition-dimension-card {
