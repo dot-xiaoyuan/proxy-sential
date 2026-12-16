@@ -20,6 +20,9 @@ import (
 
 type RouterQuery struct {
 	Keyword           string
+	AccountID         string
+	SeedEndpoints     []string
+	SeedMACs          []string
 	IP                string
 	MAC               string
 	VLAN              string
@@ -28,6 +31,7 @@ type RouterQuery struct {
 	Role              string
 	Status            string
 	IncludeCandidates bool
+	IncludeExpired    bool
 	Source            string
 	ConfidenceMin     *int
 	ConfidenceMax     *int
@@ -424,6 +428,9 @@ func (s *PostgresStore) ListRouterObservations(ctx context.Context, query Router
 	}
 	if query.Limit > 100 {
 		query.Limit = 100
+	}
+	if strings.TrimSpace(query.AccountID) != "" {
+		return s.listRouterObservationsByAccount(ctx, query)
 	}
 	where, args, err := routerWhere(query)
 	if err != nil {
@@ -905,6 +912,219 @@ func normalizedRouterAuthMAC(value string) string {
 	return result.String()
 }
 
+// formatNormalizedRouterMAC 将 12 位小写十六进制 MAC 格式化为标准冒号分隔形式。
+func formatNormalizedRouterMAC(macHex string) string {
+	if len(macHex) != 12 {
+		return ""
+	}
+	return macHex[0:2] + ":" + macHex[2:4] + ":" + macHex[4:6] + ":" + macHex[6:8] + ":" + macHex[8:10] + ":" + macHex[10:12]
+}
+
+// lookupAccountRouterIdentities 通过三个走索引的有界查询分支收集指定账号在线及历史关联的终端标识与归一化 MAC，
+// 并合并调用方从实时在线缓存透传的种子终端/MAC（避免全表扫描无 account_id 索引的 account_identity_session_projection）。
+// 三个分支分别命中：
+// 1. inventory_accounts_exact (account_id, endpoint_id) 覆盖索引
+// 2. idx_account_sessions_account (account_id, started_at DESC)
+// 3. account_sessions_active_account_updated_idx (account_id, updated_at DESC, session_id) WHERE ended_at IS NULL
+func (s *PostgresStore) lookupAccountRouterIdentities(ctx context.Context, accountID string, since time.Time, seedEndpoints, seedMACs []string) ([]string, []string, error) {
+	rows, err := s.db.QueryContext(ctx, accountRouterIdentitiesSQL, accountID, since)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	endpointSet := map[string]struct{}{}
+	macSet := map[string]struct{}{}
+	endpointIDs := make([]string, 0, 8)
+	macHexes := make([]string, 0, 8)
+
+	addEndpoint := func(eid string) {
+		eid = strings.TrimSpace(eid)
+		if eid == "" {
+			return
+		}
+		if _, exists := endpointSet[eid]; !exists {
+			endpointSet[eid] = struct{}{}
+			endpointIDs = append(endpointIDs, eid)
+		}
+		if strings.HasPrefix(strings.ToLower(eid), "mac:") {
+			if hex := normalizedRouterAuthMAC(eid[4:]); hex != "" {
+				if _, exists := macSet[hex]; !exists {
+					macSet[hex] = struct{}{}
+					macHexes = append(macHexes, hex)
+				}
+			}
+		}
+	}
+	addMAC := func(rawMAC string) {
+		hex := normalizedRouterAuthMAC(rawMAC)
+		if hex == "" {
+			return
+		}
+		if _, exists := macSet[hex]; !exists {
+			macSet[hex] = struct{}{}
+			macHexes = append(macHexes, hex)
+		}
+		// 同步补充规范 mac:<colon-mac> 形态，覆盖仅填 endpoint_id 未填 mac 列的路由评估记录。
+		if formatted := formatNormalizedRouterMAC(hex); formatted != "" {
+			eid := "mac:" + formatted
+			if _, exists := endpointSet[eid]; !exists {
+				endpointSet[eid] = struct{}{}
+				endpointIDs = append(endpointIDs, eid)
+			}
+		}
+	}
+
+	for _, eid := range seedEndpoints {
+		addEndpoint(eid)
+	}
+	for _, mac := range seedMACs {
+		addMAC(mac)
+	}
+	for rows.Next() {
+		var eid, mac string
+		if err = rows.Scan(&eid, &mac); err != nil {
+			return nil, nil, err
+		}
+		addEndpoint(eid)
+		addMAC(mac)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	return endpointIDs, macHexes, nil
+}
+
+// listRouterObservationsByAccount 按认证账号精准查询关联路由评估记录，
+// 先按账号走索引收集终端标识与 MAC，再通过 router_assessment_identity 与 LATERAL + shared_device_profile_router_mac 双索引匹配。
+func (s *PostgresStore) listRouterObservationsByAccount(ctx context.Context, query RouterQuery) (RouterAssessmentPage, error) {
+	accountID := strings.TrimSpace(query.AccountID)
+	since := time.Now().UTC().Add(-30 * 24 * time.Hour)
+	if strings.TrimSpace(query.LastSeenFrom) != "" {
+		parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(query.LastSeenFrom))
+		if err != nil {
+			return RouterAssessmentPage{}, fmt.Errorf("invalid router timestamp %q", query.LastSeenFrom)
+		}
+		since = parsed.UTC()
+	}
+
+	// 预先校验游标与其余过滤参数，保证非法请求尽早失败。
+	clauses, filterArgs, err := routerWhereClauses(query, 3)
+	if err != nil {
+		return RouterAssessmentPage{}, err
+	}
+	scope := routerObservationCursorScope(query)
+	var cursor *routerObservationCursor
+	if query.SeekCursor != "" {
+		decoded, decErr := decodeRouterObservationCursor(query.SeekCursor, scope)
+		if decErr != nil {
+			return RouterAssessmentPage{}, decErr
+		}
+		cursor = &decoded
+	}
+
+	endpointIDs, macHexes, err := s.lookupAccountRouterIdentities(ctx, accountID, since, query.SeedEndpoints, query.SeedMACs)
+	if err != nil {
+		return RouterAssessmentPage{}, err
+	}
+	page := RouterAssessmentPage{Items: []evidence.RouterAssessment{}, Page: RouterAssessmentPageInfo{Limit: query.Limit}}
+	if len(endpointIDs) == 0 && len(macHexes) == 0 {
+		return page, nil
+	}
+
+	args := make([]any, 0, 2+len(filterArgs)+4)
+	args = append(args, endpointIDs, macHexes)
+	args = append(args, filterArgs...)
+	extraWhere := ""
+	if len(clauses) > 0 {
+		extraWhere = " AND " + strings.Join(clauses, " AND ")
+	}
+	seek := ""
+	if cursor != nil {
+		args = append(args, cursor.Confidence, cursor.LastSeen, cursor.AssessmentID)
+		seek = fmt.Sprintf(` AND (f.confidence < $%d OR (f.confidence = $%d AND f.last_seen < $%d) OR (f.confidence = $%d AND f.last_seen = $%d AND f.assessment_id > $%d))`, len(args)-2, len(args)-2, len(args)-1, len(args)-2, len(args)-1, len(args))
+	}
+	args = append(args, query.Limit+1)
+
+	// 分支 1 命中 router_assessment_identity(endpoint_id, mac, ip)；
+	// 分支 2 使用 unnest + LATERAL 等值条件命中表达式索引 shared_device_profile_router_mac，避免 ANY(...) 退化扫描。
+	querySQL := `WITH candidates AS (
+ SELECT assessment_id,assessment,confidence,first_seen,last_seen,expires_at,
+  device_key,status_rank,(endpoint_id<>'') AS has_endpoint
+ FROM router_assessments
+ WHERE endpoint_id<>'' AND endpoint_id=ANY($1::text[])` + extraWhere + `
+ UNION ALL
+ SELECT r.assessment_id,r.assessment,r.confidence,r.first_seen,r.last_seen,r.expires_at,
+  r.device_key,r.status_rank,(r.endpoint_id<>'') AS has_endpoint
+ FROM unnest($2::text[]) AS m(mac_hex)
+ JOIN LATERAL (
+  SELECT assessment_id,assessment,confidence,first_seen,last_seen,expires_at,
+   device_key,status_rank,endpoint_id
+  FROM router_assessments
+  WHERE mac<>'' AND regexp_replace(lower(mac),'[^0-9a-f]','','g')=m.mac_hex
+   AND NOT (COALESCE(endpoint_id,'')=ANY($1::text[]))` + extraWhere + `
+  ORDER BY last_seen DESC
+  LIMIT 10
+ ) r ON true
+), winners AS (
+ SELECT DISTINCT ON (device_key)
+  assessment_id,assessment,confidence,first_seen,last_seen,expires_at
+ FROM candidates
+ ORDER BY device_key,status_rank DESC,confidence DESC,has_endpoint DESC,last_seen DESC,assessment_id
+)
+SELECT f.assessment,f.confidence,f.assessment_id,f.first_seen,f.last_seen,f.expires_at
+FROM winners f
+WHERE 1=1` + seek + fmt.Sprintf(` ORDER BY f.confidence DESC,f.last_seen DESC,f.assessment_id LIMIT $%d`, len(args))
+
+	rows, err := s.db.QueryContext(ctx, querySQL, args...)
+	if err != nil {
+		return RouterAssessmentPage{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		var confidence int
+		var assessmentID string
+		var times routerObservationTimes
+		if err = rows.Scan(&raw, &confidence, &assessmentID, &times.first, &times.last, &times.expires); err != nil {
+			return page, err
+		}
+		if len(page.Items) == query.Limit {
+			page.Page.HasMore = true
+			break
+		}
+		var item evidence.RouterAssessment
+		if err = json.Unmarshal(raw, &item); err != nil {
+			return page, err
+		}
+		item.Evidence = nil
+		item.AssessmentID = assessmentID
+		item.Confidence = confidence
+		times.applyAssessment(&item)
+		page.Items = append(page.Items, item)
+	}
+	if err = rows.Err(); err != nil {
+		return page, err
+	}
+	if err = s.attachRouterAuthBindings(ctx, page.Items); err != nil {
+		return page, err
+	}
+	if err = s.attachEndpointLibraries(ctx, page.Items); err != nil {
+		return page, err
+	}
+	s.attachRouterSharedSummary(ctx, page.Items)
+	if page.Page.HasMore && len(page.Items) > 0 {
+		last := page.Items[len(page.Items)-1]
+		at, err := time.Parse(time.RFC3339Nano, last.LastSeen)
+		if err != nil {
+			return page, err
+		}
+		next := encodeRouterObservationCursor(routerObservationCursor{Confidence: last.Confidence, LastSeen: at, AssessmentID: last.AssessmentID, Scope: scope})
+		page.Page.NextCursor = &next
+	}
+	return page, nil
+}
+
 func (s *PostgresStore) RouterObservationSummaries(ctx context.Context, endpointIDs []string) (map[string]evidence.RouterAssessment, error) {
 	result := map[string]evidence.RouterAssessment{}
 	if len(endpointIDs) == 0 {
@@ -1056,17 +1276,35 @@ func (s *PostgresStore) EndpointRouterEvidence(ctx context.Context, targets []Ro
 const effectiveRouterConfidenceSQL = `(CASE WHEN brand_reference_only OR infrastructure OR ambiguous THEN confidence WHEN status='confirmed' THEN LEAST(99,GREATEST(95,confidence)) WHEN status='likely' THEN LEAST(99,GREATEST(88,confidence)) WHEN status='candidate' AND (brand<>'' OR model<>'') THEN LEAST(99,GREATEST(85,confidence)) WHEN status='candidate' THEN LEAST(99,GREATEST(75,confidence)) ELSE confidence END)`
 
 func routerWhere(query RouterQuery) (string, []any, error) {
+	clauses, args, err := routerWhereClauses(query, 1)
+	if err != nil {
+		return "", nil, err
+	}
+	return "WHERE " + strings.Join(clauses, " AND "), args, nil
+}
+
+// routerWhereClauses 生成 router_assessments 的过滤子句与参数列表，argStart 指定首个占位符编号（默认 1）。
+func routerWhereClauses(query RouterQuery, argStart int) ([]string, []any, error) {
 	// The operator-facing router list is not a generic vendor/device inventory.
 	// Keep raw and excluded observations durable for audit, but surface only
-	// addressed routing or wireless-access devices backed by current role facts.
-	clauses, args := []string{"expires_at>now()", "ip IS NOT NULL", "brand_reference_only=false"}, []any{}
+	// addressed routing or wireless-access devices backed by role facts.
+	clauses := []string{}
+	if !query.IncludeExpired {
+		clauses = append(clauses, "expires_at>now()")
+	}
+	clauses = append(clauses, "ip IS NOT NULL", "brand_reference_only=false")
+	args := []any{}
 	add := func(clause string, value any) {
 		args = append(args, value)
-		clauses = append(clauses, fmt.Sprintf(clause, len(args)))
+		clauses = append(clauses, fmt.Sprintf(clause, argStart+len(args)-1))
+	}
+	factExpiry := ""
+	if !query.IncludeExpired {
+		factExpiry = "active_router_fact.expires_at>now() AND "
 	}
 	if value := strings.TrimSpace(query.Keyword); value != "" {
 		args = append(args, value)
-		position := len(args)
+		position := argStart + len(args) - 1
 		placeholder := fmt.Sprintf("$%d", position)
 		clauses = append(clauses, `(assessment_id ILIKE '%'||`+placeholder+`||'%' OR endpoint_id ILIKE '%'||`+placeholder+`||'%' OR host(ip) ILIKE '%'||`+placeholder+`||'%' OR mac ILIKE '%'||`+placeholder+`||'%' OR brand ILIKE '%'||`+placeholder+`||'%' OR series ILIKE '%'||`+placeholder+`||'%' OR model ILIKE '%'||`+placeholder+`||'%')`)
 	}
@@ -1075,13 +1313,13 @@ func routerWhere(query RouterQuery) (string, []any, error) {
 		clauses = append(clauses, "role IN ('router','ap','switch','firewall')")
 	} else if role == "" {
 		clauses = append(clauses, "role='router'")
-		clauses = append(clauses, "EXISTS(SELECT 1 FROM router_evidence_facts active_router_fact WHERE active_router_fact.assessment_id=router_assessments.assessment_id AND active_router_fact.expires_at>now() AND active_router_fact.conflict=false AND active_router_fact.exclusion=false AND COALESCE(active_router_fact.data->>'brand_reference_only','false')='false' AND active_router_fact.data->>'role'='router')")
+		clauses = append(clauses, "EXISTS(SELECT 1 FROM router_evidence_facts active_router_fact WHERE active_router_fact.assessment_id=router_assessments.assessment_id AND "+factExpiry+"active_router_fact.conflict=false AND active_router_fact.exclusion=false AND COALESCE(active_router_fact.data->>'brand_reference_only','false')='false' AND active_router_fact.data->>'role'='router')")
 	} else if role == "router" || role == "ap" {
 		factRole := "router"
 		if role == "ap" {
 			factRole = "ap"
 		}
-		clauses = append(clauses, "EXISTS(SELECT 1 FROM router_evidence_facts active_router_fact WHERE active_router_fact.assessment_id=router_assessments.assessment_id AND active_router_fact.expires_at>now() AND active_router_fact.conflict=false AND active_router_fact.exclusion=false AND COALESCE(active_router_fact.data->>'brand_reference_only','false')='false' AND active_router_fact.data->>'role'='"+factRole+"')")
+		clauses = append(clauses, "EXISTS(SELECT 1 FROM router_evidence_facts active_router_fact WHERE active_router_fact.assessment_id=router_assessments.assessment_id AND "+factExpiry+"active_router_fact.conflict=false AND active_router_fact.exclusion=false AND COALESCE(active_router_fact.data->>'brand_reference_only','false')='false' AND active_router_fact.data->>'role'='"+factRole+"')")
 	}
 	if strings.TrimSpace(query.Status) == "" && !query.IncludeCandidates {
 		clauses = append(clauses, "status IN('likely','confirmed')")
@@ -1136,11 +1374,11 @@ WHERE auth_session.ended_at IS NULL AND (auth_session.last_confirmed_at>=now()-i
 			continue
 		}
 		if _, err := time.Parse(time.RFC3339, item.value); err != nil {
-			return "", nil, fmt.Errorf("invalid router timestamp %q", item.value)
+			return nil, nil, fmt.Errorf("invalid router timestamp %q", item.value)
 		}
 		add(item.clause, item.value)
 	}
-	return "WHERE " + strings.Join(clauses, " AND "), args, nil
+	return clauses, args, nil
 }
 
 func (s *DBStore) WriteRouterObservations(ctx context.Context, result evidence.RouterResult) error {
@@ -1166,6 +1404,37 @@ func (s *DBStore) EndpointRouterEvidence(ctx context.Context, targets []RouterEn
 func (s *DBStore) ResolveDeviceAt(ctx context.Context, observation DomainObservation) (IdentityAttribution, bool, error) {
 	return s.pg.ResolveDeviceAt(ctx, observation)
 }
+
+// accountRouterIdentitiesSQL 按认证账号从三处已建索引来源收集历史及活跃关联的 endpoint_id 与 mac。
+// 不扫描 account_identity_session_projection（153 迁移已移除其 account_id 索引，大表会退化为全表扫描）；
+// 实时在线会话仅存在于投影中的 MAC/终端由调用方通过 RouterQuery.SeedEndpoints/SeedMACs 补充。
+const accountRouterIdentitiesSQL = `SELECT endpoint_id, '' AS mac
+FROM (
+ SELECT endpoint_id
+ FROM endpoint_inventory_accounts
+ WHERE account_id=$1
+ LIMIT 200
+) inv
+UNION ALL
+SELECT COALESCE(endpoint_id,''), COALESCE(mac,'')
+FROM (
+ SELECT endpoint_id, mac
+ FROM account_sessions
+ WHERE account_id=$1
+  AND started_at>=$2
+ ORDER BY started_at DESC
+ LIMIT 200
+) hist_sess
+UNION ALL
+SELECT COALESCE(endpoint_id,''), COALESCE(mac,'')
+FROM (
+ SELECT endpoint_id, mac
+ FROM account_sessions
+ WHERE account_id=$1
+  AND ended_at IS NULL
+ ORDER BY updated_at DESC
+ LIMIT 50
+) active_sess`
 
 // currentAuthSessionsSQL reads current authentication sessions for router bindings. Projection rows
 // report their effective confirmation (projectionConfirmedSQL).

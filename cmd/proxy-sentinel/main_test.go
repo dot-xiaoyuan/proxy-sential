@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"proxy-sentinel/internal/fingerprint"
 	"proxy-sentinel/internal/realtime"
 )
 
@@ -132,5 +133,34 @@ func TestRunRefusesRetiredBacklogSkip(t *testing.T) {
 	t.Setenv("PROXY_SENTINEL_MAX_BACKLOG", "5m")
 	if err := run([]string{"read-model", "run"}); err == nil || err.Error() != retiredBacklogSkipError {
 		t.Fatalf("expected refusal, got %v", err)
+	}
+}
+
+// TestLoadRouterRulesForCutoverUsesInstalledVersion 验证 router fresh-cutover 会加载外置指纹库中的
+// router-rules.json 版本，与 read-model --lane recognition 保持一致；目录不存在时保留内嵌默认版本。
+func TestLoadRouterRulesForCutoverUsesInstalledVersion(t *testing.T) {
+	original := fingerprint.DefaultRouterRuleSet()
+	t.Cleanup(func() {
+		fingerprint.SetDefaultRouterRuleSet(original)
+	})
+
+	dir := t.TempDir()
+	currentDir := filepath.Join(dir, "current")
+	if err := os.MkdirAll(currentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	customRules := `{"version":"router-rules-test-2026-10-12.2","thresholds":{"likely_min":60,"confirmed_min":80,"confirmed_sources_min":2,"evidence_ttl":"24h","association_window":"10m"},"rules":[{"id":"test-router-vendor","version":"2026-10-12.2","inputs":["oui_vendor"],"match":"regex","pattern":"Phicomm","brand":"Phicomm","role":"unknown","strength":"weak","score":10,"exclude":false,"explanation":"测试厂商参考规则"}]}`
+	if err := os.WriteFile(filepath.Join(currentDir, "router-rules.json"), []byte(customRules), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	loadRouterRulesForCutover(filepath.Join(dir, "missing"))
+	if got := fingerprint.DefaultRouterRuleSet().Version; got != original.Version {
+		t.Fatalf("不存在目录时不应覆盖默认版本: got=%s want=%s", got, original.Version)
+	}
+
+	loadRouterRulesForCutover(dir)
+	if got := fingerprint.DefaultRouterRuleSet().Version; got != "router-rules-test-2026-10-12.2" {
+		t.Fatalf("未加载外置 router-rules.json 版本: got=%s", got)
 	}
 }

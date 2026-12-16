@@ -317,7 +317,7 @@ func classifyOnlineIPVerdicts(item store.OnlineIPItem) (routerVerdict string, sh
 	deviceType := strings.ToLower(strings.TrimSpace(item.DeviceType))
 	conf := normalizeConfidencePercent(item.ConfidenceScore)
 
-	if item.IsRouter || routerStatus == "confirmed" || routerStatus == "likely" || routerStatus == "candidate" || deviceType == "router" {
+	if item.IsRouter || routerStatus == "confirmed" || routerStatus == "likely" || routerStatus == "candidate" || deviceType == "router" || sharedOutcome == "router_pending" || riskStatus == "router" {
 		if routerStatus == "confirmed" || (item.IsRouter && (riskStatus == "confirmed" || conf >= 80)) {
 			routerVerdict = openVerdictConfirmed
 		} else {
@@ -328,8 +328,10 @@ func classifyOnlineIPVerdicts(item store.OnlineIPItem) (routerVerdict string, sh
 	switch sharedOutcome {
 	case "confirmed":
 		sharedVerdict = openVerdictConfirmed
-	case "suspected":
+	case "likely", "candidate", "suspected", "router_pending":
 		sharedVerdict = openVerdictSuspected
+	case "exempt":
+		sharedVerdict = openVerdictNone
 	default:
 		if routerVerdict == openVerdictNone {
 			if riskStatus == "confirmed" {
@@ -356,6 +358,8 @@ func classifyOnlineIPVerdicts(item store.OnlineIPItem) (routerVerdict string, sh
 	}
 	if sharedVerdict == openVerdictConfirmed && len(evidenceLines) == 0 {
 		evidenceLines = append(evidenceLines, "存在多终端共享上网特征")
+	} else if sharedVerdict == openVerdictSuspected && len(evidenceLines) == 0 {
+		evidenceLines = append(evidenceLines, "存在疑似共享上网特征，建议进一步核实")
 	}
 	return routerVerdict, sharedVerdict, brand, model, evidenceLines
 }
@@ -401,9 +405,10 @@ func assessmentToHistoricalRecord(a evidence.RouterAssessment, currentAccountID 
 	sharedVerdict := openVerdictNone
 	if a.SharedSummary != nil {
 		st := strings.ToLower(strings.TrimSpace(a.SharedSummary.Status))
-		if st == "confirmed" {
+		switch st {
+		case "confirmed":
 			sharedVerdict = openVerdictConfirmed
-		} else if st == "suspected" || st == "candidate" {
+		case "likely", "candidate", "suspected", "router_pending":
 			sharedVerdict = openVerdictSuspected
 		}
 	}
@@ -472,10 +477,51 @@ func (s *Server) openQueryDB() *sql.DB {
 	return nil
 }
 
-func (s *Server) fetchHistoricalSharedObservations(ctx context.Context, ip, accountID string, since time.Time, currentAccountID string, currentOnline bool) []OpenHistoricalRecord {
+// classifySharedObservationVerdicts 统一将 shared_behavior_observations.status（confirmed/likely/candidate）
+// 与 shared_access_findings.outcome（confirmed/candidate/router_pending/exempt/unattributed）映射为开放接口判定。
+func classifySharedObservationVerdicts(status, outcome, basis string) (routerVerdict string, sharedVerdict string) {
+	routerVerdict = openVerdictNone
+	sharedVerdict = openVerdictNone
+
+	st := strings.ToLower(strings.TrimSpace(status))
+	out := strings.ToLower(strings.TrimSpace(outcome))
+	bs := strings.ToLower(strings.TrimSpace(basis))
+
+	if out == "exempt" {
+		return openVerdictNone, openVerdictNone
+	}
+
+	switch out {
+	case "confirmed":
+		sharedVerdict = openVerdictConfirmed
+	case "candidate", "router_pending", "suspected":
+		sharedVerdict = openVerdictSuspected
+	default:
+		switch st {
+		case "confirmed":
+			sharedVerdict = openVerdictConfirmed
+		case "likely", "candidate", "suspected":
+			sharedVerdict = openVerdictSuspected
+		}
+	}
+
+	if out == "router_pending" {
+		routerVerdict = openVerdictSuspected
+	} else if strings.Contains(bs, "router") && sharedVerdict != openVerdictNone {
+		routerVerdict = sharedVerdict
+	}
+	return routerVerdict, sharedVerdict
+}
+
+// fetchHistoricalSharedObservations 按 IP 或认证账号走索引查询历史共享上网观测与发现结论。
+// 按 IP 查走 shared_behavior_observations_ip(ip, last_seen DESC) 并内联 shared_access_findings 主键，
+// 仅保留具备有效置信度与发现结论的记录（过滤 confidence=0 的无归属噪音，且不读取 JSONB TOAST 列）；
+// 按账号查走 shared_findings_account_observed_idx(account_id, observed_at DESC, observation_id DESC)
+// 并按 observation_id 主键关联 shared_behavior_observations 标量列。
+func (s *Server) fetchHistoricalSharedObservations(ctx context.Context, ip, accountID string, since time.Time, currentAccountID string, currentOnline bool) ([]OpenHistoricalRecord, error) {
 	db := s.openQueryDB()
 	if db == nil {
-		return nil
+		return nil, nil
 	}
 	qCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -486,54 +532,80 @@ func (s *Server) fetchHistoricalSharedObservations(ctx context.Context, ip, acco
 	)
 	if ip != "" {
 		rows, err = db.QueryContext(qCtx, `
-			SELECT observation_id, COALESCE(ip, ''), COALESCE(account_id, ''), COALESCE(endpoint_id, ''),
-			       COALESCE(status, ''), COALESCE(confidence, 0), COALESCE(confirmation_basis, ''),
-			       COALESCE(device_lower_bound, 0), first_seen, last_seen
-			FROM shared_behavior_observations
-			WHERE ip = $1 AND last_seen >= $2 AND status IN ('confirmed', 'suspected')
-			ORDER BY last_seen DESC
+			SELECT o.observation_id,
+			       COALESCE(host(o.ip), ''),
+			       COALESCE(f.account_id, ''),
+			       COALESCE(o.endpoint_id, ''),
+			       COALESCE(o.status, ''),
+			       COALESCE(f.outcome, ''),
+			       COALESCE(o.confidence, 0),
+			       COALESCE(NULLIF(f.basis, ''), COALESCE(o.confirmation_basis, '')),
+			       COALESCE(f.reason, ''),
+			       COALESCE(o.device_lower_bound, 0),
+			       o.first_seen,
+			       o.last_seen
+			FROM shared_behavior_observations o
+			INNER JOIN shared_access_findings f ON f.observation_id = o.observation_id
+			WHERE o.ip = $1::inet
+			  AND o.last_seen >= $2
+			  AND o.status IN ('confirmed', 'likely', 'candidate')
+			  AND o.confidence > 0
+			  AND f.outcome IN ('confirmed', 'candidate', 'router_pending')
+			ORDER BY o.last_seen DESC
 			LIMIT 20
 		`, ip, since)
 	} else if accountID != "" {
 		rows, err = db.QueryContext(qCtx, `
-			SELECT observation_id, COALESCE(ip, ''), COALESCE(account_id, ''), COALESCE(endpoint_id, ''),
-			       COALESCE(status, ''), COALESCE(confidence, 0), COALESCE(confirmation_basis, ''),
-			       COALESCE(device_lower_bound, 0), first_seen, last_seen
-			FROM shared_behavior_observations
-			WHERE account_id = $1 AND last_seen >= $2 AND status IN ('confirmed', 'suspected')
-			ORDER BY last_seen DESC
+			SELECT f.observation_id,
+			       COALESCE(host(o.ip), host(f.ip), ''),
+			       COALESCE(f.account_id, ''),
+			       COALESCE(o.endpoint_id, ''),
+			       COALESCE(o.status, ''),
+			       COALESCE(f.outcome, ''),
+			       COALESCE(o.confidence, 0),
+			       COALESCE(NULLIF(f.basis, ''), COALESCE(o.confirmation_basis, '')),
+			       COALESCE(f.reason, ''),
+			       COALESCE(o.device_lower_bound, 0),
+			       o.first_seen,
+			       o.last_seen
+			FROM shared_access_findings f
+			JOIN shared_behavior_observations o ON o.observation_id = f.observation_id
+			WHERE f.account_id <> ''
+			  AND f.account_id = $1
+			  AND f.observed_at >= $2
+			  AND f.outcome IN ('confirmed', 'candidate', 'router_pending')
+			ORDER BY f.observed_at DESC, f.observation_id DESC
 			LIMIT 30
 		`, accountID, since)
 	} else {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
 
 	out := []OpenHistoricalRecord{}
 	for rows.Next() {
-		var obsID, obsIP, obsAccount, endpointID, status, basis string
+		var obsID, obsIP, obsAccount, endpointID, status, outcome, basis, reason string
 		var confidence, deviceBound int
 		var firstSeen, lastSeen time.Time
-		if scanErr := rows.Scan(&obsID, &obsIP, &obsAccount, &endpointID, &status, &confidence, &basis, &deviceBound, &firstSeen, &lastSeen); scanErr != nil {
+		if scanErr := rows.Scan(&obsID, &obsIP, &obsAccount, &endpointID, &status, &outcome, &confidence, &basis, &reason, &deviceBound, &firstSeen, &lastSeen); scanErr != nil {
 			continue
 		}
-		sharedVerdict := openVerdictSuspected
-		if strings.EqualFold(status, "confirmed") {
-			sharedVerdict = openVerdictConfirmed
-		}
-		routerVerdict := openVerdictNone
-		if strings.Contains(strings.ToLower(basis), "router") {
-			routerVerdict = sharedVerdict
+		routerVerdict, sharedVerdict := classifySharedObservationVerdicts(status, outcome, basis)
+		if routerVerdict == openVerdictNone && sharedVerdict == openVerdictNone {
+			continue
 		}
 		summary := []string{}
 		if deviceBound > 1 {
 			summary = append(summary, fmt.Sprintf("同时观测到至少 %d 台下挂终端共享接入", deviceBound))
 		}
-		if basis != "" {
+		if basis = strings.TrimSpace(basis); basis != "" {
 			summary = append(summary, "判定依据: "+basis)
+		}
+		if reason = strings.TrimSpace(reason); reason != "" && reason != basis {
+			summary = append(summary, reason)
 		}
 		if len(summary) == 0 {
 			summary = append(summary, "历史共享上网行为观测命中")
@@ -562,7 +634,10 @@ func (s *Server) fetchHistoricalSharedObservations(ctx context.Context, ip, acco
 			MatchesCurrentAccount: matchesCurrent,
 		})
 	}
-	return out
+	if err = rows.Err(); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 func buildIPSummaryText(resp OpenIPRouterStatusResponse) string {
@@ -702,12 +777,14 @@ func (s *Server) queryOpenIPRouterStatusWithOptions(ctx context.Context, ip stri
 			historyRecords = cached
 		} else {
 			seenKeys := map[string]bool{}
+			historyQueryFailed := false
 			if routerReader, ok := s.reader.(store.RouterObservationReader); ok && routerReader != nil {
 				infraFalse := false
 				if page, err := routerReader.ListRouterObservations(ctx, store.RouterQuery{
 					IP:                ip,
 					LastSeenFrom:      since.Format(time.RFC3339),
 					IncludeCandidates: true,
+					IncludeExpired:    true,
 					Infrastructure:    &infraFalse,
 					Limit:             20,
 				}); err == nil {
@@ -719,9 +796,15 @@ func (s *Server) queryOpenIPRouterStatusWithOptions(ctx context.Context, ip stri
 							historyRecords = append(historyRecords, rec)
 						}
 					}
+				} else {
+					historyQueryFailed = true
 				}
 			}
-			for _, rec := range s.fetchHistoricalSharedObservations(ctx, ip, "", since, resp.Current.AccountID, resp.Current.Online) {
+			sharedRecords, sharedErr := s.fetchHistoricalSharedObservations(ctx, ip, "", since, resp.Current.AccountID, resp.Current.Online)
+			if sharedErr != nil {
+				historyQueryFailed = true
+			}
+			for _, rec := range sharedRecords {
 				key := rec.Source + ":" + rec.RecordID
 				if !seenKeys[key] {
 					seenKeys[key] = true
@@ -763,7 +846,7 @@ func (s *Server) queryOpenIPRouterStatusWithOptions(ctx context.Context, ip stri
 			sort.Slice(historyRecords, func(i, j int) bool {
 				return historyRecords[i].LastSeen > historyRecords[j].LastSeen
 			})
-			if s.openQueryDB() != nil {
+			if s.openQueryDB() != nil && !historyQueryFailed {
 				globalOpenHistoryCache.set(cacheKey, historyRecords, now)
 			}
 		}
@@ -860,37 +943,52 @@ func (s *Server) queryOpenAccountRouterStatusWithOptions(ctx context.Context, ac
 			historyRecords = cached
 		} else {
 			seenKeys := map[string]bool{}
+			historyQueryFailed := false
 			if routerReader, ok := s.reader.(store.RouterObservationReader); ok && routerReader != nil {
 				infraFalse := false
+				seedEndpoints := make([]string, 0, len(resp.OnlineDevices))
+				seedMACs := make([]string, 0, len(resp.OnlineDevices))
+				for _, dev := range resp.OnlineDevices {
+					if ep := strings.TrimSpace(dev.EndpointID); ep != "" {
+						seedEndpoints = append(seedEndpoints, ep)
+					}
+					if mac := strings.TrimSpace(dev.MAC); mac != "" {
+						seedMACs = append(seedMACs, mac)
+					}
+				}
 				if page, err := routerReader.ListRouterObservations(ctx, store.RouterQuery{
-					Keyword:           accountID,
+					AccountID:         accountID,
+					SeedEndpoints:     seedEndpoints,
+					SeedMACs:          seedMACs,
 					LastSeenFrom:      since.Format(time.RFC3339),
 					IncludeCandidates: true,
+					IncludeExpired:    true,
 					Infrastructure:    &infraFalse,
 					Limit:             30,
 				}); err == nil {
 					for _, item := range page.Items {
-						matched := false
-						for _, binding := range item.AuthBindings {
-							if strings.EqualFold(strings.TrimSpace(binding.AccountID), accountID) {
-								matched = true
-								break
-							}
-						}
-						if !matched {
-							continue
-						}
 						rec := assessmentToHistoricalRecord(item, accountID, resp.Online)
+						// 按账号精准关联返回的评估（含离线历史评估 AuthBindings 为空场景）均归属目标账号。
 						rec.AccountID = accountID
+						if resp.Online && rec.MatchesCurrentAccount == nil {
+							same := true
+							rec.MatchesCurrentAccount = &same
+						}
 						key := rec.Source + ":" + rec.RecordID
 						if !seenKeys[key] {
 							seenKeys[key] = true
 							historyRecords = append(historyRecords, rec)
 						}
 					}
+				} else {
+					historyQueryFailed = true
 				}
 			}
-			for _, rec := range s.fetchHistoricalSharedObservations(ctx, "", accountID, since, accountID, resp.Online) {
+			sharedRecords, sharedErr := s.fetchHistoricalSharedObservations(ctx, "", accountID, since, accountID, resp.Online)
+			if sharedErr != nil {
+				historyQueryFailed = true
+			}
+			for _, rec := range sharedRecords {
 				key := rec.Source + ":" + rec.RecordID
 				if !seenKeys[key] {
 					seenKeys[key] = true
@@ -900,7 +998,7 @@ func (s *Server) queryOpenAccountRouterStatusWithOptions(ctx context.Context, ac
 			sort.Slice(historyRecords, func(i, j int) bool {
 				return historyRecords[i].LastSeen > historyRecords[j].LastSeen
 			})
-			if s.openQueryDB() != nil {
+			if s.openQueryDB() != nil && !historyQueryFailed {
 				globalOpenHistoryCache.set(cacheKey, historyRecords, now)
 			}
 		}

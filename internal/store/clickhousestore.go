@@ -1233,7 +1233,43 @@ func (s *ClickHouseStore) queryWithSettings(ctx context.Context, sql string, set
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("clickhouse query failed: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(data)))
 	}
+	// ClickHouse HTTP 流式返回部分结果后若触发超时或运行期异常，HTTP 状态码仍为 200，
+	// 异常信息会通过响应头/Trailer 或 JSONEachRow 末尾的 {"exception":"..."} 行下发，必须拦截为查询错误。
+	if excCode := strings.TrimSpace(resp.Header.Get("X-ClickHouse-Exception-Code")); excCode != "" {
+		return nil, fmt.Errorf("clickhouse query exception header: code=%s body=%s", excCode, strings.TrimSpace(string(data)))
+	}
+	if excCode := strings.TrimSpace(resp.Trailer.Get("X-ClickHouse-Exception-Code")); excCode != "" {
+		return nil, fmt.Errorf("clickhouse query exception trailer: code=%s body=%s", excCode, strings.TrimSpace(string(data)))
+	}
+	if strings.Contains(sql, "JSONEachRow") {
+		if exc, ok := clickHouseJSONEachRowException(data); ok {
+			return nil, fmt.Errorf("clickhouse streaming exception: %s", exc)
+		}
+	}
 	return data, nil
+}
+
+// clickHouseJSONEachRowException 检测 ClickHouse 在 HTTP 200 流式输出中断后追加的独立异常 JSON 行
+// （格式严格为单键对象 {"exception": "..."}），避免上层业务解码器误判为空行或数据冲突。
+func clickHouseJSONEachRowException(data []byte) (string, bool) {
+	if !bytes.Contains(data, []byte(`"exception"`)) {
+		return "", false
+	}
+	lines := bytes.Split(bytes.TrimSpace(data), []byte{'\n'})
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := bytes.TrimSpace(lines[i])
+		if len(line) == 0 || line[0] != '{' || !bytes.Contains(line, []byte(`"exception"`)) {
+			continue
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(line, &obj); err != nil || len(obj) != 1 {
+			continue
+		}
+		if exc, ok := obj["exception"].(string); ok && strings.TrimSpace(exc) != "" {
+			return strings.TrimSpace(exc), true
+		}
+	}
+	return "", false
 }
 
 func (s *ClickHouseStore) openQueryResponse(ctx context.Context, sql string, settings map[string]string) (*http.Response, error) {

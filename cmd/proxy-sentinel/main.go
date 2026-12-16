@@ -380,6 +380,7 @@ func runRouterFreshCutover(args []string) error {
 	cutoffText := fs.String("indexed-after", "", "fresh index cutoff in RFC3339 format")
 	postgresDSN := fs.String("postgres-dsn", os.Getenv("PROXY_SENTINEL_POSTGRES_DSN"), "PostgreSQL DSN")
 	clickhouseDSN := fs.String("clickhouse-dsn", os.Getenv("PROXY_SENTINEL_CLICKHOUSE_DSN"), "ClickHouse HTTP DSN")
+	fingerprintDir := fs.String("device-fingerprint-dir", firstEnv("PROXY_SENTINEL_DEVICE_FINGERPRINT_DIR", "/opt/proxy-sentinel/data/device-fingerprints"), "device fingerprint library directory")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -390,6 +391,9 @@ func runRouterFreshCutover(args []string) error {
 	if err != nil {
 		return fmt.Errorf("parse router indexed-after: %w", err)
 	}
+	// 与 read-model --lane recognition 保持一致：若现场存在已安装指纹库，先加载其 router-rules.json 版本，
+	// 防止 cutover 写入内嵌版本号导致 recognition-materializer 认领游标时报 rule_version 不匹配。
+	loadRouterRulesForCutover(*fingerprintDir)
 	// A one-off cutoff audit can still span millions of indexed rows on 184.
 	// Give the range-pruned counts time to finish outside the API budget.
 	backend, err := store.NewDBStore(store.Options{Mode: store.ModeDB, SensorID: *sensorID, PostgresDSN: *postgresDSN, ClickHouseDSN: *clickhouseDSN, RequestTimeout: 250 * time.Second})
@@ -405,6 +409,28 @@ func runRouterFreshCutover(args []string) error {
 	}
 	fmt.Fprintf(os.Stdout, "router fresh cutover: sensor=%s cancel_id=%s indexed_after=%s canceled_index_rows=%d\n", *sensorID, *cancelID, cutoff.UTC().Format(time.RFC3339Nano), oldRows)
 	return nil
+}
+
+// loadRouterRulesForCutover 在执行 router fresh-cutover 前按需加载外置指纹库的路由器规则版本；
+// 若目录为空或不存在已安装规则文件，保留二进制内嵌默认规则集。
+func loadRouterRulesForCutover(dir string) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return
+	}
+	for _, candidate := range []string{
+		filepath.Join(dir, "current", "router-rules.json"),
+		filepath.Join(dir, "router-rules.json"),
+	} {
+		raw, err := os.ReadFile(candidate)
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		if loaded, loadErr := fingerprint.LoadRouterRuleSet(raw); loadErr == nil {
+			fingerprint.SetDefaultRouterRuleSet(loaded)
+			return
+		}
+	}
 }
 
 // deriveCollectorKind names the collector that produced the configured input.

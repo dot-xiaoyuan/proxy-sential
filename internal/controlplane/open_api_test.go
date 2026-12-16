@@ -3,6 +3,7 @@ package controlplane
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,14 +12,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"proxy-sentinel/internal/evidence"
 	"proxy-sentinel/internal/store"
 )
 
 type fakeOpenAPIReader struct {
 	store.Reader
-	onlineIPs   []store.OnlineIPItem
-	assessments []evidence.RouterAssessment
+	onlineIPs          []store.OnlineIPItem
+	assessments        []evidence.RouterAssessment
+	accountAssessments map[string][]evidence.RouterAssessment
+	lastRouterQuery    store.RouterQuery
 }
 
 func (f *fakeOpenAPIReader) ListOnlineIPs(_ context.Context, query store.OnlineIPQuery) (store.OnlineIPListResponse, error) {
@@ -82,6 +86,28 @@ func (f *fakeOpenAPIReader) ListOnlineIPs(_ context.Context, query store.OnlineI
 }
 
 func (f *fakeOpenAPIReader) ListRouterObservations(_ context.Context, query store.RouterQuery) (store.RouterAssessmentPage, error) {
+	f.lastRouterQuery = query
+	if acct := strings.TrimSpace(query.AccountID); acct != "" {
+		if mapped, ok := f.accountAssessments[acct]; ok {
+			return store.RouterAssessmentPage{
+				Items: append([]evidence.RouterAssessment(nil), mapped...),
+				Page:  store.RouterAssessmentPageInfo{Limit: query.Limit, Total: len(mapped)},
+			}, nil
+		}
+		out := make([]evidence.RouterAssessment, 0, len(f.assessments))
+		for _, a := range f.assessments {
+			for _, b := range a.AuthBindings {
+				if strings.EqualFold(strings.TrimSpace(b.AccountID), acct) {
+					out = append(out, a)
+					break
+				}
+			}
+		}
+		return store.RouterAssessmentPage{
+			Items: out,
+			Page:  store.RouterAssessmentPageInfo{Limit: query.Limit, Total: len(out)},
+		}, nil
+	}
 	out := make([]evidence.RouterAssessment, 0, len(f.assessments))
 	for _, a := range f.assessments {
 		if query.IP != "" && !strings.EqualFold(a.IP, query.IP) {
@@ -90,14 +116,6 @@ func (f *fakeOpenAPIReader) ListRouterObservations(_ context.Context, query stor
 		if query.Keyword != "" {
 			kw := strings.ToLower(query.Keyword)
 			matched := strings.Contains(strings.ToLower(a.IP+" "+a.MAC+" "+a.Brand+" "+a.Model), kw)
-			if !matched {
-				for _, b := range a.AuthBindings {
-					if strings.Contains(strings.ToLower(b.AccountID), kw) {
-						matched = true
-						break
-					}
-				}
-			}
 			if !matched {
 				continue
 			}
@@ -557,5 +575,322 @@ func TestOpenAPIFastModeBooleansRateLimitAndCallLogs(t *testing.T) {
 	}
 	if logs[0].ToolName != "check_ip_router_status" || logs[1].StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("unexpected call log entries: %+v", logs[:2])
+	}
+}
+
+func TestClassifyOnlineIPVerdictsHandlesCandidateAndRouterPending(t *testing.T) {
+	cases := []struct {
+		name           string
+		item           store.OnlineIPItem
+		wantRouter     string
+		wantShared     string
+		wantEvContains string
+	}{
+		{
+			name: "手机疑似共享 candidate 不被吞掉",
+			item: store.OnlineIPItem{
+				IP:            "10.133.10.1",
+				DeviceType:    "phone",
+				RiskStatus:    "suspected",
+				SharedOutcome: "candidate",
+				RiskReason:    "疑似共享",
+			},
+			wantRouter:     openVerdictNone,
+			wantShared:     openVerdictSuspected,
+			wantEvContains: "疑似共享",
+		},
+		{
+			name: "已确认路由器同时命中 candidate 共享时不得吞掉 sharedVerdict",
+			item: store.OnlineIPItem{
+				IP:              "10.133.10.2",
+				DeviceType:      "router",
+				IsRouter:        true,
+				RouterStatus:    "confirmed",
+				RouterBrand:     "TP-Link",
+				RouterModel:     "TL-XDR3010",
+				ConfidenceScore: 0.95,
+				RiskStatus:      "router",
+				SharedOutcome:   "candidate",
+			},
+			wantRouter: openVerdictConfirmed,
+			wantShared: openVerdictSuspected,
+		},
+		{
+			name: "待复核路由 router_pending（无 router_assessments）视为疑似路由器与疑似共享",
+			item: store.OnlineIPItem{
+				IP:            "10.133.10.3",
+				DeviceType:    "unknown",
+				IsRouter:      false,
+				RiskStatus:    "router",
+				SharedOutcome: "router_pending",
+				RiskReason:    "待复核路由",
+			},
+			wantRouter:     openVerdictSuspected,
+			wantShared:     openVerdictSuspected,
+			wantEvContains: "待复核路由",
+		},
+		{
+			name: "已确认路由器叠加 router_pending 保持路由器 confirmed 且共享 suspected",
+			item: store.OnlineIPItem{
+				IP:              "10.133.10.4",
+				DeviceType:      "router",
+				IsRouter:        true,
+				RouterStatus:    "confirmed",
+				ConfidenceScore: 0.95,
+				RiskStatus:      "router",
+				SharedOutcome:   "router_pending",
+			},
+			wantRouter: openVerdictConfirmed,
+			wantShared: openVerdictSuspected,
+		},
+		{
+			name: "白名单豁免 exempt 保持 none",
+			item: store.OnlineIPItem{
+				IP:            "10.133.10.5",
+				DeviceType:    "phone",
+				RiskStatus:    "exempt",
+				SharedOutcome: "exempt",
+			},
+			wantRouter: openVerdictNone,
+			wantShared: openVerdictNone,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			routerVerdict, sharedVerdict, _, _, ev := classifyOnlineIPVerdicts(tc.item)
+			if routerVerdict != tc.wantRouter || sharedVerdict != tc.wantShared {
+				t.Fatalf("got (router=%q, shared=%q), want (router=%q, shared=%q)", routerVerdict, sharedVerdict, tc.wantRouter, tc.wantShared)
+			}
+			if tc.wantEvContains != "" && !strings.Contains(strings.Join(ev, " "), tc.wantEvContains) {
+				t.Fatalf("expected evidence containing %q, got %v", tc.wantEvContains, ev)
+			}
+		})
+	}
+}
+
+func TestAssessmentToHistoricalRecordSupportsLikelyAndRouterPendingSharedSummary(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		want   string
+	}{
+		{"confirmed", openVerdictConfirmed},
+		{"likely", openVerdictSuspected},
+		{"candidate", openVerdictSuspected},
+		{"router_pending", openVerdictSuspected},
+	} {
+		rec := assessmentToHistoricalRecord(evidence.RouterAssessment{
+			AssessmentID: "ra-" + tc.status,
+			IP:           "10.133.11.1",
+			Status:       "likely",
+			SharedSummary: &evidence.RouterSharedSummary{
+				Status: tc.status,
+			},
+		}, "", false)
+		if rec.SharedProxyVerdict != tc.want {
+			t.Fatalf("SharedSummary.Status=%q got %q want %q", tc.status, rec.SharedProxyVerdict, tc.want)
+		}
+	}
+}
+
+func TestFetchHistoricalSharedObservationsMatchesRealPostgresSchema(t *testing.T) {
+	now := time.Date(2026, 12, 16, 4, 0, 0, 0, time.UTC)
+	since := now.Add(-7 * 24 * time.Hour)
+	cols := []string{
+		"observation_id", "ip", "account_id", "endpoint_id",
+		"status", "outcome", "confidence", "basis", "reason",
+		"device_lower_bound", "first_seen", "last_seen",
+	}
+
+	t.Run("按 IP 查询走 INNER JOIN 过滤噪音且不读取 JSONB TOAST 列", func(t *testing.T) {
+		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherFunc(func(expected, actual string) error {
+			if strings.Contains(actual, "o.observation->") {
+				return errors.New("按 IP 查历史共享禁止读取 o.observation JSONB TOAST 列")
+			}
+			return sqlmock.QueryMatcherRegexp.Match(expected, actual)
+		})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+
+		mock.ExpectQuery(`(?s)SELECT o\.observation_id,\s*COALESCE\(host\(o\.ip\), ''\),\s*COALESCE\(f\.account_id, ''\).*FROM shared_behavior_observations o\s*INNER JOIN shared_access_findings f ON f\.observation_id = o\.observation_id\s*WHERE o\.ip = \$1::inet\s*AND o\.last_seen >= \$2\s*AND o\.status IN \('confirmed', 'likely', 'candidate'\)\s*AND o\.confidence > 0\s*AND f\.outcome IN \('confirmed', 'candidate', 'router_pending'\)`).
+			WithArgs("10.133.20.1", since).
+			WillReturnRows(sqlmock.NewRows(cols).
+				AddRow("obs-ip-1", "10.133.20.1", "acct-1", "mac:11:22:33:44:55:66", "likely", "candidate", 78, "ieee1905_association", "多端并发 TTL", 3, now.Add(-2*time.Hour), now.Add(-time.Hour)).
+				AddRow("obs-ip-2", "10.133.20.1", "acct-2", "mac:11:22:33:44:55:77", "candidate", "router_pending", 65, "", "待复核路由器共享", 2, now.Add(-4*time.Hour), now.Add(-3*time.Hour)))
+
+		s := &Server{readDB: db}
+		records, qErr := s.fetchHistoricalSharedObservations(context.Background(), "10.133.20.1", "", since, "acct-1", true)
+		if qErr != nil {
+			t.Fatalf("unexpected error: %v", qErr)
+		}
+		if len(records) != 2 {
+			t.Fatalf("expected 2 records, got %+v", records)
+		}
+		if records[0].SharedProxyVerdict != openVerdictSuspected || records[0].RouterVerdict != openVerdictNone || records[0].MatchesCurrentAccount == nil || !*records[0].MatchesCurrentAccount {
+			t.Fatalf("unexpected likely ip record: %+v", records[0])
+		}
+		if records[1].SharedProxyVerdict != openVerdictSuspected || records[1].RouterVerdict != openVerdictSuspected || records[1].MAC != "11:22:33:44:55:77" {
+			t.Fatalf("unexpected router_pending ip record: %+v", records[1])
+		}
+		if !strings.Contains(strings.Join(records[1].EvidenceSummary, " "), "待复核路由器共享") {
+			t.Fatalf("expected reason in evidence summary, got %v", records[1].EvidenceSummary)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("按账号查询命中部分索引且不读取 JSONB TOAST 列", func(t *testing.T) {
+		db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherFunc(func(expected, actual string) error {
+			if strings.Contains(actual, "o.observation->") {
+				return errors.New("按账号查历史共享禁止读取 o.observation JSONB TOAST 列")
+			}
+			return sqlmock.QueryMatcherRegexp.Match(expected, actual)
+		})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+
+		mock.ExpectQuery(`(?s)FROM shared_access_findings f\s*JOIN shared_behavior_observations o ON o\.observation_id = f\.observation_id\s*WHERE f\.account_id <> ''\s*AND f\.account_id = \$1\s*AND f\.observed_at >= \$2\s*AND f\.outcome IN \('confirmed', 'candidate', 'router_pending'\)`).
+			WithArgs("202600008888", since).
+			WillReturnRows(sqlmock.NewRows(cols).
+				AddRow("obs-acct-1", "10.133.21.9", "202600008888", "mac:aa:bb:cc:dd:ee:10", "confirmed", "confirmed", 96, "authenticated_router", "认证出口命中路由器共享", 4, now.Add(-6*time.Hour), now.Add(-5*time.Hour)).
+				AddRow("obs-acct-2", "10.133.21.10", "202600008888", "", "candidate", "candidate", 60, "ttl_path", "多终端特征候选", 2, now.Add(-12*time.Hour), now.Add(-10*time.Hour)))
+
+		s := &Server{readDB: db}
+		records, qErr := s.fetchHistoricalSharedObservations(context.Background(), "", "202600008888", since, "202600008888", false)
+		if qErr != nil {
+			t.Fatalf("unexpected error: %v", qErr)
+		}
+		if len(records) != 2 {
+			t.Fatalf("expected 2 records, got %+v", records)
+		}
+		if records[0].RouterVerdict != openVerdictConfirmed || records[0].SharedProxyVerdict != openVerdictConfirmed || records[0].Confidence != 96 {
+			t.Fatalf("unexpected confirmed account record: %+v", records[0])
+		}
+		if records[1].RouterVerdict != openVerdictNone || records[1].SharedProxyVerdict != openVerdictSuspected {
+			t.Fatalf("unexpected candidate account record: %+v", records[1])
+		}
+		if !strings.Contains(strings.Join(records[0].EvidenceSummary, " "), "至少 4 台") || !strings.Contains(strings.Join(records[0].EvidenceSummary, " "), "authenticated_router") {
+			t.Fatalf("unexpected evidence summary: %v", records[0].EvidenceSummary)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("数据库报错返回错误而非静默吞错", func(t *testing.T) {
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+
+		mock.ExpectQuery(`FROM shared_access_findings f`).
+			WithArgs("202600007777", since).
+			WillReturnError(errors.New("simulated db error"))
+
+		s := &Server{readDB: db}
+		if _, qErr := s.fetchHistoricalSharedObservations(context.Background(), "", "202600007777", since, "202600007777", false); qErr == nil {
+			t.Fatal("expected query error to be returned")
+		}
+	})
+}
+
+func TestOpenAPIAccountHistoryRouterAndSharedWithoutCurrentAuthBindings(t *testing.T) {
+	s, openToken, _ := newTestOpenAPIServer(t)
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339)
+
+	// 1. 按 IP 查历史路由也应携带 IncludeExpired=true，避免漏掉 24h TTL 外但在窗口内的历史记录。
+	reader := s.reader.(*fakeOpenAPIReader)
+	ipReq := httptest.NewRequest(http.MethodGet, "/api/v1/open/router-status/by-ip?ip=10.133.9.200&days=7", nil)
+	ipReq.Header.Set("Authorization", "Bearer "+openToken)
+	ipRec := httptest.NewRecorder()
+	s.serveAPI(ipRec, ipReq)
+	if ipRec.Code != http.StatusOK || !reader.lastRouterQuery.IncludeExpired {
+		t.Fatalf("by-ip history query should set IncludeExpired=true, code=%d query=%+v", ipRec.Code, reader.lastRouterQuery)
+	}
+
+	// 2. 离线账号历史路由评估：AuthBindings 为空，通过 AccountID 精确查询命中。
+	reader.accountAssessments = map[string][]evidence.RouterAssessment{
+		"offline-hist-router-acct": {
+			{
+				AssessmentID:    "ra-offline-no-live-binding",
+				EndpointID:      "mac:9c:47:82:fa:15:fb",
+				IP:              "10.133.99.88",
+				MAC:             "9c:47:82:fa:15:fb",
+				Brand:           "Huawei",
+				Model:           "AX6",
+				Status:          "confirmed",
+				ConfirmedRouter: true,
+				Confidence:      94,
+				Sources:         []string{"dhcp", "ssdp"},
+				FirstSeen:       now.Add(-48 * time.Hour).Format(time.RFC3339),
+				LastSeen:        nowStr,
+				AuthBindings:    nil,
+			},
+		},
+		"202600001111": {
+			{
+				AssessmentID:    "ra-online-acct-expired-hist",
+				EndpointID:      "mac:aa:bb:cc:dd:ee:01",
+				IP:              "10.133.4.55",
+				MAC:             "aa:bb:cc:dd:ee:01",
+				Brand:           "Xiaomi",
+				Model:           "AX3000",
+				Status:          "confirmed",
+				ConfirmedRouter: true,
+				Confidence:      91,
+				Sources:         []string{"dhcp", "ssdp"},
+				FirstSeen:       now.Add(-72 * time.Hour).Format(time.RFC3339),
+				LastSeen:        now.Add(-36 * time.Hour).Format(time.RFC3339),
+				AuthBindings:    nil,
+			},
+		},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/open/router-status/by-account?account_id=offline-hist-router-acct&days=7", nil)
+	req.Header.Set("Authorization", "Bearer "+openToken)
+	rec := httptest.NewRecorder()
+	s.serveAPI(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp OpenAccountRouterStatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if reader.lastRouterQuery.AccountID != "offline-hist-router-acct" || reader.lastRouterQuery.Keyword != "" || !reader.lastRouterQuery.IncludeExpired {
+		t.Fatalf("expected AccountID query with IncludeExpired=true and empty Keyword, got %+v", reader.lastRouterQuery)
+	}
+	if resp.Online || !resp.UsingRouter || resp.RouterVerdict != openVerdictConfirmed || resp.VerdictScope != "history" {
+		t.Fatalf("expected historical confirmed router verdict, got %+v", resp)
+	}
+	if resp.History.RecordCount != 1 || resp.History.Records[0].AccountID != "offline-hist-router-acct" || resp.History.Records[0].Brand != "Huawei" {
+		t.Fatalf("unexpected history records: %+v", resp.History)
+	}
+
+	// 3. 在线账号查历史路由评估：透传 SeedEndpoints/SeedMACs，且无 AuthBindings 的历史评估同步标记 MatchesCurrentAccount=true。
+	onlineReq := httptest.NewRequest(http.MethodGet, "/api/v1/open/router-status/by-account?account_id=202600001111&days=7", nil)
+	onlineReq.Header.Set("Authorization", "Bearer "+openToken)
+	onlineRec := httptest.NewRecorder()
+	s.serveAPI(onlineRec, onlineReq)
+	if onlineRec.Code != http.StatusOK {
+		t.Fatalf("online account status=%d body=%s", onlineRec.Code, onlineRec.Body.String())
+	}
+	var onlineResp OpenAccountRouterStatusResponse
+	if err := json.Unmarshal(onlineRec.Body.Bytes(), &onlineResp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(reader.lastRouterQuery.SeedMACs) != 1 || reader.lastRouterQuery.SeedMACs[0] != "aa:bb:cc:dd:ee:01" ||
+		len(reader.lastRouterQuery.SeedEndpoints) != 1 || reader.lastRouterQuery.SeedEndpoints[0] != "mac:aa:bb:cc:dd:ee:01" {
+		t.Fatalf("expected SeedEndpoints/SeedMACs propagated from online devices, got %+v", reader.lastRouterQuery)
+	}
+	if !onlineResp.Online || onlineResp.History.RecordCount != 1 || onlineResp.History.Records[0].MatchesCurrentAccount == nil || !*onlineResp.History.Records[0].MatchesCurrentAccount {
+		t.Fatalf("expected MatchesCurrentAccount=true on online account historical router record, got %+v", onlineResp.History)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -210,20 +211,25 @@ func Run(args []string) error {
 	db.SetMaxIdleConns(store.PostgresPoolLimit(4))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	disableDiscoveryProjection := streamDiscoveryProjectionDisabled()
 	if *deviceManifestWrites {
 		if *ttlPath == "" && *handshakePath == "" && *routerProbePath == "" {
 			return errors.New("device signal manifest writer requires a device-signals source")
 		}
-		if err := verifyDeviceSignalManifestSchema(ctx, db); err != nil {
-			return err
+		if !disableDiscoveryProjection {
+			if err := verifyDeviceSignalManifestSchema(ctx, db); err != nil {
+				return err
+			}
 		}
 	}
 	if *deviceStream4Keys {
 		if *ttlPath == "" && *handshakePath == "" && *routerProbePath == "" {
 			return errors.New("device signal stream4 key writer requires a device-signals source")
 		}
-		if err := verifyDeviceSignalStream4Schema(ctx, db); err != nil {
-			return err
+		if !disableDiscoveryProjection {
+			if err := verifyDeviceSignalStream4Schema(ctx, db); err != nil {
+				return err
+			}
 		}
 	}
 	if library != nil {
@@ -300,8 +306,10 @@ WHERE state='active' AND sensor_id=$1 AND (source_kind='zeek-dhcp' OR source_kin
 	if err != nil {
 		return err
 	}
-	projector := discovery.StreamDiscoveryProjector{DB: db, DeviceSignalManifestWrites: *deviceManifestWrites}
-	writer := store.StreamLaneWriter{ClickHouse: ch, Projector: projector, RiskQueue: projector, SharedQueue: store.StreamSharedJobQueue{DB: db, RequiredSources: requiredShared}}
+	writer := newStreamLaneWriter(ch, db, *deviceManifestWrites, requiredShared, disableDiscoveryProjection)
+	if disableDiscoveryProjection {
+		fmt.Fprintln(os.Stderr, "stream-run discovery projection disabled by environment; skipping PostgreSQL stream_discovery_* writes")
+	}
 	if *messagePath != "" {
 		writer.DeviceLeaseDB = db
 	}
@@ -397,4 +405,59 @@ func verifyDeviceSignalStream4Schema(ctx context.Context, db *sql.DB) error {
 		return errors.New("device signal stream4 schema PG248 is not installed")
 	}
 	return nil
+}
+
+// streamDiscoveryProjectionDisabled 判断当前节点是否通过环境配置显式关闭了 204 资产发现投影写入。
+// 未显式配置时默认返回 false，确保兼容既有单测及开启资产发现的节点（如 30 节点）；
+// 防代理专用节点（如 184/109）在关闭 discovery 后可跳过无效的 stream_discovery_* 写入，避免拖垮 PG WAL 与 autovacuum。
+func streamDiscoveryProjectionDisabled() bool {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_STREAM_DISCOVERY_PROJECTION_DISABLED")), "true") {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_PASSIVE_DISCOVERY_DISABLED")), "true") {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_DISCOVERY_V2")), "false") {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_DISCOVERY_ENABLED")), "false") {
+		return true
+	}
+	return false
+}
+
+// noopStreamDiscoveryProjector 在关闭 204 资产发现投影时安全吸收待投影段的投影、归档确认与完结见证，
+// 使已入 journal 的历史段与新段均能正常完结并释放磁盘队列，同时完全不写入 stream_discovery_* 表。
+type noopStreamDiscoveryProjector struct{}
+
+func (noopStreamDiscoveryProjector) ProjectStreamSegment(context.Context, string, streamlog.Segment) error {
+	return nil
+}
+
+func (noopStreamDiscoveryProjector) ReconcileStreamProjection(context.Context, string, streamlog.Segment) error {
+	return nil
+}
+
+func (noopStreamDiscoveryProjector) MarkStreamArchiveConfirmed(context.Context, string, streamlog.Segment) error {
+	return nil
+}
+
+func (noopStreamDiscoveryProjector) MarkStreamSegmentFinalized(context.Context, string, streamlog.Segment) error {
+	return nil
+}
+
+// newStreamLaneWriter 构建流式入库写入器。
+// 即使关闭 204 资产发现投影，RiskQueue（risk_feature_dirty_subjects）与 SharedQueue（共享观测作业队列）仍保持启用。
+func newStreamLaneWriter(ch *store.ClickHouseStore, db *sql.DB, deviceManifestWrites bool, requiredShared map[string]string, disableDiscoveryProjection bool) store.StreamLaneWriter {
+	realProjector := discovery.StreamDiscoveryProjector{DB: db, DeviceSignalManifestWrites: deviceManifestWrites}
+	var projector store.StreamProjector = realProjector
+	if disableDiscoveryProjection {
+		projector = noopStreamDiscoveryProjector{}
+	}
+	return store.StreamLaneWriter{
+		ClickHouse:  ch,
+		Projector:   projector,
+		RiskQueue:   realProjector,
+		SharedQueue: store.StreamSharedJobQueue{DB: db, RequiredSources: requiredShared},
+	}
 }

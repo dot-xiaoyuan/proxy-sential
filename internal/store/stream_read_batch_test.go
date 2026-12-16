@@ -49,7 +49,8 @@ func TestStreamBodiesBatchReadUsesBoundedPhysicalLocator(t *testing.T) {
 	if len(queries) != 2 ||
 		!strings.Contains(queries[0], "FROM stream_event_body_evidence_v2 PREWHERE event_key IN ('fresh:a','fresh:b') WHERE archive_month=202610 AND scope_id='scope-a' LIMIT 202") ||
 		!strings.Contains(queries[0], "optimize_move_to_prewhere=0") ||
-		!strings.Contains(queries[1], "scope_id='scope-a' AND (event_key,content_sha256) IN") ||
+		!strings.Contains(queries[1], "PREWHERE event_key IN ('fresh:a','fresh:b') WHERE archive_month=202610 AND scope_id='scope-a' AND (event_key,content_sha256) IN") ||
+		!strings.Contains(queries[1], "optimize_move_to_prewhere=0") ||
 		!strings.Contains(queries[1], "LIMIT 1 BY scope_id,event_key,content_sha256") {
 		t.Fatalf("body read did not use narrow metadata and exact body queries: %+v", queries)
 	}
@@ -145,5 +146,64 @@ func TestStreamCoverageBodyCacheKeepsMetadataAndCaseVerification(t *testing.T) {
 	}
 	if metadataReads != 4 || bodyReads != 2 || !strings.Contains(metadataQuery, "PREWHERE archive_month=202610 AND scope_id='scope-a' AND event_key IN") {
 		t.Fatalf("case path reused live cache: metadata=%d body=%d", metadataReads, bodyReads)
+	}
+}
+
+// TestStreamBodiesBatchReadRejectsClickHouseStreamingException 验证 ClickHouse 在 HTTP 200 流式输出后
+// 追加 {"exception":"..."} 或带异常响应头时，必须返回普通查询错误而非误报 ErrContentConflict (unrequested_row)。
+func TestStreamBodiesBatchReadRejectsClickHouseStreamingException(t *testing.T) {
+	event := normalized.Event{EventID: "a", Timestamp: "2026-10-25T08:30:00Z", Type: "device"}
+	body, _ := json.Marshal(event)
+	sum := sha256.Sum256(body)
+	ref := StreamBodyRef{Class: "evidence", Month: "202610", Scope: "scope-a", Key: "fresh:a", SHA256: hex.EncodeToString(sum[:]), BodyLayout: "v2"}
+
+	for _, tc := range []struct {
+		name           string
+		headerCode     string
+		appendExcLine  bool
+		wantErrContain string
+	}{
+		{
+			name:           "流式末尾JSON异常行",
+			appendExcLine:  true,
+			wantErrContain: "Code: 159",
+		},
+		{
+			name:           "HTTP异常响应头",
+			headerCode:     "159",
+			wantErrContain: "code=159",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				query, _ := io.ReadAll(r.Body)
+				if !strings.Contains(string(query), "SELECT scope_id,event_key,content_sha256,body FROM") {
+					_ = json.NewEncoder(w).Encode(map[string]string{"scope_id": ref.Scope, "event_key": ref.Key, "content_sha256": ref.SHA256})
+					return
+				}
+				if tc.headerCode != "" {
+					w.Header().Set("X-ClickHouse-Exception-Code", tc.headerCode)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]string{"scope_id": ref.Scope, "event_key": ref.Key, "content_sha256": ref.SHA256, "body": string(body)})
+				if tc.appendExcLine {
+					_, _ = w.Write([]byte(`{"exception": "Code: 159. DB::Exception: Timeout exceeded: elapsed 10050 ms, maximum: 10000 ms. (TIMEOUT_EXCEEDED)"}` + "\n"))
+				}
+			}))
+			defer server.Close()
+			ch, err := NewClickHouseStore(ClickHouseOptions{DSN: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = ch.GetStreamEventsByRefs(context.Background(), []StreamBodyRef{ref})
+			if err == nil {
+				t.Fatal("expected streaming timeout error, got nil")
+			}
+			if errors.Is(err, streamlog.ErrContentConflict) {
+				t.Fatalf("ClickHouse 超时异常被误判为内容冲突: %v", err)
+			}
+			if !strings.Contains(err.Error(), tc.wantErrContain) {
+				t.Fatalf("unexpected error = %v, want substring %q", err, tc.wantErrContain)
+			}
+		})
 	}
 }

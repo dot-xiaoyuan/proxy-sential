@@ -6,6 +6,8 @@ func TestMACVendorBrandReferences(t *testing.T) {
 	for _, c := range []struct{ vendor, want string }{
 		{"Huawei Technologies Co.,Ltd.", "Huawei"}, {"vivo Mobile Communication Co., Ltd.", "Vivo"},
 		{"Guangdong OPPO Mobile Telecommunications Corp.,Ltd", "OPPO"}, {"Apple, Inc.", "Apple"},
+		{"Phicomm (Shanghai) Co., Ltd.", "Phicomm"}, {"Shanghai Feixun Communication Co.,Ltd.", "Phicomm"},
+		{"TP-LINK TECHNOLOGIES CO.,LTD.", "TP-Link"}, {"Tenda Technology Co.,Ltd.", "Tenda"},
 		{"Intel Corporation", ""}, {"Realtek Semiconductor Corp.", ""}, {"VMware, Inc.", ""}, {"Parallels, Inc.", ""},
 		{"Unknown vendor", ""}, {"HuaweiFake Company", ""},
 	} {

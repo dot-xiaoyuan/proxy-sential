@@ -244,7 +244,7 @@ func (s *DBStore) runStreamRouterRecognitionMaterializer(ctx context.Context, se
 			fmt.Fprintf(os.Stderr, "stream router recognition claim budget reached: claims=%d\n", claims)
 			return
 		}
-		timer := time.NewTimer(streamRouterClaimDelay(claimed, processed, err))
+		timer := time.NewTimer(streamRouterClaimDelayForCursor(claimed, processed, cursor.IndexedAt, time.Now().UTC(), err))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -266,9 +266,23 @@ func parseStreamRouterClaimBudget(raw string) (int, error) {
 	return value, nil
 }
 
+const (
+	streamRouterBacklogLagThreshold = 2 * time.Minute
+	streamRouterBacklogClaimDelay   = 150 * time.Millisecond
+)
+
 func streamRouterClaimDelay(claimed bool, processed int, runErr error) time.Duration {
+	return streamRouterClaimDelayForCursor(claimed, processed, time.Time{}, time.Time{}, runErr)
+}
+
+// streamRouterClaimDelayForCursor 根据游标滞后程度动态调节批次间等待：
+// 积压超过 2 分钟时缩短为 150ms 加速追赶（避免吞吐低于实时流入速率）；追平实时后保持 1s 节流。
+func streamRouterClaimDelayForCursor(claimed bool, processed int, cursorIndexedAt, now time.Time, runErr error) time.Duration {
 	if claimed && runErr == nil && processed > 0 {
-		// Bounded claims still need a pause after a successful cursor commit.
+		if !cursorIndexedAt.IsZero() && !now.IsZero() && now.Sub(cursorIndexedAt) > streamRouterBacklogLagThreshold {
+			return streamRouterBacklogClaimDelay
+		}
+		// 正常实时消费维持 1 秒温和间隔，避免低积压时高频争抢租约。
 		return time.Second
 	}
 	return 5 * time.Second

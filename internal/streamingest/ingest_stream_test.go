@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"proxy-sentinel/internal/discovery"
 	"proxy-sentinel/internal/realtime"
 	"proxy-sentinel/internal/streamlog"
 )
@@ -200,5 +201,71 @@ func TestDeviceSignalRestartAcceptsAuditedInodeReuse(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// TestStreamDiscoveryProjectionDisabledSwitch 验证资产发现投影关闭开关的默认兼容性与显式关闭行为，
+// 并验证关闭后跳过 stream_discovery_* 写入的同时仍保留 RiskQueue 风险特征队列能力。
+func TestStreamDiscoveryProjectionDisabledSwitch(t *testing.T) {
+	clearEnvs := func(t *testing.T) {
+		t.Setenv("PROXY_SENTINEL_STREAM_DISCOVERY_PROJECTION_DISABLED", "")
+		t.Setenv("PROXY_SENTINEL_PASSIVE_DISCOVERY_DISABLED", "")
+		t.Setenv("PROXY_SENTINEL_DISCOVERY_V2", "")
+		t.Setenv("PROXY_SENTINEL_DISCOVERY_ENABLED", "")
+	}
+	clearEnvs(t)
+	if streamDiscoveryProjectionDisabled() {
+		t.Fatal("默认未配置环境变量时应保持开启资产发现投影以兼容既有节点")
+	}
+	t.Setenv("PROXY_SENTINEL_DISCOVERY_V2", "true")
+	if streamDiscoveryProjectionDisabled() {
+		t.Fatal("PROXY_SENTINEL_DISCOVERY_V2=true 时不应关闭资产发现投影")
+	}
+
+	for _, tc := range []struct {
+		key, val string
+	}{
+		{"PROXY_SENTINEL_DISCOVERY_V2", "false"},
+		{"PROXY_SENTINEL_DISCOVERY_ENABLED", "false"},
+		{"PROXY_SENTINEL_PASSIVE_DISCOVERY_DISABLED", "true"},
+		{"PROXY_SENTINEL_STREAM_DISCOVERY_PROJECTION_DISABLED", "true"},
+	} {
+		t.Run(tc.key+"="+tc.val, func(t *testing.T) {
+			clearEnvs(t)
+			t.Setenv(tc.key, tc.val)
+			if !streamDiscoveryProjectionDisabled() {
+				t.Fatalf("设置 %s=%s 后应关闭资产发现投影", tc.key, tc.val)
+			}
+		})
+	}
+
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	writer := newStreamLaneWriter(nil, db, true, nil, true)
+	if _, ok := writer.Projector.(noopStreamDiscoveryProjector); !ok {
+		t.Fatalf("关闭投影时未使用 noopStreamDiscoveryProjector: %T", writer.Projector)
+	}
+	if _, ok := writer.RiskQueue.(discovery.StreamDiscoveryProjector); !ok {
+		t.Fatalf("关闭投影时不应禁用 RiskQueue: %T", writer.RiskQueue)
+	}
+	seg := streamlog.Segment{
+		Epoch: "fresh", Source: "device-signals", SourcePath: "/signals/ttl.jsonl",
+		NeedsProjection: true, RiskFeaturesRequired: false,
+	}
+	if err := writer.Project(context.Background(), "seg-1", seg); err != nil {
+		t.Fatalf("noop Project 失败: %v", err)
+	}
+	if err := writer.ReconcileProjection(context.Background(), "seg-1", seg); err != nil {
+		t.Fatalf("noop ReconcileProjection 失败: %v", err)
+	}
+	if err := writer.FinalizeSegment(context.Background(), "seg-1", seg); err != nil {
+		t.Fatalf("noop FinalizeSegment 失败: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("关闭资产发现投影后仍发生了意外 PG 查询: %v", err)
 	}
 }

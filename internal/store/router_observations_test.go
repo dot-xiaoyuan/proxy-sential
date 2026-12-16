@@ -307,3 +307,184 @@ func TestEndpointRouterEvidenceMatchesByMACWhenAssessmentEndpointEmpty(t *testin
 		t.Fatal(err)
 	}
 }
+
+func TestRouterWhereIncludeExpiredKeepsRoleEvidenceGuard(t *testing.T) {
+	where, args, err := routerWhere(RouterQuery{IncludeExpired: true, IncludeCandidates: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(where, "expires_at>now()") {
+		t.Fatalf("IncludeExpired=true 不应保留 expires_at>now() 过滤: %s", where)
+	}
+	for _, fragment := range []string{"ip IS NOT NULL", "brand_reference_only=false", "role='router'", "active_router_fact.conflict=false", "active_router_fact.exclusion=false", "active_router_fact.data->>'role'='router'"} {
+		if !strings.Contains(where, fragment) {
+			t.Fatalf("IncludeExpired=true 缺少角色证据保护条件 %q: %s", fragment, where)
+		}
+	}
+	if len(args) != 0 {
+		t.Fatalf("unexpected args: %#v", args)
+	}
+}
+
+func TestListRouterObservationsByAccountUsesIndexedIdentityLookups(t *testing.T) {
+	if strings.Contains(accountRouterIdentitiesSQL, "account_identity_session_projection") {
+		t.Fatalf("accountRouterIdentitiesSQL 不得扫描无 account_id 索引的 account_identity_session_projection: %s", accountRouterIdentitiesSQL)
+	}
+	db, mock, err := sqlmock.New(sqlmock.ValueConverterOption(passthroughConverter{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	now := time.Date(2026, 12, 16, 4, 0, 0, 0, time.UTC)
+	since := now.Add(-7 * 24 * time.Hour)
+	infraFalse := false
+
+	// 1. 按账号从三个已建索引来源收集终端标识与 MAC（并合并透传的 SeedEndpoints/SeedMACs）。
+	mock.ExpectQuery(`(?s)FROM endpoint_inventory_accounts.*WHERE account_id=\$1.*FROM account_sessions.*WHERE account_id=\$1\s+AND started_at>=\$2.*FROM account_sessions.*WHERE account_id=\$1\s+AND ended_at IS NULL`).
+		WithArgs("202600009999", since).
+		WillReturnRows(sqlmock.NewRows([]string{"endpoint_id", "mac"}).
+			AddRow("mac:9c:47:82:fa:15:fa", "").
+			AddRow("", "AA-BB-CC-DD-EE-FF"))
+
+	// 2. 走 router_assessment_identity 与 unnest+LATERAL(shared_device_profile_router_mac) 双索引查 router_assessments。
+	assessmentCols := []string{"assessment", "confidence", "assessment_id", "first_seen", "last_seen", "expires_at"}
+	mock.ExpectQuery(`(?s)WITH candidates AS \(.*endpoint_id=ANY\(\$1::text\[\]\).*FROM unnest\(\$2::text\[\]\) AS m\(mac_hex\)\s*JOIN LATERAL \(.*regexp_replace\(lower\(mac\),'\[\^0-9a-f\]','','g'\)=m\.mac_hex.*infrastructure=\$3.*last_seen >= \$4::timestamptz.*ORDER BY last_seen DESC\s*LIMIT 10.*\) r ON true.*DISTINCT ON \(device_key\).*LIMIT \$5`).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), false, since.Format(time.RFC3339), 31).
+		WillReturnRows(sqlmock.NewRows(assessmentCols).
+			AddRow([]byte(`{"assessment_id":"ra-hist-1","endpoint_id":"mac:9c:47:82:fa:15:fa","ip":"10.133.9.200","mac":"9c:47:82:fa:15:fa","brand":"TP-Link","model":"TL-XDR3010","status":"confirmed","confirmed_router":true,"confidence":92}`), 92, "ra-hist-1", now.Add(-48*time.Hour), now.Add(-36*time.Hour), now.Add(-12*time.Hour)))
+
+	// 3. 依次附加在线认证会话（离线为空）、设备库标签、最新共享摘要。
+	mock.ExpectQuery(`(?s)WITH projection AS`).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"document", "confirmed"}))
+	mock.ExpectQuery(`(?s)FROM endpoint_recognition_summary`).
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"endpoint_id", "libs"}))
+	mock.ExpectQuery(`(?s)FROM unnest\(\$1::inet\[\]\)`).
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"ip", "observation", "current"}))
+
+	s := &PostgresStore{db: db}
+	page, err := s.ListRouterObservations(context.Background(), RouterQuery{
+		AccountID:         "202600009999",
+		SeedEndpoints:     []string{"mac:11:22:33:44:55:66"},
+		SeedMACs:          []string{"11:22:33:44:55:66"},
+		LastSeenFrom:      since.Format(time.RFC3339),
+		IncludeCandidates: true,
+		IncludeExpired:    true,
+		Infrastructure:    &infraFalse,
+		Limit:             30,
+	})
+	if err != nil {
+		t.Fatalf("ListRouterObservations by account err=%v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].AssessmentID != "ra-hist-1" || page.Items[0].Brand != "TP-Link" || len(page.Items[0].AuthBindings) != 0 {
+		t.Fatalf("unexpected account router page: %+v", page)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListRouterObservationsByAccountEmptyIdentitiesSkipsAssessmentScan(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	since := time.Date(2026, 12, 9, 4, 0, 0, 0, time.UTC)
+	mock.ExpectQuery(`(?s)FROM endpoint_inventory_accounts`).
+		WithArgs("unknown-acct", since).
+		WillReturnRows(sqlmock.NewRows([]string{"endpoint_id", "mac"}))
+
+	page, err := (&PostgresStore{db: db}).ListRouterObservations(context.Background(), RouterQuery{
+		AccountID:    "unknown-acct",
+		LastSeenFrom: since.Format(time.RFC3339),
+		Limit:        20,
+	})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if len(page.Items) != 0 || page.Page.HasMore {
+		t.Fatalf("expected empty page, got %+v", page)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListRouterObservationsByAccountUsesSeedMACWhenHistoryEmpty(t *testing.T) {
+	db, mock, err := sqlmock.New(sqlmock.ValueConverterOption(passthroughConverter{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	now := time.Date(2026, 12, 16, 4, 0, 0, 0, time.UTC)
+	since := now.Add(-7 * 24 * time.Hour)
+	mock.ExpectQuery(`(?s)FROM endpoint_inventory_accounts`).
+		WithArgs("fresh-online-acct", since).
+		WillReturnRows(sqlmock.NewRows([]string{"endpoint_id", "mac"}))
+	mock.ExpectQuery(`(?s)FROM unnest\(\$2::text\[\]\) AS m\(mac_hex\)\s*JOIN LATERAL`).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), since.Format(time.RFC3339), 21).
+		WillReturnRows(sqlmock.NewRows([]string{"assessment", "confidence", "assessment_id", "first_seen", "last_seen", "expires_at"}).
+			AddRow([]byte(`{"assessment_id":"ra-seed-1","ip":"10.133.9.201","mac":"68:db:54:2f:15:31","brand":"Phicomm","status":"likely","confidence":80}`), 80, "ra-seed-1", now.Add(-time.Hour), now, now.Add(23*time.Hour)))
+	mock.ExpectQuery(`(?s)WITH projection AS`).
+		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"document", "confirmed"}))
+	mock.ExpectQuery(`(?s)FROM endpoint_recognition_summary`).
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"endpoint_id", "libs"}))
+	mock.ExpectQuery(`(?s)FROM unnest\(\$1::inet\[\]\)`).
+		WithArgs(sqlmock.AnyArg()).
+		WillReturnRows(sqlmock.NewRows([]string{"ip", "observation", "current"}))
+
+	page, err := (&PostgresStore{db: db}).ListRouterObservations(context.Background(), RouterQuery{
+		AccountID:      "fresh-online-acct",
+		SeedMACs:       []string{"68:db:54:2f:15:31"},
+		LastSeenFrom:   since.Format(time.RFC3339),
+		IncludeExpired: true,
+		Limit:          20,
+	})
+	if err != nil {
+		t.Fatalf("unexpected err: %v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].AssessmentID != "ra-seed-1" {
+		t.Fatalf("expected seed mac match, got %+v", page)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSharedFindingsAccountIndexMigrationIsAdditiveAndPartial(t *testing.T) {
+	path := filepath.Join("..", "..", "migrations", "postgres", "275_shared_findings_account_index.sql")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlText := string(body)
+	for _, fragment := range []string{
+		"CREATE INDEX IF NOT EXISTS shared_findings_account_observed_idx",
+		"ON shared_access_findings (account_id, observed_at DESC, observation_id DESC)",
+		"WHERE account_id <> ''",
+	} {
+		if !strings.Contains(sqlText, fragment) {
+			t.Fatalf("migration 275 missing %q", fragment)
+		}
+	}
+	for _, forbidden := range []string{"CONCURRENTLY", "DROP TABLE", "TRUNCATE", "DELETE FROM"} {
+		// 仅检查非注释语句，避免注释提示误触发。
+		for _, line := range strings.Split(sqlText, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "--") {
+				continue
+			}
+			if strings.Contains(strings.ToUpper(trimmed), forbidden) {
+				t.Fatalf("migration 275 statement must not contain %q: %s", forbidden, trimmed)
+			}
+		}
+	}
+}

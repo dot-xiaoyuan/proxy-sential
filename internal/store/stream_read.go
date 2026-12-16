@@ -179,12 +179,17 @@ func (s *ClickHouseStore) getStreamBodiesByRefs(ctx context.Context, refs []Stre
 				continue
 			}
 			var row struct {
-				Scope string `json:"scope_id"`
-				Key   string `json:"event_key"`
-				Hash  string `json:"content_sha256"`
+				Scope     string `json:"scope_id"`
+				Key       string `json:"event_key"`
+				Hash      string `json:"content_sha256"`
+				Exception string `json:"exception"`
 			}
 			if err := json.Unmarshal(line, &row); err != nil {
 				return nil, err
+			}
+			// 纵深防御：若底层仍透传流式异常行，必须按查询失败返回而非误报数据冲突。
+			if row.Exception != "" {
+				return nil, fmt.Errorf("clickhouse stream metadata query exception: %s", row.Exception)
 			}
 			key := row.Scope + "\x00" + row.Key
 			ref, found := expected[key]
@@ -207,6 +212,7 @@ func (s *ClickHouseStore) getStreamBodiesByRefs(ctx context.Context, refs []Stre
 		// conflicting physical row or a missing original must remain visible.
 		// Only the wide body read may use recently verified immutable bytes.
 		bodyKeys := make([]string, 0, len(expected))
+		bodyEventKeys := make([]string, 0, len(expected))
 		bodySeen := make(map[string]bool, len(expected))
 		for _, ref := range expected {
 			key := ref.Scope + "\x00" + ref.Key
@@ -222,17 +228,29 @@ func (s *ClickHouseStore) getStreamBodiesByRefs(ctx context.Context, refs []Stre
 				}
 			}
 			bodyKeys = append(bodyKeys, "("+chQuote(ref.Key)+","+chQuote(ref.SHA256)+")")
+			bodyEventKeys = append(bodyEventKeys, chQuote(ref.Key))
 		}
 		if len(bodyKeys) == 0 {
 			continue
 		}
 		sort.Strings(bodyKeys)
+		sort.Strings(bodyEventKeys)
+		// 显式保留单列 event_key IN 条件，避免 ClickHouse 25.9 对复合元组 IN 忽略第二主键列 event_key；
+		// v2 实时读取下同样先在 PREWHERE 过滤 event_key 并关闭 optimize_move_to_prewhere，避免提前解压非匹配行的 body 宽列。
+		bodyEventKeyFilter := "event_key IN (" + strings.Join(bodyEventKeys, ",") + ")"
+		bodyTupleFilter := "(event_key,content_sha256) IN (" + strings.Join(bodyKeys, ",") + ")"
+		bodyFilter := " PREWHERE archive_month=" + group.month + " AND " + bodyEventKeyFilter + " AND scope_id=" + chQuote(group.scope) + " AND " + bodyTupleFilter
+		bodySettings := "max_threads=1,max_memory_usage=268435456,max_execution_time=10"
+		if optimizeLiveRead && group.layout == "v2" {
+			bodyFilter = " PREWHERE " + bodyEventKeyFilter + " WHERE archive_month=" + group.month + " AND scope_id=" + chQuote(group.scope) + " AND " + bodyTupleFilter
+			bodySettings = "optimize_move_to_prewhere=0," + bodySettings
+		}
 		// Fetch one body for each uncached triple. LIMIT BY keeps a duplicate
 		// physical copy from forcing the wide body column through the response.
 		bodyQuery := "SELECT scope_id,event_key,content_sha256,body FROM " + streamBodyTable(group.class, group.layout) +
-			" PREWHERE archive_month=" + group.month + " AND scope_id=" + chQuote(group.scope) + " AND (event_key,content_sha256) IN (" + strings.Join(bodyKeys, ",") + ")" +
+			bodyFilter +
 			" LIMIT 1 BY scope_id,event_key,content_sha256" +
-			" SETTINGS max_threads=1,max_memory_usage=268435456,max_execution_time=10 FORMAT JSONEachRow"
+			" SETTINGS " + bodySettings + " FORMAT JSONEachRow"
 		bodyData, err := s.query(ctx, bodyQuery)
 		if err != nil {
 			return nil, err
@@ -242,13 +260,18 @@ func (s *ClickHouseStore) getStreamBodiesByRefs(ctx context.Context, refs []Stre
 				continue
 			}
 			var row struct {
-				Scope string `json:"scope_id"`
-				Key   string `json:"event_key"`
-				Hash  string `json:"content_sha256"`
-				Body  string `json:"body"`
+				Scope     string `json:"scope_id"`
+				Key       string `json:"event_key"`
+				Hash      string `json:"content_sha256"`
+				Body      string `json:"body"`
+				Exception string `json:"exception"`
 			}
 			if err := json.Unmarshal(line, &row); err != nil {
 				return nil, err
+			}
+			// 纵深防御：流式查询末尾若附带 ClickHouse 异常对象，按普通查询失败返回，绝不误报 unrequested_row 冲突。
+			if row.Exception != "" {
+				return nil, fmt.Errorf("clickhouse stream body query exception: %s", row.Exception)
 			}
 			key := row.Scope + "\x00" + row.Key
 			ref, found := expected[key]

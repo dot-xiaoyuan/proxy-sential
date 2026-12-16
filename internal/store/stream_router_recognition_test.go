@@ -218,3 +218,20 @@ func TestStreamRouterClaimBudgetFailsClosedOnInvalidConfiguration(t *testing.T) 
 		}
 	}
 }
+
+// TestStreamRouterClaimDelayAcceleratesOnBacklog 验证游标存在积压时缩短批次等待，追平后恢复 1 秒节流。
+func TestStreamRouterClaimDelayAcceleratesOnBacklog(t *testing.T) {
+	now := time.Date(2026, 12, 16, 4, 30, 0, 0, time.UTC)
+	if got := streamRouterClaimDelayForCursor(true, 100, now.Add(-10*time.Minute), now, nil); got != streamRouterBacklogClaimDelay {
+		t.Fatalf("积压场景未加速追赶: got=%s want=%s", got, streamRouterBacklogClaimDelay)
+	}
+	if got := streamRouterClaimDelayForCursor(true, 100, now.Add(-30*time.Second), now, nil); got != time.Second {
+		t.Fatalf("实时场景未维持 1s 节流: got=%s want=1s", got)
+	}
+	if got := streamRouterClaimDelayForCursor(true, 0, now.Add(-10*time.Minute), now, nil); got != 5*time.Second {
+		t.Fatalf("空闲场景应回退 5s: got=%s want=5s", got)
+	}
+	if got := streamRouterClaimDelayForCursor(true, 100, now.Add(-10*time.Minute), now, errors.New("db timeout")); got != 5*time.Second {
+		t.Fatalf("失败场景应回退 5s: got=%s want=5s", got)
+	}
+}
