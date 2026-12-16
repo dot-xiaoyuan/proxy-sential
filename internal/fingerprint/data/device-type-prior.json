@@ -1,5 +1,5 @@
 {
-  "version": "device-type-prior-2026-11-07.1",
+  "version": "device-type-prior-2026-12-16.1",
   "source": "vendor product-line curation",
   "source_url": "internal://proxy-sentinel/device-type-prior",
   "license": "internal-rule",
@@ -288,6 +288,72 @@
     },
     {
       "vendor": "TP-Link",
+      "match": "contains",
+      "device_type": "router",
+      "confidence": 0.4
+    },
+    {
+      "vendor": "Phicomm",
+      "match": "contains",
+      "device_type": "router",
+      "confidence": 0.4
+    },
+    {
+      "vendor": "Mercury Communication",
+      "match": "contains",
+      "device_type": "router",
+      "confidence": 0.4
+    },
+    {
+      "vendor": "Tenda Technology",
+      "match": "contains",
+      "device_type": "router",
+      "confidence": 0.4
+    },
+    {
+      "vendor": "Shenzhen Tenda",
+      "match": "contains",
+      "device_type": "router",
+      "confidence": 0.4
+    },
+    {
+      "vendor": "Shenzhen Fast Technologies",
+      "match": "contains",
+      "device_type": "router",
+      "confidence": 0.4
+    },
+    {
+      "vendor": "D-Link",
+      "match": "contains",
+      "device_type": "router",
+      "confidence": 0.4
+    },
+    {
+      "vendor": "NETGEAR",
+      "match": "contains",
+      "device_type": "router",
+      "confidence": 0.4
+    },
+    {
+      "vendor": "Linksys",
+      "match": "contains",
+      "device_type": "router",
+      "confidence": 0.4
+    },
+    {
+      "vendor": "GL Technologies",
+      "match": "contains",
+      "device_type": "router",
+      "confidence": 0.4
+    },
+    {
+      "vendor": "GL.iNet",
+      "match": "contains",
+      "device_type": "router",
+      "confidence": 0.4
+    },
+    {
+      "vendor": "Mercusys",
       "match": "contains",
       "device_type": "router",
       "confidence": 0.4

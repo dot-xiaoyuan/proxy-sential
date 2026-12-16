@@ -80,3 +80,54 @@ func TestFreshObserverRollsBackFailedReceiptWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFreshObserverSkipsWhenDiscoveryDisabled(t *testing.T) {
+	clearEnv := func(t *testing.T) {
+		t.Helper()
+		t.Setenv("PROXY_SENTINEL_STREAM_DISCOVERY_PROJECTION_DISABLED", "")
+		t.Setenv("PROXY_SENTINEL_PASSIVE_DISCOVERY_DISABLED", "")
+		t.Setenv("PROXY_SENTINEL_DISCOVERY_V2", "")
+		t.Setenv("PROXY_SENTINEL_DISCOVERY_ENABLED", "")
+	}
+
+	t.Run("default enabled", func(t *testing.T) {
+		clearEnv(t)
+		if streamDiscoveryReceiptObserverDisabled() {
+			t.Fatal("未设置禁用环境变量时不应跳过 stream_discovery_receipts 观测刷新")
+		}
+		t.Setenv("PROXY_SENTINEL_DISCOVERY_V2", "true")
+		if streamDiscoveryReceiptObserverDisabled() {
+			t.Fatal("PROXY_SENTINEL_DISCOVERY_V2=true 时不应跳过观测刷新")
+		}
+	})
+
+	cases := []struct {
+		key string
+		val string
+	}{
+		{"PROXY_SENTINEL_DISCOVERY_V2", "false"},
+		{"PROXY_SENTINEL_DISCOVERY_ENABLED", "false"},
+		{"PROXY_SENTINEL_PASSIVE_DISCOVERY_DISABLED", "true"},
+		{"PROXY_SENTINEL_STREAM_DISCOVERY_PROJECTION_DISABLED", "true"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.key+"="+tc.val, func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv(tc.key, tc.val)
+			db, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			s := &DBStore{pg: &PostgresStore{db: db}}
+			n, err := s.observeFreshRecognition(context.Background())
+			if err != nil || n != 0 {
+				t.Fatalf("禁用 discovery 时应直接返回 (0, nil)，实际 n=%d err=%v", n, err)
+			}
+			// 确认未向数据库发起任何事务或 SQL。
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

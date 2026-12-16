@@ -39,10 +39,13 @@ type RouterQuery struct {
 	FirstSeenTo       string
 	LastSeenFrom      string
 	LastSeenTo        string
-	Infrastructure    *bool
-	HasAuthBinding    *bool
-	Limit             int
-	SeekCursor        string
+	Infrastructure        *bool
+	HasAuthBinding        *bool
+	SkipAuthBindings      bool
+	SkipEndpointLibraries bool
+	SkipSharedSummary     bool
+	Limit                 int
+	SeekCursor            string
 }
 
 type routerObservationCursor struct {
@@ -517,13 +520,19 @@ WHERE f.assessment_id = (
 	if err = rows.Err(); err != nil {
 		return page, err
 	}
-	if err = s.attachRouterAuthBindings(ctx, page.Items); err != nil {
-		return page, err
+	if !query.SkipAuthBindings {
+		if err = s.attachRouterAuthBindings(ctx, page.Items); err != nil {
+			return page, err
+		}
 	}
-	if err = s.attachEndpointLibraries(ctx, page.Items); err != nil {
-		return page, err
+	if !query.SkipEndpointLibraries {
+		if err = s.attachEndpointLibraries(ctx, page.Items); err != nil {
+			return page, err
+		}
 	}
-	s.attachRouterSharedSummary(ctx, page.Items)
+	if !query.SkipSharedSummary {
+		s.attachRouterSharedSummary(ctx, page.Items)
+	}
 	if page.Page.HasMore && len(page.Items) > 0 {
 		last := page.Items[len(page.Items)-1]
 		at, err := time.Parse(time.RFC3339Nano, last.LastSeen)
@@ -683,16 +692,33 @@ func (s *PostgresStore) attachRouterSharedSummary(ctx context.Context, items []e
 	if len(ips) == 0 {
 		return
 	}
+	// 先通过部分索引 shared_behavior_current_scope_ip（WHERE current）批量命中活跃观测，
+	// 仅对未命中活跃记录的 IP 回退走 shared_behavior_observations_ip(ip, last_seen DESC) 取最新 1 条，
+	// 避免 ORDER BY current DESC, last_seen DESC 在单 IP 上回表扫描上万条历史记录。
 	rows, err := s.db.QueryContext(ctx, `
+		WITH current_hit AS MATERIALIZED (
+		  SELECT DISTINCT ON (ip) ip, observation_id, observation, current
+		  FROM shared_behavior_observations
+		  WHERE current AND ip = ANY($1::inet[])
+		  ORDER BY ip, last_seen DESC, observation_id DESC
+		)
 		SELECT host(u.ip),
 		       `+strings.ReplaceAll(sharedFindingDocument, "shared_behavior_observations.observation_id", "b.observation_id")+`,
 		       b.current
 		FROM unnest($1::inet[]) AS u(ip)
 		CROSS JOIN LATERAL (
-		  SELECT observation_id, observation, current
-		  FROM shared_behavior_observations
-		  WHERE ip = u.ip
-		  ORDER BY current DESC, last_seen DESC, observation_id DESC
+		  SELECT c.observation_id, c.observation, c.current
+		  FROM current_hit c
+		  WHERE c.ip = u.ip
+		  UNION ALL
+		  (
+		    SELECT o.observation_id, o.observation, o.current
+		    FROM shared_behavior_observations o
+		    WHERE o.ip = u.ip
+		      AND NOT EXISTS (SELECT 1 FROM current_hit c WHERE c.ip = u.ip)
+		    ORDER BY o.last_seen DESC, o.observation_id DESC
+		    LIMIT 1
+		  )
 		  LIMIT 1
 		) b
 	`, ips)
@@ -1106,13 +1132,19 @@ WHERE 1=1` + seek + fmt.Sprintf(` ORDER BY f.confidence DESC,f.last_seen DESC,f.
 	if err = rows.Err(); err != nil {
 		return page, err
 	}
-	if err = s.attachRouterAuthBindings(ctx, page.Items); err != nil {
-		return page, err
+	if !query.SkipAuthBindings {
+		if err = s.attachRouterAuthBindings(ctx, page.Items); err != nil {
+			return page, err
+		}
 	}
-	if err = s.attachEndpointLibraries(ctx, page.Items); err != nil {
-		return page, err
+	if !query.SkipEndpointLibraries {
+		if err = s.attachEndpointLibraries(ctx, page.Items); err != nil {
+			return page, err
+		}
 	}
-	s.attachRouterSharedSummary(ctx, page.Items)
+	if !query.SkipSharedSummary {
+		s.attachRouterSharedSummary(ctx, page.Items)
+	}
 	if page.Page.HasMore && len(page.Items) > 0 {
 		last := page.Items[len(page.Items)-1]
 		at, err := time.Parse(time.RFC3339Nano, last.LastSeen)

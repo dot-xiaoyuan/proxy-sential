@@ -587,11 +587,38 @@ func buildRouterAssessment(id string, association routerEventAssociation, items 
 	sort.Slice(items, func(i, j int) bool { return items[i].LastSeen < items[j].LastSeen })
 	assessment := RouterAssessment{AssessmentID: id, EndpointID: association.endpoint, IP: association.ip, MAC: association.mac, Status: "candidate", Role: "unknown", Infrastructure: association.infrastructure, AssociationQuality: association.quality, Ambiguous: association.ambiguous, RuleVersion: rules.Version, Evidence: items, Sources: []string{}, Conflicts: []string{}, ScoreComponents: []RouterScoreComponent{}}
 	sharedGatewayRole := false
+	// 当设备已具备未过期的明确路由协议强证据（SSDP IGD 宣告、VRRP/HSRP 首跳冗余或强路由器型号协议记录），
+	// 下挂终端经 NAT 转发出的 HTTP User-Agent 属于正常现象，不应倒扣路由器评估分值（无线网卡 exclusion 仍严格保留）。
+	explicitProtocolRouter := false
+	ssdpIGDAdvertised := false
+	ssdpCorroboratedModel := false
+	ssdpCorroboratedOUI := false
+	var ssdpCorroborationEvidenceID, ssdpCorroborationExplanation string
 	for _, item := range items {
 		if item.Expired {
 			continue
 		}
 		sharedGatewayRole = sharedGatewayRole || item.SourceFamily == "shared_gateway_behavior" && item.Role == "router" && !item.Exclusion
+		if !item.Exclusion && !item.Conflict && item.Score > 0 {
+			if item.RuleID == "ssdp-advertised-internet-gateway" && item.Role == "router" {
+				explicitProtocolRouter = true
+				ssdpIGDAdvertised = true
+			} else if item.RuleID == "first-hop-redundancy-router-role" && item.Role == "router" {
+				explicitProtocolRouter = true
+			} else if item.Role == "router" && !item.BrandReferenceOnly && item.Strength == "strong" && item.Model != "" &&
+				item.SourceFamily != "weak_stack" && item.SourceFamily != "client_fingerprint" && item.SourceFamily != "oui" {
+				explicitProtocolRouter = true
+				ssdpCorroboratedModel = true
+				ssdpCorroborationEvidenceID = item.EvidenceID
+				ssdpCorroborationExplanation = "SSDP IGD 网关宣告与明确路由器型号相互印证"
+			} else if item.Input == "oui_vendor" && item.Brand != "" && !ssdpCorroboratedModel {
+				ssdpCorroboratedOUI = true
+				if ssdpCorroborationEvidenceID == "" {
+					ssdpCorroborationEvidenceID = item.EvidenceID
+					ssdpCorroborationExplanation = "SSDP IGD 网关宣告与路由器厂商 OUI 相互印证"
+				}
+			}
+		}
 	}
 	bestByFamily := map[string]RouterEvidence{}
 	vlans, conflicts, libraries := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -647,6 +674,10 @@ func buildRouterAssessment(id string, association routerEventAssociation, items 
 		}
 		overriddenRoleConflict := false
 		if sharedGatewayRole && (item.Exclusion && item.ConflictCode == "infrastructure_ap" || item.ConflictCode == "ordinary_endpoint") {
+			overriddenRoleConflict = true
+		}
+		// 存在明确路由协议强证据时，豁免下挂终端普通 HTTP UA 触发的 ordinary_endpoint 倒扣（绝不豁免 wireless-adapter-conflict 等 exclusion）。
+		if explicitProtocolRouter && !item.Exclusion && item.ConflictCode == "ordinary_endpoint" {
 			overriddenRoleConflict = true
 		}
 		if overriddenRoleConflict {
@@ -705,6 +736,23 @@ func buildRouterAssessment(id string, association routerEventAssociation, items 
 		weakScore = 10
 	}
 	assessment.Confidence += weakScore
+	// 当设备从自身 MAC 主动发布 UPnP InternetGatewayDevice（ssdp-advertised-internet-gateway），
+	// 且同评估具备明确路由器型号或路由器厂商 OUI 印证（且无冲突/排除/基础设施角色）时，
+	// 补计独立的设备身份印证分值与来源数，避免长在线路由器因 24h 内未重发 DHCP 而长期卡在 likely 60 分。
+	if ssdpIGDAdvertised && (ssdpCorroboratedModel || ssdpCorroboratedOUI) && !exclusion && !nonRouterInfraRole && !association.ambiguous && !association.infrastructure && positiveSources < rules.Thresholds.ConfirmedSourcesMin {
+		bonus := 20
+		if ssdpCorroboratedModel {
+			bonus = 25
+		}
+		assessment.Confidence += bonus
+		positiveSources++
+		assessment.ScoreComponents = append(assessment.ScoreComponents, RouterScoreComponent{
+			SourceFamily: "ssdp_identity_corroboration",
+			EvidenceID:   ssdpCorroborationEvidenceID,
+			Score:        bonus,
+			Explanation:  ssdpCorroborationExplanation,
+		})
+	}
 	if association.infrastructure {
 		conflicts["infrastructure_role"] = true
 	}

@@ -47,14 +47,22 @@ func TestRouterObservationReportCountsDeviceWinners(t *testing.T) {
 }
 
 func TestAttachRouterSharedSummaryPopulatesDeviceTypesAndAction(t *testing.T) {
-	db, mock, err := sqlmock.New(sqlmock.ValueConverterOption(sharedIdentityTestConverter{}))
+	db, mock, err := sqlmock.New(
+		sqlmock.ValueConverterOption(sharedIdentityTestConverter{}),
+		sqlmock.QueryMatcherOption(sqlmock.QueryMatcherFunc(func(expected, actual string) error {
+			if strings.Contains(actual, "ORDER BY current DESC") {
+				return fmt.Errorf("attachRouterSharedSummary 不得使用触发全 IP 历史扫表的 ORDER BY current DESC: %s", actual)
+			}
+			return sqlmock.QueryMatcherRegexp.Match(expected, actual)
+		})),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	at := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
 	obsRaw := `{"observation_id":"obs-1","sensor_id":"s1","ip":"10.1.1.10","status":"confirmed","confidence":95,"confirmation_basis":"authenticated_router","device_lower_bound":2,"known_device_count":2,"known_devices":[{"identity_id":"d1","brand":"Apple","model":"iPhone 15","device_type":"phone","observations":3},{"identity_id":"d2","brand":"Lenovo","model":"ThinkPad","device_type":"laptop","observations":2}]}`
-	mock.ExpectQuery(`FROM unnest\(\$1::inet\[\]\)`).
+	mock.ExpectQuery(`(?s)WITH current_hit AS MATERIALIZED.*WHERE current AND ip = ANY\(\$1::inet\[\]\).*FROM unnest\(\$1::inet\[\]\) AS u\(ip\).*NOT EXISTS \(SELECT 1 FROM current_hit c WHERE c\.ip = u\.ip\).*ORDER BY o\.last_seen DESC, o\.observation_id DESC\s*LIMIT 1`).
 		WillReturnRows(sqlmock.NewRows([]string{"ip", "observation", "current"}).AddRow("10.1.1.10", []byte(obsRaw), true))
 	mock.ExpectQuery(`FROM policy_decision_records`).
 		WillReturnRows(sqlmock.NewRows([]string{"observation_id", "result", "evaluated_at", "policy_id", "planned_action", "mode", "execution_id", "delivery_status"}).
@@ -484,6 +492,111 @@ func TestSharedFindingsAccountIndexMigrationIsAdditiveAndPartial(t *testing.T) {
 			}
 			if strings.Contains(strings.ToUpper(trimmed), forbidden) {
 				t.Fatalf("migration 275 statement must not contain %q: %s", forbidden, trimmed)
+			}
+		}
+	}
+}
+
+func TestListRouterObservationsSkipEnrichmentFlags(t *testing.T) {
+	now := time.Date(2026, 12, 16, 4, 0, 0, 0, time.UTC)
+	since := now.Add(-7 * 24 * time.Hour)
+	assessmentCols := []string{"assessment", "confidence", "assessment_id", "first_seen", "last_seen", "expires_at"}
+
+	t.Run("按账号查询开启全部 Skip 开关跳过所有附表查询", func(t *testing.T) {
+		db, mock, err := sqlmock.New(sqlmock.ValueConverterOption(passthroughConverter{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+
+		mock.ExpectQuery(`(?s)FROM endpoint_inventory_accounts`).
+			WithArgs("acct-fast", since).
+			WillReturnRows(sqlmock.NewRows([]string{"endpoint_id", "mac"}).AddRow("mac:aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:01"))
+		mock.ExpectQuery(`(?s)WITH candidates AS`).
+			WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), since.Format(time.RFC3339), 21).
+			WillReturnRows(sqlmock.NewRows(assessmentCols).
+				AddRow([]byte(`{"assessment_id":"ra-skip-1","endpoint_id":"mac:aa:bb:cc:dd:ee:01","ip":"10.133.9.210","mac":"aa:bb:cc:dd:ee:01","brand":"TP-Link","status":"confirmed","confidence":92}`), 92, "ra-skip-1", now.Add(-2*time.Hour), now, now.Add(22*time.Hour)))
+
+		// 不应再触发 auth bindings / endpoint_recognition_summary / shared_behavior_observations。
+		page, err := (&PostgresStore{db: db}).ListRouterObservations(context.Background(), RouterQuery{
+			AccountID:             "acct-fast",
+			LastSeenFrom:          since.Format(time.RFC3339),
+			IncludeExpired:        true,
+			SkipAuthBindings:      true,
+			SkipEndpointLibraries: true,
+			SkipSharedSummary:     true,
+			Limit:                 20,
+		})
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if len(page.Items) != 1 || page.Items[0].AssessmentID != "ra-skip-1" {
+			t.Fatalf("unexpected page: %+v", page)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("按 IP 查询跳过 libraries 和 sharedSummary 仍保留 authBindings", func(t *testing.T) {
+		db, mock, err := sqlmock.New(sqlmock.ValueConverterOption(passthroughConverter{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+
+		mock.ExpectQuery(`(?s)WITH filtered AS NOT MATERIALIZED`).
+			WithArgs("10.133.9.211", since.Format(time.RFC3339), 21).
+			WillReturnRows(sqlmock.NewRows(assessmentCols).
+				AddRow([]byte(`{"assessment_id":"ra-skip-ip","endpoint_id":"mac:aa:bb:cc:dd:ee:02","ip":"10.133.9.211","mac":"aa:bb:cc:dd:ee:02","brand":"Xiaomi","status":"confirmed","confidence":90}`), 90, "ra-skip-ip", now.Add(-2*time.Hour), now, now.Add(22*time.Hour)))
+		mock.ExpectQuery(`(?s)WITH projection AS`).
+			WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg()).
+			WillReturnRows(sqlmock.NewRows([]string{"document", "confirmed"}))
+
+		page, err := (&PostgresStore{db: db}).ListRouterObservations(context.Background(), RouterQuery{
+			IP:                    "10.133.9.211",
+			LastSeenFrom:          since.Format(time.RFC3339),
+			IncludeExpired:        true,
+			SkipEndpointLibraries: true,
+			SkipSharedSummary:     true,
+			Limit:                 20,
+		})
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if len(page.Items) != 1 || page.Items[0].AssessmentID != "ra-skip-ip" {
+			t.Fatalf("unexpected page: %+v", page)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestSharedFindingsIPIndexMigrationIsAdditiveAndPartial(t *testing.T) {
+	path := filepath.Join("..", "..", "migrations", "postgres", "276_shared_findings_ip_index.sql")
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlText := string(body)
+	for _, fragment := range []string{
+		"CREATE INDEX IF NOT EXISTS shared_findings_ip_observed_idx",
+		"ON shared_access_findings (ip, observed_at DESC, observation_id DESC)",
+		"WHERE outcome IN ('confirmed', 'candidate', 'router_pending')",
+	} {
+		if !strings.Contains(sqlText, fragment) {
+			t.Fatalf("migration 276 missing %q", fragment)
+		}
+	}
+	for _, forbidden := range []string{"CONCURRENTLY", "DROP TABLE", "TRUNCATE", "DELETE FROM"} {
+		for _, line := range strings.Split(sqlText, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "--") {
+				continue
+			}
+			if strings.Contains(strings.ToUpper(trimmed), forbidden) {
+				t.Fatalf("migration 276 statement must not contain %q: %s", forbidden, trimmed)
 			}
 		}
 	}

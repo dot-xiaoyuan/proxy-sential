@@ -224,3 +224,45 @@ func TestOnlineSnapshotCleansUnknownAndLiftsRouterConfidence(t *testing.T) {
 		t.Fatalf("unexpected router fact evidence: %+v", routerEv)
 	}
 }
+
+// TestOnlineSnapshotPropagatesSharedBasisAndRouterFlag 验证 OnlineIPItem/OnlineAccountDevice 透传 SharedBasis，
+// 区分路由确认（authenticated_router / persistent_router_oui_nat）与纯共享代理确认（persistent_cross_ttl_nat）。
+func TestOnlineSnapshotPropagatesSharedBasisAndRouterFlag(t *testing.T) {
+	now := time.Now().UTC()
+	sessions := []rawOnlineSession{
+		{accountID: "061064", ip: "10.186.4.6", endpointID: "mac:68:db:54:2f:15:31", mac: "68:db:54:2f:15:31", startedAt: now.Add(-48 * time.Hour), confirmedAt: now.Add(-time.Minute)},
+		{accountID: "419100260098", ip: "222.204.16.46", endpointID: "mac:24:cf:24:65:d7:34", mac: "24:cf:24:65:d7:34", startedAt: now.Add(-48 * time.Hour), confirmedAt: now.Add(-time.Minute)},
+	}
+	findings := map[string]*onlineAccountFindingSummary{
+		"061064": {
+			confirmed:     true,
+			hasRouter:     true,
+			lastFindingAt: now.Add(-2 * time.Minute),
+			ipOutcome:     map[string]string{"10.186.4.6": "confirmed"},
+			ipBasis:       map[string]string{"10.186.4.6": "persistent_router_oui_nat"},
+			ipFindingAt:   map[string]time.Time{"10.186.4.6": now.Add(-2 * time.Minute)},
+		},
+		"419100260098": {
+			confirmed:     true,
+			hasRouter:     false,
+			lastFindingAt: now.Add(-2 * time.Minute),
+			ipOutcome:     map[string]string{"222.204.16.46": "confirmed"},
+			ipBasis:       map[string]string{"222.204.16.46": "persistent_cross_ttl_nat"},
+			ipFindingAt:   map[string]time.Time{"222.204.16.46": now.Add(-2 * time.Minute)},
+		},
+	}
+
+	snap := buildOnlineAccountSnapshot(now, true, sessions, map[string]onlineEndpointMeta{}, findings, map[string]onlineRouterMeta{}, map[string]onlineRouterMeta{})
+	byIP := map[string]OnlineIPItem{}
+	for _, item := range snap.ips {
+		byIP[item.IP] = item
+	}
+	phi := byIP["10.186.4.6"]
+	if phi.SharedBasis != "persistent_router_oui_nat" || !phi.IsRouter || phi.RiskStatus != "confirmed" || phi.RiskReason != "确认路由器共享" {
+		t.Fatalf("unexpected persistent_router_oui_nat OnlineIPItem: %+v", phi)
+	}
+	mi := byIP["222.204.16.46"]
+	if mi.SharedBasis != "persistent_cross_ttl_nat" || mi.IsRouter || mi.RiskStatus != "confirmed" || mi.RiskReason != "确认共享上网" {
+		t.Fatalf("unexpected persistent_cross_ttl_nat OnlineIPItem: %+v", mi)
+	}
+}

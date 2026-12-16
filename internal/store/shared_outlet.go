@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"proxy-sentinel/internal/fingerprint"
 	"proxy-sentinel/internal/policy"
 	"proxy-sentinel/internal/sharedaccess"
 )
@@ -262,6 +263,19 @@ func (s *DBStore) assessOutlet(ctx context.Context, cfg sharedaccess.Config, win
 	item.EndpointID = "mac:" + b.MAC
 	item.OutletEvidence, _ = json.Marshal(b)
 	if r.AssessmentID != "" {
+		// B3 通道：当 DHCP 强路由器型号来自主机名时，若同时满足认证 MAC 的 OUI 厂商一致、
+		// 非普通终端/无线网卡且同窗已触发双 TTL+多 TLS 共享行为，则补齐角色证据放通认证路由器确认。
+		if r.RoleEvidenceID == "" && r.RoleSource == "dhcp" && r.RoleInput == "hostname" && r.Model != "" && r.RoleEventID != "" &&
+			secondary && w.Activity != nil && (!authHasVLAN(l.vlan) || w.Activity.VLAN != 0) &&
+			dhcpRouterBrandMatchesOUI(r.Brand, b.MAC) {
+			ordinary, checkErr := s.isOrdinaryEndpointOrWirelessNIC(ctx, b.MAC)
+			if checkErr == nil && !ordinary {
+				if eid, eidErr := s.dhcpCorroboratedEvidenceID(ctx, r.AssessmentID, w.SensorID, b.MAC, w.Activity.At); eidErr == nil && eid != "" {
+					r.RoleEvidenceID = eid
+					item.Router = r
+				}
+			}
+		}
 		switch {
 		case r.RoleEvidenceID == "":
 			item.ReviewReason = routerRoleReviewReason(r)
@@ -278,6 +292,29 @@ func (s *DBStore) assessOutlet(ctx context.Context, cfg sharedaccess.Config, win
 			item.ObservationID = window.ID
 		}
 		item.Reasons = append([]string{"认证出口有镜像活动，认证 MAC 对应路由器画像"}, item.Reasons...)
+	}
+	// B4 通道：对于长在线无 DHCP/SSDP 报文的家用路由器，当未生成 RouterProof 但当前窗口具备
+	// 重复双 TTL+多 TLS 共享特征与同会话活动包时，结合 IEEE OUI 与同会话跨日持久频次进行零误报交叉确认。
+	if window.RouterProof == nil && secondary && w.Activity != nil && (!authHasVLAN(l.vlan) || w.Activity.VLAN != 0) {
+		if proof, err := s.evaluatePersistentNATProof(ctx, *window, b); err == nil && proof != nil {
+			window.PersistentProof = proof
+			window.ID = policy.StableID(w.ID, proof.Basis, b.Account, b.Session, w.Activity.EventID)
+			item.ObservationID = window.ID
+			if proof.Basis == sharedaccess.PersistentRouterOUINAT {
+				if !slices.Contains(item.SignalGroups, "router_identity") {
+					item.SignalGroups = append(item.SignalGroups, "router_identity")
+				}
+				if item.Router.Role == "" {
+					item.Router.Role = "router"
+				}
+				if item.Router.Brand == "" {
+					item.Router.Brand = proof.MatchedBrand
+				}
+				item.ReviewReason = "纯路由厂商持久共享特征待核验"
+			} else {
+				item.ReviewReason = "跨日双 TTL 持久共享特征待核验"
+			}
+		}
 	}
 	return item, nil
 }
@@ -301,6 +338,8 @@ func (s *DBStore) excludeInfrastructureOutlet(ctx context.Context, w *sharedacce
 	mac, at := w.GatewayMAC, w.To
 	if w.RouterProof != nil && w.Activity != nil {
 		mac, at = w.RouterProof.MAC, w.Activity.At
+	} else if w.PersistentProof != nil && w.Activity != nil {
+		mac, at = w.PersistentProof.MAC, w.Activity.At
 	}
 	if mac == "" {
 		return nil
@@ -317,9 +356,196 @@ func (s *DBStore) excludeInfrastructureOutlet(ctx context.Context, w *sharedacce
 	}
 	w.Conflicts = append(w.Conflicts, "infrastructure_ownership")
 	w.RouterProof = nil
+	w.PersistentProof = nil
 	item.Conflicts = w.Conflicts
 	item.Status, item.ConfirmationBasis, item.ReviewReason = "candidate", "", "出口具有基础设施归属证据"
 	return nil
+}
+
+var lookupOUIVendor = func(mac string) string {
+	return strings.TrimSpace(fingerprint.Default().Identify(mac).Vendor)
+}
+
+// classifyRouterOUIVendor 将 MAC 对应的 IEEE OUI 厂商归类为纯路由厂商（pure_router）或双栖路由厂商（dual_router）。
+// 普通 PC/手机/芯片网卡厂商（Intel/Realtek/Apple/OPPO/vivo 等）返回空分类，不进入持久 NAT 晋升通道。
+func classifyRouterOUIVendor(mac string) (vendor, brand, kind string) {
+	vendor = lookupOUIVendor(mac)
+	if vendor == "" {
+		return "", "", ""
+	}
+	lower := strings.ToLower(vendor)
+	pureVendors := []struct {
+		brand   string
+		needles []string
+	}{
+		{"TP-Link", []string{"tp-link", "tp link"}},
+		{"Phicomm", []string{"phicomm"}},
+		{"Mercury", []string{"mercury communication"}},
+		{"Tenda", []string{"tenda technology", "shenzhen tenda"}},
+		{"FAST", []string{"shenzhen fast technologies"}},
+		{"D-Link", []string{"d-link", "dlink"}},
+		{"NETGEAR", []string{"netgear"}},
+		{"Linksys", []string{"linksys"}},
+		{"GL.iNet", []string{"gl technologies", "gl.inet"}},
+		{"Mercusys", []string{"mercusys"}},
+		{"MikroTik", []string{"mikrotik"}},
+		{"DrayTek", []string{"draytek"}},
+		{"iKuai", []string{"ikuai"}},
+		{"TOTOLINK", []string{"totolink", "zioncom"}},
+		{"Sagemcom", []string{"sagemcom"}},
+	}
+	for _, item := range pureVendors {
+		for _, needle := range item.needles {
+			if strings.Contains(lower, needle) {
+				return vendor, item.brand, "pure_router"
+			}
+		}
+	}
+	dualVendors := []struct {
+		brand   string
+		needles []string
+	}{
+		{"Xiaomi", []string{"xiaomi"}},
+		{"Huawei", []string{"huawei"}},
+		{"ASUS", []string{"asustek", "asus"}},
+		{"ZTE", []string{"zte"}},
+		{"Ruijie", []string{"ruijie"}},
+		{"H3C", []string{"new h3c", "hangzhou h3c", "h3c"}},
+		{"China Mobile", []string{"china mobile"}},
+	}
+	for _, item := range dualVendors {
+		for _, needle := range item.needles {
+			if strings.Contains(lower, needle) {
+				return vendor, item.brand, "dual_router"
+			}
+		}
+	}
+	return vendor, "", ""
+}
+
+// dhcpRouterBrandMatchesOUI 核验 DHCP 主机名识别出的路由器品牌与认证 MAC 的 IEEE OUI 厂商是否一致，
+// 防止普通终端人为修改主机名为路由器型号时触发误报。
+func dhcpRouterBrandMatchesOUI(routerBrand, mac string) bool {
+	rb := strings.ToLower(strings.TrimSpace(routerBrand))
+	if rb == "" {
+		return false
+	}
+	_, ouiBrand, kind := classifyRouterOUIVendor(mac)
+	if kind == "" || ouiBrand == "" {
+		return false
+	}
+	return strings.EqualFold(rb, ouiBrand)
+}
+
+func (s *DBStore) dhcpCorroboratedEvidenceID(ctx context.Context, assessmentID, sensorID, mac string, at time.Time) (string, error) {
+	var eid string
+	err := s.pg.db.QueryRowContext(ctx, `SELECT f.evidence_id
+ FROM router_evidence_facts f
+ WHERE f.assessment_id=$1 AND f.data->>'sensor_id'=$2 AND lower(f.mac)=lower($3)
+  AND f.source_family='dhcp' AND f.data->>'input'='hostname' AND f.data->>'role'='router'
+  AND f.data->>'strength'='strong' AND coalesce(f.data->>'model','')<>''
+  AND f.first_seen<=$4 AND f.expires_at>$4 AND NOT f.conflict AND NOT f.exclusion AND f.score>0
+  AND coalesce(f.data->>'brand_reference_only','false')<>'true'
+ ORDER BY f.score DESC,f.last_seen DESC,f.evidence_id LIMIT 1`, assessmentID, sensorID, mac, at).Scan(&eid)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return eid, err
+}
+
+// isOrdinaryEndpointOrWirelessNIC 查验认证 MAC 在终端画像表中是否已明确识别为普通终端或无线网卡，
+// 作为纯路由/双栖路由持久确认通道的零误报护栏。
+func (s *DBStore) isOrdinaryEndpointOrWirelessNIC(ctx context.Context, mac string) (bool, error) {
+	var role, summaryText string
+	err := s.pg.db.QueryRowContext(ctx, `SELECT lower(coalesce(role,'')),lower(coalesce(summary::text,''))
+ FROM endpoint_recognition_summary WHERE endpoint_id=$1`, "mac:"+strings.ToLower(strings.TrimSpace(mac))).Scan(&role, &summaryText)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return true, err
+	}
+	switch role {
+	case "desktop", "mobile", "tablet", "laptop", "phone", "printer", "camera", "iot", "media_device", "server", "virtual_machine", "switch", "firewall", "access_point", "ap":
+		return true, nil
+	}
+	for _, marker := range []string{"wireless adapter", "wi-fi adapter", "wifi adapter", "usb wireless", "usb wifi", "pcie wireless", "pcie wifi", "无线网卡", "usb网卡", "pcie网卡", "tl-wn", "tl-wdn", "tl-xdn", "archer tx", "archer tbe", "archer txe"} {
+		if strings.Contains(summaryText, marker) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// evaluatePersistentNATProof 针对长在线无 DHCP/SSDP 报文的认证出口，仅走 shared_findings_account_observed_idx
+// 部分索引（毫秒级，严禁回查 32GB shared_behavior_observations）统计同认证会话近 7 天共享频次，
+// 结合 IEEE OUI 与双初始 TTL 簇交叉核验生成可审计的 PersistentNATProof。
+func (s *DBStore) evaluatePersistentNATProof(ctx context.Context, w sharedaccess.Window, b *outletBinding) (*sharedaccess.PersistentNATProof, error) {
+	if b == nil || w.Activity == nil {
+		return nil, nil
+	}
+	vendor, brand, kind := classifyRouterOUIVendor(b.MAC)
+	if kind == "" {
+		return nil, nil
+	}
+	crossTTL := w.HasCrossTTL64And128()
+	// 双栖路由厂商 OUI 通道严格要求当前窗口同方向反复共现 64+128 双初始 TTL 簇。
+	if kind == "dual_router" && !crossTTL {
+		return nil, nil
+	}
+	ordinary, err := s.isOrdinaryEndpointOrWirelessNIC(ctx, b.MAC)
+	if err != nil || ordinary {
+		return nil, err
+	}
+	since := w.Activity.At.Add(-7 * 24 * time.Hour)
+	// 严格限定在当前连续认证会话生命周期内，杜绝动态 IP 换人或前后串行登录被拼合。
+	if !b.Started.IsZero() && b.Started.After(since) {
+		since = b.Started
+	}
+	var cnt, days, hours int
+	var hasCurDay, hasCurHour bool
+	err = s.pg.db.QueryRowContext(ctx, `SELECT count(*),
+ count(DISTINCT date_trunc('day', observed_at)),
+ count(DISTINCT date_trunc('hour', observed_at)),
+ coalesce(bool_or(date_trunc('day', observed_at)=date_trunc('day', $4::timestamptz)), false),
+ coalesce(bool_or(date_trunc('hour', observed_at)=date_trunc('hour', $4::timestamptz)), false)
+ FROM shared_access_findings
+ WHERE account_id<>'' AND account_id=$1 AND ip=$2::inet AND observed_at>=$3
+  AND outcome IN ('candidate','confirmed','router_pending')`, b.Account, b.IP, since, w.Activity.At).Scan(&cnt, &days, &hours, &hasCurDay, &hasCurHour)
+	if err != nil {
+		return nil, err
+	}
+	totalCnt := cnt + 1
+	totalDays := days
+	if !hasCurDay {
+		totalDays++
+	}
+	totalHours := hours
+	if !hasCurHour {
+		totalHours++
+	}
+	basis := sharedaccess.PersistentRouterOUINAT
+	if kind == "dual_router" {
+		basis = sharedaccess.PersistentCrossTTLNAT
+	}
+	proof := &sharedaccess.PersistentNATProof{
+		Basis:          basis,
+		Account:        b.Account,
+		Session:        b.Session,
+		MAC:            b.MAC,
+		OUIVendor:      vendor,
+		MatchedBrand:   brand,
+		ObservedCount:  totalCnt,
+		ObservedDays:   totalDays,
+		ObservedHours:  totalHours,
+		CrossTTL64_128: crossTTL,
+	}
+	candidate := w
+	candidate.PersistentProof = proof
+	if !candidate.HasPersistentNATProof() {
+		return nil, nil
+	}
+	return proof, nil
 }
 
 // authHasVLAN 判断认证会话是否上报了有效 VLAN 编号；

@@ -53,6 +53,7 @@ type OnlineAccountDevice struct {
 	RouterBrand     string   `json:"router_brand,omitempty"`
 	RouterModel     string   `json:"router_model,omitempty"`
 	SharedOutcome   string   `json:"shared_outcome,omitempty"`
+	SharedBasis     string   `json:"shared_basis,omitempty"`
 }
 
 // OnlineAccountItem 表示防代理主列表中的一行「当前认证在线账号」。
@@ -148,6 +149,7 @@ type OnlineIPItem struct {
 	RiskStatus      string  `json:"risk_status"`
 	RiskReason      string  `json:"risk_reason,omitempty"`
 	SharedOutcome   string  `json:"shared_outcome,omitempty"`
+	SharedBasis     string  `json:"shared_basis,omitempty"`
 	StartedAt       string  `json:"started_at,omitempty"`
 	LastConfirmedAt string  `json:"last_confirmed_at,omitempty"`
 	LastSeen        string  `json:"last_seen,omitempty"`
@@ -708,7 +710,23 @@ type onlineAccountFindingSummary struct {
 	hasRouter     bool
 	lastFindingAt time.Time
 	ipOutcome     map[string]string
+	ipBasis       map[string]string
 	ipFindingAt   map[string]time.Time
+}
+
+func sharedBasisRank(basis string) int {
+	switch strings.ToLower(strings.TrimSpace(basis)) {
+	case "authenticated_router":
+		return 4
+	case "persistent_router_oui_nat":
+		return 3
+	case "ieee1905_association":
+		return 2
+	case "persistent_cross_ttl_nat":
+		return 1
+	default:
+		return 0
+	}
 }
 
 func (s *PostgresStore) loadOnlineAccountSnapshot(ctx context.Context) (*onlineAccountSnapshot, error) {
@@ -874,7 +892,7 @@ WHERE observed_at >= now() - interval '24 hours'
 			}
 			entry := findingsByAccount[acct]
 			if entry == nil {
-				entry = &onlineAccountFindingSummary{ipOutcome: map[string]string{}, ipFindingAt: map[string]time.Time{}}
+				entry = &onlineAccountFindingSummary{ipOutcome: map[string]string{}, ipBasis: map[string]string{}, ipFindingAt: map[string]time.Time{}}
 				findingsByAccount[acct] = entry
 			}
 			switch outcome {
@@ -885,14 +903,19 @@ WHERE observed_at >= now() - interval '24 hours'
 			case "candidate", "router_pending":
 				entry.suspected = true
 			}
-			if basis == "authenticated_router" || outcome == "router_pending" {
+			if basis == "authenticated_router" || basis == "persistent_router_oui_nat" || outcome == "router_pending" {
 				entry.hasRouter = true
 			}
 			if observedAt.After(entry.lastFindingAt) {
 				entry.lastFindingAt = observedAt
 			}
-			if ip != "" && sharedOutcomeRank(outcome) > sharedOutcomeRank(entry.ipOutcome[ip]) {
-				entry.ipOutcome[ip] = outcome
+			if ip != "" {
+				newRank := sharedOutcomeRank(outcome)
+				curRank := sharedOutcomeRank(entry.ipOutcome[ip])
+				if newRank > curRank || (newRank == curRank && sharedBasisRank(basis) > sharedBasisRank(entry.ipBasis[ip])) {
+					entry.ipOutcome[ip] = outcome
+					entry.ipBasis[ip] = basis
+				}
 			}
 			if ip != "" && observedAt.After(entry.ipFindingAt[ip]) {
 				entry.ipFindingAt[ip] = observedAt
@@ -1182,12 +1205,20 @@ func buildOnlineAccountSnapshot(
 				ecoKnown++
 			}
 
-			// 识别该终端对应的共享判定结果。
+			// 识别该终端对应的共享判定结果与确认依据。
 			devOutcome := ""
+			devBasis := ""
 			if finding != nil {
 				for _, ip := range d.ips {
-					if sharedOutcomeRank(finding.ipOutcome[ip]) > sharedOutcomeRank(devOutcome) {
-						devOutcome = finding.ipOutcome[ip]
+					out := finding.ipOutcome[ip]
+					b := ""
+					if finding.ipBasis != nil {
+						b = finding.ipBasis[ip]
+					}
+					if sharedOutcomeRank(out) > sharedOutcomeRank(devOutcome) ||
+						(sharedOutcomeRank(out) == sharedOutcomeRank(devOutcome) && sharedBasisRank(b) > sharedBasisRank(devBasis)) {
+						devOutcome = out
+						devBasis = b
 					}
 				}
 			}
@@ -1234,6 +1265,7 @@ func buildOnlineAccountSnapshot(
 				RouterBrand:     rm.brand,
 				RouterModel:     rm.model,
 				SharedOutcome:   devOutcome,
+				SharedBasis:     devBasis,
 			}
 			if !d.startedAt.IsZero() {
 				dev.StartedAt = d.startedAt.UTC().Format(time.RFC3339)
@@ -1564,17 +1596,23 @@ func buildOnlineAccountSnapshot(
 
 		finding := findingsByAccount[r.accountID]
 		ipOutcome := ""
+		ipBasis := ""
 		var ipFindingAt time.Time
 		if finding != nil {
 			ipOutcome = finding.ipOutcome[r.ip]
+			if finding.ipBasis != nil {
+				ipBasis = finding.ipBasis[r.ip]
+			}
 			ipFindingAt = finding.ipFindingAt[r.ip]
 		}
+		isConfirmedRouterBasis := ipOutcome == "confirmed" && strings.Contains(strings.ToLower(strings.TrimSpace(ipBasis)), "router")
+		effectiveRouter := okRouter || isConfirmedRouterBasis
 		riskStatus := "normal"
 		riskReason := ""
 		switch {
 		case ipOutcome == "confirmed":
 			riskStatus = "confirmed"
-			if okRouter {
+			if effectiveRouter {
 				riskReason = "确认路由器共享"
 			} else {
 				riskReason = "确认共享上网"
@@ -1643,13 +1681,14 @@ func buildOnlineAccountSnapshot(
 			OSFamily:        displayOS,
 			ConfidenceScore: effConf,
 			ConfidenceTier:  effTier,
-			IsRouter:        okRouter,
+			IsRouter:        effectiveRouter,
 			RouterStatus:    rm.status,
 			RouterBrand:     rm.brand,
 			RouterModel:     rm.model,
 			RiskStatus:      riskStatus,
 			RiskReason:      riskReason,
 			SharedOutcome:   ipOutcome,
+			SharedBasis:     ipBasis,
 			searchBlob:      strings.Join(ipSearchParts, " "),
 			deviceTypeKey:   devTypeKey,
 			brandKey:        strings.ToLower(displayBrand),

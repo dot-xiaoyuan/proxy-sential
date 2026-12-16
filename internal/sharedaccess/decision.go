@@ -37,9 +37,9 @@ type ObservationDecision struct {
 	Attribution       Result                 `json:"attribution"`
 }
 
-// ObservationExpiresAt anchors a router window to the packet proving outlet activity.
+// ObservationExpiresAt anchors a router or persistent NAT window to the packet proving outlet activity.
 func (w Window) ObservationExpiresAt(cfg Config) time.Time {
-	if w.HasRouterProof() {
+	if w.HasRouterProof() || w.HasPersistentNATProof() {
 		return w.Activity.At.Add(cfg.Freshness())
 	}
 	return w.LastObservedAt.Add(cfg.Freshness())
@@ -52,8 +52,9 @@ func NewObservationDecision(w Window, r Result, cfg Config, now time.Time) Obser
 	// bypassed evaluation result. A record-only action is still a violation
 	// record and therefore needs independently verified sharing evidence.
 	router := r.ConfirmationBasis == AuthenticatedRouter && w.HasRouterProof() && r.AccountID == w.RouterProof.Account && r.SessionGeneration != ""
+	persistent := IsPersistentNATBasis(r.ConfirmationBasis) && w.HasPersistentNATProof() && r.AccountID == w.PersistentProof.Account && r.SessionGeneration != ""
 	multiple := w.StrongAnchor == "ieee1905_association" && w.Complete && w.CoverageVerified && w.DeviceLowerBound >= max(2, cfg.DeviceBound()) && len(w.Conflicts) == 0
-	if r.State == "basis_present" && r.AccountID != "" && (router || multiple) {
+	if r.State == "basis_present" && r.AccountID != "" && (router || persistent || multiple) {
 		state = "matched"
 	} else if r.State == "basis_present" {
 		r.State = "insufficient"

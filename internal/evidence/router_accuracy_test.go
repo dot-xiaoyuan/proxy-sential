@@ -178,3 +178,90 @@ func TestAnalyzeRoutersProtectsWirelessNICAndNetworkInfraFromRouterFalsePositive
 		})
 	}
 }
+
+// TestAnalyzeRoutersExemptsNATDownstreamUAConflictAndConfirmsCorroboratedSSDPIGD 验证两项核心准确性修复：
+// 1. 存在明确路由协议强证据（SSDP IGD / DHCP 强路由器型号）时，下挂终端普通 HTTP UA 不得倒扣 -35 分；
+// 2. SSDP IGD 宣告与明确路由器型号或路由器厂商 OUI 交叉印证可晋升 confirmed，而单独无印证 SSDP IGD 仍维持 likely。
+func TestAnalyzeRoutersExemptsNATDownstreamUAConflictAndConfirmsCorroboratedSSDPIGD(t *testing.T) {
+	asOf := time.Date(2026, 12, 16, 6, 0, 0, 0, time.UTC)
+	igdTarget := "urn:schemas-upnp-org:device:InternetGatewayDevice:1"
+
+	// 1. 复现 184 实库 772096362：SSDP IGD + 强型号 TL-WDR5666 + 下挂 Windows UA，不应被倒扣至 35 分 candidate，应直接 confirmed。
+	res1, err := AnalyzeRouters([]normalized.Event{
+		routerTestEvent("ssdp", "2026-12-16T05:55:00Z", "F8:C9:03:8F:E5:CE", map[string]any{
+			"ssdp_advertisement": "alive",
+			"nt":                 igdTarget,
+			"usn":                "uuid:tplink-5666::" + igdTarget,
+			"server":             "TPOS/1.0.0 UPnP/1.0 TL-WDR5666/1.0",
+			"oui_vendor":         "TP-LINK TECHNOLOGIES CO.,LTD.",
+		}),
+		routerTestEvent("handshake", "2026-12-16T05:56:00Z", "F8:C9:03:8F:E5:CE", map[string]any{
+			"user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+		}),
+	}, RouterOptions{AsOf: asOf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res1.Assessments) != 1 {
+		t.Fatalf("expected 1 assessment, got %+v", res1.Assessments)
+	}
+	got1 := res1.Assessments[0]
+	if !got1.ConfirmedRouter || got1.Status != "confirmed" || got1.Confidence < 80 || got1.Role != "router" || got1.Model != "TL-WDR5666" {
+		t.Fatalf("SSDP IGD + model + NAT downstream UA should confirm without -35 penalty, got %+v", got1)
+	}
+
+	// 2. 复现 184 实库 092890：SSDP IGD + 路由器厂商 OUI（无型号字符串）+ 下挂 Windows UA，应晋升 confirmed。
+	res2, err := AnalyzeRouters([]normalized.Event{
+		routerTestEvent("ssdp", "2026-12-16T05:55:00Z", "9C:47:82:1F:3B:DC", map[string]any{
+			"ssdp_advertisement": "alive",
+			"nt":                 igdTarget,
+			"usn":                "uuid:tplink-igd::" + igdTarget,
+			"oui_vendor":         "TP-LINK TECHNOLOGIES CO.,LTD.",
+		}),
+		routerTestEvent("handshake", "2026-12-16T05:56:00Z", "9C:47:82:1F:3B:DC", map[string]any{
+			"user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+		}),
+	}, RouterOptions{AsOf: asOf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res2.Assessments) != 1 || !res2.Assessments[0].ConfirmedRouter || res2.Assessments[0].Status != "confirmed" || res2.Assessments[0].Confidence < 80 {
+		t.Fatalf("SSDP IGD + router OUI should confirm, got %+v", res2.Assessments)
+	}
+
+	// 3. 复现 184 实库 093458 / 363009250010：DHCP 主机名强型号 TL-WDR5620 + 下挂 Windows UA，不得倒扣成 35 分 candidate，应保持 likely(60) 且不单源 confirmed。
+	res3, err := AnalyzeRouters([]normalized.Event{
+		routerTestEvent("dhcp", "2026-12-16T05:55:00Z", "74:39:89:AF:67:AD", map[string]any{
+			"hostname":   "TL-WDR5620易展版",
+			"oui_vendor": "TP-LINK TECHNOLOGIES CO.,LTD.",
+		}),
+		routerTestEvent("handshake", "2026-12-16T05:56:00Z", "74:39:89:AF:67:AD", map[string]any{
+			"user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+		}),
+	}, RouterOptions{AsOf: asOf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res3.Assessments) != 1 {
+		t.Fatalf("expected 1 assessment, got %+v", res3.Assessments)
+	}
+	got3 := res3.Assessments[0]
+	if got3.Status != "likely" || got3.ConfirmedRouter || got3.Confidence < 60 || got3.Model != "TL-WDR5620" {
+		t.Fatalf("DHCP router model + NAT downstream UA should remain likely (>=60) and not demote to 35, got %+v", got3)
+	}
+
+	// 4. 负例：无型号且无路由厂商 OUI 的孤立 SSDP IGD 不得单源晋升 confirmed（维持 likely 60）。
+	res4, err := AnalyzeRouters([]normalized.Event{
+		routerTestEvent("ssdp", "2026-12-16T05:55:00Z", "AA:BB:CC:00:11:22", map[string]any{
+			"ssdp_advertisement": "alive",
+			"nt":                 igdTarget,
+			"usn":                "uuid:plain-igd::" + igdTarget,
+		}),
+	}, RouterOptions{AsOf: asOf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res4.Assessments) != 1 || res4.Assessments[0].ConfirmedRouter || res4.Assessments[0].Status != "likely" || res4.Assessments[0].Confidence != 60 {
+		t.Fatalf("uncorroborated SSDP IGD must stay likely(60), got %+v", res4.Assessments)
+	}
+}

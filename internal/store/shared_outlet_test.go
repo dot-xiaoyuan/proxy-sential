@@ -276,3 +276,146 @@ func TestAssessOutletPreservesDisplayAccountOnBridgeInterruption(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestEvaluatePersistentNATProofAndFalsePositiveGuards 验证通道 4A/4B 跨日查询走索引且严格阻断普通单终端误报。
+func TestEvaluatePersistentNATProofAndFalsePositiveGuards(t *testing.T) {
+	origLookup := lookupOUIVendor
+	t.Cleanup(func() { lookupOUIVendor = origLookup })
+	lookupOUIVendor = func(mac string) string {
+		switch strings.ToLower(mac) {
+		case "68:db:54:2f:15:31":
+			return "Phicomm (Shanghai) Co., Ltd."
+		case "68:dd:b7:49:f8:4d":
+			return "TP-LINK TECHNOLOGIES CO.,LTD."
+		case "04:67:61:63:e8:ae":
+			return "Beijing Xiaomi Mobile Software Co., Ltd"
+		case "aa:bb:cc:dd:ee:99":
+			return "Intel Corporate"
+		default:
+			return ""
+		}
+	}
+
+	now := time.Date(2026, 12, 16, 6, 0, 0, 0, time.UTC)
+	makeWin := func(ip, mac string, ttls []string) sharedaccess.Window {
+		w := sharedaccess.Window{
+			ID:             "w-pnat",
+			RuleVersion:    sharedaccess.RuleVersion,
+			IP:             ip,
+			SensorID:       "ncu-184-router-pilot",
+			CampusID:       "ncu",
+			AccessDomain:   "mirror",
+			Sources:        []string{"handshake-sidecar"},
+			From:           now.Add(-5 * time.Minute),
+			To:             now,
+			LastObservedAt: now,
+			EventIDs:       []string{"evt-1"},
+			Records:        []sharedaccess.RecordRef{{EventID: "evt-1", Source: "handshake-sidecar", InstanceID: "c1"}},
+			Activity:       &sharedaccess.OutletActivity{MAC: mac, At: now.Add(-time.Minute), EventID: "evt-1", VLAN: 40},
+			TTLPaths:       ttls,
+			TLSStacks:      []string{"ja3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "ja3:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+			Samples:        map[string]map[string]sharedaccess.FeatureSample{},
+		}
+		b1, b2 := now.Add(-2*time.Minute).Unix()/5, now.Add(-time.Minute).Unix()/5
+		w.Samples["ttl_path"] = map[string]sharedaccess.FeatureSample{}
+		for _, p := range ttls {
+			w.Samples["ttl_path"][p] = sharedaccess.FeatureSample{Count: 4, Buckets: []int64{b1, b2}}
+		}
+		w.Samples["tls_stack"] = map[string]sharedaccess.FeatureSample{
+			"ja3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {Count: 4, Buckets: []int64{b1, b2}},
+			"ja3:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {Count: 4, Buckets: []int64{b1, b2}},
+		}
+		return w
+	}
+
+	t.Run("通道4A_纯路由OUI_Phicomm跨日持久共享晋升", func(t *testing.T) {
+		db, mock := newReconcileMock(t)
+		s := &DBStore{pg: &PostgresStore{db: db}}
+		w := makeWin("10.186.4.6", "68:db:54:2f:15:31", []string{"direction=outbound,initial=64", "direction=outbound,initial=255"})
+		b := &outletBinding{IP: "10.186.4.6", MAC: "68:db:54:2f:15:31", Account: "061064", Session: "s-phi", Started: now.Add(-30 * 24 * time.Hour)}
+
+		mock.ExpectQuery(`FROM endpoint_recognition_summary WHERE endpoint_id=\$1`).
+			WithArgs("mac:68:db:54:2f:15:31").
+			WillReturnRows(sqlmock.NewRows([]string{"role", "summary"}).AddRow("", `{"vendor":"Phicomm"}`))
+		// 强制验证查询带 account_id<>'' AND account_id=$1 命中部分索引，严禁回表查 shared_behavior_observations。
+		mock.ExpectQuery(`(?s)FROM shared_access_findings\s+WHERE account_id<>'' AND account_id=\$1 AND ip=\$2::inet`).
+			WithArgs("061064", "10.186.4.6", sqlmock.AnyArg(), w.Activity.At).
+			WillReturnRows(sqlmock.NewRows([]string{"cnt", "days", "hours", "has_day", "has_hour"}).AddRow(25, 4, 12, true, true))
+
+		proof, err := s.evaluatePersistentNATProof(context.Background(), w, b)
+		if err != nil || proof == nil || proof.Basis != sharedaccess.PersistentRouterOUINAT || proof.MatchedBrand != "Phicomm" {
+			t.Fatalf("expected persistent_router_oui_nat proof, got proof=%+v err=%v", proof, err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("通道4B_双栖OUI_Xiaomi跨3日双TTL64加128晋升", func(t *testing.T) {
+		db, mock := newReconcileMock(t)
+		s := &DBStore{pg: &PostgresStore{db: db}}
+		w := makeWin("222.204.18.246", "04:67:61:63:e8:ae", []string{"direction=outbound,initial=64", "direction=outbound,initial=128"})
+		b := &outletBinding{IP: "222.204.18.246", MAC: "04:67:61:63:e8:ae", Account: "416100240153", Session: "s-mi", Started: now.Add(-60 * 24 * time.Hour)}
+
+		mock.ExpectQuery(`FROM endpoint_recognition_summary WHERE endpoint_id=\$1`).
+			WithArgs("mac:04:67:61:63:e8:ae").
+			WillReturnRows(sqlmock.NewRows([]string{"role", "summary"}).AddRow("", `{"vendor":"Xiaomi"}`))
+		mock.ExpectQuery(`(?s)FROM shared_access_findings\s+WHERE account_id<>'' AND account_id=\$1 AND ip=\$2::inet`).
+			WithArgs("416100240153", "222.204.18.246", sqlmock.AnyArg(), w.Activity.At).
+			WillReturnRows(sqlmock.NewRows([]string{"cnt", "days", "hours", "has_day", "has_hour"}).AddRow(4, 2, 4, false, false))
+
+		proof, err := s.evaluatePersistentNATProof(context.Background(), w, b)
+		if err != nil || proof == nil || proof.Basis != sharedaccess.PersistentCrossTTLNAT || proof.ObservedDays != 3 || proof.ObservedCount != 5 {
+			t.Fatalf("expected persistent_cross_ttl_nat proof (3d/5cnt), got proof=%+v err=%v", proof, err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("零误报护栏_已知普通手机或桌面终端严禁晋升", func(t *testing.T) {
+		db, mock := newReconcileMock(t)
+		s := &DBStore{pg: &PostgresStore{db: db}}
+		w := makeWin("222.204.18.246", "04:67:61:63:e8:ae", []string{"direction=outbound,initial=64", "direction=outbound,initial=128"})
+		b := &outletBinding{IP: "222.204.18.246", MAC: "04:67:61:63:e8:ae", Account: "stu-phone", Session: "s-p", Started: now.Add(-7 * 24 * time.Hour)}
+
+		mock.ExpectQuery(`FROM endpoint_recognition_summary WHERE endpoint_id=\$1`).
+			WithArgs("mac:04:67:61:63:e8:ae").
+			WillReturnRows(sqlmock.NewRows([]string{"role", "summary"}).AddRow("mobile", `{"vendor":"Xiaomi"}`))
+
+		proof, err := s.evaluatePersistentNATProof(context.Background(), w, b)
+		if err != nil || proof != nil {
+			t.Fatalf("known mobile endpoint must never confirm via persistent NAT, got proof=%+v err=%v", proof, err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("零误报护栏_普通Intel网卡零数据库查询直接跳过", func(t *testing.T) {
+		db, mock := newReconcileMock(t)
+		s := &DBStore{pg: &PostgresStore{db: db}}
+		w := makeWin("10.202.1.10", "aa:bb:cc:dd:ee:99", []string{"direction=outbound,initial=64", "direction=outbound,initial=128"})
+		b := &outletBinding{IP: "10.202.1.10", MAC: "aa:bb:cc:dd:ee:99", Account: "stu-pc", Session: "s-pc", Started: now.Add(-7 * 24 * time.Hour)}
+
+		proof, err := s.evaluatePersistentNATProof(context.Background(), w, b)
+		if err != nil || proof != nil {
+			t.Fatalf("ordinary Intel NIC must return nil without DB queries, got proof=%+v err=%v", proof, err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("B3_DHCP主机名路由器品牌与OUI一致性核验", func(t *testing.T) {
+		if !dhcpRouterBrandMatchesOUI("TP-Link", "68:dd:b7:49:f8:4d") {
+			t.Fatal("expected TP-Link DHCP brand to match TP-Link OUI")
+		}
+		if dhcpRouterBrandMatchesOUI("TP-Link", "aa:bb:cc:dd:ee:99") {
+			t.Fatal("Intel NIC renamed to TP-Link hostname must be rejected")
+		}
+		if dhcpRouterBrandMatchesOUI("TP-Link", "04:67:61:63:e8:ae") {
+			t.Fatal("mismatched Xiaomi OUI must not corroborate TP-Link DHCP hostname")
+		}
+	})
+}

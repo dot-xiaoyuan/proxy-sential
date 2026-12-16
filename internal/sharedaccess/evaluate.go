@@ -52,8 +52,9 @@ type RecordRef struct {
 }
 
 type Window struct {
-	Activity          *OutletActivity   `json:"outlet_activity,omitempty"`
-	RouterProof       *RouterProof      `json:"authenticated_router,omitempty"`
+	Activity          *OutletActivity     `json:"outlet_activity,omitempty"`
+	RouterProof       *RouterProof        `json:"authenticated_router,omitempty"`
+	PersistentProof   *PersistentNATProof `json:"persistent_nat_proof,omitempty"`
 	ClientOuterVLAN   uint16            `json:"client_outer_vlan,omitempty"`
 	ClientVLAN        uint16            `json:"client_vlan,omitempty"`
 	MixedClientVLAN   bool              `json:"mixed_client_vlan,omitempty"`
@@ -130,7 +131,8 @@ func Evaluate(w Window, cfg Config, ss []policy.Session, now time.Time, lookback
 		return fail("stale_or_invalid_shared_window")
 	}
 	router := w.HasRouterProof()
-	if !router && !cfg.SkipCaptureVerification && len(w.Conflicts) > 0 {
+	persistentNAT := !router && w.HasPersistentNATProof()
+	if !router && !persistentNAT && !cfg.SkipCaptureVerification && len(w.Conflicts) > 0 {
 		r.Reasons = append(r.Reasons, w.Conflicts...)
 		return fail("shared_observation_conflict")
 	}
@@ -168,7 +170,7 @@ func Evaluate(w Window, cfg Config, ss []policy.Session, now time.Time, lookback
 	}
 	identityWindow := w
 	identityWindow.CampusID, identityWindow.AccessDomain = r.CampusID, r.AccessDomain
-	if router {
+	if router || persistentNAT {
 		identityWindow.From, identityWindow.To, identityWindow.LastObservedAt = w.Activity.At, w.Activity.At, w.Activity.At
 	}
 	account, generation, identityIssue := attributeObservationWindow(identityWindow, ss)
@@ -184,6 +186,23 @@ func Evaluate(w Window, cfg Config, ss []policy.Session, now time.Time, lookback
 		r.Reasons = []string{"authenticated_router_access"}
 		r.SignalGroups = []string{"router_identity"}
 		r.EvidenceIDs = append(r.EvidenceIDs, w.RouterProof.RoleEvidenceID, w.Activity.EventID)
+		return r
+	}
+	if persistentNAT {
+		if account != w.PersistentProof.Account || !persistentNATSessionMatches(identityWindow, ss) || !now.Before(w.Activity.At.Add(cfg.Freshness())) {
+			return fail("persistent_nat_session_changed_or_expired")
+		}
+		r.State = "basis_present"
+		r.ConfirmationBasis = w.PersistentProof.Basis
+		if w.PersistentProof.Basis == PersistentRouterOUINAT {
+			r.Confidence = 0.90
+			r.SignalGroups = []string{"router_identity", "tls_stack", "ttl_path"}
+		} else {
+			r.Confidence = 0.85
+			r.SignalGroups = []string{"tls_stack", "ttl_path"}
+		}
+		r.Reasons = []string{w.PersistentProof.Basis}
+		r.EvidenceIDs = append(r.EvidenceIDs, w.Activity.EventID)
 		return r
 	}
 	// A login count describes authentication, not devices behind an exit.

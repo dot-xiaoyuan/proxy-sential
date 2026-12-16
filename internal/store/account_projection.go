@@ -167,7 +167,9 @@ func projectIdentitySnapshot(ctx context.Context, tx *sql.Tx, snapshot IdentityS
 		return prepared[i].session.IP < prepared[j].session.IP
 	})
 	keys := make([]string, 0, len(prepared))
-	projectedSessions := make([]AccountSession, 0, len(prepared))
+	// 仅收集本次快照实际发生写入（首次上线/属性变更）或被关闭下线的会话身份，
+	// 供下游 shared_device_profile_jobs 精确标脏，避免将数万条未变更会话重复入队。
+	changedSessions := make([]AccountSession, 0, 256)
 	sessionIDs := make([]string, 0, 1000)
 	ips := make([]string, 0, 1000)
 	accountIDs := make([]string, 0, 1000)
@@ -177,16 +179,19 @@ func projectIdentitySnapshot(ctx context.Context, tx *sql.Tx, snapshot IdentityS
 		if len(sessionIDs) == 0 {
 			return nil
 		}
-		rows, execErr := tx.QueryContext(ctx, projectionUpsertSQL+` RETURNING ip`, snapshot.Source, snapshot.SensorID, snapshot.CampusID, snapshot.AccessDomain, snapshot.ObservedAt, sessionIDs, ips, accountIDs, documents)
+		rows, execErr := tx.QueryContext(ctx, projectionUpsertSQL+` RETURNING ip, COALESCE(document->>'endpoint_id',''), COALESCE(document->>'mac','')`, snapshot.Source, snapshot.SensorID, snapshot.CampusID, snapshot.AccessDomain, snapshot.ObservedAt, sessionIDs, ips, accountIDs, documents)
 		if execErr != nil {
 			return execErr
 		}
 		for rows.Next() {
-			var ip string
-			if execErr = rows.Scan(&ip); execErr != nil {
+			var ip, endpointID, mac string
+			if execErr = rows.Scan(&ip, &endpointID, &mac); execErr != nil {
 				break
 			}
 			changedIPs[ip] = struct{}{}
+			if endpointID != "" || mac != "" {
+				changedSessions = append(changedSessions, AccountSession{EndpointID: endpointID, MAC: mac})
+			}
 		}
 		if execErr == nil {
 			execErr = rows.Err()
@@ -200,7 +205,6 @@ func projectIdentitySnapshot(ctx context.Context, tx *sql.Tx, snapshot IdentityS
 	}
 	for _, item := range prepared {
 		session := item.session
-		projectedSessions = append(projectedSessions, session)
 		keys = append(keys, session.SessionID+"\x1f"+session.IP)
 		sessionIDs = append(sessionIDs, session.SessionID)
 		ips = append(ips, session.IP)
@@ -233,16 +237,19 @@ FROM to_close c
 WHERE p.source=$1 AND p.sensor_id=$2 AND p.campus_id=$3 AND p.access_domain=$4
   AND p.session_id=c.session_id AND p.ip=c.ip
   AND COALESCE(p.document->>'ended_at','')=''
-RETURNING p.ip`, snapshot.Source, snapshot.SensorID, snapshot.CampusID, snapshot.AccessDomain, snapshot.ObservedAt, keys, snapshot.ObservedAt.UTC().Format(time.RFC3339Nano))
+RETURNING p.ip, COALESCE(p.document->>'endpoint_id',''), COALESCE(p.document->>'mac','')`, snapshot.Source, snapshot.SensorID, snapshot.CampusID, snapshot.AccessDomain, snapshot.ObservedAt, keys, snapshot.ObservedAt.UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
-		var ip string
-		if err = rows.Scan(&ip); err != nil {
+		var ip, endpointID, mac string
+		if err = rows.Scan(&ip, &endpointID, &mac); err != nil {
 			break
 		}
 		changedIPs[ip] = struct{}{}
+		if endpointID != "" || mac != "" {
+			changedSessions = append(changedSessions, AccountSession{EndpointID: endpointID, MAC: mac})
+		}
 	}
 	if err == nil {
 		err = rows.Err()
@@ -270,7 +277,7 @@ RETURNING p.ip`, snapshot.Source, snapshot.SensorID, snapshot.CampusID, snapshot
 			}
 		}
 	}
-	if err = enqueueSharedDeviceProfileJobs(ctx, tx, projectedSessions, snapshot.ObservedAt); err != nil {
+	if err = enqueueSharedDeviceProfileJobs(ctx, tx, changedSessions, snapshot.ObservedAt); err != nil {
 		return err
 	}
 	// The scope wake was inserted when the projected flag changed, before bulk
@@ -281,8 +288,8 @@ RETURNING p.ip`, snapshot.Source, snapshot.SensorID, snapshot.CampusID, snapshot
  AND campus_id=$3 AND access_domain=$4 AND producer_mode IN ('shadow','async')`,
 		snapshot.Source, snapshot.SensorID, snapshot.CampusID, snapshot.AccessDomain)
 	if err == nil {
-		log.Printf("identity snapshot projected: snapshot_id=%s observed_at=%s events=%d changed_ips=%d elapsed_ms=%d",
-			snapshot.SnapshotID, snapshot.ObservedAt.UTC().Format(time.RFC3339), len(projectedSessions), len(changedIPs), time.Since(startedAt).Milliseconds())
+		log.Printf("identity snapshot projected: snapshot_id=%s observed_at=%s events=%d changed_ips=%d changed_sessions=%d elapsed_ms=%d",
+			snapshot.SnapshotID, snapshot.ObservedAt.UTC().Format(time.RFC3339), len(prepared), len(changedIPs), len(changedSessions), time.Since(startedAt).Milliseconds())
 	}
 	return err
 }

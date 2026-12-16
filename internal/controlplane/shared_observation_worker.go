@@ -426,6 +426,7 @@ func (s *Server) processSharedObservationWithLimit(ctx context.Context, now time
 		}
 		if w.Activity != nil && w.Activity.At.Before(s.sharedObservationStart) {
 			w.RouterProof = nil
+			w.PersistentProof = nil
 		}
 	}
 	var identityEvidence []policy.Session
@@ -436,7 +437,7 @@ func (s *Server) processSharedObservationWithLimit(ctx context.Context, now time
 		result.Reasons = []string{"shared_evidence_expired"}
 	}
 	anchorSatisfied := w.StrongAnchor != "" && w.DeviceLowerBound >= s.sharedConfig.DeviceBound()
-	policyEligible := item.Current && (w.HasRouterProof() || anchorSatisfied && w.Complete && w.CoverageVerified)
+	policyEligible := item.Current && (w.HasRouterProof() || w.HasPersistentNATProof() || anchorSatisfied && w.Complete && w.CoverageVerified)
 	if policyEligible {
 		identityStarted := time.Now()
 		mapping, mapErr := s.sharedConfig.Mapping(w)
@@ -447,7 +448,7 @@ func (s *Server) processSharedObservationWithLimit(ctx context.Context, now time
 			}
 			if authority.registered {
 				from, to := w.From, now
-				if w.HasRouterProof() {
+				if w.HasRouterProof() || w.HasPersistentNATProof() {
 					from, to = w.Activity.At, w.Activity.At
 				}
 				sessions, e := reader.SharedIdentitySessions(ctx, mapping, w.IP, from, to, authority.interval)
@@ -524,7 +525,7 @@ func (s *Server) processSharedObservationWithLimit(ctx context.Context, now time
 			}
 			decision.Evidence, decision.Attribution = w, result
 		}
-	} else if item.Current && w.HasRouterProof() && len(result.Reasons) > 0 {
+	} else if item.Current && (w.HasRouterProof() || w.HasPersistentNATProof()) && len(result.Reasons) > 0 {
 		item.ReviewReason = strings.Join(result.Reasons, ", ")
 	}
 	if item.Status == "confirmed" && decision.Result != "matched" {
@@ -1229,7 +1230,7 @@ func (s *Server) persistRecordOnlySharedStageDecisions(ctx context.Context, tx *
 func applySharedOutcome(decision *sharedaccess.ObservationDecision, item *sharedaccess.BehaviorAssessment, entries []policy.WhitelistEntry, sessions []policy.Session) {
 	at := decision.Evidence.To
 	basis := decision.Attribution.ConfirmationBasis
-	if basis == sharedaccess.AuthenticatedRouter {
+	if basis == sharedaccess.AuthenticatedRouter || sharedaccess.IsPersistentNATBasis(basis) {
 		at = decision.Evidence.Activity.At
 	} else {
 		basis = "ieee1905_association"
@@ -1258,9 +1259,15 @@ func applySharedOutcome(decision *sharedaccess.ObservationDecision, item *shared
 		item.Confidence = int(decision.Attribution.Confidence * 100)
 		item.StrongAnchor = basis
 		item.ReviewReason = ""
-		item.Reasons = []string{"认证出口关联多个不同终端"}
-		if basis == sharedaccess.AuthenticatedRouter {
+		switch basis {
+		case sharedaccess.AuthenticatedRouter:
 			item.Reasons = []string{"认证出口的镜像活动与明确路由器角色证据一致"}
+		case sharedaccess.PersistentRouterOUINAT:
+			item.Reasons = []string{"纯路由厂商出口在同一认证会话下跨时段持续共现多终端协议特征"}
+		case sharedaccess.PersistentCrossTTLNAT:
+			item.Reasons = []string{"同一认证会话下跨多日持续共现双初始 TTL 簇与多 TLS 协议特征"}
+		default:
+			item.Reasons = []string{"认证出口关联多个不同终端"}
 		}
 	}
 	item.ConfirmationBasis = basis

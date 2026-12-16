@@ -61,7 +61,7 @@ func EvaluateObservation(w Window, cfg Config, sessions []policy.Session, now ti
 	if slices.Contains(w.Conflicts, "infrastructure_ownership") {
 		return fail("infrastructure_ownership")
 	}
-	if w.HasRouterProof() {
+	if w.HasRouterProof() || w.HasPersistentNATProof() {
 		return Evaluate(w, cfg, mappedObservationSessions(w, m, sessions), now, 10*time.Minute)
 	}
 	if !cfg.SkipCaptureVerification && len(w.Conflicts) > 0 {

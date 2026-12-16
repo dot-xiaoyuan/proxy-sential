@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -11,8 +12,31 @@ import (
 	"proxy-sentinel/internal/recognitiondiag"
 )
 
+// streamDiscoveryReceiptObserverDisabled 判断当前节点是否已显式关闭 204 资产发现通道。
+// 与流式写入侧（internal/streamingest）保持一致的环境变量约定：未显式禁用时默认开启，
+// 兼容既有单测及开启资产发现的节点；在关闭 discovery 的防代理专用节点（如 184/109）上
+// 跳过对大表 stream_discovery_receipts 的周期性扫描与 UPDATE，避免无效 IOPS 与 autovacuum 争用。
+func streamDiscoveryReceiptObserverDisabled() bool {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_STREAM_DISCOVERY_PROJECTION_DISABLED")), "true") {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_PASSIVE_DISCOVERY_DISABLED")), "true") {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_DISCOVERY_V2")), "false") {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("PROXY_SENTINEL_DISCOVERY_ENABLED")), "false") {
+		return true
+	}
+	return false
+}
+
 // This lane only observes receipts. It cannot enqueue work or touch old facts.
 func (s *DBStore) runRecognitionFreshObserver(ctx context.Context) {
+	if streamDiscoveryReceiptObserverDisabled() {
+		return
+	}
 	for ctx.Err() == nil {
 		// 机械盘 I/O 波动期 5 秒超时容易反复中断回滚，放宽至 20 秒并在失败后退避 5 秒降低抖动。
 		work, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -142,6 +166,9 @@ func freshSnapshotJob(snapshot freshJobSnapshot, event string) recognitiondiag.J
 }
 
 func (s *DBStore) observeFreshRecognition(ctx context.Context) (int, error) {
+	if streamDiscoveryReceiptObserverDisabled() {
+		return 0, nil
+	}
 	tx, err := s.pg.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
