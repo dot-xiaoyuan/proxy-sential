@@ -21,13 +21,15 @@ import (
 )
 
 const (
-	apiTokenScopeOpenAPIRead = "open-api:read"
-	apiTokenScopeMCPRead     = "mcp:read"
-	apiTokenPrefixLive       = "ps_live_"
-	apiTokenCacheTTL         = 5 * time.Second
-	apiTokenTouchThrottle    = 60 * time.Second
-	apiTokenDefaultRPM       = 120
-	apiTokenMaxInMemoryLogs  = 500
+	apiTokenScopeOpenAPIRead    = "open-api:read"
+	apiTokenScopeMCPRead        = "mcp:read"
+	apiTokenPrefixLive          = "ps_live_"
+	apiTokenCacheTTL            = 5 * time.Second
+	apiTokenCacheMaxEntries     = 1024
+	apiTokenRateLimitMaxEntries = 2048
+	apiTokenTouchThrottle       = 60 * time.Second
+	apiTokenDefaultRPM          = 120
+	apiTokenMaxInMemoryLogs     = 500
 )
 
 // APITokenRecord 表示脱敏后的 API Token 元数据（不含哈希与明文）。
@@ -130,18 +132,24 @@ type apiTokenRateBucket struct {
 }
 
 type apiTokenManager struct {
-	db             *sql.DB
+	db             *sql.DB // 写入与后台流水落盘池
+	readDB         *sql.DB // 同步鉴权与列表只读池（避开后台写入池争抢）
 	path           string
 	nowFn          func() time.Time
 	rateLimitRPM   int
 	lastPruneAt    time.Time
 	nextMemoryID   int64
 	callLogChannel chan APITokenCallLog
+	writerDone     chan struct{}
+	closeOnce      sync.Once
 
 	mu         sync.RWMutex
+	closed     bool
+	cacheGen   uint64
 	records    map[string]storedAPIToken // key: token_id（无 PG 时使用）
 	byHash     map[string]string         // hash -> token_id（无 PG 时使用）
 	cache      map[string]apiTokenCacheEntry
+	lastTouch  map[string]time.Time // token_id -> 上次异步刷新 last_used_at 时间
 	rateLimits map[string]apiTokenRateBucket
 	memLogs    []APITokenCallLog
 }
@@ -162,28 +170,69 @@ func resolveOpenAPIRateLimitRPM() int {
 }
 
 func newAPITokenManager(db *sql.DB, path string) *apiTokenManager {
+	return newAPITokenManagerWithReadDB(db, db, path)
+}
+
+func newAPITokenManagerWithReadDB(writeDB, readDB *sql.DB, path string) *apiTokenManager {
+	if readDB == nil {
+		readDB = writeDB
+	}
 	m := &apiTokenManager{
-		db:             db,
+		db:             writeDB,
+		readDB:         readDB,
 		path:           strings.TrimSpace(path),
 		nowFn:          func() time.Time { return time.Now().UTC() },
 		rateLimitRPM:   resolveOpenAPIRateLimitRPM(),
 		records:        map[string]storedAPIToken{},
 		byHash:         map[string]string{},
 		cache:          map[string]apiTokenCacheEntry{},
+		lastTouch:      map[string]time.Time{},
 		rateLimits:     map[string]apiTokenRateBucket{},
 		memLogs:        []APITokenCallLog{},
 		callLogChannel: make(chan APITokenCallLog, 512),
 	}
-	if db == nil && m.path != "" {
+	if writeDB == nil && m.path != "" {
 		m.loadFromFile()
 	}
-	if db != nil {
+	if writeDB != nil {
+		m.writerDone = make(chan struct{})
 		go m.runCallLogWriter()
 	}
 	return m
 }
 
+func (m *apiTokenManager) queryDB() *sql.DB {
+	if m == nil {
+		return nil
+	}
+	if m.readDB != nil {
+		return m.readDB
+	}
+	return m.db
+}
+
+// close 优雅关闭后台调用流水写入协程，避免控制面退出时 goroutine 泄漏或丢日志。
+func (m *apiTokenManager) close() {
+	if m == nil {
+		return
+	}
+	m.closeOnce.Do(func() {
+		m.mu.Lock()
+		m.closed = true
+		ch := m.callLogChannel
+		done := m.writerDone
+		m.mu.Unlock()
+		if ch != nil {
+			close(ch)
+		}
+		if done != nil {
+			<-done
+		}
+	})
+}
+
 func (m *apiTokenManager) runCallLogWriter() {
+	defer close(m.writerDone)
 	for entry := range m.callLogChannel {
 		m.persistCallLogDB(entry)
 	}
@@ -236,6 +285,29 @@ func (m *apiTokenManager) AllowRate(tokenID string) (bool, int) {
 	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.rateLimits == nil {
+		m.rateLimits = map[string]apiTokenRateBucket{}
+	}
+	if len(m.rateLimits) >= apiTokenRateLimitMaxEntries {
+		for k, b := range m.rateLimits {
+			if now.Sub(b.windowStart) >= time.Minute {
+				delete(m.rateLimits, k)
+			}
+		}
+		for len(m.rateLimits) >= apiTokenRateLimitMaxEntries {
+			var oldestKey string
+			var oldest time.Time
+			for k, b := range m.rateLimits {
+				if oldest.IsZero() || b.windowStart.Before(oldest) {
+					oldestKey, oldest = k, b.windowStart
+				}
+			}
+			if oldestKey == "" {
+				break
+			}
+			delete(m.rateLimits, oldestKey)
+		}
+	}
 	bucket := m.rateLimits[tokenID]
 	if bucket.windowStart.IsZero() || now.Sub(bucket.windowStart) >= time.Minute {
 		m.rateLimits[tokenID] = apiTokenRateBucket{windowStart: now, count: 1}
@@ -268,11 +340,15 @@ func (m *apiTokenManager) RecordCall(entry APITokenCallLog) {
 		entry.ClientIP = entry.ClientIP[:64]
 	}
 	if m.db != nil {
-		select {
-		case m.callLogChannel <- entry:
-		default:
-			// 队列满时主动丢弃日志，确保不拖慢核心查询链路。
+		m.mu.RLock()
+		if !m.closed && m.callLogChannel != nil {
+			select {
+			case m.callLogChannel <- entry:
+			default:
+				// 队列满时主动丢弃日志，确保不拖慢核心查询链路。
+			}
 		}
+		m.mu.RUnlock()
 		return
 	}
 	m.mu.Lock()
@@ -306,13 +382,13 @@ func (m *apiTokenManager) ListCallLogs(ctx context.Context, tokenID string, limi
 		limit = 200
 	}
 	tokenID = strings.TrimSpace(tokenID)
-	if m.db != nil {
+	if qdb := m.queryDB(); qdb != nil {
 		var (
 			rows *sql.Rows
 			err  error
 		)
 		if tokenID != "" {
-			rows, err = m.db.QueryContext(ctx, `
+			rows, err = qdb.QueryContext(ctx, `
 				SELECT id, token_id, token_name, method, endpoint, tool_name, target, status_code, duration_ms, client_ip, created_at
 				FROM api_token_call_logs
 				WHERE token_id = $1
@@ -320,7 +396,7 @@ func (m *apiTokenManager) ListCallLogs(ctx context.Context, tokenID string, limi
 				LIMIT $2
 			`, tokenID, limit)
 		} else {
-			rows, err = m.db.QueryContext(ctx, `
+			rows, err = qdb.QueryContext(ctx, `
 				SELECT id, token_id, token_name, method, endpoint, tool_name, target, status_code, duration_ms, client_ip, created_at
 				FROM api_token_call_logs
 				ORDER BY created_at DESC, id DESC
@@ -459,6 +535,8 @@ func generateAPITokenSecret() (tokenID, plainToken, prefix, hash string, err err
 }
 
 func (m *apiTokenManager) invalidateCacheLocked(tokenHash string) {
+	// 推进缓存代次，彻底阻断吊销/删除期间并发中的慢查把旧有效状态回写进缓存（防 TOCTOU）。
+	m.cacheGen++
 	if tokenHash == "" {
 		m.cache = map[string]apiTokenCacheEntry{}
 		return
@@ -577,8 +655,8 @@ func (m *apiTokenManager) Create(ctx context.Context, req APITokenCreateRequest,
 // List 返回所有 API Token 的脱敏列表（按创建时间倒序）。
 func (m *apiTokenManager) List(ctx context.Context) ([]APITokenRecord, error) {
 	now := m.now()
-	if m.db != nil {
-		rows, err := m.db.QueryContext(ctx, `
+	if qdb := m.queryDB(); qdb != nil {
+		rows, err := qdb.QueryContext(ctx, `
 			SELECT token_id, name, description, token_prefix, scopes, created_by, created_at,
 			       expires_at, revoked_at, revoked_by, last_used_at, last_used_ip,
 			       total_requests, error_requests
@@ -726,6 +804,8 @@ func (m *apiTokenManager) Delete(ctx context.Context, tokenID string) (bool, err
 		}
 		m.mu.Lock()
 		m.invalidateCacheLocked(hash)
+		delete(m.rateLimits, tokenID)
+		delete(m.lastTouch, tokenID)
 		m.mu.Unlock()
 		return true, nil
 	}
@@ -737,12 +817,15 @@ func (m *apiTokenManager) Delete(ctx context.Context, tokenID string) (bool, err
 	}
 	delete(m.records, tokenID)
 	delete(m.byHash, stored.TokenHash)
+	delete(m.rateLimits, tokenID)
+	delete(m.lastTouch, tokenID)
 	m.invalidateCacheLocked(stored.TokenHash)
 	m.saveToFileLocked()
 	return true, nil
 }
 
-// Verify 校验明文 API Token，返回有效记录并按节流周期刷新最后使用时间。
+// Verify 校验明文 API Token，仅缓存有效密钥（防未认证随机密钥打爆内存 OOM），
+// 并结合代次防吊销 TOCTOU 及独立只读连接池避免后台写入拥堵拖垮鉴权。
 func (m *apiTokenManager) Verify(ctx context.Context, rawToken, remoteIP string) (APITokenRecord, bool) {
 	rawToken = strings.TrimSpace(rawToken)
 	if m == nil || rawToken == "" {
@@ -752,6 +835,7 @@ func (m *apiTokenManager) Verify(ctx context.Context, rawToken, remoteIP string)
 	now := m.now()
 
 	m.mu.RLock()
+	gen := m.cacheGen
 	cached, hasCache := m.cache[hash]
 	m.mu.RUnlock()
 	if hasCache && now.Sub(cached.cachedAt) < apiTokenCacheTTL {
@@ -761,9 +845,7 @@ func (m *apiTokenManager) Verify(ctx context.Context, rawToken, remoteIP string)
 		if computeAPITokenStatus(cached.record.APITokenRecord, now) != "active" {
 			return APITokenRecord{}, false
 		}
-		if now.Sub(cached.lastTouch) >= apiTokenTouchThrottle {
-			m.touchLastUsed(cached.record.TokenID, hash, remoteIP, now)
-		}
+		m.maybeTouchLastUsed(cached.record.TokenID, hash, remoteIP, now)
 		rec := cached.record.APITokenRecord
 		rec.Status = "active"
 		return rec, true
@@ -771,12 +853,12 @@ func (m *apiTokenManager) Verify(ctx context.Context, rawToken, remoteIP string)
 
 	var stored storedAPIToken
 	var found bool
-	if m.db != nil {
+	if qdb := m.queryDB(); qdb != nil {
 		qCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		var scopesRaw []byte
 		var expiresAt, revokedAt, lastUsedAt sql.NullTime
-		err := m.db.QueryRowContext(qCtx, `
+		err := qdb.QueryRowContext(qCtx, `
 			SELECT token_id, name, description, token_prefix, token_hash, scopes, created_by, created_at,
 			       expires_at, revoked_at, revoked_by, last_used_at, last_used_ip,
 			       total_requests, error_requests
@@ -787,23 +869,27 @@ func (m *apiTokenManager) Verify(ctx context.Context, rawToken, remoteIP string)
 			&stored.CreatedBy, &stored.CreatedAt, &expiresAt, &revokedAt, &stored.RevokedBy, &lastUsedAt, &stored.LastUsedIP,
 			&stored.TotalRequests, &stored.ErrorRequests,
 		)
-		if err == nil {
-			_ = json.Unmarshal(scopesRaw, &stored.Scopes)
-			if expiresAt.Valid {
-				t := expiresAt.Time.UTC()
-				stored.ExpiresAt = &t
-			}
-			if revokedAt.Valid {
-				t := revokedAt.Time.UTC()
-				stored.RevokedAt = &t
-			}
-			if lastUsedAt.Valid {
-				t := lastUsedAt.Time.UTC()
-				stored.LastUsedAt = &t
-			}
-			stored.CreatedAt = stored.CreatedAt.UTC()
-			found = true
+		if err != nil {
+			// 无论 sql.ErrNoRows 还是 DB 瞬时超时/连接错误，均不写入负缓存：
+			// 1) 杜绝未认证随机密钥无限撑爆 m.cache 导致 OOM；
+			// 2) 杜绝 DB 短暂抖动把合法 Token 负缓存 5 秒引发全线 401。
+			return APITokenRecord{}, false
 		}
+		_ = json.Unmarshal(scopesRaw, &stored.Scopes)
+		if expiresAt.Valid {
+			t := expiresAt.Time.UTC()
+			stored.ExpiresAt = &t
+		}
+		if revokedAt.Valid {
+			t := revokedAt.Time.UTC()
+			stored.RevokedAt = &t
+		}
+		if lastUsedAt.Valid {
+			t := lastUsedAt.Time.UTC()
+			stored.LastUsedAt = &t
+		}
+		stored.CreatedAt = stored.CreatedAt.UTC()
+		found = true
 	} else {
 		m.mu.RLock()
 		if id, ok := m.byHash[hash]; ok {
@@ -812,34 +898,78 @@ func (m *apiTokenManager) Verify(ctx context.Context, rawToken, remoteIP string)
 		m.mu.RUnlock()
 	}
 
-	valid := found && computeAPITokenStatus(stored.APITokenRecord, now) == "active"
-	entry := apiTokenCacheEntry{
-		record:   stored,
-		valid:    valid,
-		cachedAt: now,
-	}
-	if valid {
-		entry.lastTouch = now
-	}
-	m.mu.Lock()
-	m.cache[hash] = entry
-	m.mu.Unlock()
-
-	if !valid {
+	if !found || computeAPITokenStatus(stored.APITokenRecord, now) != "active" {
 		return APITokenRecord{}, false
 	}
-	m.touchLastUsed(stored.TokenID, hash, remoteIP, now)
+
+	entry := apiTokenCacheEntry{
+		record:   stored,
+		valid:    true,
+		cachedAt: now,
+	}
+	m.mu.Lock()
+	// 仅当查询期间未发生吊销/删除/重建等失效操作（代次未变）时才回写缓存，消除并发 TOCTOU。
+	if m.cacheGen == gen {
+		if m.cache == nil {
+			m.cache = map[string]apiTokenCacheEntry{}
+		}
+		if len(m.cache) >= apiTokenCacheMaxEntries {
+			for k, v := range m.cache {
+				if now.Sub(v.cachedAt) >= apiTokenCacheTTL {
+					delete(m.cache, k)
+				}
+			}
+			for len(m.cache) >= apiTokenCacheMaxEntries {
+				var oldestKey string
+				var oldest time.Time
+				for k, v := range m.cache {
+					if oldest.IsZero() || v.cachedAt.Before(oldest) {
+						oldestKey, oldest = k, v.cachedAt
+					}
+				}
+				if oldestKey == "" {
+					break
+				}
+				delete(m.cache, oldestKey)
+			}
+		}
+		m.cache[hash] = entry
+	}
+	m.mu.Unlock()
+
+	m.maybeTouchLastUsed(stored.TokenID, hash, remoteIP, now)
 	rec := stored.APITokenRecord
 	rec.Status = "active"
 	return rec, true
 }
 
-func (m *apiTokenManager) touchLastUsed(tokenID, hash, remoteIP string, now time.Time) {
+// maybeTouchLastUsed 按 Token 维度严格执行 60 秒节流刷新最近使用时间；
+// 数据库模式下请求流水 persistCallLogDB 已负责异步更新 last_used_at，此处仅在无 DB 文件模式或真正跨越节流窗时写回，
+// 彻底消除每次 5 秒缓存过期就重复 UPDATE api_tokens 的热点行锁竞争。
+func (m *apiTokenManager) maybeTouchLastUsed(tokenID, hash, remoteIP string, now time.Time) {
+	if tokenID == "" {
+		return
+	}
 	remoteIP = strings.TrimSpace(remoteIP)
 	if len(remoteIP) > 64 {
 		remoteIP = remoteIP[:64]
 	}
 	m.mu.Lock()
+	if m.lastTouch == nil {
+		m.lastTouch = map[string]time.Time{}
+	}
+	if prev, ok := m.lastTouch[tokenID]; ok && now.Sub(prev) < apiTokenTouchThrottle {
+		m.mu.Unlock()
+		return
+	}
+	if len(m.lastTouch) >= apiTokenRateLimitMaxEntries {
+		for k, ts := range m.lastTouch {
+			if now.Sub(ts) >= apiTokenTouchThrottle {
+				delete(m.lastTouch, k)
+			}
+		}
+	}
+	m.lastTouch[tokenID] = now
 	if entry, ok := m.cache[hash]; ok {
 		entry.lastTouch = now
 		t := now
@@ -859,14 +989,6 @@ func (m *apiTokenManager) touchLastUsed(tokenID, hash, remoteIP string, now time
 		return
 	}
 	m.mu.Unlock()
-
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_, _ = m.db.ExecContext(ctx, `
-			UPDATE api_tokens SET last_used_at = $2, last_used_ip = $3 WHERE token_id = $1
-		`, tokenID, now, remoteIP)
-	}()
 }
 
 // apiTokenMutationAllowedInReadOnly 允许在只读观察模式下签发或吊销只读 API Token，

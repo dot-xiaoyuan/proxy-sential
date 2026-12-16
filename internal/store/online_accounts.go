@@ -187,6 +187,14 @@ type OnlineIPReader interface {
 	ListOnlineIPs(ctx context.Context, query OnlineIPQuery) (OnlineIPListResponse, error)
 }
 
+// OnlineIPExactReader 提供基于内存快照 O(1) 哈希索引的精确 IP、精确账号与风险全集查询，
+// 避免开放接口与 MCP 误用模糊子串搜索 + 小 Limit 截断造成短前缀漏判或重复全快照扫描。
+type OnlineIPExactReader interface {
+	GetOnlineIPExact(ctx context.Context, ip string) (OnlineIPItem, bool, string, error)
+	ListOnlineIPsByAccountExact(ctx context.Context, accountID string) ([]OnlineIPItem, string, error)
+	ListRiskOnlineIPs(ctx context.Context, q string) ([]OnlineIPItem, string, error)
+}
+
 // OnlineAccountReader 由存储层实现，供控制面读取认证在线账号列表与预热快照。
 type OnlineAccountReader interface {
 	ListOnlineAccounts(ctx context.Context, query OnlineAccountQuery) (OnlineAccountListResponse, error)
@@ -203,6 +211,9 @@ type onlineAccountSnapshot struct {
 	accounts          []OnlineAccountItem
 	counts            OnlineAccountCounts
 	ips               []OnlineIPItem
+	ipIndex           map[string]int   // 精确小写 IP -> ips 下标
+	accountIPIndex    map[string][]int // 精确小写 account_id -> ips 下标列表
+	riskIPIndices     []int            // 所有 confirmed/suspected/router 在线 IP 下标
 	ipCounts          OnlineIPCounts
 	facets            OnlineAccountFacets
 	summary           DeviceRecognitionSummary
@@ -301,6 +312,30 @@ func (s *DBStore) ListOnlineIPs(ctx context.Context, query OnlineIPQuery) (Onlin
 		return OnlineIPListResponse{}, errors.New("online ips store unavailable")
 	}
 	return s.pg.ListOnlineIPs(ctx, query)
+}
+
+// GetOnlineIPExact 按精确 IP 从已预热内存快照 O(1) 读取当前认证在线状态。
+func (s *DBStore) GetOnlineIPExact(ctx context.Context, ip string) (OnlineIPItem, bool, string, error) {
+	if s == nil || s.pg == nil {
+		return OnlineIPItem{}, false, "", errors.New("online ips store unavailable")
+	}
+	return s.pg.GetOnlineIPExact(ctx, ip)
+}
+
+// ListOnlineIPsByAccountExact 按精确认证账号从已预热内存快照 O(1) 读取名下全部当前在线 IP。
+func (s *DBStore) ListOnlineIPsByAccountExact(ctx context.Context, accountID string) ([]OnlineIPItem, string, error) {
+	if s == nil || s.pg == nil {
+		return nil, "", errors.New("online ips store unavailable")
+	}
+	return s.pg.ListOnlineIPsByAccountExact(ctx, accountID)
+}
+
+// ListRiskOnlineIPs 单次读取内存快照中全部已确认或疑似风险在线 IP（支持关键词过滤），避免分页重扫。
+func (s *DBStore) ListRiskOnlineIPs(ctx context.Context, q string) ([]OnlineIPItem, string, error) {
+	if s == nil || s.pg == nil {
+		return nil, "", errors.New("online ips store unavailable")
+	}
+	return s.pg.ListRiskOnlineIPs(ctx, q)
 }
 
 // ListOnlineAccounts 读取认证在线账号主列表（内存快照过滤分页，交互毫秒级响应）。
@@ -517,6 +552,77 @@ func (s *PostgresStore) ListOnlineIPs(ctx context.Context, query OnlineIPQuery) 
 			HasMore: offset+len(pageItems) < total,
 		},
 	}, nil
+}
+
+// GetOnlineIPExact 通过内存哈希索引 O(1) 精确匹配单个在线 IP，消除模糊子串截断漏判。
+func (s *PostgresStore) GetOnlineIPExact(ctx context.Context, ip string) (OnlineIPItem, bool, string, error) {
+	snap, err := s.getOnlineAccountSnapshot(ctx, false)
+	if err != nil {
+		return OnlineIPItem{}, false, "", err
+	}
+	asOf := snap.asOf.UTC().Format(time.RFC3339Nano)
+	key := strings.ToLower(strings.TrimSpace(ip))
+	if key == "" {
+		return OnlineIPItem{}, false, asOf, nil
+	}
+	if idx, ok := snap.ipIndex[key]; ok && idx >= 0 && idx < len(snap.ips) {
+		return snap.ips[idx], true, asOf, nil
+	}
+	return OnlineIPItem{}, false, asOf, nil
+}
+
+// ListOnlineIPsByAccountExact 通过内存哈希索引 O(1) 精确返回目标账号名下全部当前在线 IP。
+func (s *PostgresStore) ListOnlineIPsByAccountExact(ctx context.Context, accountID string) ([]OnlineIPItem, string, error) {
+	snap, err := s.getOnlineAccountSnapshot(ctx, false)
+	if err != nil {
+		return nil, "", err
+	}
+	asOf := snap.asOf.UTC().Format(time.RFC3339Nano)
+	key := strings.ToLower(strings.TrimSpace(accountID))
+	if key == "" {
+		return []OnlineIPItem{}, asOf, nil
+	}
+	indices := snap.accountIPIndex[key]
+	if len(indices) == 0 {
+		return []OnlineIPItem{}, asOf, nil
+	}
+	out := make([]OnlineIPItem, 0, len(indices))
+	for _, idx := range indices {
+		if idx >= 0 && idx < len(snap.ips) {
+			out = append(out, snap.ips[idx])
+		}
+	}
+	return out, asOf, nil
+}
+
+// ListRiskOnlineIPs 直接基于预构建风险下标切片导出所有 confirmed/suspected/router 在线 IP，
+// 消除多次分页遍历全量在线快照及 1000 条静默截断。
+func (s *PostgresStore) ListRiskOnlineIPs(ctx context.Context, q string) ([]OnlineIPItem, string, error) {
+	snap, err := s.getOnlineAccountSnapshot(ctx, false)
+	if err != nil {
+		return nil, "", err
+	}
+	asOf := snap.asOf.UTC().Format(time.RFC3339Nano)
+	keyword := strings.ToLower(strings.TrimSpace(q))
+	keywordMAC := normalizeOnlineMAC(keyword)
+	out := make([]OnlineIPItem, 0, len(snap.riskIPIndices))
+	for _, idx := range snap.riskIPIndices {
+		if idx < 0 || idx >= len(snap.ips) {
+			continue
+		}
+		item := snap.ips[idx]
+		if keyword != "" {
+			matched := strings.Contains(item.searchBlob, keyword)
+			if !matched && len(keywordMAC) >= 6 {
+				matched = strings.Contains(item.searchBlob, keywordMAC)
+			}
+			if !matched {
+				continue
+			}
+		}
+		out = append(out, item)
+	}
+	return out, asOf, nil
 }
 
 // ListOnlineAccounts 基于已预热的认证在线快照在内存完成筛选与分页，保证亚 10ms 响应。
@@ -1244,6 +1350,12 @@ func buildOnlineAccountSnapshot(
 				}
 			}
 
+			isConfirmedRouterBasis := devOutcome == "confirmed" && strings.Contains(strings.ToLower(strings.TrimSpace(devBasis)), "router")
+			effectiveDevRouter := okRouter || isConfirmedRouterBasis
+			if effectiveDevRouter {
+				hasRouter = true
+			}
+
 			dev := OnlineAccountDevice{
 				DeviceKey:       d.key,
 				EndpointID:      d.endpointID,
@@ -1260,7 +1372,7 @@ func buildOnlineAccountSnapshot(
 				OSFamily:        displayOS,
 				ConfidenceScore: effConf,
 				ConfidenceTier:  effTier,
-				IsRouter:        okRouter,
+				IsRouter:        effectiveDevRouter,
 				RouterStatus:    rm.status,
 				RouterBrand:     rm.brand,
 				RouterModel:     rm.model,
@@ -1744,12 +1856,32 @@ func buildOnlineAccountSnapshot(
 		Window:        authOnlineWindowName,
 	}
 
+	ipIndex := make(map[string]int, len(ipItems))
+	accountIPIndex := make(map[string][]int, len(items))
+	riskIPIndices := make([]int, 0, ipCounts.Confirmed+ipCounts.Suspected)
+	for i, item := range ipItems {
+		if k := strings.ToLower(strings.TrimSpace(item.IP)); k != "" {
+			if _, exists := ipIndex[k]; !exists {
+				ipIndex[k] = i
+			}
+		}
+		if ak := strings.ToLower(strings.TrimSpace(item.AccountID)); ak != "" {
+			accountIPIndex[ak] = append(accountIPIndex[ak], i)
+		}
+		if item.RiskStatus == "confirmed" || item.RiskStatus == "suspected" || item.RiskStatus == "router" {
+			riskIPIndices = append(riskIPIndices, i)
+		}
+	}
+
 	return &onlineAccountSnapshot{
 		asOf:              asOf,
 		identityConnected: identityConnected,
 		accounts:          items,
 		counts:            counts,
 		ips:               ipItems,
+		ipIndex:           ipIndex,
+		accountIPIndex:    accountIPIndex,
+		riskIPIndices:     riskIPIndices,
 		ipCounts:          ipCounts,
 		facets: OnlineAccountFacets{
 			Brands:      brandFacets,

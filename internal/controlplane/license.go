@@ -140,6 +140,10 @@ func licenseGateBlockedPath(method, path string) bool {
 	if strings.HasPrefix(path, "/notifications/outbox/") || strings.HasPrefix(path, "/behavior-reports/outbox/") {
 		return true
 	}
+	// 4. 共享上网人工下线复核的预览与提交（防止未授权状态下写入下线授权与待执行动作）
+	if sharedDisconnectPath(path) {
+		return true
+	}
 	return false
 }
 

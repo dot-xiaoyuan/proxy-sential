@@ -114,3 +114,40 @@ func TestStreamRouterMixedBatchKeepsRouterEvidenceWithoutPureTTL(t *testing.T) {
 		t.Fatalf("mixed stream must retain router evidence while excluding pure TTL: excluded=%d events=%+v", excluded, got)
 	}
 }
+
+func TestAnalyzeAndWriteRouterEventsBatchesLeasesAndSkipsPureTTL(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// 120 条无 MAC 的非纯 TTL 事件应按 100 条分片仅触发 2 次批量租约查询，且纯 TTL 事件被直接跳过。
+	events := make([]normalized.Event, 0, 130)
+	for i := 0; i < 10; i++ {
+		events = append(events, normalized.Event{
+			SchemaVersion: "v1", EventID: "pure-ttl", Timestamp: "2026-12-16T06:00:00Z",
+			Type: "device", Source: "packet-sidecar", SourceEventType: "ttl",
+			Observer: map[string]any{"sensor_id": "sensor-a"},
+			Subject:  map[string]any{"ip": "192.0.2.1"},
+			Payload:  map[string]any{"origin": "ttl", "neighbor_role": "unverified", "ttl": 64},
+			Flow:     map[string]any{"src_ip": "192.0.2.1", "traffic_scope": "campus"},
+		})
+	}
+	for i := 0; i < 120; i++ {
+		events = append(events, normalized.Event{
+			SchemaVersion: "v1", EventID: "non-ttl", Timestamp: "2026-12-16T06:00:00Z",
+			Type: "device", Source: "zeek", SourceEventType: "http",
+			Observer: map[string]any{"sensor_id": "sensor-a"},
+			Subject:  map[string]any{"campus_id": "campus-a", "ip": "192.0.2.10"},
+			Payload:  map[string]any{"http_server": "plain-server"},
+		})
+	}
+	mock.ExpectQuery("WITH request AS").WithArgs(sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"ordinal", "endpoint_id"}))
+	mock.ExpectQuery("WITH request AS").WithArgs(sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"ordinal", "endpoint_id"}))
+	if err := (&DBStore{pg: &PostgresStore{db: db}}).analyzeAndWriteRouterEvents(context.Background(), events); err != nil {
+		t.Fatalf("analyzeAndWriteRouterEvents failed: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

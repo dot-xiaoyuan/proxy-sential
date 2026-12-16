@@ -7,7 +7,7 @@ import { policiesAPI } from './api'
 export function ApprovalPreview({ id, onComplete }: { id: string; onComplete: () => void }) {
   const preview = useQuery({
     queryKey: ['policy-approval-preview', id],
-    queryFn: () => policiesAPI.approvalPreview(id),
+    queryFn: ({ signal }) => policiesAPI.approvalPreview(id, signal),
     retry: false,
   })
   const approve = useMutation({

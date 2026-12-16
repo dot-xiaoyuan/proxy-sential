@@ -6,8 +6,13 @@ import { Descriptions, Typography } from 'antd'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 
 import { useAuditLog, useEvent, useIngestDiagnostic } from '../shared/api/queries'
-import { AppErrorAlert, AppLoadingState, AppPageHeader } from '../shared/ui'
-import { formatAuditAction, formatAuditActor, formatAuditOutcome } from './auditLabels'
+import { AppErrorAlert, AppLoadingState, AppPageHeader, formatDateTime } from '../shared/ui'
+import {
+  formatAuditAction,
+  formatAuditActor,
+  formatAuditOutcome,
+  formatAuditTarget,
+} from './auditLabels'
 
 export function EventDetailsPage() {
   const { eventId = '' } = useParams()
@@ -90,19 +95,30 @@ function RecordPage({
             ? value
               ? '是'
               : '否'
-            : key === 'severity'
-              ? severityText(String(value))
-              : key === 'actor'
-                ? formatAuditActor(String(value))
-                : key === 'action'
-                  ? formatAuditAction(String(value)).label
-                  : key === 'outcome'
-                    ? formatAuditOutcome(String(value)).label
-                    : key === 'zeek_status'
-                      ? statusText(String(value))
-                      : key === 'sensor_id'
-                        ? displayField(String(value))
-                        : String(value)}
+            : key === 'created_at' ||
+                key === 'timestamp' ||
+                key === 'started_at' ||
+                key === 'finished_at'
+              ? formatDateTime(String(value)) || String(value)
+              : key === 'severity'
+                ? severityText(String(value))
+                : key === 'actor'
+                  ? formatAuditActor(String(value))
+                  : key === 'action'
+                    ? formatAuditAction(String(value)).label
+                    : key === 'target' && record.audit_id
+                      ? formatAuditTarget(
+                          String(record.action ?? ''),
+                          String(value),
+                          String(record.outcome ?? ''),
+                        )
+                      : key === 'outcome'
+                        ? formatAuditOutcome(String(value), String(record.action ?? '')).label
+                        : key === 'zeek_status'
+                          ? statusText(String(value))
+                          : key === 'sensor_id'
+                            ? displayField(String(value))
+                            : String(value)}
         </Typography.Text>
       ),
     }))

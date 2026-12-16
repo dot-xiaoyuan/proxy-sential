@@ -261,6 +261,22 @@ func (s *Server) healthSnapshot(ctx context.Context) (map[string]componentHealth
 		health.Signals = snapshot.signals
 		components["signals"] = health
 	}
+	// 暴露指纹库健康态（ready/degraded 及错误原因），避免外置规则包校验失败静默退化无感知。
+	if s.fingerprints != nil {
+		fp := s.fingerprints.Status()
+		fpHealth := componentHealth{
+			Status:    strings.TrimSpace(fp.Status),
+			Error:     strings.TrimSpace(fp.LastError),
+			UpdatedAt: fp.UpdatedAt,
+		}
+		if fpHealth.Status == "" {
+			fpHealth.Status = "ready"
+		}
+		if fpHealth.Error != "" && fpHealth.Status == "ready" {
+			fpHealth.Status = "degraded"
+		}
+		components["fingerprint_library"] = fpHealth
+	}
 	launch("collector", true, func() componentHealth {
 		var runs []store.Run
 		var err error
@@ -364,7 +380,7 @@ func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 		components["operations_workers"] = componentHealth{Status: "degraded", Error: bgErr.Error()}
 	}
 	status := "ready"
-	if !ready || components["signals"].Status == "stale" || components["operations_workers"].Status == "degraded" {
+	if !ready || components["signals"].Status == "stale" || components["operations_workers"].Status == "degraded" || components["fingerprint_library"].Status == "degraded" {
 		status = "degraded"
 	}
 	ingestCtx, ingestCancel := context.WithTimeout(r.Context(), 2*time.Second)

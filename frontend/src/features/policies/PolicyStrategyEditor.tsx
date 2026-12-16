@@ -543,8 +543,10 @@ export function PolicyStrategyEditor({
   const actions = Form.useWatch('actions', form) as ActionEditor | undefined
   const channels = useQuery({
     queryKey: ['notifications', 'channels'],
-    queryFn: () =>
-      request<components['schemas']['NotificationChannelPage']>('/notifications/channels'),
+    queryFn: ({ signal }) =>
+      request<components['schemas']['NotificationChannelPage']>('/notifications/channels', {
+        signal,
+      }),
     enabled: can(session.data, 'notifications:read'),
   })
   const products = useMemo(

@@ -484,8 +484,14 @@ export function PoliciesPage() {
                             ({
                               ua_os: 'UA 系统差异',
                               ttl_path: 'TTL 路径差异',
+                              tcp_stack: 'TCP 网络连接差异',
                               tls_stack: 'TLS 特征差异',
                               dhcp_stack: 'DHCP 特征差异',
+                              router_identity: '路由器身份识别',
+                              vendor_gateway_identity: '网关厂商特征',
+                              ieee1905_association: '路由器下挂多终端关联',
+                              coexisting_device_models: '多型号设备共现',
+                              device_model: '终端型号',
                               confirmed_same_exit_endpoints: '同账号已确认终端',
                             })[group] ?? group,
                         )

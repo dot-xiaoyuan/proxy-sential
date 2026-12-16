@@ -12,6 +12,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { AssetTypeCell, isMeaningfulAssetValue } from '../entities/device/AssetRecognitionCells'
 import { deviceTypeLabel } from '../entities/device/DeviceInventoryCells'
 import { useOnlineAccounts } from '../shared/api/queries'
+import { isRouterConfirmationBasis } from '../shared/sharedAccessBasis'
 import type {
   OnlineAccountDevice,
   OnlineAccountItem,
@@ -58,10 +59,12 @@ function renderAccountRiskTag(item: OnlineAccountItem) {
 
 function renderDeviceRiskTags(device: OnlineAccountDevice) {
   const tags = []
+  const confirmedRouterBasis =
+    device.shared_outcome === 'confirmed' && isRouterConfirmationBasis(device.shared_basis)
   if (device.shared_outcome === 'confirmed') {
     tags.push(
       <Tag color="red" key="confirmed">
-        确认共享
+        {confirmedRouterBasis ? '确认路由器共享' : '确认共享'}
       </Tag>,
     )
   } else if (device.shared_outcome === 'router_pending') {
@@ -83,7 +86,7 @@ function renderDeviceRiskTags(device: OnlineAccountDevice) {
       </Tag>,
     )
   }
-  if (device.is_router) {
+  if (device.is_router || confirmedRouterBasis) {
     const label = [device.router_brand, device.router_model].filter(Boolean).join(' ')
     tags.push(
       <Tag color="volcano" key="router">

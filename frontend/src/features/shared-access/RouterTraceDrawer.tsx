@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { Descriptions, Space, Tag } from 'antd'
 import type { RouterAssessment } from '../../shared/api/types'
 import { detailPath } from '../../shared/routing/returnTo'
+import { isRouterConfirmationBasis } from '../../shared/sharedAccessBasis'
 import {
   AppDetailDrawer,
   ConfidenceBadge,
@@ -88,7 +89,7 @@ export function RouterEnforcementSection({ item, open = true }: RouterEnforcemen
   )
   const effectiveDevices = trace.knownDevices.length > 0 ? trace.knownDevices : fallbackDevices
   const hasRouterAuth =
-    sharedSummary?.confirmation_basis === 'authenticated_router' ||
+    isRouterConfirmationBasis(sharedSummary?.confirmation_basis) ||
     trace.hasRouterAuth ||
     (item.status === 'confirmed' && (item.auth_bindings?.length ?? 0) > 0)
 
@@ -224,8 +225,10 @@ export function RouterTraceDrawer({
               <strong className="shared-trace-summary-value">
                 {typeSummary.length > 0
                   ? typeSummary.map((t) => `${t.label}×${t.count}`).join('、')
-                  : sharedSummary?.confirmation_basis === 'authenticated_router'
-                    ? '路由器直连认证'
+                  : isRouterConfirmationBasis(sharedSummary?.confirmation_basis)
+                    ? sharedSummary?.confirmation_basis === 'persistent_router_oui_nat'
+                      ? '纯路由厂商持久共享'
+                      : '路由器直连认证'
                     : (sharedSummary?.device_lower_bound ?? 0) > 1
                       ? `${sharedSummary?.device_lower_bound} 台终端共用`
                       : '暂未发现下挂共享'}

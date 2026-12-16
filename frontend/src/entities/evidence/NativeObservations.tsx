@@ -21,7 +21,7 @@ export function NativeObservations({ actionId }: { actionId: string }) {
   const before = cursors[cursors.length - 1]
   const query = useQuery({
     queryKey: ['native-observations', actionId, before],
-    queryFn: () => api.nativeObservations(actionId, before),
+    queryFn: ({ signal }) => api.nativeObservations(actionId, before, signal),
     retry: false,
   })
   return (

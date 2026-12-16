@@ -116,11 +116,17 @@ export function LicensePage() {
         type="error"
         title="加载授权状态失败"
         description={statusQuery.error instanceof Error ? statusQuery.error.message : '请刷新重试'}
+        action={
+          <Button size="small" onClick={() => void statusQuery.refetch()}>
+            重试
+          </Button>
+        }
       />
     )
   }
 
-  const meta = stateMeta[data.state]
+  const meta = stateMeta[data.state] ?? { label: data.state || '状态异常', color: 'default' }
+  const clockLabel = clockStatusLabels[data.clock_status] ?? data.clock_status ?? '正常'
   const extEntries = data.ext ? Object.entries(data.ext) : []
 
   return (
@@ -203,9 +209,7 @@ export function LicensePage() {
               </Descriptions.Item>
               <Descriptions.Item label="操作人">{data.activated_by || '—'}</Descriptions.Item>
               <Descriptions.Item label="时钟守卫">
-                <Tag color={data.clock_status === 'ok' ? 'green' : 'red'}>
-                  {clockStatusLabels[data.clock_status]}
-                </Tag>
+                <Tag color={data.clock_status === 'ok' ? 'green' : 'red'}>{clockLabel}</Tag>
               </Descriptions.Item>
               <Descriptions.Item label="在线校验">
                 {onlineStatusLabels[data.online_status] ?? data.online_status}

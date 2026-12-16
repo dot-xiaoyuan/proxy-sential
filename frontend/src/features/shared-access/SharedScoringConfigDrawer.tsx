@@ -82,7 +82,7 @@ export function SharedScoringConfigDrawer({ open, onClose }: SharedScoringConfig
 
   const configQuery = useQuery({
     queryKey: ['shared-access-scoring-config'],
-    queryFn: () => request<SharedScoringConfig>('/shared-access/scoring-config'),
+    queryFn: ({ signal }) => request<SharedScoringConfig>('/shared-access/scoring-config', { signal }),
     enabled: open,
   })
 

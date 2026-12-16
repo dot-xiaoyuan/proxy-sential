@@ -736,7 +736,7 @@ for (const viewport of viewports) {
   })
 }
 
-test('路由清单与 router.tsx 完全对齐', async ({}, testInfo) => {
+test('路由清单与 router.tsx 完全对齐', async ({ baseURL: _baseURL }, testInfo) => {
   const routerPath = path.resolve(testInfo.config.rootDir, '..', '..', 'src/app/router.tsx')
   const source = await readFile(routerPath, 'utf8')
   const declared = [...source.matchAll(/path:\s*'([^']+)'/g)]

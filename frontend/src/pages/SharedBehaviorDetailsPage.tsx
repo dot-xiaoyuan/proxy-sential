@@ -8,6 +8,10 @@ import { request } from '../shared/api/client'
 import { sharedQueryKeys } from '../shared/api/sharedQueryKeys'
 import { detailPath, safeReturnTo } from '../shared/routing/returnTo'
 import {
+  formatBehaviorConflict,
+  isRouterConfirmationBasis,
+} from '../shared/sharedAccessBasis'
+import {
   AppErrorAlert,
   AppFactBar,
   AppLoadingState,
@@ -36,32 +40,6 @@ import {
   type SharedBehaviorDetail,
 } from './sharedAccessShared'
 
-// 将后端核验限制/采集冲突英文码翻译为一线可理解的中文说明。
-function formatBehaviorConflict(raw: string): string {
-  const [code, source] = raw.split(':')
-  const sourceName =
-    source === 'handshake-sidecar'
-      ? '握手采集'
-      : source === 'packet-sidecar'
-        ? '报文采集'
-        : source === 'flow-syn-sidecar'
-          ? 'TCP SYN 采集'
-          : source || ''
-  const prefix = sourceName ? `${sourceName}：` : ''
-  switch (code) {
-    case 'capture_interval_incomplete':
-      return `${prefix}观测时间窗覆盖不完整（仅按已采集到的有效证据判定）`
-    case 'capture_unlocated_loss':
-      return `${prefix}存在未定位丢包（不作为加分项，不影响已确认的共享证据）`
-    case 'coverage_not_verified':
-      return `${prefix}采集覆盖状态尚未核验`
-    case 'identity_conflict':
-      return '该接入地址在同一时段存在多个认证账号关联冲突'
-    default:
-      return raw
-  }
-}
-
 function normalizeMac(raw?: string): string {
   if (!raw) return ''
   return raw.replace(/^mac:/i, '').trim().toLowerCase()
@@ -70,6 +48,12 @@ function normalizeMac(raw?: string): string {
 function scoringBasisExplanation(item: SharedBehaviorDetail): string {
   if (item.confirmation_basis === 'authenticated_router') {
     return '采用「认证终端路由器直连确认」路径：深澜认证会话记录的终端 MAC 与镜像采集到的路由器角色证据一致，直接按确认档（95%）定性；下方列出本次命中的特征分项。'
+  }
+  if (item.confirmation_basis === 'persistent_router_oui_nat') {
+    return '采用「纯路由厂商终端持久共享确认」路径：深澜认证终端 MAC 属于纯路由器厂商，且同一认证会话下跨时段持续共现双 TTL 与多加密握手共享特征，直接按确认档（90%）定性。'
+  }
+  if (item.confirmation_basis === 'persistent_cross_ttl_nat') {
+    return '采用「跨日双 TTL 持久共享确认」路径：同一认证会话下跨多日持续共现 64+128 双初始 TTL 与多加密握手共享特征（已排除单终端干扰），直接按确认档（85%）定性。'
   }
   if (item.strong_anchor === 'ieee1905_association') {
     return '采用「多终端关联核心依据确认」路径：通过路由器组网协议（IEEE 1905 / EasyMesh）观测到多台下挂终端同时关联，按确认档定性。'
@@ -134,7 +118,7 @@ export function SharedBehaviorDetailsPage() {
       : undefined
   const routerInfo = routerSummaryInfo(item.router)
   const hasRouterAuth =
-    item.confirmation_basis === 'authenticated_router' || Boolean(routerInfo.label)
+    isRouterConfirmationBasis(item.confirmation_basis) || Boolean(routerInfo.label)
   const totalDevices = Math.max(
     item.known_devices?.length ?? 0,
     item.known_device_count ?? 0,

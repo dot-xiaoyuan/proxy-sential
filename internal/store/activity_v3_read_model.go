@@ -79,6 +79,22 @@ func parseReadModelTime(raw string) (time.Time, error) {
 	return value, nil
 }
 
+// activityV3DispatchQuery 构造活动度 v3 脏桶聚合查询：
+// 通过标量 written_at 下界走 ClickHouse 主键裁剪，并对版本子查询按 cutover 与本批脏桶键集裁剪。
+func activityV3DispatchQuery(cutover time.Time, cursor activityChartCursor) string {
+	cutoverBucketExpr := "toStartOfFiveMinutes(parseDateTimeBestEffort(" + chQuote(cutover.Format(time.RFC3339Nano)) + "))"
+	where := "l.written_at>=parseDateTime64BestEffort(" + chQuote(cutover.Format(time.RFC3339Nano)) + ",9)" +
+		" AND l.window_start>=" + cutoverBucketExpr
+	if cursor.WrittenAt != "" {
+		// 先用标量时间下界命中主键裁剪颗粒，再用元组比较保证同微秒续读不重不漏。
+		cursorWrittenExpr := "parseDateTime64BestEffort(" + chQuote(cursor.WrittenAt) + ",9)"
+		where += " AND l.written_at>=" + cursorWrittenExpr +
+			" AND (l.written_at,l.window_start,l.sensor_id,l.campus_id)>(" + cursorWrittenExpr + ",parseDateTimeBestEffort(" + chQuote(cursor.WindowStart) + ")," + chQuote(cursor.SensorID) + "," + chQuote(cursor.CampusID) + ")"
+	}
+	// 版本子查询按 cutover 下界与本批脏桶键集联合裁剪，避免每次 dispatch 全表扫描 31 天版本表。
+	return `SELECT concat(replaceOne(toString(d.written_at),' ','T'),'Z') written_at,formatDateTime(d.window_start,'%Y-%m-%dT%H:%i:%SZ','UTC') window_start,d.sensor_id sensor_id,d.campus_id campus_id,toUInt8(v.source_as_of IS NOT NULL AND v.source_as_of>=d.written_at+INTERVAL 5 SECOND) covered FROM(SELECT max(l.written_at) written_at,l.window_start window_start,l.sensor_id sensor_id,l.campus_id campus_id FROM activity_chart_dirty_log l WHERE ` + where + ` GROUP BY l.window_start,l.sensor_id,l.campus_id) d LEFT JOIN (SELECT bucket_start,sensor_id,campus_id,argMax(source_as_of,published_at) source_as_of FROM activity_chart_bucket_versions_v3 WHERE granularity='5m' AND bucket_start>=` + cutoverBucketExpr + ` AND (bucket_start,sensor_id,campus_id) IN (SELECT l.window_start,l.sensor_id,l.campus_id FROM activity_chart_dirty_log l WHERE ` + where + `) GROUP BY bucket_start,sensor_id,campus_id) v ON v.bucket_start=d.window_start AND v.sensor_id=d.sensor_id AND v.campus_id=d.campus_id ORDER BY d.written_at,d.window_start,d.sensor_id,d.campus_id LIMIT 10000 SETTINGS max_threads=1,max_memory_usage=268435456,max_bytes_before_external_group_by=67108864 FORMAT JSONEachRow`
+}
+
 // dispatchActivityV3Jobs advances a cheap receipt cursor independently of all
 // ClickHouse aggregation. Repeated receipts collapse into one PostgreSQL job.
 // ClickHouse polling happens outside any PostgreSQL transaction so CH latency
@@ -102,20 +118,7 @@ func (s *DBStore) dispatchActivityV3Jobs(ctx context.Context) (int, error) {
 	if err = json.Unmarshal(prevRaw, &cursor); err != nil {
 		return 0, err
 	}
-	where := "l.written_at>=parseDateTime64BestEffort(" + chQuote(cutover.Format(time.RFC3339Nano)) + ",9)" +
-		" AND l.window_start>=toStartOfFiveMinutes(parseDateTimeBestEffort(" + chQuote(cutover.Format(time.RFC3339Nano)) + "))"
-	if cursor.WrittenAt != "" {
-		where += " AND (l.written_at,l.window_start,l.sensor_id,l.campus_id)>(parseDateTime64BestEffort(" + chQuote(cursor.WrittenAt) + ",9),parseDateTimeBestEffort(" + chQuote(cursor.WindowStart) + ")," + chQuote(cursor.SensorID) + "," + chQuote(cursor.CampusID) + ")"
-	}
-	// A high-throughput insert stream can emit hundreds of receipts for the same
-	// five-minute bucket. Collapse them before they reach PostgreSQL; the job row
-	// represents dirty state, not the number of ClickHouse insert blocks.
-	// The published revision carries the instant its build began reading, so a receipt that is
-	// comfortably older than that is already included: rebuilding would append an identical
-	// copy under a new revision, and the read path only ever reads the published one. The five
-	// second margin covers the gap between a source row becoming visible and the receipt that
-	// timestamps it.
-	data, err := s.ch.query(ctx, `SELECT concat(replaceOne(toString(d.written_at),' ','T'),'Z') written_at,formatDateTime(d.window_start,'%Y-%m-%dT%H:%i:%SZ','UTC') window_start,d.sensor_id sensor_id,d.campus_id campus_id,toUInt8(v.source_as_of IS NOT NULL AND v.source_as_of>=d.written_at+INTERVAL 5 SECOND) covered FROM(SELECT max(l.written_at) written_at,l.window_start window_start,l.sensor_id sensor_id,l.campus_id campus_id FROM activity_chart_dirty_log l WHERE `+where+` GROUP BY l.window_start,l.sensor_id,l.campus_id) d LEFT JOIN (SELECT bucket_start,sensor_id,campus_id,argMax(source_as_of,published_at) source_as_of FROM activity_chart_bucket_versions_v3 WHERE granularity='5m' GROUP BY bucket_start,sensor_id,campus_id) v ON v.bucket_start=d.window_start AND v.sensor_id=d.sensor_id AND v.campus_id=d.campus_id ORDER BY d.written_at,d.window_start,d.sensor_id,d.campus_id LIMIT 10000 SETTINGS max_threads=1,max_memory_usage=268435456,max_bytes_before_external_group_by=67108864 FORMAT JSONEachRow`)
+	data, err := s.ch.query(ctx, activityV3DispatchQuery(cutover, cursor))
 	if err != nil {
 		return 0, err
 	}
@@ -533,12 +536,15 @@ func (s *DBStore) recordActivityV3RealtimeHealth(ctx context.Context, runErr err
 func (s *DBStore) RunActivityV3Realtime(ctx context.Context) {
 	worker := fmt.Sprintf("realtime-%d", os.Getpid())
 	for ctx.Err() == nil {
-		workCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		_, dispatchErr := s.dispatchActivityV3Jobs(workCtx)
+		// dispatch 与 claim/materialize 使用独立超时上下文，避免 ClickHouse dispatch 慢查级联取消后续任务认领。
+		dispatchCtx, dispatchCancel := context.WithTimeout(ctx, 15*time.Second)
+		_, dispatchErr := s.dispatchActivityV3Jobs(dispatchCtx)
+		dispatchCancel()
 		if dispatchErr != nil {
 			fmt.Fprintf(os.Stderr, "activity v3 dispatch failed: %v\n", dispatchErr)
 		}
-		job, found, claimErr := s.claimReadModelJob(workCtx, []string{activityV3FiveMinuteModel}, worker)
+		claimCtx, claimCancel := context.WithTimeout(ctx, 20*time.Second)
+		job, found, claimErr := s.claimReadModelJob(claimCtx, []string{activityV3FiveMinuteModel}, worker)
 		if claimErr != nil {
 			fmt.Fprintf(os.Stderr, "activity v3 realtime claim failed: %v\n", claimErr)
 		}
@@ -547,11 +553,11 @@ func (s *DBStore) RunActivityV3Realtime(ctx context.Context) {
 			runErr = claimErr
 		}
 		if claimErr == nil && found {
-			materializeErr := s.materializeActivityV3FiveMinute(workCtx, job)
+			materializeErr := s.materializeActivityV3FiveMinute(claimCtx, job)
 			if materializeErr != nil {
 				fmt.Fprintf(os.Stderr, "activity v3 realtime materialize failed: %v\n", materializeErr)
 			}
-			finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(workCtx), 5*time.Second)
+			finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(claimCtx), 5*time.Second)
 			finishErr := s.finishReadModelJob(finishCtx, job, materializeErr)
 			finishCancel()
 			if finishErr != nil {
@@ -564,7 +570,7 @@ func (s *DBStore) RunActivityV3Realtime(ctx context.Context) {
 				runErr = finishErr
 			}
 		}
-		cancel()
+		claimCancel()
 		if ctx.Err() == nil {
 			healthCtx, healthCancel := context.WithTimeout(ctx, 5*time.Second)
 			if err := s.recordActivityV3RealtimeHealth(healthCtx, runErr, time.Now().UTC()); err != nil {

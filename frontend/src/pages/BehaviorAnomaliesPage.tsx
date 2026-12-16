@@ -49,6 +49,7 @@ import type {
 } from '../shared/api/types'
 import {
   AppDetailDrawer,
+  AppErrorAlert,
   AppListHeader,
   AppListSection,
   AppTable,
@@ -81,6 +82,34 @@ const statusMeta: Record<BehaviorAnomalyFinding['status'], { label: string; colo
   confirmed: { label: '确有问题', color: 'error' },
   false_positive: { label: '已忽略', color: 'default' },
   whitelisted: { label: '已加白', color: 'success' },
+}
+
+function getCategoryMeta(cat: string): { label: string; shortLabel: string; color: string } {
+  return (
+    categoryMeta[cat as BehaviorAnomalyFinding['category']] ?? {
+      label: cat || '其他异常',
+      shortLabel: cat || '其他',
+      color: 'default',
+    }
+  )
+}
+
+function getSeverityMeta(sev: string): { label: string; color: string } {
+  return (
+    severityMeta[sev as BehaviorAnomalyFinding['severity']] ?? {
+      label: sev || '提醒',
+      color: 'default',
+    }
+  )
+}
+
+function getStatusMeta(st: string): { label: string; color: string } {
+  return (
+    statusMeta[st as BehaviorAnomalyFinding['status']] ?? {
+      label: st || '—',
+      color: 'default',
+    }
+  )
 }
 
 const ruleTypeLabels: Record<BehaviorAnomalyCustomRule['rule_type'], string> = {
@@ -464,7 +493,7 @@ export function BehaviorAnomaliesPage() {
         key: 'phenomenon',
         render: (_, record) => {
           const isExpanded = Boolean(expandedSummaries[record.finding_id])
-          const cat = categoryMeta[record.category]
+          const cat = getCategoryMeta(record.category)
           return (
             <div className="behavior-anomaly-phenomenon">
               <div className="behavior-anomaly-phenomenon-head">
@@ -504,11 +533,14 @@ export function BehaviorAnomaliesPage() {
         key: 'severity',
         width: 132,
         className: 'nowrap-cell',
-        render: (_, record) => (
-          <Tag color={severityMeta[record.severity].color}>
-            {severityMeta[record.severity].label} · {record.score}
-          </Tag>
-        ),
+        render: (_, record) => {
+          const sev = getSeverityMeta(record.severity)
+          return (
+            <Tag color={sev.color}>
+              {sev.label} · {record.score}
+            </Tag>
+          )
+        },
       },
       {
         title: '最近发现',
@@ -522,9 +554,10 @@ export function BehaviorAnomaliesPage() {
         dataIndex: 'status',
         width: 92,
         className: 'nowrap-cell',
-        render: (value: BehaviorAnomalyFinding['status']) => (
-          <Tag color={statusMeta[value].color}>{statusMeta[value].label}</Tag>
-        ),
+        render: (value: BehaviorAnomalyFinding['status']) => {
+          const st = getStatusMeta(value)
+          return <Tag color={st.color}>{st.label}</Tag>
+        },
       },
       {
         title: '操作',
@@ -641,6 +674,7 @@ export function BehaviorAnomaliesPage() {
               options={[
                 { label: '待核实', value: 'open' },
                 { label: '确有问题', value: 'confirmed' },
+                { label: '已忽略', value: 'false_positive' },
                 { label: '已加白', value: 'whitelisted' },
                 { label: '全部', value: '' },
               ]}
@@ -778,14 +812,14 @@ export function BehaviorAnomaliesPage() {
         badges={
           selected ? (
             <Space size={6} wrap>
-              <Tag color={categoryMeta[selected.category].color}>
-                {categoryMeta[selected.category].label}
+              <Tag color={getCategoryMeta(selected.category).color}>
+                {getCategoryMeta(selected.category).label}
               </Tag>
-              <Tag color={severityMeta[selected.severity].color}>
-                {severityMeta[selected.severity].label} · {selected.score}
+              <Tag color={getSeverityMeta(selected.severity).color}>
+                {getSeverityMeta(selected.severity).label} · {selected.score}
               </Tag>
-              <Tag color={statusMeta[selected.status].color}>
-                {statusMeta[selected.status].label}
+              <Tag color={getStatusMeta(selected.status).color}>
+                {getStatusMeta(selected.status).label}
               </Tag>
             </Space>
           ) : undefined
@@ -921,6 +955,18 @@ export function BehaviorAnomaliesPage() {
             title="本功能仅做安全体检与人工提醒，不会自动断网或影响防代理判定"
             description={`系统已内置 ${rulesQuery.data?.builtin_domains ?? 0} 条常见挖矿/穿透/涉赌涉黄风险网址、${rulesQuery.data?.builtin_ports ?? 0} 个高危端口，并自动排除了 ${rulesQuery.data?.builtin_whitelist ?? 0} 个常见大厂和校园正常服务以减少误报。`}
           />
+
+          {rulesQuery.isError ? (
+            <AppErrorAlert
+              title="规则与灵敏度配置读取失败"
+              message={rulesQuery.error instanceof Error ? rulesQuery.error.message : undefined}
+              action={
+                <Button size="small" onClick={() => void rulesQuery.refetch()}>
+                  重试
+                </Button>
+              }
+            />
+          ) : null}
 
           {draftConfig && (
             <div className="behavior-anomaly-drawer-section">

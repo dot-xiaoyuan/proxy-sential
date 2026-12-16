@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
 	"proxy-sentinel/internal/airelay"
 	"proxy-sentinel/internal/store"
 )
@@ -172,5 +173,42 @@ func TestAIRelayCustomIndicatorCRUDAndSync(t *testing.T) {
 	reader.mu.Unlock()
 	if syncCount < 2 {
 		t.Fatalf("expected ClickHouse MV sync on save and delete, got %d", syncCount)
+	}
+	s.Close()
+}
+
+func TestAIRelayCustomIndicatorPostgresForUpdateTransaction(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	mock.ExpectBegin()
+	mock.ExpectExec(`INSERT INTO control_plane_settings`).
+		WithArgs(aiRelayCustomIndicatorsKey).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT setting_value FROM control_plane_settings WHERE setting_key=\$1 FOR UPDATE`).
+		WithArgs(aiRelayCustomIndicatorsKey).
+		WillReturnRows(sqlmock.NewRows([]string{"setting_value"}).AddRow([]byte(`[]`)))
+	mock.ExpectExec(`UPDATE control_plane_settings SET setting_value=\$2::jsonb,updated_at=now\(\) WHERE setting_key=\$1`).
+		WithArgs(aiRelayCustomIndicatorsKey, sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	s := &Server{
+		operations: &operationsState{db: db},
+		aiRelay:    &aiRelayState{},
+		bgCtx:      context.Background(),
+		bgWG:       &sync.WaitGroup{},
+	}
+	payload := `{"domain":"tx-lock.example","name_zh":"测试中转","name":"TX Lock","category":"relay","match_type":"subdomain","confidence":0.85}`
+	w := httptest.NewRecorder()
+	s.handleSaveAIRelayIndicator(w, httptest.NewRequest("POST", "/api/v1/ai-relay/indicators", bytes.NewBufferString(payload)))
+	if w.Code != 200 {
+		t.Fatalf("save with PG tx status=%d body=%s", w.Code, w.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("expected FOR UPDATE transaction SQL, err=%v", err)
 	}
 }

@@ -124,10 +124,74 @@ import type {
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  code?: string
+  rawBody?: string
+  constructor(status: number, message: string, code?: string, rawBody?: string) {
     super(message)
     this.status = status
+    this.code = code
+    this.rawBody = rawBody
   }
+}
+
+const ERROR_CODE_LABELS: Record<string, string> = {
+  read_audit_logs_failed: '操作日志查询超时或暂不可用，请稍后重试',
+  authentication_required: '登录状态已失效或凭证无效，请重新登录',
+  permission_denied: '当前账号无权执行该操作',
+  rate_limited: '请求过于频繁，请稍后再试',
+  read_only: '当前处于只读模式，写操作已禁用',
+}
+
+/** 从后端 JSON 错误响应中提取可读消息，避免直接将原始 JSON 字符串暴露给用户。 */
+function parseApiErrorBody(status: number, text: string): { message: string; code?: string } {
+  const trimmed = text.trim()
+  if (!trimmed) {
+    return { message: status === 503 ? '服务暂时繁忙或查询超时，请稍后重试' : `请求失败（HTTP ${status}）` }
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (parsed && typeof parsed === 'object') {
+      const obj = parsed as {
+        code?: unknown
+        message?: unknown
+        error?: { code?: unknown; message?: unknown } | string
+      }
+      const nested = obj.error && typeof obj.error === 'object' ? obj.error : undefined
+      const code =
+        typeof obj.code === 'string'
+          ? obj.code
+          : typeof nested?.code === 'string'
+            ? nested.code
+            : undefined
+      const rawMsg =
+        typeof obj.message === 'string'
+          ? obj.message
+          : typeof nested?.message === 'string'
+            ? nested.message
+            : typeof obj.error === 'string'
+              ? obj.error
+              : ''
+      if (code && ERROR_CODE_LABELS[code]) {
+        return { message: ERROR_CODE_LABELS[code], code }
+      }
+      const normalizedMsg = rawMsg.trim()
+      if (
+        normalizedMsg === 'internal storage or service error' ||
+        normalizedMsg.includes('context deadline exceeded')
+      ) {
+        return { message: '服务查询超时或存储繁忙，请稍后重试', code }
+      }
+      if (normalizedMsg) {
+        return { message: normalizedMsg, code }
+      }
+      if (code) {
+        return { message: `请求失败（${code}）`, code }
+      }
+    }
+  } catch {
+    // 非 JSON 响应沿用纯文本内容。
+  }
+  return { message: trimmed }
 }
 
 // The stream/event-bus discovery read path deliberately omits the legacy
@@ -137,7 +201,7 @@ export function isDiscoveryReadPathUnsupported(error: unknown): boolean {
   return (
     error instanceof ApiError &&
     error.status === 409 &&
-    /"(metadata|position)_read_path"/.test(error.message)
+    /"(metadata|position)_read_path"/.test(error.rawBody || error.message)
   )
 }
 
@@ -221,7 +285,8 @@ export async function requestBlob(
         licenseBlockedHandler?.()
       }
       const text = await response.text()
-      throw new ApiError(response.status, text || `HTTP ${response.status}`)
+      const parsed = parseApiErrorBody(response.status, text)
+      throw new ApiError(response.status, parsed.message, parsed.code, text)
     }
     return await response.blob()
   } finally {
@@ -260,7 +325,8 @@ export async function request<T>(
         licenseBlockedHandler?.()
       }
       const text = await response.text()
-      throw new ApiError(response.status, text || `HTTP ${response.status}`)
+      const parsed = parseApiErrorBody(response.status, text)
+      throw new ApiError(response.status, parsed.message, parsed.code, text)
     }
 
     if (response.status === 204) return undefined as T

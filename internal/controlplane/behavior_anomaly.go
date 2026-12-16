@@ -795,6 +795,8 @@ func (s *Server) runBehaviorAnomalyScan(ctx context.Context, trigger string) (Be
 		defer cancel()
 		batch, err = source.CollectBehaviorAnomalyObservations(scanCtx, cfg, rules)
 		if err != nil {
+			// 核心采集查询失败时立刻中止并记录失败运行，严禁继续执行 upsertFindings 清空历史 open 线索。
+			log.Printf("behavior anomaly collection failed (open findings preserved): trigger=%s err=%v", trigger, err)
 			run.Status = "failed"
 			run.ErrorMessage = err.Error()
 			run.FinishedAt = time.Now().UTC().Format(time.RFC3339)

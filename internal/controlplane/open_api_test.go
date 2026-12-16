@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,9 +25,16 @@ type fakeOpenAPIReader struct {
 	assessments        []evidence.RouterAssessment
 	accountAssessments map[string][]evidence.RouterAssessment
 	lastRouterQuery    store.RouterQuery
+	onlineErr          error
+	routerErr          error
+	routerCalls        int
+	mu                 sync.Mutex
 }
 
 func (f *fakeOpenAPIReader) ListOnlineIPs(_ context.Context, query store.OnlineIPQuery) (store.OnlineIPListResponse, error) {
+	if f.onlineErr != nil {
+		return store.OnlineIPListResponse{}, f.onlineErr
+	}
 	items := make([]store.OnlineIPItem, 0, len(f.onlineIPs))
 	qLower := strings.ToLower(strings.TrimSpace(query.Q))
 	counts := store.OnlineIPCounts{}
@@ -86,7 +95,14 @@ func (f *fakeOpenAPIReader) ListOnlineIPs(_ context.Context, query store.OnlineI
 }
 
 func (f *fakeOpenAPIReader) ListRouterObservations(_ context.Context, query store.RouterQuery) (store.RouterAssessmentPage, error) {
+	f.mu.Lock()
+	f.routerCalls++
 	f.lastRouterQuery = query
+	routerErr := f.routerErr
+	f.mu.Unlock()
+	if routerErr != nil {
+		return store.RouterAssessmentPage{}, routerErr
+	}
 	if acct := strings.TrimSpace(query.AccountID); acct != "" {
 		if mapped, ok := f.accountAssessments[acct]; ok {
 			return store.RouterAssessmentPage{
@@ -934,5 +950,215 @@ func TestOpenAPIAccountHistoryRouterAndSharedWithoutCurrentAuthBindings(t *testi
 	}
 	if !onlineResp.Online || onlineResp.History.RecordCount != 1 || onlineResp.History.Records[0].MatchesCurrentAccount == nil || !*onlineResp.History.Records[0].MatchesCurrentAccount {
 		t.Fatalf("expected MatchesCurrentAccount=true on online account historical router record, got %+v", onlineResp.History)
+	}
+}
+
+func TestAPITokenSecurityCacheReadDBAndGracefulClose(t *testing.T) {
+	writeDB, _, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writeDB.Close()
+	readDB, readMock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readDB.Close()
+
+	mgr := newAPITokenManagerWithReadDB(writeDB, readDB, "")
+	now := time.Date(2026, 12, 16, 8, 0, 0, 0, time.UTC)
+	mgr.nowFn = func() time.Time { return now }
+
+	// 1. 随机无效密钥绝不写入 m.cache，防止未认证请求无限撑爆内存 OOM。
+	for i := 0; i < 12; i++ {
+		raw := fmt.Sprintf("ps_live_invalid_%06d", i)
+		readMock.ExpectQuery(`FROM api_tokens\s+WHERE token_hash = \$1`).
+			WithArgs(hashAPIToken(raw)).
+			WillReturnError(errors.New("sql: no rows in result set"))
+		if _, ok := mgr.Verify(context.Background(), raw, "10.0.0.9"); ok {
+			t.Fatalf("invalid token %s unexpectedly accepted", raw)
+		}
+	}
+	mgr.mu.RLock()
+	cacheLen := len(mgr.cache)
+	mgr.mu.RUnlock()
+	if cacheLen != 0 {
+		t.Fatalf("expected 0 cached entries for invalid tokens, got %d", cacheLen)
+	}
+
+	// 2. DB 瞬时超时/错误绝不把合法 Token 写入 5s 负缓存；DB 恢复后立即验证通过并走 readDB。
+	validRaw := "ps_live_valid_token_for_read_pool_test"
+	validHash := hashAPIToken(validRaw)
+	readMock.ExpectQuery(`FROM api_tokens\s+WHERE token_hash = \$1`).
+		WithArgs(validHash).
+		WillReturnError(context.DeadlineExceeded)
+	if _, ok := mgr.Verify(context.Background(), validRaw, "10.0.0.10"); ok {
+		t.Fatal("expected Verify to fail on DB timeout")
+	}
+
+	cols := []string{
+		"token_id", "name", "description", "token_prefix", "token_hash", "scopes",
+		"created_by", "created_at", "expires_at", "revoked_at", "revoked_by",
+		"last_used_at", "last_used_ip", "total_requests", "error_requests",
+	}
+	readMock.ExpectQuery(`FROM api_tokens\s+WHERE token_hash = \$1`).
+		WithArgs(validHash).
+		WillReturnRows(sqlmock.NewRows(cols).AddRow(
+			"tok_read_1", "n8n", "", "ps_live_valid...", validHash, []byte(`["open-api:read"]`),
+			"admin", now.Add(-time.Hour), nil, nil, "", nil, "", int64(0), int64(0),
+		))
+	rec, ok := mgr.Verify(context.Background(), validRaw, "10.0.0.10")
+	if !ok || rec.TokenID != "tok_read_1" {
+		t.Fatalf("expected immediate recovery after transient DB error, ok=%v rec=%+v", ok, rec)
+	}
+	if err := readMock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("readDB expectations: %v", err)
+	}
+
+	// 3. 吊销代次防 TOCTOU：查询开始后若 invalidateCacheLocked 推进 cacheGen，回写不会污染缓存。
+	mgr.mu.Lock()
+	mgr.invalidateCacheLocked(validHash)
+	genBefore := mgr.cacheGen
+	mgr.mu.Unlock()
+	if genBefore == 0 {
+		t.Fatal("expected cacheGen to increment on invalidation")
+	}
+
+	// 4. 优雅关闭后再次 RecordCall 不 panic 且后台写协程正常退出。
+	mgr.close()
+	mgr.close()
+	mgr.RecordCall(APITokenCallLog{TokenID: "tok_read_1", Endpoint: "/open/routers", StatusCode: 200})
+}
+
+func TestOpenAPIShortPrefixExactLookupNoTruncationAndError503(t *testing.T) {
+	s, openToken, mcpToken := newTestOpenAPIServer(t)
+	reader := s.reader.(*fakeOpenAPIReader)
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+
+	// 构造 60 条短前缀冲突 IP（10.1.1.1xx）与 60 条短前缀冲突账号（202301xxxx），目标放在最后一位（超过旧 Limit 20/50）。
+	for i := 100; i < 160; i++ {
+		reader.onlineIPs = append(reader.onlineIPs, store.OnlineIPItem{
+			IP:         fmt.Sprintf("10.1.1.%d", i),
+			IPFamily:   "ipv4",
+			AccountID:  fmt.Sprintf("202301%04d", i),
+			EndpointID: fmt.Sprintf("mac:00:11:22:33:44:%02x", i%256),
+			MAC:        fmt.Sprintf("00:11:22:33:44:%02x", i%256),
+			RiskStatus: "normal",
+			StartedAt:  nowStr,
+			LastSeen:   nowStr,
+		})
+	}
+	reader.onlineIPs = append(reader.onlineIPs, store.OnlineIPItem{
+		IP:              "10.1.1.1",
+		IPFamily:        "ipv4",
+		AccountID:       "202301",
+		EndpointID:      "mac:aa:11:22:33:44:99",
+		MAC:             "aa:11:22:33:44:99",
+		DeviceType:      "router",
+		IsRouter:        true,
+		RouterStatus:    "confirmed",
+		RouterBrand:     "TP-Link",
+		ConfidenceScore: 0.92,
+		RiskStatus:      "confirmed",
+		SharedOutcome:   "confirmed",
+		SharedBasis:     "persistent_router_oui_nat",
+		StartedAt:       nowStr,
+		LastSeen:        nowStr,
+	})
+
+	// 1. 短前缀 IP 精确查询不被前 20 条截断漏判
+	reqIP := httptest.NewRequest(http.MethodGet, "/api/v1/open/router-status/by-ip?ip=10.1.1.1&include_history=false", nil)
+	reqIP.Header.Set("Authorization", "Bearer "+openToken)
+	recIP := httptest.NewRecorder()
+	s.serveAPI(recIP, reqIP)
+	if recIP.Code != http.StatusOK {
+		t.Fatalf("by-ip short prefix got %d: %s", recIP.Code, recIP.Body.String())
+	}
+	var ipResp OpenIPRouterStatusResponse
+	if err := json.Unmarshal(recIP.Body.Bytes(), &ipResp); err != nil {
+		t.Fatal(err)
+	}
+	if !ipResp.Current.Online || !ipResp.UsingRouter || ipResp.Current.AccountID != "202301" {
+		t.Fatalf("short prefix IP truncated or misclassified: %+v", ipResp)
+	}
+
+	// 2. 短前缀账号精确查询不被前 50 条截断漏判
+	reqAcct := httptest.NewRequest(http.MethodGet, "/api/v1/open/router-status/by-account?account_id=202301&include_history=false", nil)
+	reqAcct.Header.Set("Authorization", "Bearer "+openToken)
+	recAcct := httptest.NewRecorder()
+	s.serveAPI(recAcct, reqAcct)
+	if recAcct.Code != http.StatusOK {
+		t.Fatalf("by-account short prefix got %d: %s", recAcct.Code, recAcct.Body.String())
+	}
+	var acctResp OpenAccountRouterStatusResponse
+	if err := json.Unmarshal(recAcct.Body.Bytes(), &acctResp); err != nil {
+		t.Fatal(err)
+	}
+	if !acctResp.Online || acctResp.OnlineDeviceCount != 1 || !acctResp.UsingRouter {
+		t.Fatalf("short prefix account truncated or misclassified: %+v", acctResp)
+	}
+
+	// 3. MCP batch_check_router_status 支持去重和 include_history=false（不触发 ListRouterObservations）
+	reader.mu.Lock()
+	reader.routerCalls = 0
+	reader.mu.Unlock()
+	mcpBatch := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"batch_check_router_status","arguments":{"ips":["10.1.1.1","10.1.1.1"],"account_ids":["202301","202301"],"include_history":false}}}`))
+	mcpBatch.Header.Set("Authorization", "Bearer "+mcpToken)
+	mcpRec := httptest.NewRecorder()
+	s.serveAPI(mcpRec, mcpBatch)
+	if mcpRec.Code != http.StatusOK {
+		t.Fatalf("mcp batch got %d: %s", mcpRec.Code, mcpRec.Body.String())
+	}
+	var mcpPayload struct {
+		Result struct {
+			IsError           bool                          `json:"isError"`
+			StructuredContent OpenBatchRouterStatusResponse `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(mcpRec.Body.Bytes(), &mcpPayload); err != nil {
+		t.Fatal(err)
+	}
+	if mcpPayload.Result.IsError || len(mcpPayload.Result.StructuredContent.IPs) != 1 || len(mcpPayload.Result.StructuredContent.Accounts) != 1 {
+		t.Fatalf("expected deduped 1 ip and 1 account without error, got %+v", mcpPayload.Result)
+	}
+	reader.mu.Lock()
+	callsAfterFastBatch := reader.routerCalls
+	reader.mu.Unlock()
+	if callsAfterFastBatch != 0 {
+		t.Fatalf("expected 0 router history queries when include_history=false, got %d", callsAfterFastBatch)
+	}
+
+	// 4. 底层查询超时/报错不再静默返回假 200，必须返回 503 / MCP isError=true
+	reader.routerErr = context.DeadlineExceeded
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/v1/open/router-status/by-ip?ip=10.1.1.1&days=7", ""},
+		{http.MethodGet, "/api/v1/open/router-status/by-account?account_id=202301&days=7", ""},
+		{http.MethodPost, "/api/v1/open/router-status/batch", `{"ips":["10.1.1.1"],"days":7}`},
+		{http.MethodGet, "/api/v1/open/routers?online_only=false", ""},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+openToken)
+		w := httptest.NewRecorder()
+		s.serveAPI(w, req)
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s %s expected 503 on timeout instead of fake 200, got %d: %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	mcpErrReq := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"check_ip_router_status","arguments":{"ip":"10.1.1.1","days":7}}}`))
+	mcpErrReq.Header.Set("Authorization", "Bearer "+mcpToken)
+	mcpErrRec := httptest.NewRecorder()
+	s.serveAPI(mcpErrRec, mcpErrReq)
+	var mcpErrPayload struct {
+		Result struct {
+			IsError bool `json:"isError"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(mcpErrRec.Body.Bytes(), &mcpErrPayload); err != nil || !mcpErrPayload.Result.IsError {
+		t.Fatalf("expected MCP isError=true on backend timeout, got %s", mcpErrRec.Body.String())
 	}
 }

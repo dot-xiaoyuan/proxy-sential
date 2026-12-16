@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { getApiBase, request, setUnauthorizedHandler } from './client'
+import {
+  ApiError,
+  getApiBase,
+  isDiscoveryReadPathUnsupported,
+  request,
+  setUnauthorizedHandler,
+} from './client'
 
 describe('getApiBase', () => {
   it('当未配置 VITE_API_BASE 时返回默认值 /api/v1', () => {
@@ -67,5 +73,49 @@ describe('request timeout & AbortSignal', () => {
 
     resolveJson?.({ ok: true })
     await expect(pending).resolves.toEqual({ ok: true })
+  })
+})
+
+describe('API JSON 错误解析', () => {
+  it('提取后端 ErrorResponse 可读信息而非暴露原始 JSON，同时保留 code 与 rawBody', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            code: 'read_audit_logs_failed',
+            message: 'timeout: context deadline exceeded',
+          }),
+          { status: 503 },
+        ),
+      ),
+    )
+
+    try {
+      await request('/audit-logs')
+      expect.fail('应抛出 ApiError')
+    } catch (err) {
+      expect(err).toBeInstanceOf(ApiError)
+      const apiErr = err as ApiError
+      expect(apiErr.status).toBe(503)
+      expect(apiErr.code).toBe('read_audit_logs_failed')
+      expect(apiErr.message).toContain('操作日志查询超时')
+      expect(apiErr.message).not.toContain('{')
+    }
+  })
+
+  it('保留 409 discovery read path rawBody 兼容判断', async () => {
+    const raw = JSON.stringify({
+      code: 'metadata_read_path',
+      message: 'unsupported on stream path',
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(raw, { status: 409 })))
+
+    try {
+      await request('/discovery/devices/metadata')
+      expect.fail('应抛出 ApiError')
+    } catch (err) {
+      expect(isDiscoveryReadPathUnsupported(err)).toBe(true)
+    }
   })
 })

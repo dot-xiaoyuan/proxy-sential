@@ -26,7 +26,8 @@ type BehaviorAnomalyAccountResolver interface {
 }
 
 // CollectBehaviorAnomalyObservations 从 ClickHouse 现有流量表低内存聚合四类异常上网行为候选。
-// 所有查询均严格限制 max_threads=2、max_memory_usage=256MiB、max_execution_time=25s，避免冲击现场采集。
+// 所有查询均严格限制线程数、内存上限（主聚合查询 512MiB 并启用外排）与超时，避免冲击现场采集；
+// 任一核心采集查询失败时返回错误，严禁静默返回空批次误清空未研判告警。
 func (s *ClickHouseStore) CollectBehaviorAnomalyObservations(ctx context.Context, cfg behavioranomaly.Config, customRules []behavioranomaly.CustomRule) (behavioranomaly.ObservationBatch, error) {
 	cfg = cfg.Normalize()
 	now := time.Now().UTC()
@@ -64,31 +65,35 @@ ORDER BY hits DESC
 LIMIT 1000
 SETTINGS max_threads=2, max_memory_usage=268435456, max_execution_time=25
 FORMAT JSONEachRow`, lookback, domainPredicates)
-		if data, err := s.query(ctx, sql); err == nil {
-			_ = scanJSONLines(data, func(line []byte) error {
-				var row struct {
-					SubjectIP string `json:"subject_ip"`
-					CampusID  string `json:"campus_id"`
-					SensorID  string `json:"sensor_id"`
-					Domain    string `json:"domain"`
-					Hits      int64  `json:"hits"`
-					FirstSeen string `json:"first_seen"`
-					LastSeen  string `json:"last_seen"`
-				}
-				if err := json.Unmarshal(line, &row); err != nil {
-					return err
-				}
-				batch.DomainHits = append(batch.DomainHits, behavioranomaly.DomainObservation{
-					SubjectIP: row.SubjectIP,
-					CampusID:  row.CampusID,
-					SensorID:  row.SensorID,
-					Domain:    row.Domain,
-					Hits:      row.Hits,
-					FirstSeen: parseRFCTime(row.FirstSeen, now),
-					LastSeen:  parseRFCTime(row.LastSeen, now),
-				})
-				return nil
+		data, err := s.query(ctx, sql)
+		if err != nil {
+			return batch, fmt.Errorf("行为异常采集失败（情报域名匹配）: %w", err)
+		}
+		if err := scanJSONLines(data, func(line []byte) error {
+			var row struct {
+				SubjectIP string `json:"subject_ip"`
+				CampusID  string `json:"campus_id"`
+				SensorID  string `json:"sensor_id"`
+				Domain    string `json:"domain"`
+				Hits      int64  `json:"hits"`
+				FirstSeen string `json:"first_seen"`
+				LastSeen  string `json:"last_seen"`
+			}
+			if err := json.Unmarshal(line, &row); err != nil {
+				return err
+			}
+			batch.DomainHits = append(batch.DomainHits, behavioranomaly.DomainObservation{
+				SubjectIP: row.SubjectIP,
+				CampusID:  row.CampusID,
+				SensorID:  row.SensorID,
+				Domain:    row.Domain,
+				Hits:      row.Hits,
+				FirstSeen: parseRFCTime(row.FirstSeen, now),
+				LastSeen:  parseRFCTime(row.LastSeen, now),
 			})
+			return nil
+		}); err != nil {
+			return batch, fmt.Errorf("行为异常解析失败（情报域名匹配）: %w", err)
 		}
 	}
 
@@ -120,39 +125,43 @@ GROUP BY subject_ip, arrayStringConcat(arraySlice(splitByChar('.', domain), -2),
 HAVING uniq_subdomains >= %d AND max_label_len >= %d
 ORDER BY uniq_subdomains DESC
 LIMIT 200
-SETTINGS max_threads=2, max_memory_usage=268435456, max_execution_time=25
+SETTINGS max_threads=2, max_memory_usage=536870912, max_bytes_before_external_group_by=268435456, max_execution_time=25
 FORMAT JSONEachRow`, lookback, cfg.DNSTunnelMinSubdomains, cfg.DNSTunnelMinLabelLen)
-	if data, err := s.query(ctx, subSQL); err == nil {
-		_ = scanJSONLines(data, func(line []byte) error {
-			var row struct {
-				SubjectIP        string   `json:"subject_ip"`
-				CampusID         string   `json:"campus_id"`
-				SensorID         string   `json:"sensor_id"`
-				TotalReqs        int64    `json:"total_reqs"`
-				UniqueSubdomains int64    `json:"uniq_subdomains"`
-				AvgLen           float64  `json:"avg_len"`
-				MaxLabelLen      int      `json:"max_label_len"`
-				SampleDomains    []string `json:"sample_domains"`
-				FirstSeen        string   `json:"first_seen"`
-				LastSeen         string   `json:"last_seen"`
-			}
-			if err := json.Unmarshal(line, &row); err != nil {
-				return err
-			}
-			batch.SubdomainBursts = append(batch.SubdomainBursts, behavioranomaly.SubdomainBurstObservation{
-				SubjectIP:        row.SubjectIP,
-				CampusID:         row.CampusID,
-				SensorID:         row.SensorID,
-				TotalReqs:        row.TotalReqs,
-				UniqueSubdomains: row.UniqueSubdomains,
-				AvgLength:        row.AvgLen,
-				MaxLabelLen:      row.MaxLabelLen,
-				SampleDomains:    row.SampleDomains,
-				FirstSeen:        parseRFCTime(row.FirstSeen, now),
-				LastSeen:         parseRFCTime(row.LastSeen, now),
-			})
-			return nil
+	data, err := s.query(ctx, subSQL)
+	if err != nil {
+		return batch, fmt.Errorf("行为异常采集失败（高熵子域扫描）: %w", err)
+	}
+	if err := scanJSONLines(data, func(line []byte) error {
+		var row struct {
+			SubjectIP        string   `json:"subject_ip"`
+			CampusID         string   `json:"campus_id"`
+			SensorID         string   `json:"sensor_id"`
+			TotalReqs        int64    `json:"total_reqs"`
+			UniqueSubdomains int64    `json:"uniq_subdomains"`
+			AvgLen           float64  `json:"avg_len"`
+			MaxLabelLen      int      `json:"max_label_len"`
+			SampleDomains    []string `json:"sample_domains"`
+			FirstSeen        string   `json:"first_seen"`
+			LastSeen         string   `json:"last_seen"`
+		}
+		if err := json.Unmarshal(line, &row); err != nil {
+			return err
+		}
+		batch.SubdomainBursts = append(batch.SubdomainBursts, behavioranomaly.SubdomainBurstObservation{
+			SubjectIP:        row.SubjectIP,
+			CampusID:         row.CampusID,
+			SensorID:         row.SensorID,
+			TotalReqs:        row.TotalReqs,
+			UniqueSubdomains: row.UniqueSubdomains,
+			AvgLength:        row.AvgLen,
+			MaxLabelLen:      row.MaxLabelLen,
+			SampleDomains:    row.SampleDomains,
+			FirstSeen:        parseRFCTime(row.FirstSeen, now),
+			LastSeen:         parseRFCTime(row.LastSeen, now),
 		})
+		return nil
+	}); err != nil {
+		return batch, fmt.Errorf("行为异常解析失败（高熵子域扫描）: %w", err)
 	}
 
 	// 3. RITA 风格周期性心跳信标（最近 12 小时，保留长断档跨度并统计 continuity_ratio 与 MADM）
@@ -201,47 +210,51 @@ GROUP BY subject_ip, domain
 HAVING beacons >= %d AND span_h >= %.2f AND cv <= %.4f
 ORDER BY cv ASC, beacons DESC
 LIMIT 200
-SETTINGS max_threads=2, max_memory_usage=268435456, max_execution_time=25
+SETTINGS max_threads=2, max_memory_usage=536870912, max_bytes_before_external_group_by=268435456, max_execution_time=25
 FORMAT JSONEachRow`, beaconHours, cfg.BeaconMinCount, cfg.BeaconMinSpanHours, broadCV)
-	if data, err := s.query(ctx, beaconSQL); err == nil {
-		_ = scanJSONLines(data, func(line []byte) error {
-			var row struct {
-				SubjectIP       string  `json:"subject_ip"`
-				CampusID        string  `json:"campus_id"`
-				SensorID        string  `json:"sensor_id"`
-				Domain          string  `json:"domain"`
-				Beacons         int64   `json:"beacons"`
-				SpanH           float64 `json:"span_h"`
-				ContinuityRatio float64 `json:"continuity_ratio"`
-				AvgDtS          float64 `json:"avg_dt_s"`
-				StdDtS          float64 `json:"std_dt_s"`
-				CV              float64 `json:"cv"`
-				SampleDts       []int64 `json:"sample_dts"`
-				FirstSeen       string  `json:"first_seen"`
-				LastSeen        string  `json:"last_seen"`
-			}
-			if err := json.Unmarshal(line, &row); err != nil {
-				return err
-			}
-			medDt, madmDt := computeMedianAndMADM(row.SampleDts)
-			batch.Beacons = append(batch.Beacons, behavioranomaly.BeaconObservation{
-				SubjectIP:       row.SubjectIP,
-				CampusID:        row.CampusID,
-				SensorID:        row.SensorID,
-				Domain:          row.Domain,
-				Count:           row.Beacons,
-				SpanHours:       row.SpanH,
-				ContinuityRatio: row.ContinuityRatio,
-				AvgIntervalS:    row.AvgDtS,
-				MedianIntervalS: medDt,
-				MADMIntervalS:   madmDt,
-				StdIntervalS:    row.StdDtS,
-				CV:              row.CV,
-				FirstSeen:       parseRFCTime(row.FirstSeen, now),
-				LastSeen:        parseRFCTime(row.LastSeen, now),
-			})
-			return nil
+	data, err = s.query(ctx, beaconSQL)
+	if err != nil {
+		return batch, fmt.Errorf("行为异常采集失败（周期心跳信标扫描）: %w", err)
+	}
+	if err := scanJSONLines(data, func(line []byte) error {
+		var row struct {
+			SubjectIP       string  `json:"subject_ip"`
+			CampusID        string  `json:"campus_id"`
+			SensorID        string  `json:"sensor_id"`
+			Domain          string  `json:"domain"`
+			Beacons         int64   `json:"beacons"`
+			SpanH           float64 `json:"span_h"`
+			ContinuityRatio float64 `json:"continuity_ratio"`
+			AvgDtS          float64 `json:"avg_dt_s"`
+			StdDtS          float64 `json:"std_dt_s"`
+			CV              float64 `json:"cv"`
+			SampleDts       []int64 `json:"sample_dts"`
+			FirstSeen       string  `json:"first_seen"`
+			LastSeen        string  `json:"last_seen"`
+		}
+		if err := json.Unmarshal(line, &row); err != nil {
+			return err
+		}
+		medDt, madmDt := computeMedianAndMADM(row.SampleDts)
+		batch.Beacons = append(batch.Beacons, behavioranomaly.BeaconObservation{
+			SubjectIP:       row.SubjectIP,
+			CampusID:        row.CampusID,
+			SensorID:        row.SensorID,
+			Domain:          row.Domain,
+			Count:           row.Beacons,
+			SpanHours:       row.SpanH,
+			ContinuityRatio: row.ContinuityRatio,
+			AvgIntervalS:    row.AvgDtS,
+			MedianIntervalS: medDt,
+			MADMIntervalS:   madmDt,
+			StdIntervalS:    row.StdDtS,
+			CV:              row.CV,
+			FirstSeen:       parseRFCTime(row.FirstSeen, now),
+			LastSeen:        parseRFCTime(row.LastSeen, now),
 		})
+		return nil
+	}); err != nil {
+		return batch, fmt.Errorf("行为异常解析失败（周期心跳信标扫描）: %w", err)
 	}
 
 	// 3b. 对未被 Tranco 热门库排除的少量心跳/乱码子域候选，补充 7 天全校流行度（uniq_ips_7d）与 24h 主机域名多样性（识别单用途 IoT）
@@ -280,41 +293,45 @@ GROUP BY subject_ip
 HAVING active_hours >= %d AND last24_peak_hits >= %d
 ORDER BY last24_peak_hits / greatest(med_hits, 1) DESC
 LIMIT 150
-SETTINGS max_threads=2, max_memory_usage=268435456, max_execution_time=25
+SETTINGS max_threads=2, max_memory_usage=536870912, max_bytes_before_external_group_by=268435456, max_execution_time=25
 FORMAT JSONEachRow`, lookback, lookback, lookback, cfg.BaselineMinActiveHours, cfg.BaselineMinPeakHits)
-	if data, err := s.query(ctx, baseSQL); err == nil {
-		_ = scanJSONLines(data, func(line []byte) error {
-			var row struct {
-				SubjectIP      string  `json:"subject_ip"`
-				CampusID       string  `json:"campus_id"`
-				SensorID       string  `json:"sensor_id"`
-				ActiveHours    int     `json:"active_hours"`
-				MedHits        float64 `json:"med_hits"`
-				P90Hits        float64 `json:"p90_hits"`
-				Last24PeakHits int64   `json:"last24_peak_hits"`
-				LateNightHits  int64   `json:"late_night_hits"`
-				Last24Hits     int64   `json:"last24_hits"`
-				FirstSeen      string  `json:"first_seen"`
-				LastSeen       string  `json:"last_seen"`
-			}
-			if err := json.Unmarshal(line, &row); err != nil {
-				return err
-			}
-			batch.Baselines = append(batch.Baselines, behavioranomaly.BaselineObservation{
-				SubjectIP:       row.SubjectIP,
-				CampusID:        row.CampusID,
-				SensorID:        row.SensorID,
-				ActiveHours:     row.ActiveHours,
-				MedianHits:      row.MedHits,
-				P90Hits:         row.P90Hits,
-				Last24PeakHits:  row.Last24PeakHits,
-				LateNightHits:   row.LateNightHits,
-				Last24TotalHits: row.Last24Hits,
-				FirstSeen:       parseRFCTime(row.FirstSeen, now),
-				LastSeen:        parseRFCTime(row.LastSeen, now),
-			})
-			return nil
+	data, err = s.query(ctx, baseSQL)
+	if err != nil {
+		return batch, fmt.Errorf("行为异常采集失败（基线偏离与深夜爆发扫描）: %w", err)
+	}
+	if err := scanJSONLines(data, func(line []byte) error {
+		var row struct {
+			SubjectIP      string  `json:"subject_ip"`
+			CampusID       string  `json:"campus_id"`
+			SensorID       string  `json:"sensor_id"`
+			ActiveHours    int     `json:"active_hours"`
+			MedHits        float64 `json:"med_hits"`
+			P90Hits        float64 `json:"p90_hits"`
+			Last24PeakHits int64   `json:"last24_peak_hits"`
+			LateNightHits  int64   `json:"late_night_hits"`
+			Last24Hits     int64   `json:"last24_hits"`
+			FirstSeen      string  `json:"first_seen"`
+			LastSeen       string  `json:"last_seen"`
+		}
+		if err := json.Unmarshal(line, &row); err != nil {
+			return err
+		}
+		batch.Baselines = append(batch.Baselines, behavioranomaly.BaselineObservation{
+			SubjectIP:       row.SubjectIP,
+			CampusID:        row.CampusID,
+			SensorID:        row.SensorID,
+			ActiveHours:     row.ActiveHours,
+			MedianHits:      row.MedHits,
+			P90Hits:         row.P90Hits,
+			Last24PeakHits:  row.Last24PeakHits,
+			LateNightHits:   row.LateNightHits,
+			Last24TotalHits: row.Last24Hits,
+			FirstSeen:       parseRFCTime(row.FirstSeen, now),
+			LastSeen:        parseRFCTime(row.LastSeen, now),
 		})
+		return nil
+	}); err != nil {
+		return batch, fmt.Errorf("行为异常解析失败（基线偏离与深夜爆发扫描）: %w", err)
 	}
 
 	// 5. 高危端口与矿池端口访问（叠加 24h 端口扇出排除 + stream_event_search 目标公网 IP 收敛校验）
@@ -338,31 +355,35 @@ ORDER BY buckets_10m DESC
 LIMIT 500
 SETTINGS max_threads=2, max_memory_usage=268435456, max_execution_time=25
 FORMAT JSONEachRow`, lookback, strings.Join(ports, ","))
-		if data, err := s.query(ctx, portSQL); err == nil {
-			_ = scanJSONLines(data, func(line []byte) error {
-				var row struct {
-					SubjectIP  string `json:"subject_ip"`
-					SensorID   string `json:"sensor_id"`
-					Proto      string `json:"proto"`
-					DstPort    int    `json:"dst_port"`
-					Buckets10m int64  `json:"buckets_10m"`
-					FirstSeen  string `json:"first_seen"`
-					LastSeen   string `json:"last_seen"`
-				}
-				if err := json.Unmarshal(line, &row); err != nil {
-					return err
-				}
-				batch.RiskPorts = append(batch.RiskPorts, behavioranomaly.PortObservation{
-					SubjectIP:  row.SubjectIP,
-					SensorID:   row.SensorID,
-					Proto:      row.Proto,
-					DstPort:    row.DstPort,
-					Buckets10m: row.Buckets10m,
-					FirstSeen:  parseRFCTime(row.FirstSeen, now),
-					LastSeen:   parseRFCTime(row.LastSeen, now),
-				})
-				return nil
+		data, err := s.query(ctx, portSQL)
+		if err != nil {
+			return batch, fmt.Errorf("行为异常采集失败（高危端口扫描）: %w", err)
+		}
+		if err := scanJSONLines(data, func(line []byte) error {
+			var row struct {
+				SubjectIP  string `json:"subject_ip"`
+				SensorID   string `json:"sensor_id"`
+				Proto      string `json:"proto"`
+				DstPort    int    `json:"dst_port"`
+				Buckets10m int64  `json:"buckets_10m"`
+				FirstSeen  string `json:"first_seen"`
+				LastSeen   string `json:"last_seen"`
+			}
+			if err := json.Unmarshal(line, &row); err != nil {
+				return err
+			}
+			batch.RiskPorts = append(batch.RiskPorts, behavioranomaly.PortObservation{
+				SubjectIP:  row.SubjectIP,
+				SensorID:   row.SensorID,
+				Proto:      row.Proto,
+				DstPort:    row.DstPort,
+				Buckets10m: row.Buckets10m,
+				FirstSeen:  parseRFCTime(row.FirstSeen, now),
+				LastSeen:   parseRFCTime(row.LastSeen, now),
 			})
+			return nil
+		}); err != nil {
+			return batch, fmt.Errorf("行为异常解析失败（高危端口扫描）: %w", err)
 		}
 
 		// 5a. 反查命中高危端口主机的 24h 总外联端口数，精确过滤 BT/P2P 高扇出随机撞端口主机
@@ -519,33 +540,37 @@ GROUP BY src_ip
 HAVING uniq_ports_24h >= %d
 ORDER BY uniq_ports_24h DESC
 LIMIT 150
-SETTINGS max_threads=2, max_memory_usage=268435456, max_execution_time=25
+SETTINGS max_threads=2, max_memory_usage=536870912, max_bytes_before_external_group_by=268435456, max_execution_time=25
 FORMAT JSONEachRow`, lookback, cfg.PortFanoutThreshold)
-	if data, err := s.query(ctx, fanoutSQL); err == nil {
-		_ = scanJSONLines(data, func(line []byte) error {
-			var row struct {
-				SubjectIP    string `json:"subject_ip"`
-				SensorID     string `json:"sensor_id"`
-				UniqPorts24h int64  `json:"uniq_ports_24h"`
-				TotalBuckets int64  `json:"total_buckets"`
-				SamplePorts  []int  `json:"sample_ports"`
-				FirstSeen    string `json:"first_seen"`
-				LastSeen     string `json:"last_seen"`
-			}
-			if err := json.Unmarshal(line, &row); err != nil {
-				return err
-			}
-			batch.PortFanouts = append(batch.PortFanouts, behavioranomaly.PortObservation{
-				SubjectIP:      row.SubjectIP,
-				SensorID:       row.SensorID,
-				UniquePorts24h: row.UniqPorts24h,
-				Buckets10m:     row.TotalBuckets,
-				SamplePorts:    row.SamplePorts,
-				FirstSeen:      parseRFCTime(row.FirstSeen, now),
-				LastSeen:       parseRFCTime(row.LastSeen, now),
-			})
-			return nil
+	data, err = s.query(ctx, fanoutSQL)
+	if err != nil {
+		return batch, fmt.Errorf("行为异常采集失败（端口扇出扫描）: %w", err)
+	}
+	if err := scanJSONLines(data, func(line []byte) error {
+		var row struct {
+			SubjectIP    string `json:"subject_ip"`
+			SensorID     string `json:"sensor_id"`
+			UniqPorts24h int64  `json:"uniq_ports_24h"`
+			TotalBuckets int64  `json:"total_buckets"`
+			SamplePorts  []int  `json:"sample_ports"`
+			FirstSeen    string `json:"first_seen"`
+			LastSeen     string `json:"last_seen"`
+		}
+		if err := json.Unmarshal(line, &row); err != nil {
+			return err
+		}
+		batch.PortFanouts = append(batch.PortFanouts, behavioranomaly.PortObservation{
+			SubjectIP:      row.SubjectIP,
+			SensorID:       row.SensorID,
+			UniquePorts24h: row.UniqPorts24h,
+			Buckets10m:     row.TotalBuckets,
+			SamplePorts:    row.SamplePorts,
+			FirstSeen:      parseRFCTime(row.FirstSeen, now),
+			LastSeen:       parseRFCTime(row.LastSeen, now),
 		})
+		return nil
+	}); err != nil {
+		return batch, fmt.Errorf("行为异常解析失败（端口扇出扫描）: %w", err)
 	}
 
 	return batch, nil

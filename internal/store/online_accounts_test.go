@@ -265,4 +265,32 @@ func TestOnlineSnapshotPropagatesSharedBasisAndRouterFlag(t *testing.T) {
 	if mi.SharedBasis != "persistent_cross_ttl_nat" || mi.IsRouter || mi.RiskStatus != "confirmed" || mi.RiskReason != "确认共享上网" {
 		t.Fatalf("unexpected persistent_cross_ttl_nat OnlineIPItem: %+v", mi)
 	}
+
+	// 验证在线账号展开明细 OnlineAccountDevice.IsRouter 与在线 IP 列表口径完全一致。
+	byAcct := map[string]OnlineAccountItem{}
+	for _, a := range snap.accounts {
+		byAcct[a.AccountID] = a
+	}
+	if acct := byAcct["061064"]; !acct.HasRouter || len(acct.Devices) != 1 || !acct.Devices[0].IsRouter || acct.Devices[0].SharedBasis != "persistent_router_oui_nat" {
+		t.Fatalf("expected persistent_router_oui_nat account & device marked IsRouter=true, got %+v", acct)
+	}
+	if acct := byAcct["419100260098"]; acct.HasRouter || len(acct.Devices) != 1 || acct.Devices[0].IsRouter || acct.Devices[0].SharedBasis != "persistent_cross_ttl_nat" {
+		t.Fatalf("expected persistent_cross_ttl_nat account & device marked IsRouter=false, got %+v", acct)
+	}
+
+	// 验证 OnlineIPExactReader 精确索引查询与风险全集导出不受前缀冲突截断。
+	pg := &PostgresStore{}
+	pg.onlineAccounts.snapshot = snap
+	gotIP, found, _, err := pg.GetOnlineIPExact(context.Background(), "10.186.4.6")
+	if err != nil || !found || gotIP.AccountID != "061064" || !gotIP.IsRouter {
+		t.Fatalf("GetOnlineIPExact mismatch: err=%v found=%v item=%+v", err, found, gotIP)
+	}
+	acctIPs, _, err := pg.ListOnlineIPsByAccountExact(context.Background(), "061064")
+	if err != nil || len(acctIPs) != 1 || acctIPs[0].IP != "10.186.4.6" {
+		t.Fatalf("ListOnlineIPsByAccountExact mismatch: err=%v items=%+v", err, acctIPs)
+	}
+	riskIPs, _, err := pg.ListRiskOnlineIPs(context.Background(), "")
+	if err != nil || len(riskIPs) != 2 {
+		t.Fatalf("ListRiskOnlineIPs mismatch: err=%v len=%d", err, len(riskIPs))
+	}
 }

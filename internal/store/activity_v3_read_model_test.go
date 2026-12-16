@@ -103,3 +103,24 @@ func TestActivitySuccessfulNotBeforeRateLimitsCoarseRebuilds(t *testing.T) {
 		}
 	}
 }
+
+func TestActivityV3DispatchQueryUsesScalarLowerBoundAndPrunesVersions(t *testing.T) {
+	cutover := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	cursor := activityChartCursor{
+		WrittenAt:   "2026-12-16T06:30:00.123456789Z",
+		WindowStart: "2026-12-16T06:25:00Z",
+		SensorID:    "ncu-184",
+		CampusID:    "ncu",
+	}
+	query := activityV3DispatchQuery(cutover, cursor)
+	for _, want := range []string{
+		"l.written_at>=parseDateTime64BestEffort('2026-12-16T06:30:00.123456789Z',9)",
+		"(l.written_at,l.window_start,l.sensor_id,l.campus_id)>(parseDateTime64BestEffort('2026-12-16T06:30:00.123456789Z',9)",
+		"FROM activity_chart_bucket_versions_v3 WHERE granularity='5m' AND bucket_start>=toStartOfFiveMinutes(",
+		"AND (bucket_start,sensor_id,campus_id) IN (SELECT l.window_start,l.sensor_id,l.campus_id FROM activity_chart_dirty_log l WHERE ",
+	} {
+		if !strings.Contains(query, want) {
+			t.Fatalf("dispatch query missing %q:\n%s", want, query)
+		}
+	}
+}

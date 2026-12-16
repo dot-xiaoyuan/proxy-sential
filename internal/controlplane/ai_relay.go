@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -25,9 +26,15 @@ const (
 // aiRelayState 以指针挂载在 Server 上，避免 Server 浅拷贝（如只读视图复制）误拷贝互斥锁。
 type aiRelayState struct {
 	mu       sync.RWMutex
+	writeMu  sync.Mutex // 串行化无 DB 模式自定义指标的读改写，防止并发丢失更新
 	custom   []airelay.Indicator
 	matcher  *airelay.Matcher
 	loadedAt time.Time
+
+	backfillMu      sync.Mutex
+	backfillRunning bool
+	backfillPending map[string]struct{}
+	backfillMatcher *airelay.Matcher
 }
 
 func (s *Server) aiRelayCache() *aiRelayState {
@@ -117,30 +124,88 @@ func (s *Server) loadCustomAIRelayIndicatorsFromDB(ctx context.Context) ([]airel
 	return items, nil
 }
 
-func (s *Server) persistCustomAIRelayIndicators(ctx context.Context, items []airelay.Indicator) (*airelay.Matcher, error) {
-	merged, err := airelay.Default().WithCustom(items)
-	if err != nil {
-		return nil, err
-	}
+var errAIRelayIndicatorNotFound = errors.New("自定义域名不存在")
+
+// mutateCustomAIRelayIndicators 在 PG 事务 FOR UPDATE 行锁（或内存写锁）保护下原子执行自定义指标的读-改-写，
+// 彻底消除并发新增/删除自定义 AI 中转域名时的 Lost Update 竞态。
+func (s *Server) mutateCustomAIRelayIndicators(ctx context.Context, mutate func(current []airelay.Indicator) ([]airelay.Indicator, bool, error)) (*airelay.Matcher, bool, error) {
 	if s.operations != nil && s.operations.db != nil {
-		raw, err := json.Marshal(items)
+		tx, err := s.operations.db.BeginTx(ctx, nil)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		if _, err = s.operations.db.ExecContext(ctx, `INSERT INTO control_plane_settings(setting_key,setting_value,updated_at)
-VALUES($1,$2::jsonb,now())
-ON CONFLICT(setting_key) DO UPDATE SET setting_value=EXCLUDED.setting_value,updated_at=now()`, aiRelayCustomIndicatorsKey, raw); err != nil {
-			return nil, err
+		defer tx.Rollback()
+
+		if _, err = tx.ExecContext(ctx, `INSERT INTO control_plane_settings(setting_key,setting_value,updated_at)
+VALUES($1,'[]'::jsonb,now())
+ON CONFLICT(setting_key) DO NOTHING`, aiRelayCustomIndicatorsKey); err != nil {
+			return nil, false, err
 		}
+		var raw []byte
+		if err = tx.QueryRowContext(ctx, `SELECT setting_value FROM control_plane_settings WHERE setting_key=$1 FOR UPDATE`, aiRelayCustomIndicatorsKey).Scan(&raw); err != nil {
+			return nil, false, err
+		}
+		var current []airelay.Indicator
+		if len(raw) > 0 {
+			if err = json.Unmarshal(raw, &current); err != nil {
+				return nil, false, err
+			}
+		}
+		next, flag, err := mutate(current)
+		if err != nil {
+			return nil, false, err
+		}
+		merged, err := airelay.Default().WithCustom(next)
+		if err != nil {
+			return nil, false, err
+		}
+		encoded, err := json.Marshal(next)
+		if err != nil {
+			return nil, false, err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE control_plane_settings SET setting_value=$2::jsonb,updated_at=now() WHERE setting_key=$1`, aiRelayCustomIndicatorsKey, encoded); err != nil {
+			return nil, false, err
+		}
+		if err = tx.Commit(); err != nil {
+			return nil, false, err
+		}
+		if st := s.aiRelayCache(); st != nil {
+			st.mu.Lock()
+			st.custom = append([]airelay.Indicator(nil), next...)
+			st.matcher = merged
+			st.loadedAt = time.Now()
+			st.mu.Unlock()
+		}
+		return merged, flag, nil
 	}
-	if st := s.aiRelayCache(); st != nil {
+
+	st := s.aiRelayCache()
+	if st != nil {
+		st.writeMu.Lock()
+		defer st.writeMu.Unlock()
+	}
+	var current []airelay.Indicator
+	if st != nil {
+		st.mu.RLock()
+		current = append([]airelay.Indicator(nil), st.custom...)
+		st.mu.RUnlock()
+	}
+	next, flag, err := mutate(current)
+	if err != nil {
+		return nil, false, err
+	}
+	merged, err := airelay.Default().WithCustom(next)
+	if err != nil {
+		return nil, false, err
+	}
+	if st != nil {
 		st.mu.Lock()
-		st.custom = append([]airelay.Indicator(nil), items...)
+		st.custom = append([]airelay.Indicator(nil), next...)
 		st.matcher = merged
 		st.loadedAt = time.Now()
 		st.mu.Unlock()
 	}
-	return merged, nil
+	return merged, flag, nil
 }
 
 func (s *Server) aiRelayLibraryPayload(m *airelay.Matcher) map[string]any {
@@ -167,16 +232,61 @@ func (s *Server) syncAIRelayClickHouse(ctx context.Context, m *airelay.Matcher, 
 	if len(backfillDomains) == 0 {
 		return
 	}
-	domainsCopy := append([]string(nil), backfillDomains...)
+	st := s.aiRelayCache()
+	if st == nil {
+		return
+	}
+	// 通过单飞合并队列严格限制 ClickHouse 回填并发度为 1，并纳入 s.bgWG 优雅退出。
+	st.backfillMu.Lock()
+	if st.backfillPending == nil {
+		st.backfillPending = make(map[string]struct{}, len(backfillDomains))
+	}
+	for _, d := range backfillDomains {
+		if trimmed := strings.TrimSpace(d); trimmed != "" {
+			st.backfillPending[trimmed] = struct{}{}
+		}
+	}
+	st.backfillMatcher = m
+	if st.backfillRunning || len(st.backfillPending) == 0 {
+		st.backfillMu.Unlock()
+		return
+	}
+	st.backfillRunning = true
+	st.backfillMu.Unlock()
+
 	bgBase := s.bgCtx
 	if bgBase == nil {
 		bgBase = context.Background()
 	}
+	if s.bgWG != nil {
+		s.bgWG.Add(1)
+	}
 	go func() {
-		backfillCtx, backfillCancel := context.WithTimeout(bgBase, 65*time.Second)
-		defer backfillCancel()
-		if err := syncer.BackfillAIRelayCustomDomains(backfillCtx, m, domainsCopy); err != nil {
-			log.Printf("ai_relay_custom_backfill_failed domains=%v err=%v", domainsCopy, err)
+		if s.bgWG != nil {
+			defer s.bgWG.Done()
+		}
+		for {
+			st.backfillMu.Lock()
+			if len(st.backfillPending) == 0 || bgBase.Err() != nil {
+				st.backfillRunning = false
+				st.backfillMu.Unlock()
+				return
+			}
+			batch := make([]string, 0, len(st.backfillPending))
+			for d := range st.backfillPending {
+				batch = append(batch, d)
+			}
+			sort.Strings(batch)
+			st.backfillPending = make(map[string]struct{})
+			matcher := st.backfillMatcher
+			st.backfillMu.Unlock()
+
+			backfillCtx, backfillCancel := context.WithTimeout(bgBase, 65*time.Second)
+			err := syncer.BackfillAIRelayCustomDomains(backfillCtx, matcher, batch)
+			backfillCancel()
+			if err != nil && bgBase.Err() == nil {
+				log.Printf("ai_relay_custom_backfill_failed domains=%v err=%v", batch, err)
+			}
 		}
 	}()
 }
@@ -198,34 +308,22 @@ func (s *Server) handleSaveAIRelayIndicator(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	var current []airelay.Indicator
-	if s.operations != nil && s.operations.db != nil {
-		current, err = s.loadCustomAIRelayIndicatorsFromDB(r.Context())
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "ai_relay_load_failed", err.Error())
-			return
+	merged, updated, err := s.mutateCustomAIRelayIndicators(r.Context(), func(current []airelay.Indicator) ([]airelay.Indicator, bool, error) {
+		next := make([]airelay.Indicator, 0, len(current)+1)
+		replaced := false
+		for _, existing := range current {
+			if existing.Domain == rule.Domain {
+				next = append(next, rule)
+				replaced = true
+				continue
+			}
+			next = append(next, existing)
 		}
-	} else if st := s.aiRelayCache(); st != nil {
-		st.mu.RLock()
-		current = append([]airelay.Indicator(nil), st.custom...)
-		st.mu.RUnlock()
-	}
-
-	next := make([]airelay.Indicator, 0, len(current)+1)
-	updated := false
-	for _, existing := range current {
-		if existing.Domain == rule.Domain {
+		if !replaced {
 			next = append(next, rule)
-			updated = true
-			continue
 		}
-		next = append(next, existing)
-	}
-	if !updated {
-		next = append(next, rule)
-	}
-
-	merged, err := s.persistCustomAIRelayIndicators(r.Context(), next)
+		return next, replaced, nil
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "ai_relay_save_failed", err.Error())
 		return
@@ -257,34 +355,25 @@ func (s *Server) handleDeleteAIRelayIndicator(w http.ResponseWriter, r *http.Req
 		}
 	}
 
-	var current []airelay.Indicator
-	if s.operations != nil && s.operations.db != nil {
-		current, err = s.loadCustomAIRelayIndicatorsFromDB(r.Context())
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "ai_relay_load_failed", err.Error())
-			return
+	merged, _, err := s.mutateCustomAIRelayIndicators(r.Context(), func(current []airelay.Indicator) ([]airelay.Indicator, bool, error) {
+		next := make([]airelay.Indicator, 0, len(current))
+		removed := false
+		for _, existing := range current {
+			if existing.Domain == domain {
+				removed = true
+				continue
+			}
+			next = append(next, existing)
 		}
-	} else if st := s.aiRelayCache(); st != nil {
-		st.mu.RLock()
-		current = append([]airelay.Indicator(nil), st.custom...)
-		st.mu.RUnlock()
-	}
-
-	next := make([]airelay.Indicator, 0, len(current))
-	removed := false
-	for _, existing := range current {
-		if existing.Domain == domain {
-			removed = true
-			continue
+		if !removed {
+			return nil, false, errAIRelayIndicatorNotFound
 		}
-		next = append(next, existing)
-	}
-	if !removed {
+		return next, true, nil
+	})
+	if errors.Is(err, errAIRelayIndicatorNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "自定义域名不存在")
 		return
 	}
-
-	merged, err := s.persistCustomAIRelayIndicators(r.Context(), next)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "ai_relay_delete_failed", err.Error())
 		return

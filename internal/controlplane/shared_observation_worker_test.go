@@ -647,3 +647,48 @@ func TestSharedObservationExpiryAtEnqueue(t *testing.T) {
 		t.Fatalf("recheck %s", reason)
 	}
 }
+
+func TestSharedObservationExpiredJobClearsLastDocument(t *testing.T) {
+	now := time.Date(2026, 12, 16, 6, 30, 0, 0, time.UTC)
+	cfg := sharedaccess.Config{Version: "v1", FreshnessSeconds: 180}
+	prevWindow := sharedaccess.Window{ID: "obs-old", RuleVersion: sharedaccess.RuleVersion, SensorID: "mirror", CampusID: "ncu", AccessDomain: "capture", IP: "192.0.2.9", From: now.Add(-10 * time.Minute), To: now.Add(-5 * time.Minute), LastObservedAt: now.Add(-5 * time.Minute), Sources: []string{"handshake-sidecar"}, EventIDs: []string{"e1"}}
+	prevItem := sharedaccess.BehaviorAssessment{ObservationID: "obs-old", SensorID: "mirror", CampusID: "ncu", AccessDomain: "capture", IP: prevWindow.IP, Status: "candidate", FirstSeen: prevWindow.From, LastSeen: prevWindow.To, WindowStart: prevWindow.From, WindowEnd: prevWindow.To, ExpiresAt: prevWindow.To.Add(3 * time.Minute), Current: true}
+	prevRaw, err := json.Marshal(sharedObservationDocument{Window: prevWindow, Assessment: prevItem, Result: sharedaccess.Result{ID: prevWindow.ID, State: "insufficient"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, mock, err := sqlmock.New(sqlmock.ValueConverterOption(sharedTestConverter{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	priorToken := newSharedObservationLeaseToken
+	newSharedObservationLeaseToken = func() (string, error) { return "expire-lease", nil }
+	t.Cleanup(func() { newSharedObservationLeaseToken = priorToken })
+
+	mock.ExpectBegin()
+	mock.ExpectExec("SET LOCAL synchronous_commit = off").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery("FOR UPDATE OF j SKIP LOCKED").WillReturnRows(sqlmock.NewRows([]string{"id", "sensor", "campus", "domain", "ip", "revision", "last", "dependency", "new_dependency", "generation"}).AddRow("job-exp", "mirror", "ncu", "capture", prevWindow.IP, 1, prevRaw, now.Add(-5*time.Minute), false, ""))
+	mock.ExpectCommit()
+
+	mock.ExpectBegin()
+	mock.ExpectExec("SET LOCAL synchronous_commit = on").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec("INSERT INTO shared_behavior_observations").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO shared_device_profile_jobs").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("INSERT INTO shared_decision_trend_buckets").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec("UPDATE shared_observation_executions").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery("(?s)SELECT j.revision,j.lease_token.*FOR UPDATE OF j").WillReturnRows(sqlmock.NewRows([]string{"revision", "lease_token", "generation", "canceled", "mode"}).AddRow(1, "expire-lease", "", "", "async"))
+	// 验证 expired=true 时第 5 个参数 last_document 为 nil，防止已过期作业滞留大 JSON 导致 TOAST 膨胀。
+	mock.ExpectExec("UPDATE shared_observation_jobs SET completed_revision").
+		WithArgs("job-exp", 1, sqlmock.AnyArg(), true, nil, "expired", "", "insufficient", now.Add(-5*time.Minute), false).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	s := &Server{sharedConfig: cfg, operations: &operationsState{db: db}, reader: expiredSharedReader{}}
+	if did, err := s.processSharedObservationWithLimit(context.Background(), now, nil, "expiry"); err != nil || !did {
+		t.Fatalf("did=%v err=%v", did, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

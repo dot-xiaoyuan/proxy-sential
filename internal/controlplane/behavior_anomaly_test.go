@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -17,9 +18,13 @@ type stubBehaviorAnomalyReader struct {
 	store.Reader
 	batch    behavioranomaly.ObservationBatch
 	accounts map[string]string
+	err      error
 }
 
 func (r *stubBehaviorAnomalyReader) CollectBehaviorAnomalyObservations(_ context.Context, _ behavioranomaly.Config, _ []behavioranomaly.CustomRule) (behavioranomaly.ObservationBatch, error) {
+	if r.err != nil {
+		return behavioranomaly.ObservationBatch{}, r.err
+	}
 	return r.batch, nil
 }
 
@@ -180,5 +185,24 @@ func TestBehaviorAnomalyLifecycleScanReviewAndWhitelist(t *testing.T) {
 	_ = json.Unmarshal(wlRec.Body.Bytes(), &wlList)
 	if wlList.Total != 1 {
 		t.Fatalf("expected whitelisted finding preserved after scan reconciliation, got %d", wlList.Total)
+	}
+
+	// 6. ClickHouse 核心采集失败时必须中止扫描并完整保留既有未研判(open)线索，绝不可误清空全表 open 记录
+	beforeFailRec := doReq(http.MethodGet, "/api/v1/behavior-anomalies?status=open", nil)
+	var beforeFail BehaviorAnomalyListResponse
+	_ = json.Unmarshal(beforeFailRec.Body.Bytes(), &beforeFail)
+	if beforeFail.Total == 0 {
+		t.Fatalf("expected at least 1 open finding before simulating collection failure")
+	}
+	reader.err = errors.New("行为异常采集失败（高熵子域扫描）: Code: 241 MEMORY_LIMIT_EXCEEDED")
+	failRun, scanErr := srv.runBehaviorAnomalyScan(context.Background(), "scheduled")
+	if scanErr == nil || failRun.Status != "failed" || failRun.ErrorMessage == "" {
+		t.Fatalf("expected failed scan run on collection error, got run=%+v err=%v", failRun, scanErr)
+	}
+	afterFailRec := doReq(http.MethodGet, "/api/v1/behavior-anomalies?status=open", nil)
+	var afterFail BehaviorAnomalyListResponse
+	_ = json.Unmarshal(afterFailRec.Body.Bytes(), &afterFail)
+	if afterFail.Total != beforeFail.Total {
+		t.Fatalf("collection failure wiped open findings: before=%d after=%d", beforeFail.Total, afterFail.Total)
 	}
 }

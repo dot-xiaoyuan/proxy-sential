@@ -62,9 +62,10 @@ export function SharedDeviceProfiles() {
   }
   const profiles = useQuery({
     queryKey: ['shared-device-profiles', query],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       request<ProfilePage>(
         `/shared-access/devices?${accountGroup === 'all' ? '' : `has_account=${accountGroup === 'linked'}&`}limit=${query.limit}&cursor=${query.cursor}&keyword=${encodeURIComponent(keyword)}&role=${encodeURIComponent(role)}&identity_state=${encodeURIComponent(identityState)}&router_status=${encodeURIComponent(routerStatus)}&current_shared=${encodeURIComponent(currentShared)}&account_conflict=${encodeURIComponent(accountConflict)}`,
+        { signal },
       ),
     placeholderData: () => undefined,
     staleTime: 5 * 60_000,
@@ -74,8 +75,11 @@ export function SharedDeviceProfiles() {
   })
   const detail = useQuery({
     queryKey: ['shared-device-profile-detail', selectedProfile],
-    queryFn: () =>
-      request<ProfileDetail>(`/shared-access/devices/${encodeURIComponent(selectedProfile || '')}`),
+    queryFn: ({ signal }) =>
+      request<ProfileDetail>(
+        `/shared-access/devices/${encodeURIComponent(selectedProfile || '')}`,
+        { signal },
+      ),
     enabled: Boolean(selectedProfile),
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,

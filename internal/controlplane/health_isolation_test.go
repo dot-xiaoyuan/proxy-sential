@@ -2,9 +2,12 @@ package controlplane
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -123,5 +126,57 @@ func TestSystemStatusReturnsWithinOneSecondWhenDatabaseProbeStalls(t *testing.T)
 	}
 	if !strings.Contains(response.Body.String(), `"storage":{"status":"unavailable"`) {
 		t.Fatal("storage timeout was hidden")
+	}
+}
+
+func TestReadinessAndSystemStatusExposeDegradedFingerprintLibrary(t *testing.T) {
+	fpDir := t.TempDir()
+	currentDir := filepath.Join(fpDir, "current")
+	if err := os.MkdirAll(currentDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	// 构造校验和失配的已安装指纹目录，验证 /readyz 与 /api/v1/system/status 均能暴露 degraded 与错误原因。
+	if err := os.WriteFile(filepath.Join(currentDir, "oui.csv"), []byte("Assignment,Organization Name\n000C29,VMware\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(currentDir, "device-rules.json"), []byte("[]"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(currentDir, "router-rules.json"), []byte(`{"version":"tampered"}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"schema_version":"device-fingerprint-bundle/v7","version":"test-tampered","created_at":"2026-12-16T00:00:00Z","files":{"oui.csv":{"size":1,"sha256":"deadbeef"},"device-rules.json":{"size":2,"sha256":"deadbeef"},"router-rules.json":{"size":1,"sha256":"deadbeef"}}}`
+	if err := os.WriteFile(filepath.Join(currentDir, "manifest.json"), []byte(manifest), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(Options{ShadowDir: t.TempDir(), FingerprintDir: fpDir, ReadOnly: true})
+	defer s.Close()
+
+	readyRec := httptest.NewRecorder()
+	s.handleReadiness(readyRec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	var readyBody struct {
+		Components map[string]struct {
+			Status string `json:"status"`
+			Error  string `json:"error"`
+		} `json:"components"`
+	}
+	if err := json.Unmarshal(readyRec.Body.Bytes(), &readyBody); err != nil {
+		t.Fatalf("decode readyz: %v", err)
+	}
+	fpComp, ok := readyBody.Components["fingerprint_library"]
+	if !ok || fpComp.Status != "degraded" || !strings.Contains(fpComp.Error, "checksum mismatch") {
+		t.Fatalf("expected /readyz components.fingerprint_library degraded with checksum mismatch, got %+v (raw=%s)", fpComp, readyRec.Body.String())
+	}
+
+	statusRec := httptest.NewRecorder()
+	s.handleSystemStatus(statusRec, httptest.NewRequest(http.MethodGet, "/api/v1/system/status", nil))
+	var statusBody struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(statusRec.Body.Bytes(), &statusBody); err != nil {
+		t.Fatalf("decode system status: %v", err)
+	}
+	if statusBody.Status != "degraded" {
+		t.Fatalf("expected /api/v1/system/status degraded when fingerprint_library degraded, got %q", statusBody.Status)
 	}
 }

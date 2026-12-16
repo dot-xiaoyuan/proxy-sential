@@ -29,9 +29,10 @@ export function NativeAccountPreview({ connectorId }: { connectorId: string }) {
     queryKey: ['native-account-preview', connectorId, account],
     enabled: Boolean(account),
     retry: false,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       request<Preview>(
         `/actions/connectors/${encodeURIComponent(connectorId)}/account-preview?account_id=${encodeURIComponent(account)}`,
+        { signal },
       ),
   })
   const load = () => {

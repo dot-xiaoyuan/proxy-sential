@@ -9,7 +9,7 @@ export function DiscoveryEvidence({ endpointId }: { endpointId: string }) {
     [pageSize, setPageSize] = useState(20)
   const q = useQuery({
     queryKey: ['discovery', 'endpoint', endpointId, page, pageSize],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       request<{
         total: number
         items: {
@@ -24,6 +24,7 @@ export function DiscoveryEvidence({ endpointId }: { endpointId: string }) {
         }[]
       }>(
         `/discovery/endpoint-evidence?endpoint_id=${encodeURIComponent(endpointId)}&limit=${pageSize}&offset=${(page - 1) * pageSize}`,
+        { signal },
       ),
     enabled: open,
   })

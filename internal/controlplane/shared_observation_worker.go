@@ -623,7 +623,12 @@ func (s *Server) processSharedObservationWithLimit(ctx context.Context, now time
 		attributionState = "resolved"
 	}
 	newTask := sharedObservationNewDependency(lane, newDependency)
-	_, err = tx.ExecContext(ctx, `UPDATE shared_observation_jobs SET completed_revision=$2,completed_at=clock_timestamp(),next_attempt_at=$3,last_error='',attempts=0,expired=$4,last_document=$5,last_result=$6,coverage_state=$7,attribution_state=$8,lease_token='',lease_until=NULL,last_decision_latency_ms=CASE WHEN $10 THEN GREATEST(0,round(extract(epoch FROM clock_timestamp()-$9::timestamptz)*1000)) ELSE last_decision_latency_ms END WHERE job_id=$1`, id, revision, next, decision.Result == "expired", raw, decision.Result, item.CoverageState, attributionState, dependencyAt, newTask)
+	// 任务进入 expired=true 后清空 last_document，防止已过期作业长期滞留大 JSON 引发 TOAST 10 倍膨胀。
+	var persistedDocument any = raw
+	if decision.Result == "expired" {
+		persistedDocument = nil
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE shared_observation_jobs SET completed_revision=$2,completed_at=clock_timestamp(),next_attempt_at=$3,last_error='',attempts=0,expired=$4,last_document=$5,last_result=$6,coverage_state=$7,attribution_state=$8,lease_token='',lease_until=NULL,last_decision_latency_ms=CASE WHEN $10 THEN GREATEST(0,round(extract(epoch FROM clock_timestamp()-$9::timestamptz)*1000)) ELSE last_decision_latency_ms END WHERE job_id=$1`, id, revision, next, decision.Result == "expired", persistedDocument, decision.Result, item.CoverageState, attributionState, dependencyAt, newTask)
 	if err != nil {
 		_ = tx.Rollback()
 		return failure(err)

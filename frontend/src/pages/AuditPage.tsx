@@ -2,7 +2,7 @@ import '../styles/pages/system.css'
 import { detailPath } from '../shared/routing/returnTo'
 import { useDebouncedUrlSearch } from '../shared/ui/useDebouncedUrlSearch'
 import { useUrlState } from '../shared/ui/useUrlState'
-import { Tag, Typography } from 'antd'
+import { Button, Tag, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { Link, useLocation } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
@@ -115,7 +115,17 @@ export function AuditPage() {
   ]
   return (
     <main className="page">
-      {logs.isError && <AppErrorAlert title="操作日志读取失败" message={logs.error.message} />}
+      {logs.isError && (
+        <AppErrorAlert
+          title="操作日志读取失败"
+          message={logs.error.message}
+          action={
+            <Button size="small" onClick={() => void logs.refetch()}>
+              重试
+            </Button>
+          }
+        />
+      )}
       <AppTableBar
         onClearFilters={() => {
           setSearchInput('')

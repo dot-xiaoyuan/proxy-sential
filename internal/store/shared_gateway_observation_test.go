@@ -149,12 +149,16 @@ func TestSharedGatewayResolutionRetriesWithoutLosingWork(t *testing.T) {
 			defer db.Close()
 			now := time.Now().UTC()
 			at := now.Add(-time.Second)
+			// 阶段 1：短事务认领任务并写入短期租约后立即提交释放行锁。
 			mock.ExpectBegin()
 			mock.ExpectQuery("SELECT job_id").WillReturnRows(sqlmock.NewRows([]string{"id", "sensor", "campus", "domain", "mac", "previous", "at", "received", "dirty_since", "revision", "generation", "source_epoch"}).AddRow("job", "sensor", "campus", "mirror", "02:00:00:00:00:01", "", at, at.Add(-time.Second), at, 1, "", ""))
-			query := mock.ExpectQuery("SELECT DISTINCT host")
+			mock.ExpectExec("UPDATE shared_gateway_observation_jobs SET next_attempt_at").WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectCommit()
+
+			// 阶段 2：在无事务锁状态下执行 DHCP 租约查询（包含 30 天时间下界）。
+			query := mock.ExpectQuery("SELECT DISTINCT host\\(l\\.ip\\) FROM device_address_leases l")
 			if mode == "database_failure" {
 				query.WillReturnError(errors.New("storage unavailable"))
-				mock.ExpectRollback()
 				mock.ExpectExec("UPDATE shared_gateway_observation_jobs SET last_error").WillReturnResult(sqlmock.NewResult(0, 1))
 			} else {
 				initial := sqlmock.NewRows([]string{"ip"})
@@ -169,7 +173,9 @@ func TestSharedGatewayResolutionRetriesWithoutLosingWork(t *testing.T) {
 				if mode == "changed" {
 					current.AddRow("192.0.2.5")
 				}
-				mock.ExpectQuery("SELECT DISTINCT host").WillReturnRows(current)
+				mock.ExpectQuery("SELECT DISTINCT host\\(l\\.ip\\) FROM device_address_leases l").WillReturnRows(current)
+				// 阶段 3：短事务落库结果。
+				mock.ExpectBegin()
 				if mode == "resolved" {
 					mock.ExpectExec("INSERT INTO shared_observation_jobs").WillReturnResult(sqlmock.NewResult(0, 1))
 				}
@@ -184,5 +190,24 @@ func TestSharedGatewayResolutionRetriesWithoutLosingWork(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestSharedGatewayUnavailableBackoff(t *testing.T) {
+	cases := []struct {
+		elapsed time.Duration
+		want    time.Duration
+	}{
+		{0, 5 * time.Second},
+		{29 * time.Second, 5 * time.Second},
+		{30 * time.Second, 10 * time.Second},
+		{2 * time.Minute, 20 * time.Second},
+		{4 * time.Minute, 40 * time.Second},
+		{10 * time.Minute, 60 * time.Second},
+	}
+	for _, tc := range cases {
+		if got := sharedGatewayUnavailableBackoff(tc.elapsed); got != tc.want {
+			t.Fatalf("elapsed=%s backoff=%s want=%s", tc.elapsed, got, tc.want)
+		}
 	}
 }

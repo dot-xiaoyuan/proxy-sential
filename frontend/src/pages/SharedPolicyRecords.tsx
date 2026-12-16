@@ -23,6 +23,7 @@ import {
   formatDurationText,
 } from '../features/shared-access/SharedTraceDrawer'
 import { sharedPolicyLabel, sharedReason } from '../features/shared-access/sharedPolicyLabels'
+import { isPersistentNATBasis, isRouterConfirmationBasis } from '../shared/sharedAccessBasis'
 
 import type { SharedPolicyDecision } from '../shared/api/types'
 export type { SharedPolicyDecision }
@@ -30,9 +31,19 @@ export { sharedPolicyLabel, sharedReason }
 
 const formatTime = formatDateTime
 
+function decisionBasis(item: SharedPolicyDecision): string {
+  return (
+    item.attribution?.confirmation_basis ||
+    item.evidence?.persistent_nat_proof?.basis ||
+    (item.evidence?.authenticated_router ? 'authenticated_router' : '')
+  )
+}
+
 function sharedSummaryTitle(item: SharedPolicyDecision) {
   if (item.result === 'whitelist_suppressed') return '白名单豁免'
-  if (item.evidence?.authenticated_router) return '确认接入路由器共享'
+  const basis = decisionBasis(item)
+  if (isRouterConfirmationBasis(basis)) return '确认接入路由器共享'
+  if (basis === 'persistent_cross_ttl_nat') return '确认持续多设备共享'
   const devices = item.evidence?.device_lower_bound ?? 0
   if (devices > 1) return `${devices} 台设备共享接入`
   if (item.result === 'insufficient') return '未满足共享触发条件'
@@ -208,15 +219,24 @@ export function SharedPolicyRecords() {
       title: '共享概况',
       key: 'behavior',
       width: 210,
-      render: (_, item) => (
-        <div className="shared-record-behavior">
-          <strong>{sharedSummaryTitle(item)}</strong>
-          {item.evidence?.authenticated_router && <Tag color="red">路由器直连认证</Tag>}
-          {(item.evidence?.device_lower_bound ?? 0) > 1 && (
-            <Tag color="blue">{item.evidence?.device_lower_bound} 台终端共用</Tag>
-          )}
-        </div>
-      ),
+      render: (_, item) => {
+        const basis = decisionBasis(item)
+        return (
+          <div className="shared-record-behavior">
+            <strong>{sharedSummaryTitle(item)}</strong>
+            {item.evidence?.authenticated_router && <Tag color="red">路由器直连认证</Tag>}
+            {!item.evidence?.authenticated_router && basis === 'persistent_router_oui_nat' && (
+              <Tag color="red">路由厂商持久共享</Tag>
+            )}
+            {!item.evidence?.authenticated_router &&
+              isPersistentNATBasis(basis) &&
+              basis !== 'persistent_router_oui_nat' && <Tag color="red">跨日双 TTL 共享</Tag>}
+            {(item.evidence?.device_lower_bound ?? 0) > 1 && (
+              <Tag color="blue">{item.evidence?.device_lower_bound} 台终端共用</Tag>
+            )}
+          </div>
+        )
+      },
     },
     {
       title: '活跃时长',

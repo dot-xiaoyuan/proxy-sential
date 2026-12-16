@@ -54,8 +54,9 @@ func mcpToolCatalog() []any {
 			"check_ip_router_status",
 			"查询指定 IP 当前及近 N 天是否使用路由器或共享代理，返回实时在线状态、绑定账号、品牌型号、置信度与历史观测记录",
 			map[string]any{
-				"ip":   map[string]any{"type": "string", "description": "待查询的 IPv4 或 IPv6 地址"},
-				"days": map[string]any{"type": "integer", "description": "历史回溯天数（1–30，默认 7）", "minimum": 1, "maximum": 30},
+				"ip":              map[string]any{"type": "string", "description": "待查询的 IPv4 或 IPv6 地址"},
+				"days":            map[string]any{"type": "integer", "description": "历史回溯天数（1–30，默认 7）", "minimum": 1, "maximum": 30},
+				"include_history": map[string]any{"type": "boolean", "description": "是否包含历史回溯（默认 true，false 仅查实时状态）"},
 			},
 			[]string{"ip"},
 		),
@@ -63,8 +64,9 @@ func mcpToolCatalog() []any {
 			"check_account_router_status",
 			"查询指定认证账号名下全部在线与近 N 天设备是否使用路由器或共享代理",
 			map[string]any{
-				"account_id": map[string]any{"type": "string", "description": "待查询的校园网认证账号"},
-				"days":       map[string]any{"type": "integer", "description": "历史回溯天数（1–30，默认 7）", "minimum": 1, "maximum": 30},
+				"account_id":      map[string]any{"type": "string", "description": "待查询的校园网认证账号"},
+				"days":            map[string]any{"type": "integer", "description": "历史回溯天数（1–30，默认 7）", "minimum": 1, "maximum": 30},
+				"include_history": map[string]any{"type": "boolean", "description": "是否包含历史回溯（默认 true，false 仅查实时状态）"},
 			},
 			[]string{"account_id"},
 		),
@@ -72,9 +74,10 @@ func mcpToolCatalog() []any {
 			"batch_check_router_status",
 			"批量查询多个 IP 或认证账号是否使用路由器或共享代理（单次最多 100 个目标）",
 			map[string]any{
-				"ips":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "待批量查询的 IP 列表"},
-				"account_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "待批量查询的认证账号列表"},
-				"days":        map[string]any{"type": "integer", "description": "历史回溯天数（1–30，默认 7）", "minimum": 1, "maximum": 30},
+				"ips":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "待批量查询的 IP 列表"},
+				"account_ids":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "待批量查询的认证账号列表"},
+				"days":            map[string]any{"type": "integer", "description": "历史回溯天数（1–30，默认 7）", "minimum": 1, "maximum": 30},
+				"include_history": map[string]any{"type": "boolean", "description": "是否包含历史回溯（默认 true，false 仅查实时状态）"},
 			},
 			nil,
 		),
@@ -304,8 +307,9 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, rawArgs json.R
 	switch name {
 	case "check_ip_router_status":
 		var args struct {
-			IP   string `json:"ip"`
-			Days int    `json:"days"`
+			IP             string `json:"ip"`
+			Days           int    `json:"days"`
+			IncludeHistory *bool  `json:"include_history"`
 		}
 		if err := decodeMCPArgs(rawArgs, &args); err != nil {
 			return map[string]any{"error": "参数格式无效"}, true, 0, ""
@@ -321,12 +325,21 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, rawArgs json.R
 		if days < 1 || days > openMaxWindowDays {
 			return map[string]any{"error": "days 必须在 1 到 30 之间"}, true, 0, ""
 		}
-		return s.queryOpenIPRouterStatus(ctx, ip, family, days), false, 0, ""
+		includeHistory := true
+		if args.IncludeHistory != nil {
+			includeHistory = *args.IncludeHistory
+		}
+		res, err := s.queryOpenIPRouterStatusWithOptions(ctx, ip, family, days, includeHistory)
+		if err != nil {
+			return map[string]any{"error": err.Error()}, true, 0, ""
+		}
+		return res, false, 0, ""
 
 	case "check_account_router_status":
 		var args struct {
-			AccountID string `json:"account_id"`
-			Days      int    `json:"days"`
+			AccountID      string `json:"account_id"`
+			Days           int    `json:"days"`
+			IncludeHistory *bool  `json:"include_history"`
 		}
 		if err := decodeMCPArgs(rawArgs, &args); err != nil {
 			return map[string]any{"error": "参数格式无效"}, true, 0, ""
@@ -342,49 +355,29 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, rawArgs json.R
 		if days < 1 || days > openMaxWindowDays {
 			return map[string]any{"error": "days 必须在 1 到 30 之间"}, true, 0, ""
 		}
-		return s.queryOpenAccountRouterStatus(ctx, acct, days), false, 0, ""
+		includeHistory := true
+		if args.IncludeHistory != nil {
+			includeHistory = *args.IncludeHistory
+		}
+		res, err := s.queryOpenAccountRouterStatusWithOptions(ctx, acct, days, includeHistory)
+		if err != nil {
+			return map[string]any{"error": err.Error()}, true, 0, ""
+		}
+		return res, false, 0, ""
 
 	case "batch_check_router_status":
 		var args OpenBatchRouterStatusRequest
 		if err := decodeMCPArgs(rawArgs, &args); err != nil {
 			return map[string]any{"error": "批量查询参数格式无效"}, true, 0, ""
 		}
-		total := len(args.IPs) + len(args.AccountIDs)
-		if total == 0 {
-			return map[string]any{"error": "ips 与 account_ids 不能同时为空"}, true, 0, ""
+		res, errCode, errMsg, qErr := s.queryOpenBatchRouterStatus(ctx, args)
+		if errCode != "" {
+			return map[string]any{"error": errMsg}, true, 0, ""
 		}
-		if total > openMaxBatchItems {
-			return map[string]any{"error": "单次批量查询最多支持 100 个目标"}, true, 0, ""
+		if qErr != nil {
+			return map[string]any{"error": qErr.Error()}, true, 0, ""
 		}
-		days := args.Days
-		if days == 0 {
-			days = openDefaultWindowDays
-		}
-		if days < 1 || days > openMaxWindowDays {
-			return map[string]any{"error": "days 必须在 1 到 30 之间"}, true, 0, ""
-		}
-		ipResults := make([]OpenIPRouterStatusResponse, 0, len(args.IPs))
-		for _, rawIP := range args.IPs {
-			ip, family, ok := normalizeOpenIP(rawIP)
-			if !ok {
-				return map[string]any{"error": "包含非法 IP: " + strings.TrimSpace(rawIP)}, true, 0, ""
-			}
-			ipResults = append(ipResults, s.queryOpenIPRouterStatus(ctx, ip, family, days))
-		}
-		acctResults := make([]OpenAccountRouterStatusResponse, 0, len(args.AccountIDs))
-		for _, rawAcct := range args.AccountIDs {
-			acct := strings.TrimSpace(rawAcct)
-			if acct == "" || len(acct) > 128 {
-				return map[string]any{"error": "包含无效认证账号"}, true, 0, ""
-			}
-			acctResults = append(acctResults, s.queryOpenAccountRouterStatus(ctx, acct, days))
-		}
-		return OpenBatchRouterStatusResponse{
-			AsOf:     time.Now().UTC().Format(time.RFC3339Nano),
-			Days:     days,
-			IPs:      ipResults,
-			Accounts: acctResults,
-		}, false, 0, ""
+		return res, false, 0, ""
 
 	case "list_router_devices":
 		var args struct {
@@ -421,7 +414,11 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, rawArgs json.R
 		if limit > 100 {
 			limit = 100
 		}
-		return s.queryOpenRouterList(ctx, strings.ToLower(strings.TrimSpace(args.Verdict)), strings.ToLower(strings.TrimSpace(args.Category)), onlineOnly, days, strings.TrimSpace(args.Q), page, limit), false, 0, ""
+		res, err := s.queryOpenRouterList(ctx, strings.ToLower(strings.TrimSpace(args.Verdict)), strings.ToLower(strings.TrimSpace(args.Category)), onlineOnly, days, strings.TrimSpace(args.Q), page, limit)
+		if err != nil {
+			return map[string]any{"error": err.Error()}, true, 0, ""
+		}
+		return res, false, 0, ""
 
 	case "get_device_profile":
 		var args struct {
@@ -437,14 +434,20 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, rawArgs json.R
 			endpointID = normalizeMACForEndpointID(args.MAC)
 		}
 		if endpointID == "" && strings.TrimSpace(args.IP) != "" {
-			ip, family, ok := normalizeOpenIP(args.IP)
+			ip, _, ok := normalizeOpenIP(args.IP)
 			if !ok {
 				return map[string]any{"error": "IP 地址无效"}, true, 0, ""
 			}
-			status := s.queryOpenIPRouterStatus(ctx, ip, family, openDefaultWindowDays)
-			endpointID = strings.TrimSpace(status.Current.EndpointID)
-			if endpointID == "" && status.Current.MAC != "" {
-				endpointID = normalizeMACForEndpointID(status.Current.MAC)
+			// 仅按精确在线快照定位终端，避免无谓触发 7 天历史路由器/共享表查询。
+			onlineItem, found, _, err := s.lookupOpenOnlineIPExact(ctx, ip)
+			if err != nil {
+				return map[string]any{"error": "查询在线 IP 对应终端失败"}, true, 0, ""
+			}
+			if found {
+				endpointID = strings.TrimSpace(onlineItem.EndpointID)
+				if endpointID == "" && onlineItem.MAC != "" {
+					endpointID = normalizeMACForEndpointID(onlineItem.MAC)
+				}
 			}
 		}
 		if endpointID == "" {
@@ -484,7 +487,10 @@ func (s *Server) executeMCPTool(ctx context.Context, name string, rawArgs json.R
 		if limit > 50 {
 			limit = 50
 		}
-		status := s.queryOpenIPRouterStatus(ctx, ip, family, openDefaultWindowDays)
+		status, err := s.queryOpenIPRouterStatus(ctx, ip, family, openDefaultWindowDays)
+		if err != nil {
+			return map[string]any{"error": err.Error()}, true, 0, ""
+		}
 		result := map[string]any{
 			"ip":            ip,
 			"router_status": status,

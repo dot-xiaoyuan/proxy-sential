@@ -2,6 +2,12 @@
 
 const reasons: Record<string, string> = {
   authenticated_router_access: '认证终端的设备承担路由器角色',
+  persistent_router_oui_nat: '纯路由厂商终端在同一认证会话下跨时段持续出现多设备共享特征',
+  persistent_cross_ttl_nat: '同一认证会话下跨多日持续共现 64+128 双初始 TTL 与多加密握手共享特征',
+  persistent_nat_session_changed_or_expired: '持久共享证据对应的认证会话已变化或过期',
+  router_outlet_session_changed_or_expired: '路由器接入对应的认证会话已变化或过期',
+  gateway_authentication_mac_mismatch: '网关物理地址与当前认证会话不一致',
+  infrastructure_ownership: '命中校内基础设施归属证据，已排除私接路由确认',
   whitelist_suppressed: '命中有效白名单',
   feature_value_limit: '特征数量达到采集上限',
   kernel_drops: '内核采集丢包',
@@ -31,6 +37,8 @@ const reasons: Record<string, string> = {
   identity_processing_pending: '身份变化仍在处理，稍后复核',
   legacy_summary_without_timing: '旧摘要缺少逐特征时间，只作为线索',
   shared_anchor_not_verified: '关键证据复核未通过',
+  shared_device_quantity_unknown: '未能确认具体共享终端数量',
+  capture_verification_bypassed: '已跳过采集覆盖校验（仅作参考依据）',
 }
 
 export function sharedReason(value: string) {

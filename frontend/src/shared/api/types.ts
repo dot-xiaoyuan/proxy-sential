@@ -530,11 +530,29 @@ export type SharedPolicyDecision = {
   evidence_review_reason?: string
   evidence?: {
     authenticated_router?: { assessment_id: string }
+    persistent_nat_proof?: {
+      basis: string
+      account_id?: string
+      session_id?: string
+      mac?: string
+      oui_vendor?: string
+      matched_brand?: string
+      observed_count?: number
+      observed_days?: number
+      observed_hours?: number
+      cross_ttl_64_128?: boolean
+    }
     rule_version?: string
     from?: string
     to?: string
     device_lower_bound?: number
     records?: { event_id: string; source: string; collector_instance_id?: string }[]
+  }
+  attribution?: {
+    confirmation_basis?: string
+    state?: string
+    confidence?: number
+    reasons?: string[]
   }
 }
 

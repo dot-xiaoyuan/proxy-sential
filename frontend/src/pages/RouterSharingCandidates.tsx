@@ -66,8 +66,9 @@ export function RouterSharingCandidates() {
   if (accountGroup !== 'all') query.set('has_account', String(accountGroup === 'linked'))
   const profiles = useQuery({
     queryKey: ['router-sharing-candidates', query.toString()],
-    queryFn: () => request<Profiles>(`/shared-access/devices?${query}`),
+    queryFn: ({ signal }) => request<Profiles>(`/shared-access/devices?${query}`, { signal }),
     refetchInterval: 30000,
+    refetchIntervalInBackground: false,
   })
   useEffect(() => {
     if (

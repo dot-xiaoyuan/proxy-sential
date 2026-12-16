@@ -7,6 +7,7 @@ import type { components } from '../shared/api/generated'
 import type { OperationTask } from '../shared/api/operationTasks'
 import { useSession } from '../shared/api/queries'
 import { can } from '../shared/auth/permissions'
+import { generateRandomId } from '../shared/randomId'
 import { AppErrorAlert, AppFactBar } from '../shared/ui'
 
 export type SharedDisconnectPreview = components['schemas']['SharedDisconnectPreview']
@@ -51,12 +52,18 @@ export function SharedDisconnectPanel({ id }: { id: string }) {
   const task = useQuery({
     queryKey: ['shared-disconnect-task', job?.task_id],
     enabled: !!job,
-    queryFn: () => request<OperationTask>(`/tasks/${encodeURIComponent(job!.task_id)}`),
+    queryFn: ({ signal }) =>
+      request<OperationTask>(`/tasks/${encodeURIComponent(job!.task_id)}`, { signal }),
     refetchInterval: (q) =>
-      ['queued', 'running'].includes(q.state.data?.status ?? job?.status ?? '') ? 1000 : false,
+      q.state.status === 'error'
+        ? false
+        : ['queued', 'running'].includes(q.state.data?.status ?? job?.status ?? '')
+          ? 1000
+          : false,
+    refetchIntervalInBackground: false,
   })
   const progress = task.data ?? job
-  const pending = busy || (!!progress && ['queued', 'running'].includes(progress.status))
+  const pending = busy || (!!progress && !task.isError && ['queued', 'running'].includes(progress.status))
   const allowed =
     can(session.data, 'integrations:write') &&
     can(session.data, 'actions:execute') &&
@@ -92,12 +99,12 @@ export function SharedDisconnectPanel({ id }: { id: string }) {
       setAuthorize(false)
       confirmationKey.current = ''
     }
-    if (confirm && !confirmationKey.current) confirmationKey.current = crypto.randomUUID()
+    if (confirm && !confirmationKey.current) confirmationKey.current = generateRandomId()
     try {
       setJob(
         await request<OperationTask>(`${root}/${confirm ? 'disconnect' : 'disconnect-preview'}`, {
           method: 'POST',
-          headers: { 'Idempotency-Key': confirm ? confirmationKey.current : crypto.randomUUID() },
+          headers: { 'Idempotency-Key': confirm ? confirmationKey.current : generateRandomId() },
           deferTaskPolling: true,
           body: JSON.stringify(
             confirm
@@ -137,6 +144,17 @@ export function SharedDisconnectPanel({ id }: { id: string }) {
         ]}
       />
       {error && <AppErrorAlert title={error} />}
+      {task.isError && (
+        <AppErrorAlert
+          title="后台任务状态查询失败"
+          message={task.error instanceof Error ? task.error.message : undefined}
+          action={
+            <Button size="small" onClick={() => void task.refetch()}>
+              重试查询
+            </Button>
+          }
+        />
+      )}
       {progress && (
         <p>
           <Tag>{taskStates[progress.status]}</Tag>
@@ -197,6 +215,17 @@ export function SharedDisconnectPanel({ id }: { id: string }) {
         okButtonProps={{ disabled: !authorize || !preview?.ready || !allowed || pending }}
       >
         {error && <AppErrorAlert title={error} />}
+      {task.isError && (
+        <AppErrorAlert
+          title="后台任务状态查询失败"
+          message={task.error instanceof Error ? task.error.message : undefined}
+          action={
+            <Button size="small" onClick={() => void task.refetch()}>
+              重试查询
+            </Button>
+          }
+        />
+      )}
         {targets}
         <p>
           依据版本 {preview?.evidence_version}

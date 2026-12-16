@@ -477,6 +477,37 @@ func (s *DBStore) isOrdinaryEndpointOrWirelessNIC(ctx context.Context, mac strin
 	return false, nil
 }
 
+// projectedSessionStartedAt 按主键点查 account_identity_session_projection，获取当前连续认证会话的
+// 真实原始上线时间（避免 30 分钟全量快照回放将 b.Started 截断为最近一次快照时间，从而卡死跨时段统计）。
+func (s *DBStore) projectedSessionStartedAt(ctx context.Context, b *outletBinding) (time.Time, error) {
+	if b == nil || b.Source == "" || b.Sensor == "" || b.Campus == "" || b.Domain == "" || b.Session == "" || b.IP == "" || b.Account == "" {
+		return time.Time{}, nil
+	}
+	var raw string
+	err := s.pg.db.QueryRowContext(ctx, `SELECT coalesce(nullif(document->>'started_at',''), nullif(document->>'first_confirmed_at',''), '')
+ FROM account_identity_session_projection
+ WHERE source=$1 AND sensor_id=$2 AND campus_id=$3 AND access_domain=$4
+  AND session_id=$5 AND ip=$6 AND account_id=$7`,
+		b.Source, b.Sensor, b.Campus, b.Domain, b.Session, b.IP, b.Account).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}, nil
+	}
+	if ts, parseErr := time.Parse(time.RFC3339Nano, raw); parseErr == nil {
+		return ts.UTC(), nil
+	}
+	if ts, parseErr := time.Parse(time.RFC3339, raw); parseErr == nil {
+		return ts.UTC(), nil
+	}
+	return time.Time{}, nil
+}
+
 // evaluatePersistentNATProof 针对长在线无 DHCP/SSDP 报文的认证出口，仅走 shared_findings_account_observed_idx
 // 部分索引（毫秒级，严禁回查 32GB shared_behavior_observations）统计同认证会话近 7 天共享频次，
 // 结合 IEEE OUI 与双初始 TTL 簇交叉核验生成可审计的 PersistentNATProof。
@@ -498,9 +529,21 @@ func (s *DBStore) evaluatePersistentNATProof(ctx context.Context, w sharedaccess
 		return nil, err
 	}
 	since := w.Activity.At.Add(-7 * 24 * time.Hour)
+	sessionStarted := b.Started
+	// SharedIdentitySessions 回放快照窗时会把 StartedAt 截断到最近一次全量快照时间（如 30m 前）；
+	// 此处按 6 列主键点查同会话原始 started_at，既恢复长在线会话的 7 天回溯窗，又严格保留换会话截断护栏。
+	if !sessionStarted.IsZero() && sessionStarted.After(since) {
+		projectedStarted, projErr := s.projectedSessionStartedAt(ctx, b)
+		if projErr != nil {
+			return nil, projErr
+		}
+		if !projectedStarted.IsZero() && projectedStarted.Before(sessionStarted) {
+			sessionStarted = projectedStarted
+		}
+	}
 	// 严格限定在当前连续认证会话生命周期内，杜绝动态 IP 换人或前后串行登录被拼合。
-	if !b.Started.IsZero() && b.Started.After(since) {
-		since = b.Started
+	if !sessionStarted.IsZero() && sessionStarted.After(since) {
+		since = sessionStarted
 	}
 	var cnt, days, hours int
 	var hasCurDay, hasCurHour bool

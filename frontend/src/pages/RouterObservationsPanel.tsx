@@ -1,6 +1,7 @@
 import { observedTimeLabel, observedTimeTitle } from '../shared/ui/observedTime'
 import { DeviceAddress } from '../entities/device/DeviceAddress'
 import { detailPath } from '../shared/routing/returnTo'
+import { isRouterConfirmationBasis } from '../shared/sharedAccessBasis'
 import { useEffect, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Button, Checkbox, Form, Input, InputNumber, Segmented, Select, Switch, Tag, Tooltip } from 'antd'
@@ -200,7 +201,7 @@ function RouterRoleObservationsPanel() {
       render: (_, item) => {
         const shared = item.shared_summary
         const hasRouterAuth =
-          shared?.confirmation_basis === 'authenticated_router' ||
+          isRouterConfirmationBasis(shared?.confirmation_basis) ||
           (item.status === 'confirmed' && Boolean(item.auth_bindings?.length))
         return (
           <DeviceTypeChips

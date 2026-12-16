@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -27,6 +28,7 @@ const (
 	openDefaultWindowDays = 7
 	openMaxWindowDays     = 30
 	openMaxBatchItems     = 100
+	openBatchConcurrency  = 6
 	openHistoryCacheTTL   = 15 * time.Second
 	openHistoryCacheMax   = 2000
 )
@@ -592,7 +594,7 @@ func (s *Server) fetchHistoricalSharedObservations(ctx context.Context, ip, acco
 		var obsID, obsIP, obsAccount, outcome, basis, reason string
 		var observedAt time.Time
 		if scanErr := rows.Scan(&obsID, &obsIP, &obsAccount, &outcome, &basis, &reason, &observedAt); scanErr != nil {
-			continue
+			return out, scanErr
 		}
 		routerVerdict, sharedVerdict := classifySharedObservationVerdicts("", outcome, basis)
 		if routerVerdict == openVerdictNone && sharedVerdict == openVerdictNone {
@@ -720,12 +722,126 @@ func buildAccountSummaryText(resp OpenAccountRouterStatusResponse) string {
 	return fmt.Sprintf("账号当前不在线，且近 %d 天未发现路由器或共享上网记录", resp.History.WindowDays)
 }
 
+// lookupOpenOnlineIPExact 优先走 O(1) 精确索引查找单个在线 IP；
+// 若底层 reader 仅实现旧分页接口，则完整翻页直至精确命中，避免模糊子串 + 小 Limit 截断短前缀 IP。
+func (s *Server) lookupOpenOnlineIPExact(ctx context.Context, ip string) (store.OnlineIPItem, bool, string, error) {
+	if exactReader, ok := s.reader.(store.OnlineIPExactReader); ok && exactReader != nil {
+		return exactReader.GetOnlineIPExact(ctx, ip)
+	}
+	reader, ok := s.reader.(store.OnlineIPReader)
+	if !ok || reader == nil {
+		return store.OnlineIPItem{}, false, "", nil
+	}
+	asOf := ""
+	for p := 1; p <= 50; p++ {
+		if err := ctx.Err(); err != nil {
+			return store.OnlineIPItem{}, false, asOf, err
+		}
+		onlinePage, err := reader.ListOnlineIPs(ctx, store.OnlineIPQuery{
+			Q:     ip,
+			Page:  p,
+			Limit: 50,
+		})
+		if err != nil {
+			return store.OnlineIPItem{}, false, asOf, err
+		}
+		if asOf == "" && onlinePage.AsOf != "" {
+			asOf = onlinePage.AsOf
+		}
+		for _, item := range onlinePage.Items {
+			if strings.EqualFold(strings.TrimSpace(item.IP), ip) {
+				return item, true, asOf, nil
+			}
+		}
+		if !onlinePage.Page.HasMore {
+			break
+		}
+	}
+	return store.OnlineIPItem{}, false, asOf, nil
+}
+
+// lookupOpenOnlineIPsByAccountExact 优先走 O(1) 精确索引返回目标账号名下全部当前在线 IP，
+// 避免短前缀账号（如 202301）在模糊搜索中被前 50 条截断而误判离线。
+func (s *Server) lookupOpenOnlineIPsByAccountExact(ctx context.Context, accountID string) ([]store.OnlineIPItem, string, error) {
+	if exactReader, ok := s.reader.(store.OnlineIPExactReader); ok && exactReader != nil {
+		return exactReader.ListOnlineIPsByAccountExact(ctx, accountID)
+	}
+	reader, ok := s.reader.(store.OnlineIPReader)
+	if !ok || reader == nil {
+		return nil, "", nil
+	}
+	asOf := ""
+	matched := []store.OnlineIPItem{}
+	for p := 1; p <= 50; p++ {
+		if err := ctx.Err(); err != nil {
+			return nil, asOf, err
+		}
+		page, err := reader.ListOnlineIPs(ctx, store.OnlineIPQuery{
+			Q:     accountID,
+			Page:  p,
+			Limit: 50,
+		})
+		if err != nil {
+			return nil, asOf, err
+		}
+		if asOf == "" && page.AsOf != "" {
+			asOf = page.AsOf
+		}
+		for _, item := range page.Items {
+			if strings.EqualFold(strings.TrimSpace(item.AccountID), accountID) {
+				matched = append(matched, item)
+			}
+		}
+		if !page.Page.HasMore {
+			break
+		}
+	}
+	return matched, asOf, nil
+}
+
+// lookupOpenRiskOnlineIPs 优先单次读取内存风险索引切片，消除最多 40 次全快照重扫与 1000 条截断。
+func (s *Server) lookupOpenRiskOnlineIPs(ctx context.Context, q string) ([]store.OnlineIPItem, string, error) {
+	if exactReader, ok := s.reader.(store.OnlineIPExactReader); ok && exactReader != nil {
+		return exactReader.ListRiskOnlineIPs(ctx, q)
+	}
+	reader, ok := s.reader.(store.OnlineIPReader)
+	if !ok || reader == nil {
+		return nil, "", nil
+	}
+	asOf := ""
+	out := []store.OnlineIPItem{}
+	for _, scope := range []string{"confirmed", "suspected"} {
+		for p := 1; p <= 50; p++ {
+			if err := ctx.Err(); err != nil {
+				return nil, asOf, err
+			}
+			res, err := reader.ListOnlineIPs(ctx, store.OnlineIPQuery{
+				RiskScope: scope,
+				Q:         q,
+				Page:      p,
+				Limit:     50,
+			})
+			if err != nil {
+				return nil, asOf, err
+			}
+			if res.AsOf != "" {
+				asOf = res.AsOf
+			}
+			out = append(out, res.Items...)
+			if !res.Page.HasMore {
+				break
+			}
+		}
+	}
+	return out, asOf, nil
+}
+
 // queryOpenIPRouterStatus 执行单 IP 实时 + 历史聚合查询（供 Open API 与 MCP 共用）。
-func (s *Server) queryOpenIPRouterStatus(ctx context.Context, ip string, ipFamily string, days int) OpenIPRouterStatusResponse {
+func (s *Server) queryOpenIPRouterStatus(ctx context.Context, ip string, ipFamily string, days int) (OpenIPRouterStatusResponse, error) {
 	return s.queryOpenIPRouterStatusWithOptions(ctx, ip, ipFamily, days, true)
 }
 
-func (s *Server) queryOpenIPRouterStatusWithOptions(ctx context.Context, ip string, ipFamily string, days int, includeHistory bool) OpenIPRouterStatusResponse {
+func (s *Server) queryOpenIPRouterStatusWithOptions(ctx context.Context, ip string, ipFamily string, days int, includeHistory bool) (OpenIPRouterStatusResponse, error) {
 	now := time.Now().UTC()
 	since := now.Add(-time.Duration(days) * 24 * time.Hour)
 
@@ -751,23 +867,16 @@ func (s *Server) queryOpenIPRouterStatusWithOptions(ctx context.Context, ip stri
 		},
 	}
 
-	// 1. 实时状态：从毫秒级认证在线 IP 预热快照精确匹配该 IP。
-	if reader, ok := s.reader.(store.OnlineIPReader); ok && reader != nil {
-		if onlinePage, err := reader.ListOnlineIPs(ctx, store.OnlineIPQuery{
-			Q:     ip,
-			Page:  1,
-			Limit: 20,
-		}); err == nil {
-			if onlinePage.AsOf != "" {
-				resp.AsOf = onlinePage.AsOf
-			}
-			for _, item := range onlinePage.Items {
-				if strings.EqualFold(strings.TrimSpace(item.IP), ip) {
-					resp.Current = onlineIPItemToOpenCurrent(item)
-					break
-				}
-			}
-		}
+	// 1. 实时状态：基于 O(1) 精确内存索引匹配目标 IP，失败时显式上抛，严禁静默吞错返回假离线。
+	onlineItem, onlineFound, asOf, onlineErr := s.lookupOpenOnlineIPExact(ctx, ip)
+	if onlineErr != nil {
+		return OpenIPRouterStatusResponse{}, fmt.Errorf("查询在线 IP 实时状态失败: %w", onlineErr)
+	}
+	if asOf != "" {
+		resp.AsOf = asOf
+	}
+	if onlineFound {
+		resp.Current = onlineIPItemToOpenCurrent(onlineItem)
 	}
 
 	// 2. 近期历史：仅在 includeHistory=true 时查路由评估与共享行为观测（并启用 15s 短缓存免疫 PG 抖动）。
@@ -778,10 +887,9 @@ func (s *Server) queryOpenIPRouterStatusWithOptions(ctx context.Context, ip stri
 			historyRecords = cached
 		} else {
 			seenKeys := map[string]bool{}
-			historyQueryFailed := false
 			if routerReader, ok := s.reader.(store.RouterObservationReader); ok && routerReader != nil {
 				infraFalse := false
-				if page, err := routerReader.ListRouterObservations(ctx, store.RouterQuery{
+				page, err := routerReader.ListRouterObservations(ctx, store.RouterQuery{
 					IP:                    ip,
 					LastSeenFrom:          since.Format(time.RFC3339),
 					IncludeCandidates:     true,
@@ -790,22 +898,22 @@ func (s *Server) queryOpenIPRouterStatusWithOptions(ctx context.Context, ip stri
 					SkipEndpointLibraries: true,
 					SkipSharedSummary:     true,
 					Limit:                 20,
-				}); err == nil {
-					for _, item := range page.Items {
-						rec := assessmentToHistoricalRecord(item, resp.Current.AccountID, resp.Current.Online)
-						key := rec.Source + ":" + rec.RecordID
-						if !seenKeys[key] {
-							seenKeys[key] = true
-							historyRecords = append(historyRecords, rec)
-						}
+				})
+				if err != nil {
+					return OpenIPRouterStatusResponse{}, fmt.Errorf("查询 IP 历史路由器评估失败: %w", err)
+				}
+				for _, item := range page.Items {
+					rec := assessmentToHistoricalRecord(item, resp.Current.AccountID, resp.Current.Online)
+					key := rec.Source + ":" + rec.RecordID
+					if !seenKeys[key] {
+						seenKeys[key] = true
+						historyRecords = append(historyRecords, rec)
 					}
-				} else {
-					historyQueryFailed = true
 				}
 			}
 			sharedRecords, sharedErr := s.fetchHistoricalSharedObservations(ctx, ip, "", since, resp.Current.AccountID, resp.Current.Online)
 			if sharedErr != nil {
-				historyQueryFailed = true
+				return OpenIPRouterStatusResponse{}, fmt.Errorf("查询 IP 历史共享观测失败: %w", sharedErr)
 			}
 			for _, rec := range sharedRecords {
 				key := rec.Source + ":" + rec.RecordID
@@ -849,7 +957,7 @@ func (s *Server) queryOpenIPRouterStatusWithOptions(ctx context.Context, ip stri
 			sort.Slice(historyRecords, func(i, j int) bool {
 				return historyRecords[i].LastSeen > historyRecords[j].LastSeen
 			})
-			if s.openQueryDB() != nil && !historyQueryFailed {
+			if s.openQueryDB() != nil {
 				globalOpenHistoryCache.set(cacheKey, historyRecords, now)
 			}
 		}
@@ -881,15 +989,15 @@ func (s *Server) queryOpenIPRouterStatusWithOptions(ctx context.Context, ip stri
 	resp.SuspectedRouter = resp.RouterVerdict == openVerdictConfirmed || resp.RouterVerdict == openVerdictSuspected
 	resp.UsingSharedProxy = resp.SharedProxyVerdict == openVerdictConfirmed
 	resp.Summary = buildIPSummaryText(resp)
-	return resp
+	return resp, nil
 }
 
 // queryOpenAccountRouterStatus 执行单账号实时 + 历史聚合查询（供 Open API 与 MCP 共用）。
-func (s *Server) queryOpenAccountRouterStatus(ctx context.Context, accountID string, days int) OpenAccountRouterStatusResponse {
+func (s *Server) queryOpenAccountRouterStatus(ctx context.Context, accountID string, days int) (OpenAccountRouterStatusResponse, error) {
 	return s.queryOpenAccountRouterStatusWithOptions(ctx, accountID, days, true)
 }
 
-func (s *Server) queryOpenAccountRouterStatusWithOptions(ctx context.Context, accountID string, days int, includeHistory bool) OpenAccountRouterStatusResponse {
+func (s *Server) queryOpenAccountRouterStatusWithOptions(ctx context.Context, accountID string, days int, includeHistory bool) (OpenAccountRouterStatusResponse, error) {
 	now := time.Now().UTC()
 	since := now.Add(-time.Duration(days) * 24 * time.Hour)
 
@@ -911,29 +1019,22 @@ func (s *Server) queryOpenAccountRouterStatusWithOptions(ctx context.Context, ac
 	currentRouterVerdict := openVerdictNone
 	currentSharedVerdict := openVerdictNone
 
-	// 1. 实时在线：查询该账号名下所有当前认证在线 IP。
-	if reader, ok := s.reader.(store.OnlineIPReader); ok && reader != nil {
-		if page, err := reader.ListOnlineIPs(ctx, store.OnlineIPQuery{
-			Q:     accountID,
-			Page:  1,
-			Limit: 50,
-		}); err == nil {
-			if page.AsOf != "" {
-				resp.AsOf = page.AsOf
-			}
-			for _, item := range page.Items {
-				if !strings.EqualFold(strings.TrimSpace(item.AccountID), accountID) {
-					continue
-				}
-				cur := onlineIPItemToOpenCurrent(item)
-				resp.OnlineDevices = append(resp.OnlineDevices, cur)
-				if resp.CampusID == "" && cur.CampusID != "" {
-					resp.CampusID = cur.CampusID
-				}
-				currentRouterVerdict = maxVerdict(currentRouterVerdict, cur.RouterVerdict)
-				currentSharedVerdict = maxVerdict(currentSharedVerdict, cur.SharedProxyVerdict)
-			}
+	// 1. 实时在线：通过精确索引查询该账号名下全部当前认证在线 IP，失败时显式上抛。
+	onlineItems, asOf, onlineErr := s.lookupOpenOnlineIPsByAccountExact(ctx, accountID)
+	if onlineErr != nil {
+		return OpenAccountRouterStatusResponse{}, fmt.Errorf("查询账号在线设备失败: %w", onlineErr)
+	}
+	if asOf != "" {
+		resp.AsOf = asOf
+	}
+	for _, item := range onlineItems {
+		cur := onlineIPItemToOpenCurrent(item)
+		resp.OnlineDevices = append(resp.OnlineDevices, cur)
+		if resp.CampusID == "" && cur.CampusID != "" {
+			resp.CampusID = cur.CampusID
 		}
+		currentRouterVerdict = maxVerdict(currentRouterVerdict, cur.RouterVerdict)
+		currentSharedVerdict = maxVerdict(currentSharedVerdict, cur.SharedProxyVerdict)
 	}
 	resp.OnlineDeviceCount = len(resp.OnlineDevices)
 	resp.Online = resp.OnlineDeviceCount > 0
@@ -946,7 +1047,6 @@ func (s *Server) queryOpenAccountRouterStatusWithOptions(ctx context.Context, ac
 			historyRecords = cached
 		} else {
 			seenKeys := map[string]bool{}
-			historyQueryFailed := false
 			if routerReader, ok := s.reader.(store.RouterObservationReader); ok && routerReader != nil {
 				infraFalse := false
 				seedEndpoints := make([]string, 0, len(resp.OnlineDevices))
@@ -959,7 +1059,7 @@ func (s *Server) queryOpenAccountRouterStatusWithOptions(ctx context.Context, ac
 						seedMACs = append(seedMACs, mac)
 					}
 				}
-				if page, err := routerReader.ListRouterObservations(ctx, store.RouterQuery{
+				page, err := routerReader.ListRouterObservations(ctx, store.RouterQuery{
 					AccountID:             accountID,
 					SeedEndpoints:         seedEndpoints,
 					SeedMACs:              seedMACs,
@@ -971,28 +1071,28 @@ func (s *Server) queryOpenAccountRouterStatusWithOptions(ctx context.Context, ac
 					SkipEndpointLibraries: true,
 					SkipSharedSummary:     true,
 					Limit:                 30,
-				}); err == nil {
-					for _, item := range page.Items {
-						rec := assessmentToHistoricalRecord(item, accountID, resp.Online)
-						// 按账号精准关联返回的评估（含离线历史评估 AuthBindings 为空场景）均归属目标账号。
-						rec.AccountID = accountID
-						if resp.Online && rec.MatchesCurrentAccount == nil {
-							same := true
-							rec.MatchesCurrentAccount = &same
-						}
-						key := rec.Source + ":" + rec.RecordID
-						if !seenKeys[key] {
-							seenKeys[key] = true
-							historyRecords = append(historyRecords, rec)
-						}
+				})
+				if err != nil {
+					return OpenAccountRouterStatusResponse{}, fmt.Errorf("查询账号历史路由器评估失败: %w", err)
+				}
+				for _, item := range page.Items {
+					rec := assessmentToHistoricalRecord(item, accountID, resp.Online)
+					// 按账号精准关联返回的评估（含离线历史评估 AuthBindings 为空场景）均归属目标账号。
+					rec.AccountID = accountID
+					if resp.Online && rec.MatchesCurrentAccount == nil {
+						same := true
+						rec.MatchesCurrentAccount = &same
 					}
-				} else {
-					historyQueryFailed = true
+					key := rec.Source + ":" + rec.RecordID
+					if !seenKeys[key] {
+						seenKeys[key] = true
+						historyRecords = append(historyRecords, rec)
+					}
 				}
 			}
 			sharedRecords, sharedErr := s.fetchHistoricalSharedObservations(ctx, "", accountID, since, accountID, resp.Online)
 			if sharedErr != nil {
-				historyQueryFailed = true
+				return OpenAccountRouterStatusResponse{}, fmt.Errorf("查询账号历史共享观测失败: %w", sharedErr)
 			}
 			for _, rec := range sharedRecords {
 				key := rec.Source + ":" + rec.RecordID
@@ -1004,7 +1104,7 @@ func (s *Server) queryOpenAccountRouterStatusWithOptions(ctx context.Context, ac
 			sort.Slice(historyRecords, func(i, j int) bool {
 				return historyRecords[i].LastSeen > historyRecords[j].LastSeen
 			})
-			if s.openQueryDB() != nil && !historyQueryFailed {
+			if s.openQueryDB() != nil {
 				globalOpenHistoryCache.set(cacheKey, historyRecords, now)
 			}
 		}
@@ -1039,11 +1139,144 @@ func (s *Server) queryOpenAccountRouterStatusWithOptions(ctx context.Context, ac
 	resp.SuspectedRouter = resp.RouterVerdict == openVerdictConfirmed || resp.RouterVerdict == openVerdictSuspected
 	resp.UsingSharedProxy = resp.SharedProxyVerdict == openVerdictConfirmed
 	resp.Summary = buildAccountSummaryText(resp)
-	return resp
+	return resp, nil
+}
+
+// queryOpenBatchRouterStatus 校验去重并以有界并发池执行批量查询（供 Open API 与 MCP 共用），
+// 任意目标查询失败或超时立即中止并向上返回错误，严禁把超时后未完成目标静默返回 none。
+func (s *Server) queryOpenBatchRouterStatus(ctx context.Context, req OpenBatchRouterStatusRequest) (OpenBatchRouterStatusResponse, string, string, error) {
+	totalItems := len(req.IPs) + len(req.AccountIDs)
+	if totalItems == 0 {
+		return OpenBatchRouterStatusResponse{}, "empty_batch_request", "ips 与 account_ids 不能同时为空", nil
+	}
+	if totalItems > openMaxBatchItems {
+		return OpenBatchRouterStatusResponse{}, "batch_limit_exceeded", fmt.Sprintf("单次批量查询最多支持 %d 个目标", openMaxBatchItems), nil
+	}
+	days := req.Days
+	if days == 0 {
+		days = openDefaultWindowDays
+	}
+	if days < 1 || days > openMaxWindowDays {
+		return OpenBatchRouterStatusResponse{}, "invalid_days", fmt.Sprintf("days 必须是 1 到 %d 之间的整数", openMaxWindowDays), nil
+	}
+	includeHistory := true
+	if req.IncludeHistory != nil {
+		includeHistory = *req.IncludeHistory
+	}
+
+	type ipTarget struct {
+		ip     string
+		family string
+	}
+	ipTargets := make([]ipTarget, 0, len(req.IPs))
+	seenIP := make(map[string]bool, len(req.IPs))
+	for _, rawIP := range req.IPs {
+		ip, family, ok := normalizeOpenIP(rawIP)
+		if !ok {
+			return OpenBatchRouterStatusResponse{}, "invalid_ip", "批量参数中包含非法 IP: " + strings.TrimSpace(rawIP), nil
+		}
+		if seenIP[ip] {
+			continue
+		}
+		seenIP[ip] = true
+		ipTargets = append(ipTargets, ipTarget{ip: ip, family: family})
+	}
+	acctTargets := make([]string, 0, len(req.AccountIDs))
+	seenAcct := make(map[string]bool, len(req.AccountIDs))
+	for _, rawAcct := range req.AccountIDs {
+		acct := strings.TrimSpace(rawAcct)
+		if acct == "" || len(acct) > 128 {
+			return OpenBatchRouterStatusResponse{}, "invalid_account_id", "批量参数中包含无效账号", nil
+		}
+		if seenAcct[acct] {
+			continue
+		}
+		seenAcct[acct] = true
+		acctTargets = append(acctTargets, acct)
+	}
+
+	ipResults := make([]OpenIPRouterStatusResponse, len(ipTargets))
+	acctResults := make([]OpenAccountRouterStatusResponse, len(acctTargets))
+
+	batchCtx, batchCancel := context.WithCancel(ctx)
+	defer batchCancel()
+
+	type workItem struct {
+		isAccount bool
+		idx       int
+	}
+	workCh := make(chan workItem, len(ipTargets)+len(acctTargets))
+	for i := range ipTargets {
+		workCh <- workItem{isAccount: false, idx: i}
+	}
+	for i := range acctTargets {
+		workCh <- workItem{isAccount: true, idx: i}
+	}
+	close(workCh)
+
+	workers := openBatchConcurrency
+	if n := len(ipTargets) + len(acctTargets); n < workers {
+		workers = n
+	}
+	if workers < 1 {
+		workers = 1
+	}
+
+	var (
+		firstErr error
+		errOnce  sync.Once
+		wg       sync.WaitGroup
+	)
+	recordErr := func(err error) {
+		errOnce.Do(func() {
+			firstErr = err
+			batchCancel()
+		})
+	}
+
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for item := range workCh {
+				if batchCtx.Err() != nil {
+					recordErr(batchCtx.Err())
+					return
+				}
+				if !item.isAccount {
+					target := ipTargets[item.idx]
+					res, err := s.queryOpenIPRouterStatusWithOptions(batchCtx, target.ip, target.family, days, includeHistory)
+					if err != nil {
+						recordErr(err)
+						return
+					}
+					ipResults[item.idx] = res
+				} else {
+					res, err := s.queryOpenAccountRouterStatusWithOptions(batchCtx, acctTargets[item.idx], days, includeHistory)
+					if err != nil {
+						recordErr(err)
+						return
+					}
+					acctResults[item.idx] = res
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return OpenBatchRouterStatusResponse{}, "", "", firstErr
+	}
+
+	return OpenBatchRouterStatusResponse{
+		AsOf:     time.Now().UTC().Format(time.RFC3339Nano),
+		Days:     days,
+		IPs:      ipResults,
+		Accounts: acctResults,
+	}, "", "", nil
 }
 
 // queryOpenRouterList 分页拉取当前在线或近 N 天路由器与共享名单（供 Open API 与 MCP 共用）。
-func (s *Server) queryOpenRouterList(ctx context.Context, verdictFilter, categoryFilter string, onlineOnly bool, days int, q string, page, limit int) OpenRouterListResponse {
+func (s *Server) queryOpenRouterList(ctx context.Context, verdictFilter, categoryFilter string, onlineOnly bool, days int, q string, page, limit int) (OpenRouterListResponse, error) {
 	now := time.Now().UTC()
 	since := now.Add(-time.Duration(days) * 24 * time.Hour)
 	asOf := now.Format(time.RFC3339Nano)
@@ -1076,66 +1309,61 @@ func (s *Server) queryOpenRouterList(ctx context.Context, verdictFilter, categor
 		itemsMap[key] = candidate
 	}
 
-	// 1. 收集当前在线快照中的所有路由器 / 共享命中项（支持分页遍历热快照，不遗漏）。
-	if reader, ok := s.reader.(store.OnlineIPReader); ok && reader != nil {
-		for _, scope := range []string{"confirmed", "suspected"} {
-			for p := 1; p <= 20; p++ {
-				res, err := reader.ListOnlineIPs(ctx, store.OnlineIPQuery{
-					RiskScope: scope,
-					Q:         q,
-					Page:      p,
-					Limit:     50,
-				})
-				if err != nil {
-					break
-				}
-				if res.AsOf != "" {
-					asOf = res.AsOf
-				}
-				for _, row := range res.Items {
-					cur := onlineIPItemToOpenCurrent(row)
-					if cur.RouterVerdict == openVerdictNone && cur.SharedProxyVerdict == openVerdictNone {
-						continue
-					}
-					mergeItem(OpenRouterListItem{
-						Online:             true,
-						IP:                 cur.IP,
-						IPFamily:           cur.IPFamily,
-						AccountID:          cur.AccountID,
-						CampusID:           cur.CampusID,
-						EndpointID:         cur.EndpointID,
-						MAC:                cur.MAC,
-						VLAN:               cur.VLAN,
-						NASIP:              cur.NASIP,
-						RouterVerdict:      cur.RouterVerdict,
-						SharedProxyVerdict: cur.SharedProxyVerdict,
-						Brand:              cur.Brand,
-						Model:              cur.Model,
-						Confidence:         cur.Confidence,
-						EvidenceSummary:    cur.EvidenceSummary,
-						LastSeen:           cur.LastSeen,
-					})
-				}
-				if !res.Page.HasMore {
-					break
-				}
-			}
+	// 1. 单次读取当前在线快照中的全部风险设备（confirmed/suspected/router），彻底消除最多 40 次全快照重扫与静默吞错。
+	riskRows, riskAsOf, riskErr := s.lookupOpenRiskOnlineIPs(ctx, q)
+	if riskErr != nil {
+		return OpenRouterListResponse{}, fmt.Errorf("查询当前在线路由器/共享名单失败: %w", riskErr)
+	}
+	if riskAsOf != "" {
+		asOf = riskAsOf
+	}
+	for _, row := range riskRows {
+		cur := onlineIPItemToOpenCurrent(row)
+		if cur.RouterVerdict == openVerdictNone && cur.SharedProxyVerdict == openVerdictNone {
+			continue
 		}
+		mergeItem(OpenRouterListItem{
+			Online:             true,
+			IP:                 cur.IP,
+			IPFamily:           cur.IPFamily,
+			AccountID:          cur.AccountID,
+			CampusID:           cur.CampusID,
+			EndpointID:         cur.EndpointID,
+			MAC:                cur.MAC,
+			VLAN:               cur.VLAN,
+			NASIP:              cur.NASIP,
+			RouterVerdict:      cur.RouterVerdict,
+			SharedProxyVerdict: cur.SharedProxyVerdict,
+			Brand:              cur.Brand,
+			Model:              cur.Model,
+			Confidence:         cur.Confidence,
+			EvidenceSummary:    cur.EvidenceSummary,
+			LastSeen:           cur.LastSeen,
+		})
 	}
 
-	// 2. 若包含离线历史，补充近 days 天内的路由评估记录。
+	// 2. 若包含离线历史，按 seek 游标完整补充近 days 天内的路由评估记录（最多 5 页 / 500 条），不再硬截断 100 条或静默吞错。
 	if !onlineOnly {
 		if routerReader, ok := s.reader.(store.RouterObservationReader); ok && routerReader != nil {
 			infraFalse := false
-			if res, err := routerReader.ListRouterObservations(ctx, store.RouterQuery{
-				Keyword:               q,
-				LastSeenFrom:          since.Format(time.RFC3339),
-				IncludeCandidates:     true,
-				Infrastructure:        &infraFalse,
-				SkipEndpointLibraries: true,
-				SkipSharedSummary:     true,
-				Limit:                 100,
-			}); err == nil {
+			seekCursor := ""
+			for p := 0; p < 5; p++ {
+				if err := ctx.Err(); err != nil {
+					return OpenRouterListResponse{}, err
+				}
+				res, err := routerReader.ListRouterObservations(ctx, store.RouterQuery{
+					Keyword:               q,
+					LastSeenFrom:          since.Format(time.RFC3339),
+					IncludeCandidates:     true,
+					Infrastructure:        &infraFalse,
+					SkipEndpointLibraries: true,
+					SkipSharedSummary:     true,
+					SeekCursor:            seekCursor,
+					Limit:                 100,
+				})
+				if err != nil {
+					return OpenRouterListResponse{}, fmt.Errorf("查询历史路由器评估列表失败: %w", err)
+				}
 				for _, a := range res.Items {
 					rec := assessmentToHistoricalRecord(a, "", false)
 					if rec.RouterVerdict == openVerdictNone && rec.SharedProxyVerdict == openVerdictNone {
@@ -1159,6 +1387,10 @@ func (s *Server) queryOpenRouterList(ctx context.Context, verdictFilter, categor
 						LastSeen:           rec.LastSeen,
 					})
 				}
+				if !res.Page.HasMore || res.Page.NextCursor == nil || strings.TrimSpace(*res.Page.NextCursor) == "" {
+					break
+				}
+				seekCursor = strings.TrimSpace(*res.Page.NextCursor)
 			}
 		}
 	}
@@ -1251,7 +1483,15 @@ func (s *Server) queryOpenRouterList(ctx context.Context, verdictFilter, categor
 			Total:   total,
 			HasMore: end < total,
 		},
+	}, nil
+}
+
+func writeOpenQueryError(w http.ResponseWriter, err error) {
+	if errors.Is(err, context.DeadlineExceeded) {
+		writeError(w, http.StatusServiceUnavailable, "open_query_timeout", "开放查询超时，请稍后重试或缩小查询窗口")
+		return
 	}
+	writeError(w, http.StatusServiceUnavailable, "open_query_unavailable", "开放查询暂不可用，请稍后重试")
 }
 
 // handleOpenAPI 统一分发 /api/v1/open/* 只读开放查询接口。
@@ -1281,7 +1521,12 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request, path stri
 		setAPITokenCallTrace(r.Context(), "", "ip="+ip)
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
-		writeJSON(w, http.StatusOK, s.queryOpenIPRouterStatusWithOptions(ctx, ip, family, days, includeHistory))
+		resp, qErr := s.queryOpenIPRouterStatusWithOptions(ctx, ip, family, days, includeHistory)
+		if qErr != nil {
+			writeOpenQueryError(w, qErr)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
 
 	case r.Method == http.MethodGet && path == "/open/router-status/by-account":
 		accountID := strings.TrimSpace(r.URL.Query().Get("account_id"))
@@ -1306,7 +1551,12 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request, path stri
 		setAPITokenCallTrace(r.Context(), "", "account="+accountID)
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		defer cancel()
-		writeJSON(w, http.StatusOK, s.queryOpenAccountRouterStatusWithOptions(ctx, accountID, days, includeHistory))
+		resp, qErr := s.queryOpenAccountRouterStatusWithOptions(ctx, accountID, days, includeHistory)
+		if qErr != nil {
+			writeOpenQueryError(w, qErr)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
 
 	case r.Method == http.MethodPost && path == "/open/router-status/batch":
 		var req OpenBatchRouterStatusRequest
@@ -1314,65 +1564,19 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request, path stri
 			writeError(w, http.StatusBadRequest, "bad_batch_request", "批量查询请求体格式无效")
 			return
 		}
-		totalItems := len(req.IPs) + len(req.AccountIDs)
-		if totalItems == 0 {
-			writeError(w, http.StatusBadRequest, "empty_batch_request", "ips 与 account_ids 不能同时为空")
-			return
-		}
-		if totalItems > openMaxBatchItems {
-			writeError(w, http.StatusBadRequest, "batch_limit_exceeded", fmt.Sprintf("单次批量查询最多支持 %d 个目标", openMaxBatchItems))
-			return
-		}
-		days := req.Days
-		if days == 0 {
-			days = openDefaultWindowDays
-		}
-		if days < 1 || days > openMaxWindowDays {
-			writeError(w, http.StatusBadRequest, "invalid_days", fmt.Sprintf("days 必须是 1 到 %d 之间的整数", openMaxWindowDays))
-			return
-		}
-		includeHistory := true
-		if req.IncludeHistory != nil {
-			includeHistory = *req.IncludeHistory
-		}
 		setAPITokenCallTrace(r.Context(), "", fmt.Sprintf("batch:%dip,%dacct", len(req.IPs), len(req.AccountIDs)))
 		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 		defer cancel()
-
-		ipResults := make([]OpenIPRouterStatusResponse, 0, len(req.IPs))
-		seenIP := map[string]bool{}
-		for _, rawIP := range req.IPs {
-			ip, family, ok := normalizeOpenIP(rawIP)
-			if !ok {
-				writeError(w, http.StatusBadRequest, "invalid_ip", "批量参数中包含非法 IP: "+strings.TrimSpace(rawIP))
-				return
-			}
-			if seenIP[ip] {
-				continue
-			}
-			seenIP[ip] = true
-			ipResults = append(ipResults, s.queryOpenIPRouterStatusWithOptions(ctx, ip, family, days, includeHistory))
+		resp, errCode, errMsg, qErr := s.queryOpenBatchRouterStatus(ctx, req)
+		if errCode != "" {
+			writeError(w, http.StatusBadRequest, errCode, errMsg)
+			return
 		}
-		acctResults := make([]OpenAccountRouterStatusResponse, 0, len(req.AccountIDs))
-		seenAcct := map[string]bool{}
-		for _, rawAcct := range req.AccountIDs {
-			acct := strings.TrimSpace(rawAcct)
-			if acct == "" || len(acct) > 128 {
-				writeError(w, http.StatusBadRequest, "invalid_account_id", "批量参数中包含无效账号")
-				return
-			}
-			if seenAcct[acct] {
-				continue
-			}
-			seenAcct[acct] = true
-			acctResults = append(acctResults, s.queryOpenAccountRouterStatusWithOptions(ctx, acct, days, includeHistory))
+		if qErr != nil {
+			writeOpenQueryError(w, qErr)
+			return
 		}
-		writeJSON(w, http.StatusOK, OpenBatchRouterStatusResponse{
-			AsOf:     time.Now().UTC().Format(time.RFC3339Nano),
-			Days:     days,
-			IPs:      ipResults,
-			Accounts: acctResults,
-		})
+		writeJSON(w, http.StatusOK, resp)
 
 	case r.Method == http.MethodGet && path == "/open/routers":
 		values := r.URL.Query()
@@ -1420,7 +1624,12 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request, path stri
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		writeJSON(w, http.StatusOK, s.queryOpenRouterList(ctx, verdict, category, onlineOnly, days, qStr, page, limit))
+		resp, qErr := s.queryOpenRouterList(ctx, verdict, category, onlineOnly, days, qStr, page, limit)
+		if qErr != nil {
+			writeOpenQueryError(w, qErr)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
 
 	case r.Method == http.MethodGet && (path == "/open/docs/guide.md" || path == "/open/docs/openapi.yaml"):
 		s.handleOpenAPIDocs(w, r, path)

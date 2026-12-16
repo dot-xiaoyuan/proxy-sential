@@ -13,6 +13,7 @@ import { can } from '../shared/auth/permissions'
 import { BehaviorReportRecords } from './BehaviorReportsPage'
 import { useUrlState } from '../shared/ui/useUrlState'
 import { detailPath } from '../shared/routing/returnTo'
+import { isRouterConfirmationBasis } from '../shared/sharedAccessBasis'
 import {
   AppListHeader,
   AppListSection,
@@ -329,7 +330,7 @@ function SharedAccessContent() {
       key: 'router',
       width: 155,
       render: (_, item) => {
-        const hasAuthRouter = item.confirmation_basis === 'authenticated_router'
+        const hasAuthRouter = isRouterConfirmationBasis(item.confirmation_basis)
         const info = routerSummaryInfo(item.router)
         const label = isHistory ? historicalBehaviorLabel(item) : currentBehaviorLabel(item)
         const reviewReason =
@@ -382,7 +383,7 @@ function SharedAccessContent() {
           item.device_lower_bound ?? 0,
         )
         const hasRouterAuth =
-          item.confirmation_basis === 'authenticated_router' ||
+          isRouterConfirmationBasis(item.confirmation_basis) ||
           Boolean(routerSummaryInfo(item.router).label)
         const routerDetail = routerSummaryInfo(item.router).detail
         const hasSampleDevices =

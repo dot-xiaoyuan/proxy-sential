@@ -1,6 +1,7 @@
 import type { SharedBehavior } from '../../pages/sharedAccessShared'
 import { behaviorSignals } from '../../pages/sharedAccessShared'
 import type { components } from '../../shared/api/generated'
+import { isRouterConfirmationBasis } from '../../shared/sharedAccessBasis'
 
 export type SharedBehaviorReport = components['schemas']['SharedBehaviorReport']
 
@@ -161,7 +162,7 @@ export function computeSuspiciousRatioSummary(
   const suspiciousCount = totalOutlets
   const routerCount = items.filter(
     (item) =>
-      item.confirmation_basis === 'authenticated_router' ||
+      isRouterConfirmationBasis(item.confirmation_basis) ||
       item.router?.status === 'confirmed' ||
       item.router?.status === 'likely' ||
       item.router?.status === 'candidate',

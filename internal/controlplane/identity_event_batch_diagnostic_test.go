@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"proxy-sentinel/internal/identityprotocol"
 	"proxy-sentinel/internal/normalized"
 	"proxy-sentinel/internal/store"
@@ -95,5 +96,30 @@ func TestIdentityInboxFailureDiagnosticIsBoundedAndRedacted(t *testing.T) {
 	observeIdentityInboxFailure(&limiter, now.Add(slowAPILogWindow), "lookup", time.Second, err, emit)
 	if len(lines) != 4 {
 		t.Fatal("diagnostic bucket did not reopen")
+	}
+
+	// 验证 PG CHECK 约束违反时安全输出白名单校验后的 constraint 名且绝不泄露 driver 细节。
+	pgConstraintErr := &pgconn.PgError{
+		Code:           "23514",
+		ConstraintName: "identity_ingest_batches_status_check",
+		Message:        "private account row failed check",
+	}
+	observeIdentityInboxFailure(&limiter, now.Add(2*slowAPILogWindow), "accept", 150*time.Millisecond, pgConstraintErr, emit)
+	last := lines[len(lines)-1]
+	if !strings.Contains(last, "sqlstate=23514") || !strings.Contains(last, "constraint=identity_ingest_batches_status_check") {
+		t.Fatalf("expected constraint name in diagnostic log, got %q", last)
+	}
+	if strings.Contains(last, "private") || strings.Contains(last, "account") {
+		t.Fatalf("sensitive detail leaked: %q", last)
+	}
+
+	// 非法字符约束名必须被拒绝并降级为 constraint=none。
+	badConstraintErr := &pgconn.PgError{
+		Code:           "23514",
+		ConstraintName: "bad name with spaces=1",
+	}
+	observeIdentityInboxFailure(&limiter, now.Add(3*slowAPILogWindow), "accept", 50*time.Millisecond, badConstraintErr, emit)
+	if !strings.Contains(lines[len(lines)-1], "constraint=none") {
+		t.Fatalf("expected invalid constraint name redacted to none, got %q", lines[len(lines)-1])
 	}
 }

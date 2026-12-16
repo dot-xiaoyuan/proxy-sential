@@ -418,4 +418,71 @@ func TestEvaluatePersistentNATProofAndFalsePositiveGuards(t *testing.T) {
 			t.Fatal("mismatched Xiaomi OUI must not corroborate TP-Link DHCP hostname")
 		}
 	})
+
+	t.Run("Srun4k快照重置bStarted时恢复投影原始started_at正常晋升", func(t *testing.T) {
+		db, mock := newReconcileMock(t)
+		s := &DBStore{pg: &PostgresStore{db: db}}
+		w := makeWin("222.204.32.199", "68:dd:b7:49:f8:4d", []string{"direction=outbound,initial=64", "direction=outbound,initial=128"})
+		// 模拟 30 分钟全量快照回放将 b.Started 截断为 10 分钟前，而投影表记录真实上线时间为 60 天前。
+		snapshotObserved := now.Add(-10 * time.Minute)
+		realStarted := now.Add(-60 * 24 * time.Hour)
+		expectedSince := w.Activity.At.Add(-7 * 24 * time.Hour)
+		b := &outletBinding{
+			IP: "222.204.32.199", MAC: "68:dd:b7:49:f8:4d", Account: "531385340", Session: "sess-long",
+			Source: "ncu-srun4k", Sensor: "ncu-auth-redis", Campus: "ncu", Domain: "campus-auth",
+			Started: snapshotObserved,
+		}
+
+		mock.ExpectQuery(`FROM endpoint_recognition_summary WHERE endpoint_id=\$1`).
+			WithArgs("mac:68:dd:b7:49:f8:4d").
+			WillReturnRows(sqlmock.NewRows([]string{"role", "summary"}).AddRow("router", `{"vendor":"TP-LINK TECHNOLOGIES CO.,LTD."}`))
+		mock.ExpectQuery(`(?s)FROM account_identity_session_projection\s+WHERE source=\$1 AND sensor_id=\$2 AND campus_id=\$3 AND access_domain=\$4\s+AND session_id=\$5 AND ip=\$6 AND account_id=\$7`).
+			WithArgs("ncu-srun4k", "ncu-auth-redis", "ncu", "campus-auth", "sess-long", "222.204.32.199", "531385340").
+			WillReturnRows(sqlmock.NewRows([]string{"started_at"}).AddRow(realStarted.Format(time.RFC3339)))
+		// 验证查询下界 $3 恢复为 7 天窗口 expectedSince，而非被截断的 snapshotObserved。
+		mock.ExpectQuery(`(?s)FROM shared_access_findings\s+WHERE account_id<>'' AND account_id=\$1 AND ip=\$2::inet`).
+			WithArgs("531385340", "222.204.32.199", expectedSince, w.Activity.At).
+			WillReturnRows(sqlmock.NewRows([]string{"cnt", "days", "hours", "has_day", "has_hour"}).AddRow(722, 5, 37, true, true))
+
+		proof, err := s.evaluatePersistentNATProof(context.Background(), w, b)
+		if err != nil || proof == nil || proof.Basis != sharedaccess.PersistentRouterOUINAT || proof.ObservedDays != 5 || proof.ObservedCount != 723 {
+			t.Fatalf("expected persistent_router_oui_nat after restoring real started_at, got proof=%+v err=%v", proof, err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("真实新上线或切换账号会话仍按真实上线时间截断防误伤", func(t *testing.T) {
+		db, mock := newReconcileMock(t)
+		s := &DBStore{pg: &PostgresStore{db: db}}
+		w := makeWin("222.204.32.199", "68:dd:b7:49:f8:4d", []string{"direction=outbound,initial=64", "direction=outbound,initial=128"})
+		// 账号刚于 20 分钟前新上线（新 session_id），快照在 10 分钟前触发。
+		snapshotObserved := now.Add(-10 * time.Minute)
+		newLoginStarted := now.Add(-20 * time.Minute)
+		b := &outletBinding{
+			IP: "222.204.32.199", MAC: "68:dd:b7:49:f8:4d", Account: "new-user", Session: "sess-new",
+			Source: "ncu-srun4k", Sensor: "ncu-auth-redis", Campus: "ncu", Domain: "campus-auth",
+			Started: snapshotObserved,
+		}
+
+		mock.ExpectQuery(`FROM endpoint_recognition_summary WHERE endpoint_id=\$1`).
+			WithArgs("mac:68:dd:b7:49:f8:4d").
+			WillReturnRows(sqlmock.NewRows([]string{"role", "summary"}).AddRow("", `{"vendor":"TP-LINK TECHNOLOGIES CO.,LTD."}`))
+		mock.ExpectQuery(`(?s)FROM account_identity_session_projection\s+WHERE source=\$1 AND sensor_id=\$2 AND campus_id=\$3 AND access_domain=\$4\s+AND session_id=\$5 AND ip=\$6 AND account_id=\$7`).
+			WithArgs("ncu-srun4k", "ncu-auth-redis", "ncu", "campus-auth", "sess-new", "222.204.32.199", "new-user").
+			WillReturnRows(sqlmock.NewRows([]string{"started_at"}).AddRow(newLoginStarted.Format(time.RFC3339)))
+		// 验证查询下界 $3 严格限定在新会话上线时间 newLoginStarted，不会拼入旧会话历史。
+		mock.ExpectQuery(`(?s)FROM shared_access_findings\s+WHERE account_id<>'' AND account_id=\$1 AND ip=\$2::inet`).
+			WithArgs("new-user", "222.204.32.199", newLoginStarted, w.Activity.At).
+			WillReturnRows(sqlmock.NewRows([]string{"cnt", "days", "hours", "has_day", "has_hour"}).AddRow(2, 1, 1, true, true))
+
+		proof, err := s.evaluatePersistentNATProof(context.Background(), w, b)
+		if err != nil || proof != nil {
+			t.Fatalf("brand new session must remain clamped and not confirm, got proof=%+v err=%v", proof, err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

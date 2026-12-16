@@ -407,6 +407,9 @@ func (s *Server) Close() {
 	if s.exports != nil {
 		s.exports.close()
 	}
+	if s.apiTokens != nil {
+		s.apiTokens.close()
+	}
 }
 
 // withOperationsView creates a request-scoped shallow Server view that swaps
@@ -585,7 +588,7 @@ func NewServerWithError(opts Options) (*Server, error) {
 		fingerprints:            fingerprints,
 		fingerprintOffline:      !opts.FingerprintAutoUpdate,
 		auth:                    auth,
-		apiTokens:               newAPITokenManager(operations.db, filepath.Join(shadowDir, "api-tokens.json")),
+		apiTokens:               newAPITokenManagerWithReadDB(operations.db, readPG, filepath.Join(shadowDir, "api-tokens.json")),
 		oidc:                    oidcAuth,
 		oidcError:               oidcError,
 		exports:                 exports,

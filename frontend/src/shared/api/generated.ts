@@ -6435,7 +6435,7 @@ export interface components {
         };
         SharedBehaviorAssessment: {
             /** @enum {string} */
-            confirmation_basis?: "authenticated_router" | "ieee1905_association";
+            confirmation_basis?: "authenticated_router" | "ieee1905_association" | "persistent_router_oui_nat" | "persistent_cross_ttl_nat";
             decision_id?: string;
             case_id?: string;
             action_id?: string;
@@ -7763,6 +7763,7 @@ export interface components {
             risk_status: "confirmed" | "router" | "suspected" | "exempt" | "normal";
             risk_reason?: string;
             shared_outcome?: string;
+            shared_basis?: string;
             /** Format: date-time */
             started_at?: string;
             /** Format: date-time */
@@ -7823,6 +7824,7 @@ export interface components {
             router_brand?: string;
             router_model?: string;
             shared_outcome?: string;
+            shared_basis?: string;
         };
         OnlineAccountItem: {
             account_id: string;
@@ -8216,7 +8218,7 @@ export interface components {
             decision_id?: string;
             session_generation?: string;
             /** @enum {string} */
-            confirmation_basis?: "authenticated_router" | "ieee1905_association";
+            confirmation_basis?: "authenticated_router" | "ieee1905_association" | "persistent_router_oui_nat" | "persistent_cross_ttl_nat";
             observation_id: string;
             generation_id: string;
             /** @enum {string} */

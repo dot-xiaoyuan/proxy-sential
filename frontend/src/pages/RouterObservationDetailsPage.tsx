@@ -33,7 +33,7 @@ export function RouterObservationDetailsPage() {
   const { assessmentId = '' } = useParams()
   const query = useQuery({
     queryKey: ['router-observation', assessmentId],
-    queryFn: () => api.routerObservation(assessmentId),
+    queryFn: ({ signal }) => api.routerObservation(assessmentId, signal),
     enabled: Boolean(assessmentId),
   })
   if (query.isLoading)

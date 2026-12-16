@@ -2,6 +2,11 @@ import { Link } from 'react-router-dom'
 import { routerStatusLabels } from '../entities/device/routerLabels'
 import { detailPath } from '../shared/routing/returnTo'
 import {
+  formatBehaviorConflict,
+  isConfirmedSharedBasis,
+  isRouterConfirmationBasis,
+} from '../shared/sharedAccessBasis'
+import {
   AppErrorAlert,
   AppServerPagination,
   formatDateTime,
@@ -183,6 +188,7 @@ export const blockers: Record<string, string> = {
 export const coverageLabels: Record<string, string> = {
   unknown: '流量采集未验证，暂不处置',
   verified: '流量采集完整',
+  partial: '流量采集部分覆盖',
   insufficient: '证据不足，暂不处置',
 }
 export const behaviorStates: Record<string, string> = {
@@ -206,7 +212,7 @@ export const behaviorSignals: Record<string, string> = {
 export const currentBehaviorLabel = (item: SharedBehavior) =>
   item.review_reason === '白名单豁免'
     ? '白名单豁免'
-    : item.confirmation_basis === 'authenticated_router' && item.status === 'confirmed'
+    : isRouterConfirmationBasis(item.confirmation_basis) && item.status === 'confirmed'
       ? '已确认路由器共享'
       : item.status === 'candidate' && item.signal_groups.includes('ieee1905_association')
         ? '疑似多终端共享'
@@ -218,15 +224,17 @@ export const visibleBehaviorSignal = (item: SharedBehavior, signal: string) =>
   (!item.signal_groups.includes('ieee1905_association') &&
     ['ua_os', 'ttl_path', 'tls_stack'].includes(signal))
 export const historicalBehaviorLabel = (item: SharedBehavior) =>
-  item.confirmation_basis === 'authenticated_router'
+  isRouterConfirmationBasis(item.confirmation_basis)
     ? currentBehaviorLabel(item)
-    : ['confirmed', 'candidate'].includes(item.status) &&
-        ['ieee1905_association'].includes(item.strong_anchor || '') &&
-        (item.device_lower_bound || 0) >= 2 &&
-        item.coverage_state === 'verified' &&
-        !item.conflicts.length
-      ? '历史多终端共享记录'
-      : '历史疑似共享记录'
+    : item.status === 'confirmed' && isConfirmedSharedBasis(item.confirmation_basis)
+      ? '历史确认共享记录'
+      : ['confirmed', 'candidate'].includes(item.status) &&
+          ['ieee1905_association'].includes(item.strong_anchor || '') &&
+          (item.device_lower_bound || 0) >= 2 &&
+          item.coverage_state === 'verified' &&
+          !item.conflicts.length
+        ? '历史多终端共享记录'
+        : '历史疑似共享记录'
 export const time = formatDateTime
 export const timeRange = (from: string, to: string) => [time(from), time(to)].filter(Boolean).join(' — ')
 export const routerProfileLabel = (router: NonNullable<SharedBehavior['router']>, withScore: boolean) =>
@@ -362,7 +370,7 @@ export function SharedBehaviorEvidence({
           ))}
           {item.conflicts.map((conflict) => (
             <p className="shared-behavior-conflict" key={conflict}>
-              {conflict}
+              {formatBehaviorConflict(conflict)}
             </p>
           ))}
           {item.decision_id && <p className="shared-access-id">策略记录编号：{item.decision_id}</p>}

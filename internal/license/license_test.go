@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -360,5 +361,52 @@ func TestNewManagerRefreshesPlaceholderMachineID(t *testing.T) {
 	}
 	if reloaded.MachineID != "177b8b44a79d4853b01a1385630307ab" {
 		t.Fatalf("persisted machine_id = %q, want refreshed real machine id", reloaded.MachineID)
+	}
+}
+
+type failingLicensePersistence struct {
+	saveErr error
+}
+
+func (f *failingLicensePersistence) LoadLicenseRecord(context.Context) (*Record, error) {
+	return nil, nil
+}
+
+func (f *failingLicensePersistence) SaveLicenseRecord(context.Context, Record) error {
+	return f.saveErr
+}
+
+func TestActivatePersistenceFailureDoesNotMutateMemoryState(t *testing.T) {
+	priv, pubPEM := generateTestKeyPair(t)
+	now := time.Date(2026, 12, 16, 8, 0, 0, 0, time.UTC)
+	mgr, err := NewManager(context.Background(), Config{
+		Project:           "srun-dpi",
+		MachineIDOverride: "177b8b44a79d4853b01a1385630307ab",
+		PublicKeyPEM:      pubPEM,
+		StateDir:          t.TempDir(),
+		Enforce:           true,
+		Persistence:       &failingLicensePersistence{saveErr: errors.New("disk full")},
+		Now:               func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	code := signTestRSALicense(t, priv, Claims{
+		Issuer:    "srun-dpi",
+		Audience:  "177b8b44a79d4853b01a1385630307ab",
+		Subject:   "prod",
+		IssuedAt:  now.Unix(),
+		ExpiresAt: now.Add(30 * 24 * time.Hour).Unix(),
+	})
+	st, actErr := mgr.Activate(context.Background(), code, "admin")
+	if actErr == nil {
+		t.Fatal("expected persistence failure error from Activate")
+	}
+	if st.Valid || !st.Blocked || st.State != StateMissing {
+		t.Fatalf("expected Activate failure to keep state missing/blocked, got %+v", st)
+	}
+	after := mgr.Status()
+	if after.Valid || !after.Blocked || after.State != StateMissing {
+		t.Fatalf("memory state mutated after persistence failure: %+v", after)
 	}
 }

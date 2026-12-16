@@ -56,9 +56,27 @@ const EXACT_ACTIONS: Record<string, AuditActionDisplay> = {
 
   'behavior_anomaly.scan': { label: '异常行为巡检', color: 'cyan' },
   'behavior_anomaly.review': { label: '复核异常行为', color: 'purple' },
+  'behavior_anomaly.config': { label: '更新异常检测配置', color: 'purple' },
   'behavior_anomaly.config_update': { label: '更新异常检测配置', color: 'purple' },
   'behavior_anomaly.rules_import': { label: '导入异常检测规则', color: 'purple' },
   'behavior_anomaly.rule_delete': { label: '删除异常检测规则', color: 'purple' },
+
+  'applications.update': { label: '更新应用规则库', color: 'cyan' },
+  'discovery.source.configure': { label: '配置资产发现源', color: 'cyan' },
+  'discovery.poll': { label: '触发资产采集', color: 'cyan' },
+  'discovery.stop': { label: '停止资产采集', color: 'orange' },
+  'discovery.scan.configure': { label: '配置资产扫描任务', color: 'cyan' },
+  'discovery.scan.trial': { label: '发起资产试扫', color: 'cyan' },
+  'discovery.scan.schedule': { label: '更新资产扫描计划', color: 'cyan' },
+  'risk.exception_created': { label: '新增风险例外', color: 'purple' },
+  'risk.exception_disabled': { label: '停用风险例外', color: 'default' },
+  'policy-imports.preview': { label: '预览策略导入', color: 'purple' },
+  'policy-imports.publish': { label: '发布策略导入', color: 'purple' },
+  'shared_access.review.conclude': { label: '保存共享复核结论', color: 'purple' },
+  'shared_access.disconnect.confirm': { label: '确认指定账号下线', color: 'orange' },
+  'shared_access.task.submit': { label: '提交共享核查任务', color: 'default' },
+  'device-fingerprint-library.update': { label: '更新设备特征库', color: 'cyan' },
+  'device-fingerprint-library.import': { label: '导入设备特征库', color: 'cyan' },
 
   'ai_relay.indicator_created': { label: '新增 AI 域名规则', color: 'purple' },
   'ai_relay.indicator_updated': { label: '更新 AI 域名规则', color: 'purple' },
@@ -74,19 +92,32 @@ export function formatAuditAction(raw?: string): AuditActionDisplay {
   const action = (raw ?? '').trim()
   if (!action) return { label: '—', color: 'default' }
   if (EXACT_ACTIONS[action]) return EXACT_ACTIONS[action]
-  if (action.startsWith('whitelist.')) return { label: '白名单管理', color: 'green' }
-  if (action.startsWith('blacklist.')) return { label: '黑名单管理', color: 'red' }
+  if (action.startsWith('policy.whitelist.') || action.startsWith('whitelist.'))
+    return { label: '白名单管理', color: 'green' }
+  if (action.startsWith('policy.blacklist.') || action.startsWith('blacklist.'))
+    return { label: '黑名单管理', color: 'red' }
   if (action.startsWith('campus_exception.')) return { label: '校园例外管理', color: 'purple' }
   if (action.startsWith('integration.srun4k.') || action.startsWith('srun4k.'))
     return { label: 'Srun 4K 认证对接', color: 'cyan' }
   if (action.startsWith('notification.')) return { label: '通知通道配置', color: 'cyan' }
   if (action.startsWith('behavior_report.')) return { label: '违规上报配置', color: 'cyan' }
-  if (action.startsWith('case.') || action.startsWith('shared_review.'))
+  if (
+    action.startsWith('case.') ||
+    action.startsWith('shared_review.') ||
+    action.startsWith('shared_access.')
+  )
     return { label: '案件与复核处理', color: 'purple' }
-  if (action.startsWith('fingerprint.') || action.startsWith('device_fingerprint.'))
+  if (
+    action.startsWith('fingerprint.') ||
+    action.startsWith('device_fingerprint.') ||
+    action.startsWith('device-fingerprint-library.')
+  )
     return { label: '设备特征库维护', color: 'cyan' }
+  if (action.startsWith('discovery.')) return { label: '资产发现配置', color: 'cyan' }
+  if (action.startsWith('security.user_')) return { label: '账号管理', color: 'blue' }
   if (action.startsWith('enforcement.')) return { label: '处置动作记录', color: 'orange' }
-  if (action.startsWith('policies.')) return { label: '策略管理', color: 'purple' }
+  if (action.startsWith('policies.') || action.startsWith('policy-imports.'))
+    return { label: '策略管理', color: 'purple' }
   if (action.startsWith('task.')) return { label: '后台任务', color: 'default' }
   return { label: action, color: 'default' }
 }
@@ -160,17 +191,60 @@ export function formatAuditOutcome(raw?: string, action?: string): AuditOutcomeD
   if (lower.startsWith('completed:')) {
     return { label: '已完成', color: 'green' }
   }
-  if (lower === 'saved' || lower === 'updated') {
+  if (lower === 'saved' || lower === 'updated' || lower === 'persisted') {
     return { label: '已保存', color: 'green' }
+  }
+  if (lower === 'saved-disabled') {
+    return { label: '已保存（停用）', color: 'default' }
+  }
+  if (lower.startsWith('updated:')) {
+    const detail = outcome.slice(8).trim()
+    return { label: detail ? `已更新（${detail}）` : '已更新', color: 'green' }
   }
   if (lower === 'deleted') {
     return { label: '已删除', color: 'default' }
   }
-  if (lower === 'accepted' || lower === 'queued' || lower === 'requested' || lower === 'pending') {
+  if (
+    lower === 'accepted' ||
+    lower.startsWith('accepted:') ||
+    lower === 'queued' ||
+    lower === 'requested' ||
+    lower === 'pending'
+  ) {
     return { label: '已提交', color: 'blue' }
   }
   if (lower === 'cancelled' || lower === 'canceled') {
     return { label: '已取消', color: 'default' }
+  }
+  if (lower === 'confirmed') {
+    return { label: '确有问题', color: 'red' }
+  }
+  if (lower === 'false_positive') {
+    return { label: '已忽略', color: 'default' }
+  }
+  if (lower === 'whitelisted') {
+    return { label: '已加白', color: 'green' }
+  }
+  if (lower === 'open') {
+    return { label: '待核实', color: 'blue' }
+  }
+  if (lower.startsWith('findings:')) {
+    return { label: `发现 ${outcome.slice(9).trim()} 条异常`, color: 'blue' }
+  }
+  if (lower.startsWith('source=')) {
+    return { label: '已触发同步', color: 'blue' }
+  }
+  if (lower.startsWith('version=')) {
+    return { label: `已保存（版本 ${outcome.slice(8).trim()}）`, color: 'green' }
+  }
+  if (lower === 'local_processing_timeout') {
+    return { label: '本地处理超时', color: 'red' }
+  }
+  if (lower.startsWith('receipt_conflict:')) {
+    return { label: '回执状态冲突', color: 'orange' }
+  }
+  if (lower.startsWith('dispatch stopped')) {
+    return { label: '已停止下发', color: 'orange' }
   }
   if (lower.includes('read_only_succeeded')) {
     return { label: '连通正常', color: 'green' }
@@ -195,10 +269,14 @@ export function formatAuditOutcome(raw?: string, action?: string): AuditOutcomeD
     return { label: detail ? `失败（${detail}）` : '失败', color: 'red' }
   }
   if (lower.startsWith('imported:')) {
-    return { label: `已导入 ${outcome.slice(9).trim()} 条`, color: 'green' }
+    const val = outcome.slice(9).trim()
+    return { label: /^\d+$/.test(val) ? `已导入 ${val} 条` : `已导入（${val}）`, color: 'green' }
   }
   if (lower.startsWith('cleared=')) {
     return { label: `已清理 ${outcome.slice(8).trim()} 条`, color: 'green' }
+  }
+  if (outcome.startsWith('{') && outcome.endsWith('}')) {
+    return { label: '已生效', color: 'green' }
   }
   return { label: outcome, color: 'default' }
 }

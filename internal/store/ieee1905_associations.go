@@ -229,11 +229,12 @@ WHERE sensor_id=$1 AND campus_id=$2 AND access_domain=$3 AND gateway_mac=$4 AND 
 }
 
 func (s *DBStore) ieee1905GatewayIPAt(ctx context.Context, sensor, campus, mac string, at time.Time) (string, error) {
+	// 限定 30 天租约时间下界，避免在 8GB+ device_address_leases 上扫描历史过期租约。
 	rows, err := s.pg.db.QueryContext(ctx, `SELECT DISTINCT host(l.ip) FROM device_address_leases l
 WHERE l.sensor_id=$1 AND l.campus_id=$2 AND l.endpoint_id=$3 AND l.action='ack'
- AND l.observed_at<=$4 AND l.valid_until>$4
+ AND l.observed_at>=$4-interval '30 days' AND l.observed_at<=$4 AND l.valid_until>$4
  AND NOT EXISTS (SELECT 1 FROM device_address_leases n
-  WHERE n.sensor_id=l.sensor_id AND n.campus_id=l.campus_id AND n.observed_at<=$4
+  WHERE n.sensor_id=l.sensor_id AND n.campus_id=l.campus_id AND n.observed_at>=$4-interval '30 days' AND n.observed_at<=$4
   AND ((n.action='stop' AND n.endpoint_id=l.endpoint_id AND n.ip=l.ip AND n.observed_at>=l.observed_at)
    OR (n.action='ack' AND n.ip=l.ip AND (n.observed_at>l.observed_at OR (n.observed_at=l.observed_at AND n.endpoint_id<>l.endpoint_id)))
    OR (n.action='ack' AND n.endpoint_id=l.endpoint_id AND n.observed_at>l.observed_at)))

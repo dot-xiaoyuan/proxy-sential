@@ -62,20 +62,38 @@ func (s *DBStore) enqueueSharedGateways(ctx context.Context, events []normalized
 	return err
 }
 
-// Resolve at most one affected gateway. A missing lease stays pending until the
-// observation expires; storage errors roll back without advancing completion.
+// sharedGatewayUnavailableBackoff 为持续缺失出口归属的网关注册任务计算指数退避间隔（5s -> 10s -> 20s -> 40s -> 60s），
+// 避免在缺失认证/DHCP 租约期间每 5 秒空转放大数据库读写。
+func sharedGatewayUnavailableBackoff(elapsed time.Duration) time.Duration {
+	switch {
+	case elapsed < 30*time.Second:
+		return 5 * time.Second
+	case elapsed < 90*time.Second:
+		return 10 * time.Second
+	case elapsed < 3*time.Minute:
+		return 20 * time.Second
+	case elapsed < 6*time.Minute:
+		return 40 * time.Second
+	default:
+		return 60 * time.Second
+	}
+}
+
+// ResolveSharedGateway 按短事务拆分认领、无锁归属解析与结果落库三阶段，
+// 避免在多轮租约与认证查询期间长期持有 shared_gateway_observation_jobs 与 cutover 行锁。
 func (s *DBStore) ResolveSharedGateway(ctx context.Context, cfg sharedaccess.Config, now time.Time) (did bool, err error) {
-	tx, err := s.pg.backgroundDB().BeginTx(ctx, nil)
+	// 阶段 1：短事务认领任务并写入短期租约退避时间后立即提交释放行锁。
+	claimTx, err := s.pg.backgroundDB().BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer claimTx.Rollback()
 	var id, mac, previous, generation, sourceEpoch string
 	var scope SharedObservationScope
 	var at, received, dirtySince time.Time
 	var revision int64
 	config, _ := json.Marshal(cfg.Sources)
-	err = tx.QueryRowContext(ctx, `SELECT job_id,sensor_id,campus_id,access_domain,gateway_mac,COALESCE(host(resolved_ip),''),last_event_at,first_received_at,dirty_since,revision,generation_id,source_epoch FROM shared_gateway_observation_jobs WHERE NOT expired AND canceled_epoch='' AND next_attempt_at<=now()
+	err = claimTx.QueryRowContext(ctx, `SELECT job_id,sensor_id,campus_id,access_domain,gateway_mac,COALESCE(host(resolved_ip),''),last_event_at,first_received_at,dirty_since,revision,generation_id,source_epoch FROM shared_gateway_observation_jobs WHERE NOT expired AND canceled_epoch='' AND next_attempt_at<=now()
  AND generation_id=COALESCE((SELECT min(cancel_id) FROM stream_shared_source_cutovers c WHERE c.sensor_id=shared_gateway_observation_jobs.sensor_id AND c.state='active'),'')
  AND (sensor_id,campus_id,access_domain) IN (SELECT sensor_id,campus_id,access_domain FROM jsonb_to_recordset($1::jsonb) r(sensor_id text,campus_id text,access_domain text,source text) WHERE source='packet-sidecar')`+sharedGatewayEpochPredicate()+` ORDER BY next_attempt_at,job_id FOR UPDATE SKIP LOCKED LIMIT 1`, config).Scan(&id, &scope.SensorID, &scope.CampusID, &scope.AccessDomain, &mac, &previous, &at, &received, &dirtySince, &revision, &generation, &sourceEpoch)
 	if err == sql.ErrNoRows {
@@ -86,7 +104,7 @@ func (s *DBStore) ResolveSharedGateway(ctx context.Context, cfg sharedaccess.Con
 	}
 	if SharedStreamRequired() {
 		var epoch string
-		err = tx.QueryRowContext(ctx, `SELECT s.epoch FROM stream_shared_source_cutovers s
+		err = claimTx.QueryRowContext(ctx, `SELECT s.epoch FROM stream_shared_source_cutovers s
  JOIN stream_source_cutovers f USING(epoch,source_kind,source_path)
  WHERE s.sensor_id=$1 AND s.source_owner='packet-sidecar' AND s.state='active' AND f.state='active' FOR SHARE OF s NOWAIT`, scope.SensorID).Scan(&epoch)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && epoch != sourceEpoch {
@@ -96,9 +114,15 @@ func (s *DBStore) ResolveSharedGateway(ctx context.Context, cfg sharedaccess.Con
 			return true, err
 		}
 	}
+	if _, err = claimTx.ExecContext(ctx, `UPDATE shared_gateway_observation_jobs SET next_attempt_at=now()+interval '15 seconds' WHERE job_id=$1`, id); err != nil {
+		return true, err
+	}
+	if err = claimTx.Commit(); err != nil {
+		return true, err
+	}
+
 	defer func() {
 		if err != nil {
-			_ = tx.Rollback()
 			report, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			_, reportErr := s.pg.backgroundDB().ExecContext(report, `UPDATE shared_gateway_observation_jobs SET last_error='processing_failed',next_attempt_at=now()+interval '5 seconds' WHERE job_id=$1`, id)
@@ -107,6 +131,8 @@ func (s *DBStore) ResolveSharedGateway(ctx context.Context, cfg sharedaccess.Con
 			}
 		}
 	}()
+
+	// 阶段 2：在无事务锁状态下执行认证绑定与 DHCP 租约归属解析。
 	ownershipWindow := sharedaccess.Window{SensorID: scope.SensorID, CampusID: scope.CampusID, AccessDomain: scope.AccessDomain, From: at, To: now, LastObservedAt: at}
 	binding, known, err := s.lookupGatewayBinding(ctx, cfg, ownershipWindow, mac)
 	if err != nil {
@@ -144,12 +170,31 @@ func (s *DBStore) ResolveSharedGateway(ctx context.Context, cfg sharedaccess.Con
 	if ip == "" {
 		reason = "gateway_ownership_unavailable"
 	}
+
+	// 阶段 3：短事务复核版本与 cutover 一致性，并提交共享观测任务入队与网关任务状态更新。
+	commitTx, err := s.pg.backgroundDB().BeginTx(ctx, nil)
+	if err != nil {
+		return true, err
+	}
+	defer commitTx.Rollback()
+	if SharedStreamRequired() {
+		var epoch string
+		err = commitTx.QueryRowContext(ctx, `SELECT s.epoch FROM stream_shared_source_cutovers s
+ JOIN stream_source_cutovers f USING(epoch,source_kind,source_path)
+ WHERE s.sensor_id=$1 AND s.source_owner='packet-sidecar' AND s.state='active' AND f.state='active' FOR SHARE OF s NOWAIT`, scope.SensorID).Scan(&epoch)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && epoch != sourceEpoch {
+			return true, nil
+		}
+		if err != nil {
+			return true, err
+		}
+	}
 	targets := map[string]bool{previous: true, ip: true}
 	for target := range targets {
 		if target == "" {
 			continue
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO shared_observation_jobs(job_id,sensor_id,campus_id,access_domain,ip,last_event_at,first_received_at,dirty_since,generation_id)
+		_, err = commitTx.ExecContext(ctx, `INSERT INTO shared_observation_jobs(job_id,sensor_id,campus_id,access_domain,ip,last_event_at,first_received_at,dirty_since,generation_id)
 		 VALUES($1,$2,$3,$4,$5::inet,$6,$7,$9,$8) ON CONFLICT(job_id) DO UPDATE SET revision=shared_observation_jobs.revision+1,last_event_at=GREATEST(shared_observation_jobs.last_event_at,EXCLUDED.last_event_at),last_received_at=now(),next_attempt_at=now(),expired=false,canceled_epoch='',generation_id=EXCLUDED.generation_id,
 		 first_received_at=CASE WHEN shared_observation_jobs.generation_id<>EXCLUDED.generation_id THEN EXCLUDED.first_received_at ELSE shared_observation_jobs.first_received_at END,
 		 dirty_since=CASE WHEN shared_observation_jobs.generation_id<>EXCLUDED.generation_id OR shared_observation_jobs.revision=shared_observation_jobs.completed_revision THEN EXCLUDED.dirty_since ELSE LEAST(shared_observation_jobs.dirty_since,EXCLUDED.dirty_since) END`, policy.StableID(scope.SensorID, scope.CampusID, scope.AccessDomain, target), scope.SensorID, scope.CampusID, scope.AccessDomain, target, at, received, generation, dirtySince)
@@ -157,15 +202,17 @@ func (s *DBStore) ResolveSharedGateway(ctx context.Context, cfg sharedaccess.Con
 			return true, err
 		}
 	}
-	next := now.Add(5 * time.Second)
+	next := now.Add(sharedGatewayUnavailableBackoff(now.Sub(dirtySince)))
 	if ip != "" {
 		next = at.Add(cfg.Freshness())
+	} else if deadline := at.Add(cfg.Freshness()); deadline.After(now) && next.After(deadline) {
+		next = deadline
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE shared_gateway_observation_jobs SET completed_revision=CASE WHEN $2<>'' OR $3 THEN $4 ELSE completed_revision END,resolved_ip=NULLIF($2,'')::inet,expired=$3,next_attempt_at=$5,last_error=$6 WHERE job_id=$1`, id, ip, expired, revision, next, reason)
+	_, err = commitTx.ExecContext(ctx, `UPDATE shared_gateway_observation_jobs SET completed_revision=CASE WHEN $2<>'' OR $3 THEN $4 ELSE completed_revision END,resolved_ip=NULLIF($2,'')::inet,expired=$3,next_attempt_at=$5,last_error=$6 WHERE job_id=$1 AND revision=$4 AND canceled_epoch='' AND generation_id=$7`, id, ip, expired, revision, next, reason, generation)
 	if err != nil {
 		return true, err
 	}
-	return true, tx.Commit()
+	return true, commitTx.Commit()
 }
 
 type sharedAssociationEvent struct {
@@ -411,8 +458,9 @@ func (s *DBStore) includeSharedGateway(ctx context.Context, scope SharedObservat
 		// It is checked independently from account authentication and retained in proof.
 		var leaseID string
 		var observed, until time.Time
+		// 限制 30 天时间下界，避免在千万级 device_address_leases 上回扫陈旧租约。
 		err = s.pg.backgroundDB().QueryRowContext(ctx, `SELECT l.event_id,l.observed_at,l.valid_until FROM device_address_leases l
- WHERE l.sensor_id=$1 AND l.campus_id=$2 AND l.endpoint_id=$3 AND l.ip=$4::inet AND l.action='ack' AND l.observed_at<=$5 AND l.valid_until>$6
+ WHERE l.sensor_id=$1 AND l.campus_id=$2 AND l.endpoint_id=$3 AND l.ip=$4::inet AND l.action='ack' AND l.observed_at>=$5-interval '30 days' AND l.observed_at<=$5 AND l.valid_until>$6
  AND NOT EXISTS(SELECT 1 FROM device_address_leases n WHERE n.sensor_id=l.sensor_id AND n.campus_id=l.campus_id AND n.observed_at>=l.observed_at AND n.observed_at<=$6 AND
  ((n.action='stop' AND n.endpoint_id=l.endpoint_id AND n.ip=l.ip) OR (n.action='ack' AND ((n.ip=l.ip AND n.endpoint_id<>l.endpoint_id) OR (n.endpoint_id=l.endpoint_id AND n.ip<>l.ip))))) ORDER BY l.observed_at DESC,l.event_id LIMIT 1`, scope.SensorID, scope.CampusID, "mac:"+macs[0], scope.IP, w.From, now).Scan(&leaseID, &observed, &until)
 		if err != nil && err != sql.ErrNoRows {

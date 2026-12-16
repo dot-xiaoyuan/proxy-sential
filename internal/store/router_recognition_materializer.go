@@ -255,20 +255,29 @@ func (s *DBStore) runRouterRecognitionMaterializer(ctx context.Context, sensorID
 	}
 }
 
+const routerLeaseResolveChunkSize = 100
+
 func (s *DBStore) analyzeAndWriteRouterEvents(ctx context.Context, events []normalized.Event) error {
-	return s.analyzeAndWriteRouterEventsWithResolver(ctx, events, func(event normalized.Event) evidence.RouterAssociation {
-		item, found, resolveErr := s.ResolveDeviceAt(ctx, DomainObservation{
-			IP: stringFromMap(event.Subject, "ip"), Timestamp: event.Timestamp,
-			SensorID: stringFromMap(event.Observer, "sensor_id"), CampusID: stringFromMap(event.Subject, "campus_id"),
-		})
-		if resolveErr != nil || !found {
-			return evidence.RouterAssociation{}
+	// 复用流式过滤与批量租约解析，跳过无路由器特征的纯 TTL 事件并消除 2000 条 N+1 单条租约查询。
+	scoring, _ := routerScoringEvents(events)
+	if len(scoring) == 0 {
+		return nil
+	}
+	associations := make(map[routerLeaseKey]evidence.RouterAssociation, len(scoring))
+	if s.pg != nil && s.pg.db != nil {
+		for start := 0; start < len(scoring); start += routerLeaseResolveChunkSize {
+			end := min(start+routerLeaseResolveChunkSize, len(scoring))
+			chunkResolved, err := s.pg.resolveRouterLeaseBatch(ctx, scoring[start:end])
+			if err != nil {
+				return err
+			}
+			for key, assoc := range chunkResolved {
+				associations[key] = assoc
+			}
 		}
-		association := evidence.RouterAssociation{EndpointID: item.EndpointID, Quality: "dhcp_lease", Ambiguous: item.Conflict, Reason: item.ConflictReason}
-		if strings.HasPrefix(item.EndpointID, "mac:") {
-			association.MAC = strings.TrimPrefix(item.EndpointID, "mac:")
-		}
-		return association
+	}
+	return s.analyzeAndWriteRouterEventsWithResolver(ctx, scoring, func(event normalized.Event) evidence.RouterAssociation {
+		return associations[routerLeaseKeyFromEvent(event)]
 	})
 }
 

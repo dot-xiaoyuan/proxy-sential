@@ -276,31 +276,34 @@ func (m *Manager) Activate(ctx context.Context, licenseCode, actor string) (Stat
 	if clockStatus != ClockOK {
 		return m.evaluateLocked(now), errors.New(clockDetail)
 	}
-	m.record.ClockStamp = nextStamp
 
 	claims, err := m.verifyCodeLocked(trimmed, now)
 	if err != nil {
 		return m.evaluateLocked(now), err
 	}
 
-	m.record.Project = m.project
-	m.record.MachineID = m.machineID
-	m.record.LicenseCode = trimmed
-	m.record.Algorithm = claims.Algorithm
-	m.record.LicenseType = claims.Subject
-	m.record.Revoked = false
-	m.record.RevokedReason = ""
-	m.record.ActivatedAt = now.UTC().Format(time.RFC3339)
-	m.record.ActivatedBy = strings.TrimSpace(actor)
-	if m.record.ActivatedBy == "" {
-		m.record.ActivatedBy = "admin"
+	// 在副本上构建候选记录，确保持久化失败时内存态保持原状不发生脏写入。
+	candidate := m.record
+	candidate.ClockStamp = nextStamp
+	candidate.Project = m.project
+	candidate.MachineID = m.machineID
+	candidate.LicenseCode = trimmed
+	candidate.Algorithm = claims.Algorithm
+	candidate.LicenseType = claims.Subject
+	candidate.Revoked = false
+	candidate.RevokedReason = ""
+	candidate.ActivatedAt = now.UTC().Format(time.RFC3339)
+	candidate.ActivatedBy = strings.TrimSpace(actor)
+	if candidate.ActivatedBy == "" {
+		candidate.ActivatedBy = "admin"
 	}
 
 	if m.persistence != nil {
-		if saveErr := m.persistence.SaveLicenseRecord(ctx, m.record); saveErr != nil {
+		if saveErr := m.persistence.SaveLicenseRecord(ctx, candidate); saveErr != nil {
 			return m.evaluateLocked(now), fmt.Errorf("保存授权信息失败: %w", saveErr)
 		}
 	}
+	m.record = candidate
 	return m.evaluateLocked(now), nil
 }
 

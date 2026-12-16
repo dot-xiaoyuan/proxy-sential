@@ -6915,7 +6915,7 @@ components:
       type: object
       required: [observation_id, sensor_id, ip, status, confidence, signal_groups, reasons, conflicts, coverage_state, rule_version, first_seen, last_seen, window_start, window_end, expires_at, router, score_components, feature_samples, event_ids, known_device_count, known_devices]
       properties:
-        confirmation_basis: { type: string, enum: [authenticated_router, ieee1905_association] }
+        confirmation_basis: { type: string, enum: [authenticated_router, ieee1905_association, persistent_router_oui_nat, persistent_cross_ttl_nat] }
         decision_id: { type: string }
         case_id: { type: string }
         action_id: { type: string }
@@ -8234,6 +8234,7 @@ components:
         risk_status: { type: string, enum: [confirmed, router, suspected, exempt, normal] }
         risk_reason: { type: string }
         shared_outcome: { type: string }
+        shared_basis: { type: string }
         started_at: { type: string, format: date-time }
         last_confirmed_at: { type: string, format: date-time }
         last_seen: { type: string, format: date-time }
@@ -8298,6 +8299,7 @@ components:
         router_brand: { type: string }
         router_model: { type: string }
         shared_outcome: { type: string }
+        shared_basis: { type: string }
     OnlineAccountItem:
       type: object
       required: [account_id, device_count, session_count, risk_status, has_router, ips, devices]
@@ -8778,7 +8780,7 @@ components:
         role_input: { type: string }
         decision_id: { type: string }
         session_generation: { type: string }
-        confirmation_basis: { type: string, enum: [authenticated_router, ieee1905_association] }
+        confirmation_basis: { type: string, enum: [authenticated_router, ieee1905_association, persistent_router_oui_nat, persistent_cross_ttl_nat] }
         observation_id: { type: string }
         generation_id: { type: string }
         status: { type: string, enum: [confirmed] }

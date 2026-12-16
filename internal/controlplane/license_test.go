@@ -155,6 +155,8 @@ func TestLicenseGateBlocksBusinessAPIAndAllowsActivationInReadOnlyMode(t *testin
 		{http.MethodPost, "/policy-executions/e1/execute"},
 		{http.MethodPost, "/notifications/outbox/n1/retry"},
 		{http.MethodPost, "/behavior-reports/outbox/r1/retry"},
+		{http.MethodPost, "/shared-access/reviews/rev-1/disconnect"},
+		{http.MethodPost, "/shared-access/reviews/rev-1/disconnect-preview"},
 	}
 	for _, tc := range blockedMutations {
 		if licenseGateAllowedPath(tc.method, tc.path) {

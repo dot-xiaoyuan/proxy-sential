@@ -10,6 +10,7 @@ import { can } from '../../shared/auth/permissions'
 import { policiesAPI } from '../policies/api'
 import { evidenceReviewReason } from '../../shared/evidenceReview'
 import { detailPath } from '../../shared/routing/returnTo'
+import { isRouterConfirmationBasis } from '../../shared/sharedAccessBasis'
 import {
   AppDetailDrawer,
   AppErrorAlert,
@@ -23,6 +24,7 @@ import { summarizeDeviceTypes } from '../../entities/device/deviceTypeLabels'
 import type { EnforcementAction, SharedPolicyDecision } from '../../shared/api/types'
 import {
   behaviorSignals,
+  coverageLabels,
   routerProfileLabel,
   type SharedBehavior,
   type SharedBehaviorDetail,
@@ -324,8 +326,10 @@ export function useSharedTraceData({
   const durationText = formatDurationText(startAt, endAt)
   const routerInfo = routerSummaryInfo(activeObservation?.router)
   const hasRouterAuth =
-    activeObservation?.confirmation_basis === 'authenticated_router' ||
-    Boolean(primaryDecision?.evidence?.authenticated_router)
+    isRouterConfirmationBasis(activeObservation?.confirmation_basis) ||
+    Boolean(primaryDecision?.evidence?.authenticated_router) ||
+    isRouterConfirmationBasis(primaryDecision?.attribution?.confirmation_basis) ||
+    isRouterConfirmationBasis(primaryDecision?.evidence?.persistent_nat_proof?.basis)
 
   const timelineItems = useMemo(() => {
     const events: SharedTimelineEvent[] = [...(extraEvents ?? [])]
@@ -834,7 +838,8 @@ export function SharedTraceDrawer({
               )}
               {activeObservation?.coverage_state && (
                 <Descriptions.Item label="采集覆盖状态">
-                  {activeObservation.coverage_state}
+                  {coverageLabels[activeObservation.coverage_state] ??
+                    activeObservation.coverage_state}
                 </Descriptions.Item>
               )}
               {(activeObservation?.signal_groups?.length ?? 0) > 0 && (

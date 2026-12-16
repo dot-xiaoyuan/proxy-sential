@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookOutlined,
   CopyOutlined,
@@ -51,7 +51,7 @@ import type {
   OpenRouterListResponse,
 } from '../shared/api/types'
 import { can } from '../shared/auth/permissions'
-import { AppListHeader, copyTextToClipboard, formatDateTime } from '../shared/ui'
+import { AppErrorAlert, AppListHeader, copyTextToClipboard, formatDateTime } from '../shared/ui'
 import { Notice } from '../shared/ui/Notice'
 import {
   ALL_OPEN_API_DOC_ITEMS,
@@ -87,6 +87,13 @@ const VERDICT_META: Record<'confirmed' | 'suspected' | 'none', { label: string; 
   confirmed: { label: '已确认', color: 'red' },
   suspected: { label: '疑似线索', color: 'gold' },
   none: { label: '未发现', color: 'default' },
+}
+
+function getVerdictMeta(verdict?: string): { label: string; color: string } {
+  if (verdict && verdict in VERDICT_META) {
+    return VERDICT_META[verdict as keyof typeof VERDICT_META]
+  }
+  return { label: verdict || '—', color: 'default' }
 }
 
 function getServerOrigin(): string {
@@ -160,21 +167,21 @@ export function OpenApiPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const { message: messageApi } = App.useApp()
 
-  const initialTab = (searchParams.get('tab') as MainTabKey | null) || 'docs'
-  const [activeTab, setActiveTab] = useState<MainTabKey>(
-    initialTab === 'tokens' || initialTab === 'logs' ? initialTab : 'docs',
-  )
+  const rawTab = searchParams.get('tab')
+  const activeTab: MainTabKey =
+    rawTab === 'tokens' || rawTab === 'logs' ? rawTab : 'docs'
 
-  const initialDocId = searchParams.get('doc') || 'api-by-ip'
-  const [selectedDocId, setSelectedDocId] = useState<string>(
-    ALL_OPEN_API_DOC_ITEMS.some((d) => d.id === initialDocId) ? initialDocId : 'api-by-ip',
-  )
+  const rawDocId = searchParams.get('doc') || 'api-by-ip'
+  const selectedDocId = ALL_OPEN_API_DOC_ITEMS.some((d) => d.id === rawDocId)
+    ? rawDocId
+    : 'api-by-ip'
   const [treeSearch, setTreeSearch] = useState('')
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [codeLang, setCodeLang] = useState<CodeExampleLang>('curl')
   const [mcpClientKind, setMcpClientKind] = useState<McpClientKind>('http')
 
-  // 在线调试状态
+  // 在线调试状态与请求中止控制器（防止切换文档或连续点击时旧响应覆写新结果）
+  const debugAbortRef = useRef<AbortController | null>(null)
   const [debugOpen, setDebugOpen] = useState(false)
   const [debugInput, setDebugInput] = useState('')
   const [debugDays, setDebugDays] = useState<number>(7)
@@ -184,6 +191,12 @@ export function OpenApiPage() {
   const [ipResult, setIpResult] = useState<OpenIPRouterStatusResponse | null>(null)
   const [accountResult, setAccountResult] = useState<OpenAccountRouterStatusResponse | null>(null)
   const [routersResult, setRoutersResult] = useState<OpenRouterListResponse | null>(null)
+
+  useEffect(() => {
+    return () => {
+      debugAbortRef.current?.abort()
+    }
+  }, [])
 
   // Token 管理与调用流水状态
   const tokensQuery = useApiTokens(canManageTokens)
@@ -287,7 +300,9 @@ export function OpenApiPage() {
   }, [mcpClientKind, mcpEndpoint])
 
   function handleSelectDoc(docId: string) {
-    setSelectedDocId(docId)
+    debugAbortRef.current?.abort()
+    debugAbortRef.current = null
+    setDebugLoading(false)
     setDebugOpen(false)
     setDebugError(null)
     setIpResult(null)
@@ -302,7 +317,6 @@ export function OpenApiPage() {
 
   function handleTabChange(nextKey: string) {
     const key = nextKey as MainTabKey
-    setActiveTab(key)
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev)
       next.set('tab', key)
@@ -336,6 +350,10 @@ export function OpenApiPage() {
       messageApi.warning(activeDoc.debugKind === 'by-ip' ? '请输入 IP 地址' : '请输入认证账号')
       return
     }
+    debugAbortRef.current?.abort()
+    const controller = new AbortController()
+    debugAbortRef.current = controller
+    const { signal } = controller
     setDebugLoading(true)
     setDebugError(null)
     setIpResult(null)
@@ -343,24 +361,39 @@ export function OpenApiPage() {
     setRoutersResult(null)
     try {
       if (activeDoc.debugKind === 'by-ip') {
-        const res = await api.openRouterStatusByIP(target, debugDays, debugIncludeHistory)
+        const res = await api.openRouterStatusByIP(target, debugDays, debugIncludeHistory, signal)
+        if (signal.aborted) return
         setIpResult(res)
       } else if (activeDoc.debugKind === 'by-account') {
-        const res = await api.openRouterStatusByAccount(target, debugDays, debugIncludeHistory)
+        const res = await api.openRouterStatusByAccount(
+          target,
+          debugDays,
+          debugIncludeHistory,
+          signal,
+        )
+        if (signal.aborted) return
         setAccountResult(res)
       } else {
-        const res = await api.openRouters({
-          category: 'router',
-          online_only: true,
-          q: target || undefined,
-          limit: 10,
-        })
+        const res = await api.openRouters(
+          {
+            category: 'router',
+            online_only: true,
+            q: target || undefined,
+            limit: 10,
+          },
+          signal,
+        )
+        if (signal.aborted) return
         setRoutersResult(res)
       }
     } catch (err) {
+      if (signal.aborted) return
       setDebugError(err instanceof Error ? err.message : '调试调用失败')
     } finally {
-      setDebugLoading(false)
+      if (debugAbortRef.current === controller) {
+        debugAbortRef.current = null
+        setDebugLoading(false)
+      }
     }
   }
 
@@ -714,14 +747,16 @@ export function OpenApiPage() {
                               {activeSingleResult.summary}
                             </span>
                             <Space wrap size={6}>
-                              <Tag color={VERDICT_META[activeSingleResult.router_verdict].color}>
-                                路由器：{VERDICT_META[activeSingleResult.router_verdict].label}
+                              <Tag color={getVerdictMeta(activeSingleResult.router_verdict).color}>
+                                路由器：{getVerdictMeta(activeSingleResult.router_verdict).label}
                               </Tag>
                               <Tag
-                                color={VERDICT_META[activeSingleResult.shared_proxy_verdict].color}
+                                color={
+                                  getVerdictMeta(activeSingleResult.shared_proxy_verdict).color
+                                }
                               >
                                 共享代理：
-                                {VERDICT_META[activeSingleResult.shared_proxy_verdict].label}
+                                {getVerdictMeta(activeSingleResult.shared_proxy_verdict).label}
                               </Tag>
                             </Space>
                           </div>
@@ -945,6 +980,16 @@ export function OpenApiPage() {
                     showIcon
                     title="仅系统管理员可签发或吊销 API Token，当前角色可浏览完整接口文档。"
                   />
+                ) : tokensQuery.isError ? (
+                  <AppErrorAlert
+                    title="API Token 列表读取失败"
+                    message={tokensQuery.error instanceof Error ? tokensQuery.error.message : undefined}
+                    action={
+                      <Button size="small" onClick={() => void tokensQuery.refetch()}>
+                        重试
+                      </Button>
+                    }
+                  />
                 ) : (
                   <Table<APITokenRecord>
                     rowKey="token_id"
@@ -999,68 +1044,84 @@ export function OpenApiPage() {
                         </Button>
                       </Space>
                     </div>
-                    <Table<APITokenCallLog>
-                      size="small"
-                      rowKey="id"
-                      loading={callLogsQuery.isLoading}
-                      dataSource={callLogsQuery.data?.items ?? []}
-                      pagination={{ pageSize: 20, showSizeChanger: false }}
-                      locale={{ emptyText: '暂无外部 API / MCP 调用记录。' }}
-                      columns={[
-                        {
-                          title: '时间',
-                          dataIndex: 'created_at',
-                          width: 170,
-                          render: (v: string) => formatDateTime(v),
-                        },
-                        {
-                          title: '凭证名称',
-                          dataIndex: 'token_name',
-                          width: 150,
-                          render: (v: string, rec) => v || rec.token_id,
-                        },
-                        {
-                          title: '来源 IP',
-                          dataIndex: 'client_ip',
-                          width: 140,
-                          render: (v?: string) => v || '—',
-                        },
-                        {
-                          title: '接口 / MCP 工具',
-                          key: 'endpoint',
-                          render: (_, rec) => (
-                            <Space wrap size={6}>
-                              <Tag color={rec.method === 'POST' ? 'green' : 'blue'}>
-                                {rec.method}
+                    {callLogsQuery.isError ? (
+                      <AppErrorAlert
+                        title="外部调用流水读取失败"
+                        message={
+                          callLogsQuery.error instanceof Error
+                            ? callLogsQuery.error.message
+                            : undefined
+                        }
+                        action={
+                          <Button size="small" onClick={() => void callLogsQuery.refetch()}>
+                            重试
+                          </Button>
+                        }
+                      />
+                    ) : (
+                      <Table<APITokenCallLog>
+                        size="small"
+                        rowKey="id"
+                        loading={callLogsQuery.isLoading}
+                        dataSource={callLogsQuery.data?.items ?? []}
+                        pagination={{ pageSize: 20, showSizeChanger: false }}
+                        locale={{ emptyText: '暂无外部 API / MCP 调用记录。' }}
+                        columns={[
+                          {
+                            title: '时间',
+                            dataIndex: 'created_at',
+                            width: 170,
+                            render: (v: string) => formatDateTime(v),
+                          },
+                          {
+                            title: '凭证名称',
+                            dataIndex: 'token_name',
+                            width: 150,
+                            render: (v: string, rec) => v || rec.token_id,
+                          },
+                          {
+                            title: '来源 IP',
+                            dataIndex: 'client_ip',
+                            width: 140,
+                            render: (v?: string) => v || '—',
+                          },
+                          {
+                            title: '接口 / MCP 工具',
+                            key: 'endpoint',
+                            render: (_, rec) => (
+                              <Space wrap size={6}>
+                                <Tag color={rec.method === 'POST' ? 'green' : 'blue'}>
+                                  {rec.method}
+                                </Tag>
+                                <code className="open-api-endpoint-code">{rec.endpoint}</code>
+                                {rec.tool_name ? <Tag color="purple">{rec.tool_name}</Tag> : null}
+                              </Space>
+                            ),
+                          },
+                          {
+                            title: '查询目标',
+                            dataIndex: 'target',
+                            render: (v?: string) => v || '—',
+                          },
+                          {
+                            title: '状态码',
+                            dataIndex: 'status_code',
+                            width: 90,
+                            render: (code: number) => (
+                              <Tag color={code < 400 ? 'green' : code === 429 ? 'gold' : 'red'}>
+                                {code}
                               </Tag>
-                              <code className="open-api-endpoint-code">{rec.endpoint}</code>
-                              {rec.tool_name ? <Tag color="purple">{rec.tool_name}</Tag> : null}
-                            </Space>
-                          ),
-                        },
-                        {
-                          title: '查询目标',
-                          dataIndex: 'target',
-                          render: (v?: string) => v || '—',
-                        },
-                        {
-                          title: '状态码',
-                          dataIndex: 'status_code',
-                          width: 90,
-                          render: (code: number) => (
-                            <Tag color={code < 400 ? 'green' : code === 429 ? 'gold' : 'red'}>
-                              {code}
-                            </Tag>
-                          ),
-                        },
-                        {
-                          title: '耗时',
-                          dataIndex: 'duration_ms',
-                          width: 90,
-                          render: (ms: number) => `${ms} ms`,
-                        },
-                      ]}
-                    />
+                            ),
+                          },
+                          {
+                            title: '耗时',
+                            dataIndex: 'duration_ms',
+                            width: 90,
+                            render: (ms: number) => `${ms} ms`,
+                          },
+                        ]}
+                      />
+                    )}
                   </>
                 )}
               </div>
