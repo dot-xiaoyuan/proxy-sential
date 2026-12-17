@@ -529,8 +529,8 @@ export const OPEN_API_DOC_GROUPS: OpenApiDocGroup[] = [
           { key: 'limit', name: 'limit', type: '整数', required: false, description: '每页数量（1–100，默认 20）。', example: '20' },
         ],
         responseFields: [
-          { key: 'counts', name: 'counts', type: '对象', description: '当前筛选盘子的统计分布（total、online、router_confirmed、router_suspected、shared_confirmed、shared_suspected）。' },
-          { key: 'items', name: 'items', type: '数组', description: '路由器与共享代理明细列表。' },
+          { key: 'counts', name: 'counts', type: '对象', description: '当前筛选盘子按物理终端合并去重后的统计分布（total、online、router_confirmed、router_suspected、shared_confirmed、shared_suspected）。' },
+          { key: 'items', name: 'items', type: '数组', description: '按物理终端合并去重后的路由器与共享代理明细列表，双栈设备同时附带 ipv4、ipv6、ips 字段。' },
           { key: 'page', name: 'page', type: '对象', description: '分页信息（page、limit、total、has_more）。' },
         ],
         buildCurl: (origin) =>
@@ -547,6 +547,10 @@ export const OPEN_API_DOC_GROUPS: OpenApiDocGroup[] = [
               {
                 online: true,
                 ip: '10.133.3.149',
+                ip_family: 'ipv4',
+                ipv4: '10.133.3.149',
+                ipv6: '240c:c901:2:ce32:9e47:82ff:fefa:15fa',
+                ips: ['10.133.3.149', '240c:c901:2:ce32:9e47:82ff:fefa:15fa'],
                 account_id: '416100260049',
                 mac: '9c:47:82:fa:15:fa',
                 router_verdict: 'suspected',

@@ -716,7 +716,7 @@ export function BehaviorAnomaliesPage() {
           title="异常上网行为提醒"
           count={
             listQuery.data
-              ? `共 ${listQuery.data.total} 条${ov ? ` · 涉及 ${ov.affected_ips} 台设备` : ''}`
+              ? `共 ${listQuery.data.total} 条${ov ? ` · 涉及 ${ov.affected_ips} 个 IP` : ''}`
               : undefined
           }
           description={

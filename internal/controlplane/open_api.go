@@ -201,6 +201,9 @@ type OpenRouterListItem struct {
 	Online             bool     `json:"online"`
 	IP                 string   `json:"ip"`
 	IPFamily           string   `json:"ip_family,omitempty"`
+	IPv4               string   `json:"ipv4,omitempty"`
+	IPv6               string   `json:"ipv6,omitempty"`
+	IPs                []string `json:"ips,omitempty"`
 	AccountID          string   `json:"account_id,omitempty"`
 	CampusID           string   `json:"campus_id,omitempty"`
 	EndpointID         string   `json:"endpoint_id,omitempty"`
@@ -453,14 +456,21 @@ func normalizeOpenMACKey(mac, endpointID string) string {
 	return b.String()
 }
 
-func openPhysicalDeviceKey(cur OpenCurrentIPStatus) string {
-	if macKey := normalizeOpenMACKey(cur.MAC, cur.EndpointID); macKey != "" {
+func openPhysicalDeviceKeyFromFields(mac, endpointID, ip string) string {
+	if macKey := normalizeOpenMACKey(mac, endpointID); macKey != "" {
 		return "mac:" + macKey
 	}
-	if ep := strings.ToLower(strings.TrimSpace(cur.EndpointID)); ep != "" {
+	if ep := strings.ToLower(strings.TrimSpace(endpointID)); ep != "" {
 		return "ep:" + ep
 	}
-	return "ip:" + strings.ToLower(strings.TrimSpace(cur.IP))
+	if normIP, _, ok := normalizeOpenIP(ip); ok {
+		return "ip:" + strings.ToLower(normIP)
+	}
+	return "ip:" + strings.ToLower(strings.TrimSpace(ip))
+}
+
+func openPhysicalDeviceKey(cur OpenCurrentIPStatus) string {
+	return openPhysicalDeviceKeyFromFields(cur.MAC, cur.EndpointID, cur.IP)
 }
 
 func openRiskStatusRank(status string) int {
@@ -1589,32 +1599,54 @@ func (s *Server) queryOpenRouterList(ctx context.Context, verdictFilter, categor
 
 	itemsMap := map[string]OpenRouterListItem{}
 	mergeItem := func(candidate OpenRouterListItem) {
-		key := strings.ToLower(strings.TrimSpace(candidate.IP)) + "|" + strings.ToLower(strings.TrimSpace(candidate.MAC)) + "|" + strings.ToLower(strings.TrimSpace(candidate.AccountID))
+		key := openPhysicalDeviceKeyFromFields(candidate.MAC, candidate.EndpointID, candidate.IP)
 		if existing, ok := itemsMap[key]; ok {
-			if candidate.Online && !existing.Online {
-				existing.Online = true
-			}
+			candidateStrongerRouter := verdictRank(candidate.RouterVerdict) > verdictRank(existing.RouterVerdict)
+			candidatePromotesOnline := candidate.Online && !existing.Online
+
+			existing.Online = existing.Online || candidate.Online
+			existing.IP, existing.IPFamily, existing.IPv4, existing.IPv6, existing.IPs = mergeOpenIPs(
+				OpenCurrentIPStatus{IP: existing.IP, IPFamily: existing.IPFamily, IPv4: existing.IPv4, IPv6: existing.IPv6, IPs: existing.IPs},
+				OpenCurrentIPStatus{IP: candidate.IP, IPFamily: candidate.IPFamily, IPv4: candidate.IPv4, IPv6: candidate.IPv6, IPs: candidate.IPs},
+			)
 			existing.RouterVerdict = maxVerdict(existing.RouterVerdict, candidate.RouterVerdict)
 			existing.SharedProxyVerdict = maxVerdict(existing.SharedProxyVerdict, candidate.SharedProxyVerdict)
 			if candidate.Confidence > existing.Confidence {
 				existing.Confidence = candidate.Confidence
 			}
-			if existing.Brand == "" {
+			existing.EvidenceSummary = mergeOpenEvidence(existing.EvidenceSummary, candidate.EvidenceSummary)
+			if (strings.TrimSpace(existing.AccountID) == "" || candidatePromotesOnline) && strings.TrimSpace(candidate.AccountID) != "" {
+				existing.AccountID = candidate.AccountID
+			}
+			if (strings.TrimSpace(existing.CampusID) == "" || candidatePromotesOnline) && strings.TrimSpace(candidate.CampusID) != "" {
+				existing.CampusID = candidate.CampusID
+			}
+			if strings.TrimSpace(existing.EndpointID) == "" && strings.TrimSpace(candidate.EndpointID) != "" {
+				existing.EndpointID = candidate.EndpointID
+			}
+			if strings.TrimSpace(existing.MAC) == "" && strings.TrimSpace(candidate.MAC) != "" {
+				existing.MAC = candidate.MAC
+			}
+			if (strings.TrimSpace(existing.VLAN) == "" || candidatePromotesOnline) && strings.TrimSpace(candidate.VLAN) != "" {
+				existing.VLAN = candidate.VLAN
+			}
+			if (strings.TrimSpace(existing.NASIP) == "" || candidatePromotesOnline) && strings.TrimSpace(candidate.NASIP) != "" {
+				existing.NASIP = candidate.NASIP
+			}
+			if (!isValidOpenMetaValue(existing.Brand) || candidateStrongerRouter) && isValidOpenMetaValue(candidate.Brand) {
 				existing.Brand = candidate.Brand
 			}
-			if existing.Model == "" {
+			if (!isValidOpenMetaValue(existing.Model) || candidateStrongerRouter) && isValidOpenMetaValue(candidate.Model) {
 				existing.Model = candidate.Model
 			}
-			if candidate.LastSeen > existing.LastSeen {
-				existing.LastSeen = candidate.LastSeen
-			}
+			existing.LastSeen = pickLaterOpenTime(existing.LastSeen, candidate.LastSeen)
 			itemsMap[key] = existing
 			return
 		}
 		itemsMap[key] = candidate
 	}
 
-	// 1. 单次读取当前在线快照中的全部风险设备（confirmed/suspected/router），彻底消除最多 40 次全快照重扫与静默吞错。
+	// 1. 单次读取当前在线快照中的全部风险设备（confirmed/suspected/router），按物理终端合并双栈后再入表。
 	riskRows, riskAsOf, riskErr := s.lookupOpenRiskOnlineIPs(ctx, q)
 	if riskErr != nil {
 		return OpenRouterListResponse{}, fmt.Errorf("查询当前在线路由器/共享名单失败: %w", riskErr)
@@ -1622,8 +1654,7 @@ func (s *Server) queryOpenRouterList(ctx context.Context, verdictFilter, categor
 	if riskAsOf != "" {
 		asOf = riskAsOf
 	}
-	for _, row := range riskRows {
-		cur := onlineIPItemToOpenCurrent(row)
+	for _, cur := range mergeOpenOnlineDevices(riskRows) {
 		if cur.RouterVerdict == openVerdictNone && cur.SharedProxyVerdict == openVerdictNone {
 			continue
 		}
@@ -1631,6 +1662,9 @@ func (s *Server) queryOpenRouterList(ctx context.Context, verdictFilter, categor
 			Online:             true,
 			IP:                 cur.IP,
 			IPFamily:           cur.IPFamily,
+			IPv4:               cur.IPv4,
+			IPv6:               cur.IPv6,
+			IPs:                cur.IPs,
 			AccountID:          cur.AccountID,
 			CampusID:           cur.CampusID,
 			EndpointID:         cur.EndpointID,
@@ -1674,11 +1708,28 @@ func (s *Server) queryOpenRouterList(ctx context.Context, verdictFilter, categor
 					if rec.RouterVerdict == openVerdictNone && rec.SharedProxyVerdict == openVerdictNone {
 						continue
 					}
-					_, family, _ := normalizeOpenIP(rec.IP)
+					ip := strings.TrimSpace(rec.IP)
+					var family, ipv4, ipv6 string
+					var ips []string
+					if ip != "" {
+						if normIP, fam, ok := normalizeOpenIP(ip); ok {
+							ip = normIP
+							family = fam
+							if fam == "ipv4" {
+								ipv4 = normIP
+							} else if fam == "ipv6" {
+								ipv6 = normIP
+							}
+						}
+						ips = []string{ip}
+					}
 					mergeItem(OpenRouterListItem{
 						Online:             false,
-						IP:                 rec.IP,
+						IP:                 ip,
 						IPFamily:           family,
+						IPv4:               ipv4,
+						IPv6:               ipv6,
+						IPs:                ips,
 						AccountID:          rec.AccountID,
 						EndpointID:         a.EndpointID,
 						MAC:                rec.MAC,
@@ -1704,7 +1755,8 @@ func (s *Server) queryOpenRouterList(ctx context.Context, verdictFilter, categor
 	filtered := make([]OpenRouterListItem, 0, len(itemsMap))
 	for _, item := range itemsMap {
 		if qLower != "" {
-			blob := strings.ToLower(strings.Join([]string{item.IP, item.AccountID, item.MAC, item.Brand, item.Model, item.VLAN}, " "))
+			fields := append([]string{item.IP, item.IPv4, item.IPv6, item.AccountID, item.MAC, item.Brand, item.Model, item.VLAN}, item.IPs...)
+			blob := strings.ToLower(strings.Join(fields, " "))
 			if !strings.Contains(blob, qLower) {
 				continue
 			}

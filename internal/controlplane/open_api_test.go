@@ -1340,3 +1340,156 @@ func TestOpenAPIAccountDualStackMergesPhysicalDevice(t *testing.T) {
 		t.Fatalf("expected MCP account query to return 1 merged device, got %+v", mcpPayload.Result)
 	}
 }
+
+func TestOpenAPIRoutersListAndMCPDualStackDedup(t *testing.T) {
+	s, openToken, mcpToken := newTestOpenAPIServer(t)
+	reader := s.reader.(*fakeOpenAPIReader)
+
+	earlier := "2026-12-17T08:00:00Z"
+	mid := "2026-12-17T08:15:00Z"
+	later := "2026-12-17T08:30:00Z"
+
+	// 清空默认夹具，仅保留同一台双栈物理路由器（在线 IPv6 + 在线 IPv4 + 历史不同 IP 的 router_assessment）
+	reader.onlineIPs = []store.OnlineIPItem{
+		{
+			IP:              "240c:c901:2:ce32:aa:bb:cc:11",
+			IPFamily:        "ipv6",
+			AccountID:       "20260001",
+			CampusID:        "ncu-main",
+			EndpointID:      "mac:aa:bb:cc:dd:ee:ff",
+			MAC:             "",
+			VLAN:            "",
+			DeviceType:      "unknown",
+			ConfidenceScore: 0.72,
+			RiskStatus:      "suspected",
+			SharedOutcome:   "candidate",
+			RiskReason:      "共享特征：并发多端特征",
+			StartedAt:       earlier,
+			LastSeen:        earlier,
+		},
+		{
+			IP:              "10.133.9.10",
+			IPFamily:        "ipv4",
+			AccountID:       "20260001",
+			CampusID:        "ncu-main",
+			EndpointID:      "mac:aa:bb:cc:dd:ee:ff",
+			MAC:             "AA-BB-CC-DD-EE-FF",
+			VLAN:            "3010",
+			NASIP:           "10.0.0.1",
+			DeviceType:      "router",
+			Brand:           "TP-Link",
+			Model:           "TL-XDR5430",
+			ConfidenceScore: 0.92,
+			IsRouter:        true,
+			RouterStatus:    "confirmed",
+			RouterBrand:     "TP-Link",
+			RouterModel:     "TL-XDR5430",
+			RiskStatus:      "confirmed",
+			SharedOutcome:   "confirmed",
+			RiskReason:      "命中路由器协议指纹",
+			StartedAt:       mid,
+			LastSeen:        mid,
+		},
+	}
+	reader.assessments = []evidence.RouterAssessment{
+		{
+			AssessmentID:    "ra-dual-stack-hist",
+			EndpointID:      "mac:aa:bb:cc:dd:ee:ff",
+			IP:              "10.133.9.99",
+			MAC:             "aa:bb:cc:dd:ee:ff",
+			Status:          "confirmed",
+			ConfirmedRouter: true,
+			Brand:           "TP-Link",
+			Model:           "TL-XDR5430",
+			Confidence:      95,
+			AuthBindings:    []evidence.RouterAuthBinding{{AccountID: "old_account"}},
+			VLANs:           []string{"3010"},
+			Evidence:        []evidence.RouterEvidence{{Explanation: "历史 OUI 与管理口指纹"}},
+			FirstSeen:       earlier,
+			LastSeen:        later,
+		},
+	}
+
+	// 1. GET /api/v1/open/routers?online_only=true：双栈在线路由器合并为 1 条
+	reqOnline := httptest.NewRequest(http.MethodGet, "/api/v1/open/routers?online_only=true", nil)
+	reqOnline.Header.Set("Authorization", "Bearer "+openToken)
+	recOnline := httptest.NewRecorder()
+	s.serveAPI(recOnline, reqOnline)
+	if recOnline.Code != http.StatusOK {
+		t.Fatalf("routers online_only=true got %d: %s", recOnline.Code, recOnline.Body.String())
+	}
+	var onlineResp OpenRouterListResponse
+	if err := json.Unmarshal(recOnline.Body.Bytes(), &onlineResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(onlineResp.Items) != 1 || onlineResp.Page.Total != 1 {
+		t.Fatalf("expected 1 merged router item, got len=%d page=%+v", len(onlineResp.Items), onlineResp.Page)
+	}
+	if onlineResp.Counts.Total != 1 || onlineResp.Counts.Online != 1 || onlineResp.Counts.RouterConfirmed != 1 || onlineResp.Counts.SharedConfirmed != 1 {
+		t.Fatalf("unexpected online counts: %+v", onlineResp.Counts)
+	}
+	item := onlineResp.Items[0]
+	if !item.Online || item.IP != "10.133.9.10" || item.IPFamily != "ipv4" || item.IPv4 != "10.133.9.10" || item.IPv6 != "240c:c901:2:ce32:aa:bb:cc:11" {
+		t.Fatalf("unexpected online merged item IPs: %+v", item)
+	}
+	if len(item.IPs) != 2 || item.IPs[0] != "10.133.9.10" || item.IPs[1] != "240c:c901:2:ce32:aa:bb:cc:11" {
+		t.Fatalf("unexpected online merged ips slice: %+v", item.IPs)
+	}
+	if item.RouterVerdict != openVerdictConfirmed || item.SharedProxyVerdict != openVerdictConfirmed || item.Confidence != 92 || len(item.EvidenceSummary) != 2 {
+		t.Fatalf("unexpected online merged item verdicts/evidence: %+v", item)
+	}
+
+	// 2. GET /api/v1/open/routers?online_only=false：与历史评估按物理终端合并去重，仍为 1 条
+	reqAll := httptest.NewRequest(http.MethodGet, "/api/v1/open/routers?online_only=false", nil)
+	reqAll.Header.Set("Authorization", "Bearer "+openToken)
+	recAll := httptest.NewRecorder()
+	s.serveAPI(recAll, reqAll)
+	if recAll.Code != http.StatusOK {
+		t.Fatalf("routers online_only=false got %d: %s", recAll.Code, recAll.Body.String())
+	}
+	var allResp OpenRouterListResponse
+	if err := json.Unmarshal(recAll.Body.Bytes(), &allResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(allResp.Items) != 1 || allResp.Page.Total != 1 {
+		t.Fatalf("expected 1 deduped item with online_only=false, got len=%d page=%+v items=%+v", len(allResp.Items), allResp.Page, allResp.Items)
+	}
+	if allResp.Counts.Total != 1 || allResp.Counts.Online != 1 || allResp.Counts.RouterConfirmed != 1 || allResp.Counts.SharedConfirmed != 1 {
+		t.Fatalf("unexpected counts with online_only=false: %+v", allResp.Counts)
+	}
+	merged := allResp.Items[0]
+	if !merged.Online || merged.AccountID != "20260001" || merged.IP != "10.133.9.10" || merged.IPFamily != "ipv4" {
+		t.Fatalf("expected online fields preserved after merging history, got %+v", merged)
+	}
+	if merged.IPv4 != "10.133.9.10" || merged.IPv6 != "240c:c901:2:ce32:aa:bb:cc:11" || len(merged.IPs) != 3 {
+		t.Fatalf("expected ipv4/ipv6/ips merged and deduped, got ipv4=%q ipv6=%q ips=%+v", merged.IPv4, merged.IPv6, merged.IPs)
+	}
+	if merged.Confidence != 95 || merged.LastSeen != later || len(merged.EvidenceSummary) != 3 {
+		t.Fatalf("expected max confidence/last_seen and merged evidence, got %+v", merged)
+	}
+
+	// 3. MCP list_router_devices（online_only=false）同样仅返回 1 条且含 ipv4/ipv6/ips
+	mcpReq := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"list_router_devices","arguments":{"online_only":false,"limit":10}}}`))
+	mcpReq.Header.Set("Authorization", "Bearer "+mcpToken)
+	mcpRec := httptest.NewRecorder()
+	s.serveAPI(mcpRec, mcpReq)
+	if mcpRec.Code != http.StatusOK {
+		t.Fatalf("mcp list_router_devices got %d: %s", mcpRec.Code, mcpRec.Body.String())
+	}
+	var mcpPayload struct {
+		Result struct {
+			IsError           bool                   `json:"isError"`
+			StructuredContent OpenRouterListResponse `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(mcpRec.Body.Bytes(), &mcpPayload); err != nil {
+		t.Fatal(err)
+	}
+	sc := mcpPayload.Result.StructuredContent
+	if mcpPayload.Result.IsError || len(sc.Items) != 1 || sc.Page.Total != 1 || sc.Counts.Total != 1 || sc.Counts.Online != 1 || sc.Counts.RouterConfirmed != 1 {
+		t.Fatalf("unexpected MCP list_router_devices response: %+v", mcpPayload.Result)
+	}
+	if sc.Items[0].IPv4 != "10.133.9.10" || sc.Items[0].IPv6 != "240c:c901:2:ce32:aa:bb:cc:11" || len(sc.Items[0].IPs) != 3 {
+		t.Fatalf("unexpected MCP item dual-stack fields: %+v", sc.Items[0])
+	}
+}

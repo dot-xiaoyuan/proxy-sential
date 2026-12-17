@@ -137,6 +137,7 @@ describe('BehaviorAnomaliesPage', () => {
 
     expect(await screen.findByText('10.151.135.29')).toBeInTheDocument()
     expect(screen.getByText('2023001841')).toBeInTheDocument()
+    expect(screen.getByText(/涉及 2 个 IP/)).toBeInTheDocument()
     // 列表默认不直接展开详细推测说明，点击「推测说明」后按需展示
     expect(screen.queryByText('主机 10.151.135.29 访问临时内网穿透域名 5 次。')).not.toBeInTheDocument()
     fireEvent.click(screen.getByText('推测说明'))
