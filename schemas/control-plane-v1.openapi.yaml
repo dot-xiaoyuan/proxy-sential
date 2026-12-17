@@ -12034,6 +12034,11 @@ components:
         online: { type: boolean }
         ip: { type: string }
         ip_family: { type: string }
+        ipv4: { type: string }
+        ipv6: { type: string }
+        ips:
+          type: array
+          items: { type: string }
         account_id: { type: string }
         campus_id: { type: string }
         endpoint_id: { type: string }

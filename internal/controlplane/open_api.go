@@ -78,11 +78,14 @@ func (c *openHistoryCache) set(key string, records []OpenHistoricalRecord, now t
 
 var globalOpenHistoryCache openHistoryCache
 
-// OpenCurrentIPStatus 表示目标 IP 当前认证在线状态与实时判定。
+// OpenCurrentIPStatus 表示目标 IP 或物理终端当前认证在线状态与实时判定。
 type OpenCurrentIPStatus struct {
 	Online             bool     `json:"online"`
 	IP                 string   `json:"ip"`
 	IPFamily           string   `json:"ip_family,omitempty"`
+	IPv4               string   `json:"ipv4,omitempty"`
+	IPv6               string   `json:"ipv6,omitempty"`
+	IPs                []string `json:"ips,omitempty"`
 	AccountID          string   `json:"account_id,omitempty"`
 	CampusID           string   `json:"campus_id,omitempty"`
 	EndpointID         string   `json:"endpoint_id,omitempty"`
@@ -374,10 +377,35 @@ func onlineIPItemToOpenCurrent(item store.OnlineIPItem) OpenCurrentIPStatus {
 	if lastSeen == "" {
 		lastSeen = strings.TrimSpace(item.LastConfirmedAt)
 	}
+	ip := strings.TrimSpace(item.IP)
+	ipFamily := strings.ToLower(strings.TrimSpace(item.IPFamily))
+	var ipv4, ipv6 string
+	var ips []string
+	if ip != "" {
+		if normIP, family, ok := normalizeOpenIP(ip); ok {
+			ip = normIP
+			if ipFamily == "" {
+				ipFamily = family
+			}
+			if family == "ipv4" {
+				ipv4 = normIP
+			} else if family == "ipv6" {
+				ipv6 = normIP
+			}
+		} else if ipFamily == "ipv4" {
+			ipv4 = ip
+		} else if ipFamily == "ipv6" {
+			ipv6 = ip
+		}
+		ips = []string{ip}
+	}
 	return OpenCurrentIPStatus{
 		Online:             true,
-		IP:                 item.IP,
-		IPFamily:           item.IPFamily,
+		IP:                 ip,
+		IPFamily:           ipFamily,
+		IPv4:               ipv4,
+		IPv6:               ipv6,
+		IPs:                ips,
 		AccountID:          item.AccountID,
 		CampusID:           item.CampusID,
 		EndpointID:         item.EndpointID,
@@ -396,6 +424,284 @@ func onlineIPItemToOpenCurrent(item store.OnlineIPItem) OpenCurrentIPStatus {
 		StartedAt:          item.StartedAt,
 		LastSeen:           lastSeen,
 	}
+}
+
+func normalizeOpenMACKey(mac, endpointID string) string {
+	raw := strings.TrimSpace(mac)
+	if raw == "" {
+		ep := strings.TrimSpace(endpointID)
+		if len(ep) > 4 && strings.EqualFold(ep[:4], "mac:") {
+			raw = strings.TrimSpace(ep[4:])
+		}
+	}
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		switch r {
+		case ':', '-', '.', ' ':
+			continue
+		default:
+			if r >= 'A' && r <= 'Z' {
+				r = r - 'A' + 'a'
+			}
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func openPhysicalDeviceKey(cur OpenCurrentIPStatus) string {
+	if macKey := normalizeOpenMACKey(cur.MAC, cur.EndpointID); macKey != "" {
+		return "mac:" + macKey
+	}
+	if ep := strings.ToLower(strings.TrimSpace(cur.EndpointID)); ep != "" {
+		return "ep:" + ep
+	}
+	return "ip:" + strings.ToLower(strings.TrimSpace(cur.IP))
+}
+
+func openRiskStatusRank(status string) int {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "confirmed":
+		return 4
+	case "suspected":
+		return 3
+	case "router":
+		return 2
+	case "normal":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func isValidOpenMetaValue(v string) bool {
+	s := strings.TrimSpace(v)
+	return s != "" && !strings.EqualFold(s, "unknown")
+}
+
+func pickEarlierOpenTime(a, b string) string {
+	sa := strings.TrimSpace(a)
+	sb := strings.TrimSpace(b)
+	if sa == "" {
+		return sb
+	}
+	if sb == "" {
+		return sa
+	}
+	ta, errA := parseOpenTimestamp(sa)
+	tb, errB := parseOpenTimestamp(sb)
+	if errA == nil && errB == nil {
+		if tb.Before(ta) {
+			return sb
+		}
+		return sa
+	}
+	if sb < sa {
+		return sb
+	}
+	return sa
+}
+
+func pickLaterOpenTime(a, b string) string {
+	sa := strings.TrimSpace(a)
+	sb := strings.TrimSpace(b)
+	if sa == "" {
+		return sb
+	}
+	if sb == "" {
+		return sa
+	}
+	ta, errA := parseOpenTimestamp(sa)
+	tb, errB := parseOpenTimestamp(sb)
+	if errA == nil && errB == nil {
+		if tb.After(ta) {
+			return sb
+		}
+		return sa
+	}
+	if sb > sa {
+		return sb
+	}
+	return sa
+}
+
+func parseOpenTimestamp(raw string) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return t, nil
+	}
+	return time.Parse(time.RFC3339, raw)
+}
+
+func mergeOpenIPs(a, b OpenCurrentIPStatus) (primaryIP, primaryFamily, ipv4, ipv6 string, ips []string) {
+	seen := make(map[string]struct{}, len(a.IPs)+len(b.IPs)+4)
+	v4List := make([]string, 0, 2)
+	v6List := make([]string, 0, 2)
+	otherList := make([]string, 0, 2)
+
+	addIP := func(raw string, familyHint string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		normIP, fam, ok := normalizeOpenIP(trimmed)
+		if !ok {
+			normIP = trimmed
+			fam = strings.ToLower(strings.TrimSpace(familyHint))
+		}
+		lowerKey := strings.ToLower(normIP)
+		if _, exists := seen[lowerKey]; exists {
+			return
+		}
+		seen[lowerKey] = struct{}{}
+		switch fam {
+		case "ipv4":
+			v4List = append(v4List, normIP)
+		case "ipv6":
+			v6List = append(v6List, normIP)
+		default:
+			otherList = append(otherList, normIP)
+		}
+	}
+
+	for _, ip := range a.IPs {
+		addIP(ip, "")
+	}
+	addIP(a.IPv4, "ipv4")
+	addIP(a.IPv6, "ipv6")
+	addIP(a.IP, a.IPFamily)
+
+	for _, ip := range b.IPs {
+		addIP(ip, "")
+	}
+	addIP(b.IPv4, "ipv4")
+	addIP(b.IPv6, "ipv6")
+	addIP(b.IP, b.IPFamily)
+
+	sort.Strings(v4List)
+	sort.Strings(v6List)
+	sort.Strings(otherList)
+
+	ips = make([]string, 0, len(v4List)+len(v6List)+len(otherList))
+	ips = append(ips, v4List...)
+	ips = append(ips, v6List...)
+	ips = append(ips, otherList...)
+
+	if len(v4List) > 0 {
+		ipv4 = v4List[0]
+	}
+	if len(v6List) > 0 {
+		ipv6 = v6List[0]
+	}
+	if ipv4 != "" {
+		primaryIP = ipv4
+		primaryFamily = "ipv4"
+	} else if ipv6 != "" {
+		primaryIP = ipv6
+		primaryFamily = "ipv6"
+	} else if len(otherList) > 0 {
+		primaryIP = otherList[0]
+		primaryFamily = a.IPFamily
+		if primaryFamily == "" {
+			primaryFamily = b.IPFamily
+		}
+	}
+	return primaryIP, primaryFamily, ipv4, ipv6, ips
+}
+
+func mergeOpenEvidence(a, b []string) []string {
+	out := make([]string, 0, len(a)+len(b))
+	seen := make(map[string]struct{}, len(a)+len(b))
+	for _, list := range [][]string{a, b} {
+		for _, line := range list {
+			s := strings.TrimSpace(line)
+			if s == "" {
+				continue
+			}
+			if _, ok := seen[s]; ok {
+				continue
+			}
+			seen[s] = struct{}{}
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// mergeOpenOnlineDevices 将同一物理设备（同 MAC / EndpointID）的 IPv4 与 IPv6 双栈会话合并为单条设备记录。
+func mergeOpenOnlineDevices(items []store.OnlineIPItem) []OpenCurrentIPStatus {
+	if len(items) == 0 {
+		return []OpenCurrentIPStatus{}
+	}
+	order := make([]string, 0, len(items))
+	byKey := make(map[string]OpenCurrentIPStatus, len(items))
+
+	for _, item := range items {
+		cur := onlineIPItemToOpenCurrent(item)
+		key := openPhysicalDeviceKey(cur)
+		existing, exists := byKey[key]
+		if !exists {
+			order = append(order, key)
+			byKey[key] = cur
+			continue
+		}
+
+		curStrongerRouter := verdictRank(cur.RouterVerdict) > verdictRank(existing.RouterVerdict)
+
+		existing.Online = existing.Online || cur.Online
+		existing.IP, existing.IPFamily, existing.IPv4, existing.IPv6, existing.IPs = mergeOpenIPs(existing, cur)
+		existing.RouterVerdict = maxVerdict(existing.RouterVerdict, cur.RouterVerdict)
+		existing.SharedProxyVerdict = maxVerdict(existing.SharedProxyVerdict, cur.SharedProxyVerdict)
+		existing.IsRouter = existing.IsRouter || cur.IsRouter || existing.RouterVerdict != openVerdictNone
+		if cur.Confidence > existing.Confidence {
+			existing.Confidence = cur.Confidence
+		}
+		if openRiskStatusRank(cur.RiskStatus) > openRiskStatusRank(existing.RiskStatus) {
+			existing.RiskStatus = cur.RiskStatus
+		}
+		existing.EvidenceSummary = mergeOpenEvidence(existing.EvidenceSummary, cur.EvidenceSummary)
+
+		if strings.TrimSpace(existing.AccountID) == "" && strings.TrimSpace(cur.AccountID) != "" {
+			existing.AccountID = cur.AccountID
+		}
+		if strings.TrimSpace(existing.CampusID) == "" && strings.TrimSpace(cur.CampusID) != "" {
+			existing.CampusID = cur.CampusID
+		}
+		if strings.TrimSpace(existing.EndpointID) == "" && strings.TrimSpace(cur.EndpointID) != "" {
+			existing.EndpointID = cur.EndpointID
+		}
+		if strings.TrimSpace(existing.MAC) == "" && strings.TrimSpace(cur.MAC) != "" {
+			existing.MAC = cur.MAC
+		}
+		if strings.TrimSpace(existing.VLAN) == "" && strings.TrimSpace(cur.VLAN) != "" {
+			existing.VLAN = cur.VLAN
+		}
+		if strings.TrimSpace(existing.NASIP) == "" && strings.TrimSpace(cur.NASIP) != "" {
+			existing.NASIP = cur.NASIP
+		}
+		if (!isValidOpenMetaValue(existing.DeviceType) || curStrongerRouter) && isValidOpenMetaValue(cur.DeviceType) {
+			existing.DeviceType = cur.DeviceType
+		}
+		if (!isValidOpenMetaValue(existing.Brand) || curStrongerRouter) && isValidOpenMetaValue(cur.Brand) {
+			existing.Brand = cur.Brand
+		}
+		if (!isValidOpenMetaValue(existing.Model) || curStrongerRouter) && isValidOpenMetaValue(cur.Model) {
+			existing.Model = cur.Model
+		}
+
+		existing.StartedAt = pickEarlierOpenTime(existing.StartedAt, cur.StartedAt)
+		existing.LastSeen = pickLaterOpenTime(existing.LastSeen, cur.LastSeen)
+		byKey[key] = existing
+	}
+
+	out := make([]OpenCurrentIPStatus, 0, len(order))
+	for _, key := range order {
+		out = append(out, byKey[key])
+	}
+	return out
 }
 
 func assessmentToHistoricalRecord(a evidence.RouterAssessment, currentAccountID string, currentOnline bool) OpenHistoricalRecord {
@@ -1027,9 +1333,8 @@ func (s *Server) queryOpenAccountRouterStatusWithOptions(ctx context.Context, ac
 	if asOf != "" {
 		resp.AsOf = asOf
 	}
-	for _, item := range onlineItems {
-		cur := onlineIPItemToOpenCurrent(item)
-		resp.OnlineDevices = append(resp.OnlineDevices, cur)
+	resp.OnlineDevices = mergeOpenOnlineDevices(onlineItems)
+	for _, cur := range resp.OnlineDevices {
 		if resp.CampusID == "" && cur.CampusID != "" {
 			resp.CampusID = cur.CampusID
 		}

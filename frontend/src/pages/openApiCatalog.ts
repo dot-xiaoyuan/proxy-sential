@@ -371,14 +371,14 @@ export const OPEN_API_DOC_GROUPS: OpenApiDocGroup[] = [
             key: 'online_device_count',
             name: 'online_device_count',
             type: '整数',
-            description: '当前认证在线 IP / 终端数量。',
-            example: '2',
+            description: '当前认证在线物理终端数量（同一 MAC 的 IPv4 / IPv6 双栈会话自动合并为 1 台设备）。',
+            example: '1',
           },
           {
             key: 'online_devices',
             name: 'online_devices',
             type: '数组',
-            description: '当前在线设备列表，每项结构与按 IP 查询的 current 一致。',
+            description: '当前在线物理设备列表，每项结构与按 IP 查询的 current 一致，双栈设备同时附带 ipv4、ipv6、ips 字段。',
           },
         ],
         buildCurl: (origin) =>
@@ -404,6 +404,10 @@ export const OPEN_API_DOC_GROUPS: OpenApiDocGroup[] = [
               {
                 online: true,
                 ip: '10.133.3.149',
+                ip_family: 'ipv4',
+                ipv4: '10.133.3.149',
+                ipv6: '240c:c901:2:ce32:9e47:82ff:fefa:15fa',
+                ips: ['10.133.3.149', '240c:c901:2:ce32:9e47:82ff:fefa:15fa'],
                 account_id: '416100260049',
                 brand: 'TP-Link',
                 model: 'TL-XDR3010',

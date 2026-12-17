@@ -1162,3 +1162,181 @@ func TestOpenAPIShortPrefixExactLookupNoTruncationAndError503(t *testing.T) {
 		t.Fatalf("expected MCP isError=true on backend timeout, got %s", mcpErrRec.Body.String())
 	}
 }
+
+func TestOpenAPIAccountDualStackMergesPhysicalDevice(t *testing.T) {
+	s, openToken, mcpToken := newTestOpenAPIServer(t)
+	reader := s.reader.(*fakeOpenAPIReader)
+
+	earlier := "2026-12-17T08:00:00Z"
+	later := "2026-12-17T08:30:00Z"
+
+	// 场景 1：现场账号 402700240073 单台手机双栈在线（IPv6 在前、IPv4 在后，MAC 格式大小写/横杠不同）
+	reader.onlineIPs = append(reader.onlineIPs,
+		store.OnlineIPItem{
+			IP:              "240c:c901:2:ce32:60c4:76ff:fe00:d6",
+			IPFamily:        "ipv6",
+			AccountID:       "402700240073",
+			CampusID:        "ncu-main",
+			EndpointID:      "mac:62:c4:76:00:00:d6",
+			MAC:             "62-C4-76-00-00-D6",
+			VLAN:            "",
+			NASIP:           "10.0.0.2",
+			DeviceType:      "unknown",
+			ConfidenceScore: 0.65,
+			RiskStatus:      "normal",
+			StartedAt:       later,
+			LastSeen:        later,
+		},
+		store.OnlineIPItem{
+			IP:              "10.202.65.154",
+			IPFamily:        "ipv4",
+			AccountID:       "402700240073",
+			CampusID:        "ncu-main",
+			EndpointID:      "mac:62:c4:76:00:00:d6",
+			MAC:             "62:c4:76:00:00:d6",
+			VLAN:            "3210",
+			NASIP:           "10.0.0.2",
+			DeviceType:      "phone",
+			Brand:           "Apple",
+			Model:           "iPhone 15",
+			ConfidenceScore: 0.88,
+			RiskStatus:      "normal",
+			StartedAt:       earlier,
+			LastSeen:        earlier,
+		},
+		// 场景 2：同 MAC 双栈在线，其中 IPv6 为疑似共享，IPv4 为已确认路由器且含重叠证据
+		store.OnlineIPItem{
+			IP:              "240c:c901:2:ce32:aa:bb:cc:dd",
+			IPFamily:        "ipv6",
+			AccountID:       "402700249999",
+			CampusID:        "ncu-main",
+			EndpointID:      "mac:aa:bb:cc:11:22:33",
+			MAC:             "",
+			VLAN:            "3399",
+			DeviceType:      "unknown",
+			ConfidenceScore: 0.72,
+			RiskStatus:      "suspected",
+			SharedOutcome:   "candidate",
+			RiskReason:      "共享特征：并发多端特征",
+			StartedAt:       earlier,
+			LastSeen:        earlier,
+		},
+		store.OnlineIPItem{
+			IP:              "10.202.66.10",
+			IPFamily:        "ipv4",
+			AccountID:       "402700249999",
+			CampusID:        "ncu-main",
+			EndpointID:      "mac:aa:bb:cc:11:22:33",
+			MAC:             "aa:bb:cc:11:22:33",
+			NASIP:           "10.0.0.9",
+			DeviceType:      "router",
+			Brand:           "TP-Link",
+			Model:           "TL-XDR5430",
+			ConfidenceScore: 0.94,
+			IsRouter:        true,
+			RouterStatus:    "confirmed",
+			RouterBrand:     "TP-Link",
+			RouterModel:     "TL-XDR5430",
+			RiskStatus:      "confirmed",
+			SharedOutcome:   "confirmed",
+			RiskReason:      "命中路由器协议指纹与 OUI 特征",
+			StartedAt:       later,
+			LastSeen:        later,
+		},
+	)
+
+	// 1. GET /api/v1/open/router-status/by-account 验证普通双栈手机合并为 1 台设备
+	reqPhone := httptest.NewRequest(http.MethodGet, "/api/v1/open/router-status/by-account?account_id=402700240073&include_history=false", nil)
+	reqPhone.Header.Set("Authorization", "Bearer "+openToken)
+	recPhone := httptest.NewRecorder()
+	s.serveAPI(recPhone, reqPhone)
+	if recPhone.Code != http.StatusOK {
+		t.Fatalf("by-account dual-stack phone got %d: %s", recPhone.Code, recPhone.Body.String())
+	}
+	var phoneResp OpenAccountRouterStatusResponse
+	if err := json.Unmarshal(recPhone.Body.Bytes(), &phoneResp); err != nil {
+		t.Fatal(err)
+	}
+	if !phoneResp.Online || phoneResp.OnlineDeviceCount != 1 || len(phoneResp.OnlineDevices) != 1 {
+		t.Fatalf("expected 1 merged device for 402700240073, got count=%d len=%d resp=%+v", phoneResp.OnlineDeviceCount, len(phoneResp.OnlineDevices), phoneResp)
+	}
+	if !strings.Contains(phoneResp.Summary, "1 台设备") {
+		t.Fatalf("expected summary to mention 1 台设备, got %q", phoneResp.Summary)
+	}
+	dev := phoneResp.OnlineDevices[0]
+	if dev.IP != "10.202.65.154" || dev.IPFamily != "ipv4" {
+		t.Fatalf("expected primary ip to prefer ipv4, got ip=%q family=%q", dev.IP, dev.IPFamily)
+	}
+	if dev.IPv4 != "10.202.65.154" || dev.IPv6 != "240c:c901:2:ce32:60c4:76ff:fe00:d6" {
+		t.Fatalf("expected both ipv4 and ipv6 populated, got ipv4=%q ipv6=%q", dev.IPv4, dev.IPv6)
+	}
+	if len(dev.IPs) != 2 || dev.IPs[0] != "10.202.65.154" || dev.IPs[1] != "240c:c901:2:ce32:60c4:76ff:fe00:d6" {
+		t.Fatalf("unexpected merged ips: %+v", dev.IPs)
+	}
+	if dev.DeviceType != "phone" || dev.Brand != "Apple" || dev.Model != "iPhone 15" || dev.VLAN != "3210" || dev.NASIP != "10.0.0.2" {
+		t.Fatalf("expected non-empty metadata preserved, got %+v", dev)
+	}
+	if dev.StartedAt != earlier || dev.LastSeen != later {
+		t.Fatalf("expected started_at=%s last_seen=%s, got started_at=%s last_seen=%s", earlier, later, dev.StartedAt, dev.LastSeen)
+	}
+	if dev.Confidence != 88 {
+		t.Fatalf("expected max confidence 88, got %d", dev.Confidence)
+	}
+
+	// 2. POST /api/v1/open/router-status/batch 验证批量查询同时合并普通双栈与高风险双栈
+	batchReq := httptest.NewRequest(http.MethodPost, "/api/v1/open/router-status/batch", strings.NewReader(`{"account_ids":["402700240073","402700249999"],"include_history":false}`))
+	batchReq.Header.Set("Authorization", "Bearer "+openToken)
+	batchRec := httptest.NewRecorder()
+	s.serveAPI(batchRec, batchReq)
+	if batchRec.Code != http.StatusOK {
+		t.Fatalf("batch dual-stack got %d: %s", batchRec.Code, batchRec.Body.String())
+	}
+	var batchResp OpenBatchRouterStatusResponse
+	if err := json.Unmarshal(batchRec.Body.Bytes(), &batchResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(batchResp.Accounts) != 2 {
+		t.Fatalf("expected 2 account responses, got %d", len(batchResp.Accounts))
+	}
+	if batchResp.Accounts[0].OnlineDeviceCount != 1 || len(batchResp.Accounts[0].OnlineDevices) != 1 || !strings.Contains(batchResp.Accounts[0].Summary, "1 台设备") {
+		t.Fatalf("unexpected batch phone account: %+v", batchResp.Accounts[0])
+	}
+	riskAcct := batchResp.Accounts[1]
+	if riskAcct.OnlineDeviceCount != 1 || len(riskAcct.OnlineDevices) != 1 || !strings.Contains(riskAcct.Summary, "1 台设备") {
+		t.Fatalf("expected 1 merged risk device, got %+v", riskAcct)
+	}
+	if !riskAcct.UsingRouter || !riskAcct.UsingSharedProxy || riskAcct.RouterVerdict != openVerdictConfirmed || riskAcct.SharedProxyVerdict != openVerdictConfirmed {
+		t.Fatalf("expected highest verdicts preserved after merge, got %+v", riskAcct)
+	}
+	riskDev := riskAcct.OnlineDevices[0]
+	if riskDev.IP != "10.202.66.10" || riskDev.IPFamily != "ipv4" || riskDev.IPv4 != "10.202.66.10" || riskDev.IPv6 != "240c:c901:2:ce32:aa:bb:cc:dd" || len(riskDev.IPs) != 2 {
+		t.Fatalf("unexpected merged risk device IPs: %+v", riskDev)
+	}
+	if riskDev.Confidence != 94 || riskDev.Brand != "TP-Link" || riskDev.Model != "TL-XDR5430" || riskDev.VLAN != "3399" || riskDev.NASIP != "10.0.0.9" || riskDev.MAC != "aa:bb:cc:11:22:33" {
+		t.Fatalf("unexpected merged risk device metadata: %+v", riskDev)
+	}
+	if len(riskDev.EvidenceSummary) != 2 {
+		t.Fatalf("expected 2 deduped evidence items, got %+v", riskDev.EvidenceSummary)
+	}
+
+	// 3. MCP check_account_router_status 同样返回合并后的物理设备数
+	mcpReq := httptest.NewRequest(http.MethodPost, "/api/v1/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"check_account_router_status","arguments":{"account_id":"402700240073","include_history":false}}}`))
+	mcpReq.Header.Set("Authorization", "Bearer "+mcpToken)
+	mcpRec := httptest.NewRecorder()
+	s.serveAPI(mcpRec, mcpReq)
+	if mcpRec.Code != http.StatusOK {
+		t.Fatalf("mcp check_account_router_status got %d: %s", mcpRec.Code, mcpRec.Body.String())
+	}
+	var mcpPayload struct {
+		Result struct {
+			IsError           bool                            `json:"isError"`
+			StructuredContent OpenAccountRouterStatusResponse `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(mcpRec.Body.Bytes(), &mcpPayload); err != nil {
+		t.Fatal(err)
+	}
+	if mcpPayload.Result.IsError || mcpPayload.Result.StructuredContent.OnlineDeviceCount != 1 || len(mcpPayload.Result.StructuredContent.OnlineDevices) != 1 {
+		t.Fatalf("expected MCP account query to return 1 merged device, got %+v", mcpPayload.Result)
+	}
+}

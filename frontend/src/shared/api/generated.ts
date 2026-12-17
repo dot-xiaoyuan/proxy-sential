@@ -10595,6 +10595,9 @@ export interface components {
             online: boolean;
             ip: string;
             ip_family?: string;
+            ipv4?: string;
+            ipv6?: string;
+            ips?: string[];
             account_id?: string;
             campus_id?: string;
             endpoint_id?: string;
