@@ -241,6 +241,39 @@ func normalizeOnlineMAC(raw string) string {
 	return cleaned
 }
 
+// onlineDeviceMergeKey 计算在线物理终端的合并键：优先使用归一化 MAC（含 mac: 前缀 endpoint_id），
+// 避免同一双栈设备因 endpoint_id 缺失、带/不带冒号、大小写差异或退化为 ip: 前缀被拆成多台设备。
+func onlineDeviceMergeKey(sess rawOnlineSession) string {
+	normMAC := normalizeOnlineMAC(sess.mac)
+	epID := strings.TrimSpace(sess.endpointID)
+	epLower := strings.ToLower(epID)
+	if normMAC == "" && strings.HasPrefix(epLower, "mac:") {
+		normMAC = normalizeOnlineMAC(epID[4:])
+	}
+	if normMAC != "" {
+		return "mac:" + normMAC
+	}
+	if epLower != "" {
+		return epLower
+	}
+	return "ip:" + strings.TrimSpace(sess.ip)
+}
+
+func preferOnlineEndpointID(current, candidate string) string {
+	current = strings.TrimSpace(current)
+	candidate = strings.TrimSpace(candidate)
+	if candidate == "" {
+		return current
+	}
+	if current == "" {
+		return candidate
+	}
+	if strings.HasPrefix(strings.ToLower(current), "ip:") && strings.HasPrefix(strings.ToLower(candidate), "mac:") {
+		return candidate
+	}
+	return current
+}
+
 func isIPv6Address(raw string) bool {
 	ip := net.ParseIP(strings.TrimSpace(raw))
 	return ip != nil && ip.To4() == nil
@@ -1140,15 +1173,8 @@ func buildOnlineAccountSnapshot(
 			a.lastConfirmedAt = sess.confirmedAt
 		}
 
-		// 以 endpoint_id -> 归一化 MAC -> IP 为合并键，自动归并同一台物理终端的 IPv4/IPv6 双栈会话。
-		devKey := strings.TrimSpace(sess.endpointID)
-		normMAC := normalizeOnlineMAC(sess.mac)
-		if devKey == "" && normMAC != "" {
-			devKey = "mac:" + normMAC
-		}
-		if devKey == "" {
-			devKey = "ip:" + strings.TrimSpace(sess.ip)
-		}
+		// 以归一化 MAC -> endpoint_id -> IP 为合并键，自动归并同一台物理终端的 IPv4/IPv6 双栈会话。
+		devKey := onlineDeviceMergeKey(sess)
 		d := a.devices[devKey]
 		if d == nil {
 			d = &deviceAcc{
@@ -1160,9 +1186,7 @@ func buildOnlineAccountSnapshot(
 			a.devices[devKey] = d
 		}
 		d.sessionCount++
-		if d.endpointID == "" && sess.endpointID != "" {
-			d.endpointID = strings.TrimSpace(sess.endpointID)
-		}
+		d.endpointID = preferOnlineEndpointID(d.endpointID, sess.endpointID)
 		if d.mac == "" && sess.mac != "" {
 			d.mac = strings.TrimSpace(sess.mac)
 		}

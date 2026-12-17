@@ -294,3 +294,110 @@ func TestOnlineSnapshotPropagatesSharedBasisAndRouterFlag(t *testing.T) {
 		t.Fatalf("ListRiskOnlineIPs mismatch: err=%v len=%d", err, len(riskIPs))
 	}
 }
+
+func TestOnlineAccountSnapshotMergesSameMACDualStackVariants(t *testing.T) {
+	now := time.Now().UTC()
+	sessions := []rawOnlineSession{
+		// 场景 1：一条带 mac: 前缀 endpoint_id，另一条无 endpoint_id 且 MAC 大写
+		{
+			accountID:   "stu-mac-only",
+			ip:          "10.10.0.10",
+			endpointID:  "mac:62:c4:76:00:00:d6",
+			mac:         "",
+			vlan:        "201",
+			nasIP:       "172.16.0.1",
+			startedAt:   now.Add(-15 * time.Minute),
+			confirmedAt: now.Add(-time.Minute),
+		},
+		{
+			accountID:   "stu-mac-only",
+			ip:          "2001:250:6c04::d6",
+			endpointID:  "",
+			mac:         "62:C4:76:00:00:D6",
+			vlan:        "201",
+			nasIP:       "172.16.0.1",
+			startedAt:   now.Add(-14 * time.Minute),
+			confirmedAt: now.Add(-30 * time.Second),
+		},
+		// 场景 2：先出现退化为 ip: 前缀的 endpoint_id + mac，后出现 mac: 前缀的 endpoint_id
+		{
+			accountID:   "stu-ip-fallback",
+			ip:          "10.0.0.1",
+			endpointID:  "ip:10.0.0.1",
+			mac:         "aa-bb-cc-dd-ee-ff",
+			vlan:        "202",
+			nasIP:       "172.16.0.2",
+			startedAt:   now.Add(-12 * time.Minute),
+			confirmedAt: now.Add(-time.Minute),
+		},
+		{
+			accountID:   "stu-ip-fallback",
+			ip:          "2001:250:6c04::ff",
+			endpointID:  "mac:aa:bb:cc:dd:ee:ff",
+			mac:         "AA:BB:CC:DD:EE:FF",
+			vlan:        "202",
+			nasIP:       "172.16.0.2",
+			startedAt:   now.Add(-10 * time.Minute),
+			confirmedAt: now.Add(-20 * time.Second),
+		},
+	}
+
+	epMeta := map[string]onlineEndpointMeta{
+		"mac:62:c4:76:00:00:d6": {
+			deviceRole:      "mobile",
+			filterBrand:     "Apple",
+			filterOSFamily:  "iOS",
+			confidenceScore: 0.9,
+			confidenceTier:  3,
+		},
+		"mac:aa:bb:cc:dd:ee:ff": {
+			deviceRole:      "router",
+			filterBrand:     "TP-Link",
+			confidenceScore: 0.85,
+			confidenceTier:  3,
+		},
+	}
+	routerByEP := map[string]onlineRouterMeta{
+		"mac:aa:bb:cc:dd:ee:ff": {
+			role:       "router",
+			status:     "confirmed",
+			brand:      "TP-Link",
+			model:      "TL-XDR5480",
+			confidence: 90,
+		},
+	}
+
+	snap := buildOnlineAccountSnapshot(now, true, sessions, epMeta, map[string]*onlineAccountFindingSummary{}, routerByEP, map[string]onlineRouterMeta{})
+	if snap.counts.TotalAccounts != 2 || snap.counts.TotalDevices != 2 {
+		t.Fatalf("expected 2 accounts and 2 merged devices, got %+v", snap.counts)
+	}
+
+	byAcct := map[string]OnlineAccountItem{}
+	for _, item := range snap.accounts {
+		byAcct[item.AccountID] = item
+	}
+
+	acct1 := byAcct["stu-mac-only"]
+	if acct1.DeviceCount != 1 || acct1.SessionCount != 2 || len(acct1.Devices) != 1 {
+		t.Fatalf("expected stu-mac-only merged to 1 device, got %+v", acct1)
+	}
+	dev1 := acct1.Devices[0]
+	if dev1.IPv4 != "10.10.0.10" || dev1.IPv6 != "2001:250:6c04::d6" || dev1.EndpointID != "mac:62:c4:76:00:00:d6" {
+		t.Fatalf("unexpected merged device for stu-mac-only: %+v", dev1)
+	}
+	if dev1.Brand != "Apple" || dev1.DeviceType != "mobile" {
+		t.Fatalf("expected epMeta matched via mac: endpoint_id for stu-mac-only, got %+v", dev1)
+	}
+
+	acct2 := byAcct["stu-ip-fallback"]
+	if acct2.DeviceCount != 1 || acct2.SessionCount != 2 || len(acct2.Devices) != 1 {
+		t.Fatalf("expected stu-ip-fallback merged to 1 device, got %+v", acct2)
+	}
+	dev2 := acct2.Devices[0]
+	if dev2.IPv4 != "10.0.0.1" || dev2.IPv6 != "2001:250:6c04::ff" || dev2.EndpointID != "mac:aa:bb:cc:dd:ee:ff" {
+		t.Fatalf("expected mac: endpoint_id preferred over ip: for stu-ip-fallback, got %+v", dev2)
+	}
+	if !acct2.HasRouter || !dev2.IsRouter || dev2.RouterModel != "TL-XDR5480" {
+		t.Fatalf("expected routerByEP matched via preferred mac: endpoint_id, got acct=%+v dev=%+v", acct2, dev2)
+	}
+}
